@@ -29,7 +29,6 @@ public machine execute(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState,
@@ -46,7 +45,6 @@ public machine execute(
         work_budget,
         identities,
         declaration_scratch,
-        metadata,
         tables,
         catalog_bufs,
         vm

@@ -30,7 +30,6 @@ use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg;
 use publication/closed_module.omg as closed;
 use envelope.omg;
-use {psi_publication_records}/published_entry.omg as publication;
 
 public data ReportWriteResult [copy] {
     ok: bool8;
@@ -81,7 +80,6 @@ machine inspect_non_scalar_selected_in(
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
     output_bytes: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     identities: @mutable [|prefix|::IdentitySlot],
     structural_types: @mutable [|structural|::StructuralRow],
@@ -98,7 +96,6 @@ machine inspect_non_scalar_selected_in(
         limits,
         identities,
         output_bytes,
-        metadata,
         tables,
         structural_types,
         boundary_machines,
@@ -146,7 +143,6 @@ machine inspect_non_scalar_selected_small(
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
     output_bytes: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
     mutable cold_frame_guard: [u64; 513];
@@ -164,7 +160,6 @@ machine inspect_non_scalar_selected_small(
         limits,
         selected,
         output_bytes,
-        metadata,
         tables,
         @mutable identities[..],
         @mutable structural_types[..],
@@ -183,7 +178,6 @@ machine inspect_non_scalar_selected_medium(
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
     output_bytes: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportTierOutcome {
     mutable cold_frame_guard: [u64; 513];
@@ -201,7 +195,6 @@ machine inspect_non_scalar_selected_medium(
         limits,
         selected,
         output_bytes,
-        metadata,
         tables,
         @mutable identities[..],
         @mutable structural_types[..],
@@ -220,7 +213,6 @@ machine inspect_non_scalar_selected_large(
     limits: |closed|::PsiLoadLimits,
     selected: @[u8],
     output_bytes: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ReportWriteResult {
     mutable cold_frame_guard: [u64; 513];
@@ -238,7 +230,6 @@ machine inspect_non_scalar_selected_large(
             limits,
             selected,
             output_bytes,
-            metadata,
             tables,
             @mutable identities[..],
             @mutable structural_types[..],
@@ -262,24 +253,23 @@ machine inspect_non_scalar_selected_checked(
     selected: @[u8],
     output_bytes: @mutable [u8]
 ) -> ReportWriteResult {
-    mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
     let outcome: ReportWriteResult = match {
         bytes.length <= 32768u64 ->
-            match inspect_non_scalar_selected_small(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
+            match inspect_non_scalar_selected_small(bytes, limits, selected, output_bytes, @mutable tables) {
                 ReportTierOutcome::Done { result } -> result,
                 ReportTierOutcome::Retry ->
-                    match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
+                    match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable tables) {
                         ReportTierOutcome::Done { result } -> result,
-                        ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
+                        ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
                     }
             },
         bytes.length <= 524288u64 ->
-            match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables) {
+            match inspect_non_scalar_selected_medium(bytes, limits, selected, output_bytes, @mutable tables) {
                 ReportTierOutcome::Done { result } -> result,
-                ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
+                ReportTierOutcome::Retry -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
             },
-        _ -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable metadata, @mutable tables)
+        _ -> inspect_non_scalar_selected_large(bytes, limits, selected, output_bytes, @mutable tables)
     };
     outcome
 }
@@ -1111,7 +1101,6 @@ public machine reopen_publication(
 // A subsequent publication can reuse the same storage, including after refusal.
 public data ReopenWorkspace {
     declarations: [u8; |canon|::CANONICAL_MAX_META_BYTES];
-    metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
 }
 
@@ -1138,7 +1127,6 @@ machine verify_publication_in(
         |closed|::default_load_limits(),
         identities,
         @mutable scratch.declarations[..],
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         structural_types,
         boundary_machines,
@@ -1404,7 +1392,6 @@ machine reopen_publication_body(
         |closed|::default_load_limits(),
         identities,
         @mutable scratch.declarations[..],
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         structural_types,
         boundary_machines,
@@ -1604,7 +1591,6 @@ machine reopen_publication_body_with_large(
         |closed|::default_load_limits(),
         identities,
         @mutable scratch.declarations[..],
-        @mutable scratch.metadata,
         @mutable scratch.tables,
         structural_types,
         boundary_machines,

@@ -1,3 +1,6 @@
+use {psi_publication_records}/metadata_arena.omg as metadata_storage;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
+use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 // Positive and negative twin tests for the canonical `PSIART` v4 Trust-Boundary
 // Verifier (`psi_verify`) across envelope, custody, CFG, direct calls, and all
@@ -108,23 +111,30 @@ public data VerifyTestBuffers<'storage>
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
     workspace: |verify|::VerificationState;
-    publication_metadata: |published_entry|::PublishedEntryMetadata;
+    publication_metadata: |published_entry|::PublishedEntryMetadata<'storage>;
     publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
 
 public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes? Trap;
 
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable publication_metadata_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
     mutable buffers: VerifyTestBuffers = VerifyTestBuffers {
+        publication_metadata: |metadata_storage|::bind(@mutable publication_metadata_storage),
         publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
-        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     Test(@mutable buffers);
+    |metadata_storage|::release(move publication_metadata_storage);
+    |pub_test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait PsiVerifyTests {

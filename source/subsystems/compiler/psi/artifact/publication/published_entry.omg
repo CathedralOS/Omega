@@ -78,16 +78,16 @@ public data PublishedEntryHeader [copy] {
     pool_len: u64;
 }
 
-public data PublishedEntryMetadata {
+public data PublishedEntryMetadata<'storage> {
     header: PublishedEntryHeader;
-    provenance: |machine_provenance|::ProvenanceRows;
-    entry_custody: [DeclarationOwnerRow; 256];
-    calling_custody: [DeclarationOwnerRow; 256];
-    calling_locations: [CallingLocationRow; 256];
-    exported_data: [ExportedDataObject; 64];
-    exported_machines: [ExportedMachine; 64];
-    relocs: [ExportedDataRelocation; 256];
-    pool: [u8; 16384];
+    provenance: |machine_provenance|::ProvenanceRows<'storage>;
+    entry_custody: @'storage mutable [DeclarationOwnerRow];
+    calling_custody: @'storage mutable [DeclarationOwnerRow];
+    calling_locations: @'storage mutable [CallingLocationRow];
+    exported_data: @'storage mutable [ExportedDataObject];
+    exported_machines: @'storage mutable [ExportedMachine];
+    relocs: @'storage mutable [ExportedDataRelocation];
+    pool: @'storage mutable [u8];
 }
 
 public data CustodyLookup [copy] {

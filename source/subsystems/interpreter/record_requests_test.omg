@@ -809,7 +809,6 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
     mutable bad_fp: [u8; 32];
     bad_fp[0] = 1u8;
     mutable declaration_scratch: [u8; 256];
-    mutable metadata_buffer: |module_inspection|::EntryMetadataBuffer;
     // Negative 1: invalid artifact fails closed in prepare_bound_record and leaves prepared_record clear.
     let bad_prep: |engine|::RecordPreparation = |engine|::prepare_bound_record(
         "not-psi",
@@ -817,7 +816,6 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         1u64,
         @mutable bufs.identities[..],
         @mutable declaration_scratch[..],
-        @mutable metadata_buffer,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         @mutable bufs.vm

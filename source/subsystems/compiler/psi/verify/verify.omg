@@ -260,7 +260,6 @@ public machine inspect_artifact_manifest_with_slots(
         limits,
         ids,
         declaration_scratch,
-        @mutable workspace.inspection.metadata,
         @mutable workspace.inspection.tables,
         goals
     );
@@ -307,7 +306,6 @@ public machine inspect_artifact_manifest_with_catalog_slices(
         limits,
         ids,
         declaration_scratch,
-        @mutable workspace.inspection.metadata,
         @mutable workspace.inspection.tables,
         goals,
         scalar_invariants,
@@ -835,7 +833,6 @@ machine verify_decoded_module_in(
             policy.limits,
             ids,
             declaration_scratch,
-            @mutable workspace.inspection.metadata,
             @mutable workspace.inspection.tables,
             scalar_invariants,
             structural_types,

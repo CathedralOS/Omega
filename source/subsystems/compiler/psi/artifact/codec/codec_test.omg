@@ -1,3 +1,6 @@
+use {psi_publication_records}/metadata_arena.omg as metadata_storage;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
+use {system}/virtual_memory/virtual_memory.omg;
 use compact_module_test.omg as compact;
 use {psi_packed_tables}/packed.omg as packed_table;
 use {psi_packed_tables}/columns.omg;
@@ -1384,6 +1387,7 @@ public machine test_scalar_inspection_refusals(
 }
 
 public data PublishTestBufs<'storage> {
+    inspection_entry: |publication|::PublishedEntryMetadata<'storage>;
     input: |canon|::CanonicalPublishInput<'storage>;
     scratch: |canon|::CanonicalPublishScratch<'storage>;
     artifact: [u8; 16384];
@@ -1396,16 +1400,23 @@ public data PublishTestBufs<'storage> {
 public data PublishTestFn = machine(bufs: @mutable PublishTestBufs) crashes? Trap;
 
 public machine with_publish_bufs<const Test: PublishTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    mutable metadata_rows: |test_storage|::TestMetadata = |test_storage|::test_metadata();
+
     mutable input_storage: |test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |test_storage|::TestPublishScratchStorage;
+    mutable inspection_entry_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
     mutable bufs: PublishTestBufs = PublishTestBufs {
+        inspection_entry: |metadata_storage|::bind(@mutable inspection_entry_storage),
         input: |test_storage|::bind_test_input(@mutable input_storage),
-        scratch: |test_storage|::bind_test_scratch(@mutable scratch_storage),
+        scratch: |test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     Test(@mutable bufs);
+    |metadata_storage|::release(move inspection_entry_storage);
+    |test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait PublicationEntryTests {
@@ -1530,13 +1541,12 @@ machine read_published_module(
     requires artifact_byte_length <= buffers.artifact.length
 {
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    mutable inspection_entry: |publication|::PublishedEntryMetadata;
     read_test_module(
         @buffers.artifact[0u64..artifact_byte_length],
         limits,
         @mutable buffers.scratch.identity_slots[..],
         @mutable buffers.scratch.pub_bytes[..],
-        @mutable inspection_entry,
+        @mutable buffers.inspection_entry,
         tables,
         slices
     )
@@ -2678,18 +2688,18 @@ public machine test_publish_fixed_scalar_array(
 // encoder as psi inspect, including the full set of operation crash sites.
 machine published_profile(
     artifact: @[u8],
+    inspection_entry: @mutable |publication|::PublishedEntryMetadata,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     output_bytes: @mutable [u8]
 ) -> u64 {
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
-    mutable inspection_entry: |publication|::PublishedEntryMetadata;
     let outcome: u64 = match read_test_module(
             artifact,
             |closed_module|::default_load_limits(),
             @mutable scratch.identity_slots[..],
             @mutable scratch.pub_bytes[..],
-            @mutable inspection_entry,
+            inspection_entry,
             @mutable tables,
             @mutable slices
         ) {
@@ -2837,8 +2847,8 @@ public machine test_scalar_leaf_program(
     require_ok(
         match inspected {
             |scalar_inspection|::Inspection::Program { summary } -> {
-                let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[0..126]);
-                let length: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]);
+                let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[0..126]);
+                let length: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[..]);
                 summary.count == 1 && bufs.machines[0].body.operation_count == 8 && bufs.machines[0].body.result.id == 10 && short == 0 && length == 127
                     && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
                     && profile[86] == 2
@@ -2974,7 +2984,8 @@ machine check_independent_bodies(
                 match inspected {
                     |scalar_inspection|::Inspection::Program { summary } ->
                         accepted && summary.count == 2 && buffers.machines[0].body.operation_count == 1 && buffers.machines[1].body.operation_count == 2
-                            && published_profile(@buffers.artifact[..used], @mutable buffers.scratch, @mutable profile[..]) == 122 && profile[78] == 2,
+                            && published_profile(@buffers.artifact[..used], @mutable buffers.inspection_entry, @mutable buffers.scratch, @mutable profile[..]) == 122
+                            && profile[78] == 2,
                     |scalar_inspection|::Inspection::UnsupportedShape -> !accepted,
                     _ -> false
                 }
@@ -3042,10 +3053,9 @@ public machine test_publication_schema_owners(
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
-    mutable inspection_entry: |publication|::PublishedEntryMetadata;
-    |publication|::pub_header_init(@mutable inspection_entry.header, false);
+    |publication|::pub_header_init(@mutable buffers.inspection_entry.header, false);
     require_ok(|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -3059,31 +3069,32 @@ public machine test_publication_schema_owners(
     tables.program_entry_contracts[1].schema_declaration = 2;
     tables.program_entry_contracts[2].schema_declaration = 7;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.header.entry_custody_count = 2;
-    inspection_entry.entry_custody[0].declaration = 2;
-    inspection_entry.entry_custody[1].declaration = 7;
+    require_ok(buffers.inspection_entry.entry_custody.length >= 2 && buffers.inspection_entry.calling_custody.length >= 2);
+    buffers.inspection_entry.header.entry_custody_count = 2;
+    buffers.inspection_entry.entry_custody[0].declaration = 2;
+    buffers.inspection_entry.entry_custody[1].declaration = 7;
     require_ok(|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.entry_custody[1].declaration = 2;
+    buffers.inspection_entry.entry_custody[1].declaration = 2;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.entry_custody[1].declaration = 7;
+    buffers.inspection_entry.entry_custody[1].declaration = 7;
 
     // Ignore a refused declaration. Keep a resolved declaration even if
     // its instances were refused. A repeated lower key must not lose 9.
@@ -3096,34 +3107,34 @@ public machine test_publication_schema_owners(
     slices.calling_policy_requests[2].instances_ok = false;
     slices.calling_policy_requests[3] = slices.calling_policy_requests[2];
     require_ok(!|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.header.calling_custody_count = 2;
-    inspection_entry.calling_custody[0].declaration = 3;
-    inspection_entry.calling_custody[1].declaration = 9;
+    buffers.inspection_entry.header.calling_custody_count = 2;
+    buffers.inspection_entry.calling_custody[0].declaration = 3;
+    buffers.inspection_entry.calling_custody[1].declaration = 9;
     require_ok(|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.calling_custody[1].declaration = 7;
+    buffers.inspection_entry.calling_custody[1].declaration = 7;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    inspection_entry.calling_custody[1].declaration = 9;
+    buffers.inspection_entry.calling_custody[1].declaration = 9;
     counts.calling_policy_request_count = 257;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @inspection_entry,
+        @buffers.inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -3838,7 +3849,7 @@ public machine test_published_trapping_observations(
         let used: u64 = published.written;
         require_ok(published.ok && used <= 8192);
         mutable profile: [u8; 149];
-        require_ok(published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]) == 149);
+        require_ok(published_profile(@bufs.artifact[..used], @mutable bufs.inspection_entry, @mutable bufs.scratch, @mutable profile[..]) == 149);
         // Rust psi inspect --emit-observation-profile for u64 -> i16, after
         // the identity header. Only the primitive and operand schema vary.
         let header: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(@profile[..]);
@@ -4659,6 +4670,7 @@ public machine test_canonical_publish_roundtrip(
     require_ok(buffers.scratch.state_id_idx[0] < buffers.scratch.param_type_idx[0]);
     require_ok(buffers.scratch.param_type_idx[0] < buffers.scratch.callable_id_idx[0]);
     require_ok(buffers.scratch.result_type_idx[0] == buffers.scratch.param_type_idx[0]);
+    require_ok(buffers.scratch.metadata.machines.length >= 2u64 && buffers.scratch.metadata.callers.length >= 1u64);
     require_ok(buffers.scratch.metadata.machines[0].name.len == 6);
     require_ok(buffers.scratch.metadata.machines[1].name.len == 4);
     require_ok(buffers.scratch.metadata.header.provenance.caller_count == 1);
@@ -4793,6 +4805,7 @@ public machine test_canonical_publish_roundtrip(
             |scalar_inspection|::Inspection::Program { summary } ->
                 (summary.count == 1u64 && buffers.machines[0u64].body.result.id == 0u64 && published_profile(
                     @buffers.artifact[..unit_length],
+                    @mutable buffers.inspection_entry,
                     @mutable buffers.scratch,
                     @mutable unit_profile[..]
                 ) == 111 && unit_profile[86] == 0 && unit_profile[90] == 1),
@@ -5070,7 +5083,12 @@ public machine test_canonical_publish_crash_routes(
     require_ok(
         match read_scalar_published(buffers, artifact_byte_length) {
             |scalar_inspection|::Inspection::Program { summary } -> {
-                let prof_length: u64 = published_profile(@buffers.artifact[..artifact_byte_length], @mutable buffers.scratch, @mutable prof[..]);
+                let prof_length: u64 = published_profile(
+                    @buffers.artifact[..artifact_byte_length],
+                    @mutable buffers.inspection_entry,
+                    @mutable buffers.scratch,
+                    @mutable prof[..]
+                );
                 // 116 bytes (one bool8 parameter and a unit result) plus a 26-byte crash edge.
                 summary.count == 2u64 && buffers.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && buffers.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
                     && buffers.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_length == 142u64
@@ -11164,17 +11182,20 @@ public data DispatchTestFn = machine(storage: @mutable DispatchTestBufs) crashes
 public machine with_dispatch_bufs<const Test: DispatchTestFn>()
     crashes? Trap
 {
+    mutable metadata_rows: |test_storage|::TestMetadata = |test_storage|::test_metadata();
+
     mutable input_storage: |test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |test_storage|::TestPublishScratchStorage;
     mutable storage: DispatchTestBufs = DispatchTestBufs {
         publication: PublishTestBufs {
             input: |test_storage|::bind_test_input(@mutable input_storage),
-            scratch: |test_storage|::bind_test_scratch(@mutable scratch_storage),
+            scratch: |test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
             ..
         },
         ..
     };
     Test(@mutable storage);
+    |test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait DispatchTests {

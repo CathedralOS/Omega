@@ -100,7 +100,6 @@ public data Buffers<'storage> [linear]
     artifact: [u8; 16384];
     identities: [|prefix|::IdentitySlot; 128];
     declarations: [u8; 65536];
-    metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     vm: |storage|::InterpreterState;
     product_text: [u8; 32];
@@ -141,14 +140,17 @@ public machine with_buffers<const Test: TestFunction>()
                                     crash Trap;
                                 },
                                 true -> {
+                                    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
                                     mutable buffers: Buffers = Buffers {
                                         vm: move vm,
                                         session_buffers: move session_buffers,
                                         input: |pub_test_storage|::bind_test_input(@mutable pub_slots[0u64].input),
-                                        scratch: |pub_test_storage|::bind_test_scratch(@mutable pub_slots[0u64].scratch),
+                                        scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable pub_slots[0u64].scratch),
                                         ..
                                     };
                                     Test(@mutable buffers);
+                                    |pub_test_storage|::release_metadata(move metadata_rows);
+
                                     let {
                                         session as _,
                                         session_buffers as done_sb,
@@ -158,7 +160,6 @@ public machine with_buffers<const Test: TestFunction>()
                                         artifact as _,
                                         identities as _,
                                         declarations as _,
-                                        metadata as _,
                                         tables as _,
                                         vm as done_vm,
                                         product_text as _
@@ -724,7 +725,6 @@ machine invoke(
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
                 @mutable buffers.tables,
                 @mutable buffers.vm,
                 @mutable buffers.product_text[..]

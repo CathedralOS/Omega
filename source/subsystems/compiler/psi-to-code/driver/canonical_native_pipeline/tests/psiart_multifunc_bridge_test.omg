@@ -104,14 +104,17 @@ public data PsiartMultifuncTestFn = machine(bufs: @mutable PsiartMultifuncTestBu
 public machine with_psiart_multifunc_bufs<const Test: PsiartMultifuncTestFn>()
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable buffers: PsiartMultifuncTestBufs = PsiartMultifuncTestBufs {
         publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
-        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     Test(@mutable buffers);
+    |pub_test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait PsiartMultifuncBridgeTests {

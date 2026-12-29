@@ -50,7 +50,6 @@ public data InterpreterWorkspace {
     published_entry: u64;
     published_length: u64;
     dependencies: |installed|::Session;
-    metadata: |inspection|::EntryMetadataBuffer;
     product_text: [u8; 4096];
     test_catalog: |group_catalog|::Catalog;
 }
@@ -118,7 +117,6 @@ public machine start(
                         INVOCATION_WORK,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable dec_scratch.declarations),
-                        @mutable workspace.metadata,
                         @mutable catalog_tables[0],
                         vm,
                         @mutable workspace.product_text[..]

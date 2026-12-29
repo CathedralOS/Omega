@@ -250,7 +250,6 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
         |closed|::default_load_limits(),
         @mutable b.identities[..],
         @mutable b.declarations[..],
-        @mutable b.metadata,
         @mutable b.tables,
         @mutable b.session_buffers.catalog_bufs
     );
@@ -275,7 +274,6 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 10000,
                 @mutable b.identities[..],
                 @mutable b.declarations[..],
-                @mutable b.metadata,
                 @mutable b.tables,
                 @mutable b.vm,
                 @mutable b.product_text[..]

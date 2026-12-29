@@ -58,10 +58,10 @@ public data ProvBfsScratchHeader [copy] {
     ext_visited_hdr: |direct_probe|::DirectProbeHeader;
 }
 
-public data ProvenanceRows {
-    machines: [MachineNameEntry; 65536];
-    callers: [CallerEdge; 65536];
-    strings: [u8; 4194304];
+public data ProvenanceRows<'storage> {
+    machines: @'storage mutable [MachineNameEntry];
+    callers: @'storage mutable [CallerEdge];
+    strings: @'storage mutable [u8];
 }
 
 public data MachineNameLookup [copy] {

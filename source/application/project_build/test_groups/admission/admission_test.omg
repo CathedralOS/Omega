@@ -563,7 +563,6 @@ machine check_selection_with_scratch(
     crashes? Trap
 {
     mutable bytes: [u8; 32768];
-    mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable stdout: [u8; 32];
     mutable stderr: [u8; 32];
@@ -617,7 +616,6 @@ machine check_selection_with_scratch(
                 workspace,
                 @mutable bytes[..],
                 10000,
-                @mutable metadata,
                 @mutable tables,
                 @mutable catalog_buffers,
                 @mutable stdout[..],
@@ -765,7 +763,6 @@ machine check_entries(
     check(alpha.ok && alpha.written > 0 && first != second && |fixture|::published_symbol(@$product_ws, first) == left);
     mutable identities: [|prefix|::IdentitySlot; 128];
     mutable declarations: [u8; 65536];
-    mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> {
@@ -790,7 +787,6 @@ machine check_entries(
                                 @workspace,
                                 @mutable identities[..],
                                 @mutable declarations[..],
-                                @mutable metadata,
                                 @mutable tables,
                                 @mutable catalog_buffers
                             ) in |native_admission|::Result::Direct);
@@ -800,7 +796,6 @@ machine check_entries(
                                 @workspace,
                                 @mutable identities[..],
                                 @mutable declarations[..],
-                                @mutable metadata,
                                 @mutable tables,
                                 @mutable catalog_buffers
                             ) in |native_admission|::Result::Invalid);

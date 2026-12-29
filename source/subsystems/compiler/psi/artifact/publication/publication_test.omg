@@ -1,3 +1,7 @@
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use metadata_arena.omg as storage;
+use metadata_fixture_test.omg as fixture;
 // Unit & parity tests for `source/subsystems/compiler/psi/artifact/publication/`.
 // Covers machine provenance root attribution (with cycles & boundary providers),
 // checked program-entry receipt roundtrip, published entry declaration/relocation
@@ -13,28 +17,28 @@ use machine_provenance.omg;
 use published_entry.omg as pe;
 use publication.omg as entry;
 
-data TraversalFixture {
+data TraversalFixture<'storage> {
     header: |machine_provenance|::ProvBfsScratchHeader;
-    queue: [u64; 65536];
-    visited_marks: [u32; 65536];
-    ext_visited_slots: [|direct_probe|::DirectProbeSlotU64U32; 1024];
-    first_edge: [u64; 65536];
-    edge_end: [u64; 65536];
+    queue: @'storage mutable [u64];
+    visited_marks: @'storage mutable [u32];
+    ext_visited_slots: @'storage mutable [|direct_probe|::DirectProbeSlotU64U32];
+    first_edge: @'storage mutable [u64];
+    edge_end: @'storage mutable [u64];
 }
 
-public data PublicationTestBufs {
-    location_order: [u64; 256];
+public data PublicationTestBufs<'storage> {
+    location_order: @'storage mutable [u64];
     prov_a_header: |machine_provenance|::ProvenanceHeader;
-    prov_a: |machine_provenance|::ProvenanceRows;
+    prov_a: |machine_provenance|::ProvenanceRows<'storage>;
     prov_b_header: |machine_provenance|::ProvenanceHeader;
-    prov_b: |machine_provenance|::ProvenanceRows;
+    prov_b: |machine_provenance|::ProvenanceRows<'storage>;
     prov_c_header: |machine_provenance|::ProvenanceHeader;
-    prov_c: |machine_provenance|::ProvenanceRows;
-    bfs: TraversalFixture;
+    prov_c: |machine_provenance|::ProvenanceRows<'storage>;
+    bfs: TraversalFixture<'storage>;
     receipt_a: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
     receipt_b: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
-    pub_a: |pe|::PublishedEntryMetadata;
-    pub_b: |pe|::PublishedEntryMetadata;
+    pub_a: |pe|::PublishedEntryMetadata<'storage>;
+    pub_b: |pe|::PublishedEntryMetadata<'storage>;
     writer: |writer|::RecordWriter;
     reader: |reader|::RecordReader;
     wire_a: [u8; 65536u64 * 64u64];
@@ -51,10 +55,51 @@ public trait PublicationTests {
 public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: PublicationTestBufs;
+    // Exercise the directory at 65,536 entries and the first overflowing row.
+    let directory_rows: u64 = 65536u64;
+    mutable pub_a: |storage|::MetadataArena = |fixture|::fixture(530u64, 40960u64);
+    mutable pub_b: |storage|::MetadataArena = |fixture|::fixture(530u64, 40960u64);
+    mutable prov_a: |storage|::MetadataArena = |fixture|::fixture(directory_rows, directory_rows * 64u64);
+    mutable prov_b: |storage|::MetadataArena = |fixture|::fixture(directory_rows, directory_rows * 64u64);
+    mutable prov_c: |storage|::MetadataArena = |fixture|::fixture(directory_rows, directory_rows * 64u64);
+    mutable queue: |dyn|::DynamicBuffer<u64> = |fixture|::table::<u64>(directory_rows);
+    mutable visited_marks: |dyn|::DynamicBuffer<u32> = |fixture|::table::<u32>(directory_rows);
+    mutable ext_visited_slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = |fixture|::table::<|direct_probe|::DirectProbeSlotU64U32>(directory_rows);
+    mutable first_edge: |dyn|::DynamicBuffer<u64> = |fixture|::table::<u64>(directory_rows);
+    mutable edge_end: |dyn|::DynamicBuffer<u64> = |fixture|::table::<u64>(directory_rows);
+    mutable location_order: |dyn|::DynamicBuffer<u64> = |fixture|::table::<u64>(directory_rows);
+    mutable bufs: PublicationTestBufs = PublicationTestBufs {
+        pub_a: |storage|::bind(@mutable pub_a),
+        pub_b: |storage|::bind(@mutable pub_b),
+        prov_a: |storage|::bind(@mutable prov_a).provenance,
+        prov_b: |storage|::bind(@mutable prov_b).provenance,
+        prov_c: |storage|::bind(@mutable prov_c).provenance,
+        location_order: |dyn|::as_mut_slice::<u64>(@mutable location_order),
+        bfs: TraversalFixture {
+            queue: |dyn|::as_mut_slice::<u64>(@mutable queue),
+            visited_marks: |dyn|::as_mut_slice::<u32>(@mutable visited_marks),
+            ext_visited_slots: |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable ext_visited_slots),
+            first_edge: |dyn|::as_mut_slice::<u64>(@mutable first_edge),
+            edge_end: |dyn|::as_mut_slice::<u64>(@mutable edge_end),
+            ..
+        },
+        ..
+    };
     Test(@mutable bufs);
+    |storage|::release(move pub_a);
+    |storage|::release(move pub_b);
+    |storage|::release(move prov_a);
+    |storage|::release(move prov_b);
+    |storage|::release(move prov_c);
+    |dyn|::release::<u64>(move queue);
+    |dyn|::release::<u32>(move visited_marks);
+    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move ext_visited_slots);
+    |dyn|::release::<u64>(move first_edge);
+    |dyn|::release::<u64>(move edge_end);
+    |dyn|::release::<u64>(move location_order);
 }
 
 machine require_true(
@@ -133,10 +178,19 @@ public machine test_provenance_replay(
 // The native program-size group exercises the complete overflow case.
 // The streaming replay must preserve rows that cannot fit in a directory.
 public machine check_provenance_overflow()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: PublicationTestBufs;
-    check_replay(@mutable bufs, bufs.prov_a.machines.length + 1, |rlim|::REC_ERR_BUFFER_CAP);
+    with_publication_bufs::<overflow>();
+}
+
+machine overflow(
+    bufs: @mutable PublicationTestBufs
+)
+    crashes? Trap
+{
+    require_checked(bufs.prov_a.machines.length < 18446744073709551615u64);
+    check_replay(bufs, bufs.prov_a.machines.length + 1, |rlim|::REC_ERR_BUFFER_CAP);
 }
 
 machine check_replay(
@@ -245,6 +299,7 @@ public machine test_package_custody_record(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.pub_b.entry_custody.length >= 1u64);
     // Rust codegen_heavy entry owner with empty provenance and calling lists.
     let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
@@ -535,6 +590,8 @@ public machine test_interleaved_edges_and_sparse_ids(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.prov_b.callers.length >= 3u64);
+    require_checked(buffers.bfs.visited_marks.length < 18446744073709551615u64);
     let sparse: u64 = buffers.bfs.visited_marks.length + 1;
     let edges: [|machine_provenance|::BehaviorEdge; 5] = [
         |machine_provenance|::BehaviorEdge {
@@ -623,6 +680,8 @@ public machine test_published_entry_wire_and_validation(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.pub_b.relocs.length >= 1u64);
+    require_checked(buffers.pub_b.exported_data.length >= 1u64);
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
 
@@ -828,7 +887,7 @@ public machine test_published_entry_wire_and_validation(
 
     // Non-zero byte in relocation slot must fail validation.
     let slot_off: u64 = (buffers.pub_b.exported_data[0].bytes.start as u64) + 8u64;
-    match slot_off < 16384u64 {
+    match slot_off < buffers.pub_b.pool.length {
         true -> {
             buffers.pub_b.pool[slot_off] = 0x55u8;
         },
@@ -851,7 +910,7 @@ public machine test_published_entry_wire_and_validation(
     ));
 
     // Restore clean relocation byte, then verify live pool_len / reloc_count and index-0 span bounds fail closed.
-    match slot_off < 16384u64 {
+    match slot_off < buffers.pub_b.pool.length {
         true -> {
             buffers.pub_b.pool[slot_off] = 0u8;
         },
@@ -874,6 +933,7 @@ public machine test_published_entry_wire_and_validation(
     ));
 
     let saved_export: |pe|::ExportedDataObject = buffers.pub_b.exported_data[0];
+    require_checked(buffers.pub_b.pool.length <= 4294967295u64 && buffers.pub_b.relocs.length <= 4294967295u64);
     let saved_pool_len: u64 = buffers.pub_b.header.pool_len;
     let saved_reloc_count: u64 = buffers.pub_b.header.reloc_count;
     match saved_pool_len <= buffers.pub_b.pool.length && saved_reloc_count <= buffers.pub_b.relocs.length {
@@ -1004,6 +1064,7 @@ public machine test_exported_machine_extension_wire_and_validation(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.pub_a.exported_machines.length >= 3u64);
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     let empty_u32: [u32; 0] = [];
     let known: [u64; 2] = [1u64, 2u64];
@@ -1822,6 +1883,7 @@ public machine test_rust_named_machine_declaration(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.pub_b.provenance.machines.length >= 1u64);
     // Format 332 includes both export counts after the declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
     let bytes: [u8; 23] = [
@@ -2107,6 +2169,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
     let machine_name: [u8; 12] = "hosted_entry";
     let location_path: [u8; 7] = "src.omg";
+    require_checked(buffers.prov_a.machines.length >= 112u64 && buffers.prov_a.callers.length >= 111u64 && buffers.pub_a.provenance.machines.length >= 112u64);
     let machine_total: u64 = 112u64;
     let owner_total: u64 = 70u64;
 
@@ -2287,7 +2350,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         caller_index: u64,
         caller_count: u64
     ) -> bool8
-        requires caller_index <= caller_count && caller_count <= provenance.callers.length
+        requires caller_index <= caller_count && caller_count <= provenance.callers.length && caller_count < 18446744073709551615u64
         terminates by caller_count - caller_index
     {
         let outcome: bool8 = match caller_index < caller_count {
@@ -2370,6 +2433,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(buffers.pub_a.exported_data.length >= 32u64);
     |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
     let path_bytes: [u8; 9] = "pkg/a.omg";
     let target_bytes: [u8; 11] = "macos_arm64";
@@ -2498,7 +2562,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             false -> true,
             true -> {
                 let rev: u64 = (count - 1u64) - index;
-                match metadata.header.reloc_count < 256u64 {
+                match metadata.header.reloc_count < metadata.relocs.length {
                     false -> false,
                     true -> {
                         let slot: u64 = metadata.header.reloc_count;
@@ -2535,7 +2599,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                     true -> 64u32,
                     false -> 0u32
                 };
-                match metadata.header.exported_data_count < 64u64 {
+                match metadata.header.exported_data_count < metadata.exported_data.length {
                     false -> false,
                     true -> {
                         let slot: u64 = metadata.header.exported_data_count;
@@ -2569,6 +2633,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             false -> {},
             true -> {
                 let expected: u32 = (index + 1u64) as u32;
+                require_checked(index < metadata.entry_custody.length && index < metadata.calling_custody.length && index < metadata.calling_locations.length);
                 require_true(metadata.entry_custody[index].declaration == expected);
                 require_true(metadata.calling_custody[index].declaration == expected);
                 require_true(metadata.calling_locations[index].declaration == expected);
@@ -2590,11 +2655,12 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         match index < count {
             false -> {},
             true -> {
+                require_checked(index < metadata.exported_data.length);
                 let text_span: |machine_provenance|::TextSpan = metadata.exported_data[index].declaration_path;
                 let offset: u64 = text_span.start as u64;
                 let expected_tens: u8 = (48u64 + (index / 10u64)) as u8;
                 let expected_ones: u8 = (48u64 + (index % 10u64)) as u8;
-                match text_span.len == 6u32 && offset + 6u64 <= 16384u64 {
+                match text_span.len == 6u32 && offset + 6u64 <= metadata.pool.length {
                     true -> {
                         require_true(metadata.pool[offset + 4u64] == expected_tens && metadata.pool[offset + 5u64] == expected_ones);
                     },
@@ -2620,6 +2686,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         match index < count {
             false -> {},
             true -> {
+                require_checked(base + index < metadata.relocs.length);
                 let reloc: |pe|::ExportedDataRelocation = metadata.relocs[base + index];
                 require_true(reloc.offset == index * 8u64 && reloc.target_machine == 1000u64 + index);
                 verify_sorted_relocs(metadata, base, index + 1u64, count)
@@ -2636,6 +2703,9 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
     satisfies PublicationTests::run
     crashes? Trap
 {
+    require_checked(bufs.pub_a.provenance.callers.length >= 1u64);
+    require_checked(bufs.prov_a.callers.length >= 2u64);
+    require_checked(bufs.prov_a.machines.length >= 2u64);
     let entry_id: u64 = 1u64;
     let helper_id: u64 = 17u64;
     let unknown_id: u64 = 0xffffffff00000001u64;
@@ -3109,16 +3179,24 @@ public machine test_unbounded_publication_slices_past_legacy_caps_twins(
         let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(3u64), |source_text|::span_new(1u64, 9u64));
 
         mutable bfs_hdr: |machine_provenance|::ProvBfsScratchHeader;
-        mutable queue: [u64; 608];
-        mutable visited_marks: [u32; 608];
-        mutable ext_slots: [|direct_probe|::DirectProbeSlotU64U32; 16];
-        mutable first_edge: [u64; 608];
-        mutable edge_end: [u64; 608];
+        require_checked(buffers.bfs.queue.length >= 608u64);
+        let queue: @mutable [u64] = @mutable buffers.bfs.queue[..608u64];
+        require_checked(buffers.bfs.visited_marks.length >= 608u64);
+        let visited_marks: @mutable [u32] = @mutable buffers.bfs.visited_marks[..608u64];
+        require_checked(buffers.bfs.ext_visited_slots.length >= 16u64);
+        let ext_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32] = @mutable buffers.bfs.ext_visited_slots[..16u64];
+        require_checked(buffers.bfs.first_edge.length >= 608u64);
+        let first_edge: @mutable [u64] = @mutable buffers.bfs.first_edge[..608u64];
+        require_checked(buffers.bfs.edge_end.length >= 608u64);
+        let edge_end: @mutable [u64] = @mutable buffers.bfs.edge_end[..608u64];
 
         mutable prov_hdr: |machine_provenance|::ProvenanceHeader;
-        mutable prov_machines: [|machine_provenance|::MachineNameEntry; 4];
-        mutable prov_callers: [|machine_provenance|::CallerEdge; 608];
-        mutable prov_strings: [u8; 64];
+        require_checked(buffers.prov_a.machines.length >= 4u64);
+        let prov_machines: @mutable [|machine_provenance|::MachineNameEntry] = @mutable buffers.prov_a.machines[..4u64];
+        require_checked(buffers.prov_a.callers.length >= 608u64);
+        let prov_callers: @mutable [|machine_provenance|::CallerEdge] = @mutable buffers.prov_a.callers[..608u64];
+        require_checked(buffers.prov_a.strings.length >= 64u64);
+        let prov_strings: @mutable [u8] = @mutable buffers.prov_a.strings[..64u64];
 
         // Negative twin: undersized 512-slot caller slice fails closed (returns false, resets caller_count).
         |machine_provenance|::prov_header_init(@mutable prov_hdr);
@@ -3186,9 +3264,12 @@ public machine test_unbounded_publication_slices_past_legacy_caps_twins(
         require_checked(prov_len > 0u64 && prov_len <= buffers.wire_a.length);
 
         mutable dec_hdr: |machine_provenance|::ProvenanceHeader;
-        mutable dec_machines: [|machine_provenance|::MachineNameEntry; 4];
-        mutable dec_callers: [|machine_provenance|::CallerEdge; 608];
-        mutable dec_strings: [u8; 64];
+        require_checked(buffers.prov_b.machines.length >= 4u64);
+        let dec_machines: @mutable [|machine_provenance|::MachineNameEntry] = @mutable buffers.prov_b.machines[..4u64];
+        require_checked(buffers.prov_b.callers.length >= 608u64);
+        let dec_callers: @mutable [|machine_provenance|::CallerEdge] = @mutable buffers.prov_b.callers[..608u64];
+        require_checked(buffers.prov_b.strings.length >= 64u64);
+        let dec_strings: @mutable [u8] = @mutable buffers.prov_b.strings[..64u64];
         require_true(|reader|::rr_init(@mutable buffers.reader, prov_len, limits).code == |rlim|::REC_OK);
         require_true(|machine_provenance|::prov_read_slices(
             @mutable buffers.reader,
@@ -3241,16 +3322,26 @@ public machine test_unbounded_publication_slices_past_legacy_caps_twins(
         mutable hdr: |pe|::PublishedEntryHeader;
         |pe|::pub_header_init(@mutable hdr, false);
 
-        mutable prov_m: [|machine_provenance|::MachineNameEntry; 2];
-        mutable prov_c: [|machine_provenance|::CallerEdge; 2];
-        mutable prov_s: [u8; 32];
-        mutable entry_cust: [|pe|::DeclarationOwnerRow; 300];
-        mutable calling_cust: [|pe|::DeclarationOwnerRow; 530];
-        mutable calling_locs: [|pe|::CallingLocationRow; 530];
-        mutable exp_data: [|pe|::ExportedDataObject; 72];
-        mutable exp_mach: [|pe|::ExportedMachine; 72];
-        mutable relocs: [|pe|::ExportedDataRelocation; 300];
-        mutable pool: [u8; 40960];
+        require_checked(buffers.pub_a.provenance.machines.length >= 2u64);
+        let prov_m: @mutable [|machine_provenance|::MachineNameEntry] = @mutable buffers.pub_a.provenance.machines[..2u64];
+        require_checked(buffers.pub_a.provenance.callers.length >= 2u64);
+        let prov_c: @mutable [|machine_provenance|::CallerEdge] = @mutable buffers.pub_a.provenance.callers[..2u64];
+        require_checked(buffers.pub_a.provenance.strings.length >= 32u64);
+        let prov_s: @mutable [u8] = @mutable buffers.pub_a.provenance.strings[..32u64];
+        require_checked(buffers.pub_a.entry_custody.length >= 300u64);
+        let entry_cust: @mutable [|pe|::DeclarationOwnerRow] = @mutable buffers.pub_a.entry_custody[..300u64];
+        require_checked(buffers.pub_a.calling_custody.length >= 530u64);
+        let calling_cust: @mutable [|pe|::DeclarationOwnerRow] = @mutable buffers.pub_a.calling_custody[..530u64];
+        require_checked(buffers.pub_a.calling_locations.length >= 530u64);
+        let calling_locs: @mutable [|pe|::CallingLocationRow] = @mutable buffers.pub_a.calling_locations[..530u64];
+        require_checked(buffers.pub_a.exported_data.length >= 72u64);
+        let exp_data: @mutable [|pe|::ExportedDataObject] = @mutable buffers.pub_a.exported_data[..72u64];
+        require_checked(buffers.pub_a.exported_machines.length >= 72u64);
+        let exp_mach: @mutable [|pe|::ExportedMachine] = @mutable buffers.pub_a.exported_machines[..72u64];
+        require_checked(buffers.pub_a.relocs.length >= 300u64);
+        let relocs: @mutable [|pe|::ExportedDataRelocation] = @mutable buffers.pub_a.relocs[..300u64];
+        require_checked(buffers.pub_a.pool.length >= 40960u64);
+        let pool: @mutable [u8] = @mutable buffers.pub_a.pool[..40960u64];
 
         let target_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable hdr, @mutable pool[..], "linux_x86_64");
         let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable hdr, @mutable pool[..], "wide/source.omg");
@@ -3680,4 +3771,35 @@ public machine test_unbounded_publication_slices_past_legacy_caps_twins(
             };
         }
     }
+}
+
+// Crossing each former directory limit must preserve the bound rows.
+public trait MetadataGrowthTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_growth_retains_publication_rows()
+    satisfies MetadataGrowthTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |storage|::MetadataArena = |fixture|::fixture(1u64, 1u64);
+    mutable first: |pe|::PublishedEntryMetadata = |storage|::bind(@mutable arena);
+    require_checked(first.provenance.machines.length > 0 && first.entry_custody.length > 0 && first.pool.length > 0);
+    first.provenance.machines[0].
+
+    machine = 17;
+
+    first.entry_custody[0].declaration = 53;
+    first.pool[0] = 91;
+    require_true(|storage|::reserve(@mutable arena, 65537u64, 4194305u64, 257u64, 16385u64));
+    mutable grown: |pe|::PublishedEntryMetadata = |storage|::bind(@mutable arena);
+    require_checked(grown.provenance.machines.length > 65536 && grown.provenance.callers.length > 65536 && grown.provenance.strings.length > 4194304);
+    require_checked(grown.entry_custody.length > 256 && grown.calling_custody.length > 256 && grown.calling_locations.length > 256);
+    require_checked(grown.exported_data.length > 64 && grown.exported_machines.length > 64 && grown.relocs.length > 256 && grown.pool.length > 16384);
+    require_true(grown.provenance.machines[0].machine == 17 && grown.entry_custody[0].declaration == 53 && grown.pool[0] == 91);
+    require_true(grown.provenance.machines[65536].machine == 0 && grown.entry_custody[256].declaration == 0 && grown.pool[16384] == 0);
+    |storage|::release(move arena);
 }

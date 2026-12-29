@@ -164,11 +164,15 @@ machine publish_multifunc_program(
         ensures result > 0 && result <= 16384
         crashes? Trap
     {
+        mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
         mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable pair.scratch)
         };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
+        let written: u64 = fill_and_publish(@mutable pub_bufs, psiart_out);
+        |pub_test_storage|::release_metadata(move metadata_rows);
+        written
     }
 
     machine fill_and_publish(
@@ -343,11 +347,15 @@ machine publish_trapping_add_program(
         ensures result > 0 && result <= 16384
         crashes? Trap
     {
+        mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
         mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable pair.scratch)
         };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
+        let written: u64 = fill_and_publish(@mutable pub_bufs, psiart_out);
+        |pub_test_storage|::release_metadata(move metadata_rows);
+        written
     }
 
     machine fill_and_publish(
@@ -824,11 +832,15 @@ machine publish_tail_folded_and_inlined_program(
         ensures result > 0 && result <= 16384
         crashes? Trap
     {
+        mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
         mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch)
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable pair.scratch)
         };
-        fill_and_publish(@mutable pub_bufs, psiart_out)
+        let written: u64 = fill_and_publish(@mutable pub_bufs, psiart_out);
+        |pub_test_storage|::release_metadata(move metadata_rows);
+        written
     }
 
     machine fill_and_publish(

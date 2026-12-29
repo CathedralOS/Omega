@@ -48,7 +48,11 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/storage/storage_operations" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/identities/applications" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/codec" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/codec" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi" }));
     _ = Build::dependency(
         builder,

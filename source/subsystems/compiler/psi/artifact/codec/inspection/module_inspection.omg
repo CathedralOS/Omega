@@ -1,3 +1,4 @@
+use {psi_publication_records}/metadata_arena.omg;
 use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
 // Close the checked declarations, full module catalog, and proof-sealed
 // obligation sites of a published or unpublished PSIART v4 artifact.
@@ -22,12 +23,6 @@ use inspection/inspection_records.omg as records;
 use publication/closed_module.omg as closed;
 use envelope.omg;
 use {wire}/hashes/digest_encoder.omg;
-
-// Execution lends the codec storage without naming the publication record.
-// A type alias would retain the publication package as the type's owner.
-public data EntryMetadataBuffer {
-    entry: |publication|::PublishedEntryMetadata;
-}
 
 public data ModuleSummary [copy] {
     identity: |loading|::TerminalPsiIdentity;
@@ -425,13 +420,11 @@ machine close_for_execution_tiered(
     outcome
 }
 
-// Reuse the caller's buffer for both the entry check and execution.
 public machine read_for_execution(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     structural_types: @mutable [|structural|::StructuralRow],
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -441,71 +434,82 @@ public machine read_for_execution(
     callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        @mutable metadata.entry,
-        @mutable tables.goals_scratch[..],
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                @mutable tables.goals_scratch[..],
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_for_execution_tiered(
-                                        bytes,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        @metadata.entry,
-                                        tables,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        calling_policy_requests,
-                                        callable_contracts,
-                                        callable_descriptors,
-                                        machines
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_for_execution_tiered(
+                                                bytes,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machines
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 machine close_read_small(
@@ -1054,7 +1058,6 @@ public machine read_with_large_scratch(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     structural_types: @mutable [|structural|::StructuralRow],
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -1065,72 +1068,83 @@ public machine read_with_large_scratch(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     large: @mutable CloseReadLargeScratch
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        @mutable tables.goals_scratch[..],
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                @mutable tables.goals_scratch[..],
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_read_tiered_with_large(
-                                        bytes,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        callable_descriptors,
-                                        boundary_envelopes,
-                                        machines,
-                                        native_layouts,
-                                        large
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_read_tiered_with_large(
+                                                bytes,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                callable_descriptors,
+                                                boundary_envelopes,
+                                                machines,
+                                                native_layouts,
+                                                large
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 public machine read(
@@ -1138,7 +1152,6 @@ public machine read(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     structural_types: @mutable [|structural|::StructuralRow],
     boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
@@ -1148,71 +1161,82 @@ public machine read(
     machines: @mutable [|catalog|::MachineEntryRow],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        @mutable tables.goals_scratch[..],
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                @mutable tables.goals_scratch[..],
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_read_tiered(
-                                        bytes,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        callable_descriptors,
-                                        boundary_envelopes,
-                                        machines,
-                                        native_layouts
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_read_tiered(
+                                                bytes,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                callable_descriptors,
+                                                boundary_envelopes,
+                                                machines,
+                                                native_layouts
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 public machine read_all(
@@ -1626,69 +1650,79 @@ public machine read_summary_indexed(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        goals,
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                goals,
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_summary_indexed_tiered(
-                                        bytes,
-                                        goals,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_summary_indexed_tiered(
+                                                bytes,
+                                                goals,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 // Unbounded caller-supplied catalog-slice variant of `read_summary_indexed`
@@ -1698,7 +1732,6 @@ public machine read_summary_with_catalog_slices(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     goals: @mutable [|evidence|::GoalLink],
     scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
@@ -1715,78 +1748,89 @@ public machine read_summary_with_catalog_slices(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        goals,
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                goals,
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_module(
-                                        bytes,
-                                        goals,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables,
-                                        scalar_invariants,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        calling_policy_requests,
-                                        unoptimized_behavior,
-                                        callable_contracts,
-                                        callable_descriptors,
-                                        machine_envelopes,
-                                        boundary_envelopes,
-                                        machines,
-                                        descriptor_edges,
-                                        native_layouts
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_module(
+                                                bytes,
+                                                goals,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                scalar_invariants,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                unoptimized_behavior,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machine_envelopes,
+                                                boundary_envelopes,
+                                                machines,
+                                                descriptor_edges,
+                                                native_layouts
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 // Unbounded caller-supplied scratch variant eliminating stack caps for
@@ -1796,7 +1840,6 @@ public machine read_indexed_with_contracts_and_scratch(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
     structural_types: @mutable [|structural|::StructuralRow],
@@ -1819,84 +1862,95 @@ public machine read_indexed_with_contracts_and_scratch(
     pub_calling: @mutable [u32],
     pub_known: @mutable [u64]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        goals,
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                goals,
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_module_with_contracts_and_scratch(
-                                        bytes,
-                                        goals,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables,
-                                        scalar_invariants,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        calling_policy_requests,
-                                        unoptimized_behavior,
-                                        callable_contracts,
-                                        callable_descriptors,
-                                        machine_envelopes,
-                                        boundary_envelopes,
-                                        declaration_contracts,
-                                        machines,
-                                        descriptor_edges,
-                                        native_layouts,
-                                        calling_signatures_scratch,
-                                        declaration_envelopes_scratch,
-                                        pub_entry,
-                                        pub_calling,
-                                        pub_known
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_module_with_contracts_and_scratch(
+                                                bytes,
+                                                goals,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                scalar_invariants,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                unoptimized_behavior,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machine_envelopes,
+                                                boundary_envelopes,
+                                                declaration_contracts,
+                                                machines,
+                                                descriptor_edges,
+                                                native_layouts,
+                                                calling_signatures_scratch,
+                                                declaration_envelopes_scratch,
+                                                pub_entry,
+                                                pub_calling,
+                                                pub_known
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 // Body readers retain the matched goal links alongside the catalog,
@@ -1906,7 +1960,6 @@ public machine read_indexed_with_contracts(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
     structural_types: @mutable [|structural|::StructuralRow],
@@ -1924,79 +1977,90 @@ public machine read_indexed_with_contracts(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
-    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
-        bytes,
-        limits,
-        identities,
-        declaration_scratch,
-        metadata,
-        goals,
-        @mutable tables.expanded,
-        @mutable tables.evidence_rows[..],
-        @mutable tables.page
-    );
-    let outcome: ModuleInspection = match inspection_records {
-        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
-            let byte_length: u64 = tables.expanded.layout.length;
-            let count: u64 = layout.identity_count;
-            let capacity: u64 = identities.length;
-            match {
-                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
-                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
-                byte_length == 0u64 ->
-                    ModuleInspection::InvalidCatalog {
-                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
-                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
-                        failed_offset: 0u64
-                    },
-                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                _ -> {
-                    let scratch_start: u64 = capacity - count;
+    let result: ModuleInspection = match |records|::declaration_storage(bytes, limits, declaration_scratch.length) {
+        |metadata_arena|::Allocation::Failed -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        |metadata_arena|::Allocation::Ok { arena as created } -> {
+            mutable arena: |metadata_arena|::MetadataArena = move created;
+            mutable metadata: |publication|::PublishedEntryMetadata = |metadata_arena|::bind(@mutable arena);
+
+            let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+                bytes,
+                limits,
+                identities,
+                declaration_scratch,
+                @mutable metadata,
+                goals,
+                @mutable tables.expanded,
+                @mutable tables.evidence_rows[..],
+                @mutable tables.page
+            );
+            let outcome: ModuleInspection = match inspection_records {
+                |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+                    let byte_length: u64 = tables.expanded.layout.length;
+                    let count: u64 = layout.identity_count;
+                    let capacity: u64 = identities.length;
                     match {
-                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                        layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                        byte_length == 0u64 ->
+                            ModuleInspection::InvalidCatalog {
+                                status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                                failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                                failed_offset: 0u64
+                            },
+                        count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                         _ -> {
-                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
-                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            let scratch_start: u64 = capacity - count;
                             match {
-                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
-                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                _ ->
-                                    close_module_with_contracts(
-                                        bytes,
-                                        goals,
-                                        layout,
-                                        charged.account,
-                                        identities,
-                                        count,
-                                        size,
-                                        scratch_start,
-                                        metadata,
-                                        tables,
-                                        scalar_invariants,
-                                        structural_types,
-                                        boundary_machines,
-                                        calling_abi_signatures,
-                                        calling_policy_requests,
-                                        unoptimized_behavior,
-                                        callable_contracts,
-                                        callable_descriptors,
-                                        machine_envelopes,
-                                        boundary_envelopes,
-                                        declaration_contracts,
-                                        machines,
-                                        descriptor_edges,
-                                        native_layouts
-                                    )
+                                count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ -> {
+                                    let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                                    let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                                    match {
+                                        charged.status != |loading|::LOAD_OK ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                        _ ->
+                                            close_module_with_contracts(
+                                                bytes,
+                                                goals,
+                                                layout,
+                                                charged.account,
+                                                identities,
+                                                count,
+                                                size,
+                                                scratch_start,
+                                                @metadata,
+                                                tables,
+                                                scalar_invariants,
+                                                structural_types,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                unoptimized_behavior,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machine_envelopes,
+                                                boundary_envelopes,
+                                                declaration_contracts,
+                                                machines,
+                                                descriptor_edges,
+                                                native_layouts
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+                },
+                _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+            };
+            |metadata_arena|::release(move arena);
+            outcome
+        }
     };
-    outcome
+    result
 }
 
 // Body readers retain the matched goal links alongside the catalog.

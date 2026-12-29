@@ -119,7 +119,6 @@ machine execute_plan_with_tables<'a>(
                         publication,
                         artifact,
                         work_budget,
-                        @mutable execution.metadata,
                         @mutable catalog_tables[0],
                         catalog_buffers,
                         stdout,

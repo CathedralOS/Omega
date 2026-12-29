@@ -1447,7 +1447,6 @@ machine exec_compilation_empty(
 ) -> |engine|::RunEvent
     terminates?
 {
-    mutable metadata: |module_inspection|::EntryMetadataBuffer;
     let no_bindings: [|native|::Published; 0] = [];
     let no_args: [|views|::FieldSpan; 0] = [];
     |engine|::execute_compilation(
@@ -1463,7 +1462,6 @@ machine exec_compilation_empty(
         work_budget,
         @mutable bufs.identities[..],
         @mutable bufs.semantic[..],
-        @mutable metadata,
         @mutable bufs.tables,
         @mutable bufs.catalog_bufs,
         @mutable bufs.vm
@@ -2400,6 +2398,8 @@ public machine test_launch_indexes_every_published_structural_type(
     terminates?
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     let cap: u64 = |catalog|::MAX_STRUCTURAL_TYPES;
     mutable st_types: |dynamic_buffer|::DynamicBuffer<|publish|::PublishedStructuralTypeSpec> = alloc_dyn::<|publish|::PublishedStructuralTypeSpec>(cap);
     mutable st_reqs: |dynamic_buffer|::DynamicBuffer<|publish|::StructuralRequirementList> = alloc_dyn::<|publish|::StructuralRequirementList>(cap);
@@ -2414,7 +2414,7 @@ public machine test_launch_indexes_every_published_structural_type(
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable input: |publish|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
-    mutable scratch: |publish|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
+    mutable scratch: |publish|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage);
     input.structural_types = |dynamic_buffer|::as_mut_slice::<|publish|::PublishedStructuralTypeSpec>(@mutable st_types);
     input.requirement_lists = |dynamic_buffer|::as_mut_slice::<|publish|::StructuralRequirementList>(@mutable st_reqs);
     input.structural_fields = |dynamic_buffer|::as_mut_slice::<|publish|::PublishedStructuralField>(@mutable st_fields);
@@ -2475,6 +2475,8 @@ public machine test_launch_indexes_every_published_structural_type(
     mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = ids.length;
     require_ok(|engine|::init(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, 10000, @mutable bufs.vm) == |engine|::INIT_ERR_MALFORMED);
+
+    |pub_test_storage|::release_metadata(move metadata_rows);
 
     machine records(
         input: @mutable |publish|::CanonicalPublishInput,
@@ -2541,7 +2543,6 @@ public machine test_launch_indexes_every_published_structural_type(
         require_ok(result.ok && result.written > 0 && result.written <= artifact.length);
         mutable identities: [|prefix|::IdentitySlot; 2048];
         mutable declarations: [u8; 65536];
-        mutable metadata: |module_inspection|::EntryMetadataBuffer;
         let no_bindings: [|native|::Published; 0] = [];
         // As with a reopened artifact, a plain source entry receives no
         // parameters even when the caller forwarded process arguments.
@@ -2562,7 +2563,6 @@ public machine test_launch_indexes_every_published_structural_type(
             10000,
             @mutable identities[..],
             @mutable declarations[..],
-            @mutable metadata,
             @mutable bufs.tables,
             @mutable bufs.catalog_bufs,
             @mutable bufs.vm
@@ -2580,7 +2580,6 @@ public machine test_launch_indexes_every_published_structural_type(
             10000,
             @mutable identities[..],
             @mutable declarations[..],
-            @mutable metadata,
             @mutable bufs.tables,
             @mutable bufs.catalog_bufs,
             @mutable bufs.vm,

@@ -960,7 +960,6 @@ machine evaluate_policy(
         10000,
         @mutable identities[..],
         @mutable buffers.declarations[..],
-        @mutable buffers.metadata,
         @mutable buffers.tables,
         @mutable buffers.session_buffers.catalog_bufs,
         @mutable buffers.vm,
@@ -1041,7 +1040,6 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
                 @mutable buffers.tables,
                 @mutable buffers.session_buffers.catalog_bufs,
                 @mutable buffers.vm
@@ -1169,7 +1167,6 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
                 @mutable buffers.tables,
                 @mutable buffers.session_buffers.catalog_bufs,
                 @mutable buffers.vm

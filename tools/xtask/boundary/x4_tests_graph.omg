@@ -594,6 +594,13 @@ public machine test_portable_psi_artifact_edges()
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
+    let owner: @[u8] = "source/subsystems/compiler/psi/artifact/publication/metadata_arena.omg";
+    let wire: @[u8] = "source/subsystems/compiler/psi/artifact/publication/published_entry.omg";
+    let buffer: @[u8] = "virtual_memory/dynamic_buffer.omg";
+    |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(owner, "system", true, buffer));
+    |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(wire, "system", true, buffer));
+    |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(owner, "system", true, "filesystem/filesystem.omg"));
+    |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(owner, "other", true, buffer));
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_declaration_encoding", "../declaration-encoding", true);
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_callable_encoding", "../callable-encoding", true);
     check_directory_edge_case("compiler/psi/artifact/wire", "compiler_source_to_psi", "../../../source-to-psi", false);

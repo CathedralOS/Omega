@@ -1,3 +1,6 @@
+use {psi_publication_records}/metadata_arena.omg as metadata_storage;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
+use {system}/virtual_memory/virtual_memory.omg;
 // End-to-end positive and negative-twin tests for `module_inspection.omg`:
 // 1. Non-scalar populated published and unpublished v4 modules (structural types, referents,
 //    domains, service parent graph, root reach, service schema, program entry
@@ -55,7 +58,7 @@ public data TestCatalogSlices {
     native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
 }
 
-public data ModuleInspectionTestBufs {
+public data ModuleInspectionTestBufs<'storage> {
     semantic: [u8; 4096];
     pub_meta_buf: [u8; 1024];
     evidence_buf: [u8; 1024];
@@ -63,7 +66,7 @@ public data ModuleInspectionTestBufs {
     artifact: [u8; 8192];
     declaration_scratch: [u8; 2048];
     identities: [|semantic_prefix|::IdentitySlot; 64];
-    metadata: |publication|::PublishedEntryMetadata;
+    metadata: |publication|::PublishedEntryMetadata<'storage>;
     tables: |catalog|::ModuleCatalogTables;
     slices: TestCatalogSlices;
     enc: |digest_encoder|::DomainDigestEncoder;
@@ -75,10 +78,16 @@ public data ModuleInspectionTestBufs {
 public data ModuleInspectionTestFn = machine(bufs: @mutable ModuleInspectionTestBufs) crashes? Trap;
 
 public machine with_module_inspection_bufs<const Test: ModuleInspectionTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: ModuleInspectionTestBufs;
+    mutable metadata_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
+    mutable buffers: ModuleInspectionTestBufs = ModuleInspectionTestBufs {
+        metadata: |metadata_storage|::bind(@mutable metadata_storage),
+        ..
+    };
     Test(@mutable buffers);
+    |metadata_storage|::release(move metadata_storage);
 }
 
 public trait ModuleInspectionTests {
@@ -1078,6 +1087,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     counts.program_entry_contract_count = 20u64;
     counts.calling_policy_request_count = 20u64;
     fill_unsorted_contracts(@mutable buffers.tables, @mutable buffers.slices.calling_policy_requests[..], 0u64);
+    |fixture|::require_ok(buffers.metadata.entry_custody.length >= 4u64 && buffers.metadata.calling_custody.length >= 3u64);
     buffers.metadata.header.entry_custody_count = 4u64;
     buffers.metadata.entry_custody[0u64].declaration = 10u32;
     buffers.metadata.entry_custody[1u64].declaration = 20u32;

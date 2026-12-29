@@ -37,9 +37,8 @@ the caller's result declaration, including after cleanup.
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
 The [run command](../../application/commands/run/run.omg) and
 [Build receiver](../../application/project_build/entry/activation/receiver_inputs.omg)
-each allocate one `EntryMetadataBuffer` and reuse it for the initial check
-and execution. Only `read_for_execution` opens the buffer to decode the
-published entry. The engine receives a module summary.
+delegate declaration storage to the codec. It sizes temporary tables from the
+publication section and releases them before returning a module summary.
 Execution charges work against the [portable meter](../compiler/psi/semantics/work/meter.omg).
 
 [Selected replies](record_requests.omg) distinguish an opaque identity, supplied record fields and a [fresh mutable loan](memory/resident_results.omg). A loan requires a single ticket and the exact next root release. Resume verifies the artifact, sites, serial, frame cursor and meter before establishing the zeroed record. The release charges the same meter and revokes the result place before execution continues.

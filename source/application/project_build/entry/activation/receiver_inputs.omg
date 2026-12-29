@@ -264,7 +264,6 @@ public machine invoke_compiled_build(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
@@ -288,7 +287,6 @@ public machine invoke_compiled_build(
                 work_budget,
                 identities,
                 declaration_scratch,
-                metadata,
                 tables,
                 vm,
                 product_text
@@ -311,7 +309,6 @@ machine launch(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     interpreter: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
@@ -325,7 +322,6 @@ machine launch(
             selected,
             identities,
             declaration_scratch,
-            metadata,
             tables,
             @mutable buffers.catalog_bufs,
             interpreter

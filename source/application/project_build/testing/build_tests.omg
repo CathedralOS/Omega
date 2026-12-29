@@ -364,7 +364,6 @@ machine run_psi_with_tables(
                         work_budget,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.declarations),
-                        @mutable execution.metadata,
                         @mutable catalog_tables[0],
                         catalog_buffers,
                         interpreter,
@@ -407,7 +406,6 @@ machine inspect_native_admission(
                                 publication,
                                 |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.declarations),
-                                @mutable execution.metadata,
                                 @mutable catalog_tables[0],
                                 @mutable catalog_buffers
                             )

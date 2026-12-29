@@ -48,14 +48,17 @@ public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuff
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable buffers: SavedPsiDriverTestBuffers = SavedPsiDriverTestBuffers {
         input: |pub_test_storage|::bind_test_input(@mutable input_storage),
-        scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     Test(@mutable buffers);
+    |pub_test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait PsiToNativeSavedPsiTests {

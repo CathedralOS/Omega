@@ -10,7 +10,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/page-slab" }), @system_allowed[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }), @system_allowed[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));

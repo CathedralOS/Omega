@@ -19,7 +19,6 @@ public data Outcome [copy] {
 }
 
 data Workspace {
-    metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
 }
 
@@ -195,7 +194,6 @@ machine execute(
                 work_budget,
                 identities,
                 declarations,
-                @mutable space.metadata,
                 @mutable space.tables,
                 @mutable tables,
                 "",
