@@ -1918,11 +1918,24 @@ fn plan_ignores_types(
             .statements(state.statements)
             .iter()
             .all(|&statement| {
-                matches!(
-                    syntax.statements.statement(statement),
-                    syntax_trees::statement::StatementNode::Expression(_)
-                        | syntax_trees::statement::StatementNode::Call(_)
-                )
+                use syntax_trees::statement::{StatementNode, TransitionGuardNode};
+                let node = syntax.statements.statement(statement);
+                if let StatementNode::Transition(handle) = node {
+                    // The parser stores the final expression as a transition.
+                    // Its target is visited by visit_machine_expressions below.
+                    let transition = syntax.statements.transition(*handle);
+                    return transition.patterns.is_empty()
+                        && matches!(transition.guard, TransitionGuardNode::Always)
+                        && !transition.continuation.is_valid()
+                        && transition.proof_selectors.is_empty()
+                        && transition.target.is_valid()
+                        && syntax
+                            .statements
+                            .transition_target(transition.target)
+                            .expression()
+                            .is_some();
+                }
+                matches!(node, StatementNode::Expression(_) | StatementNode::Call(_))
             })
     {
         return false;
@@ -1957,10 +1970,18 @@ fn plan_ignores_types(
                 .dense_index
                 .expression_slot(handle)
                 .and_then(|slot| context.typed.call_target_for_expression(slot));
-            independent &= !call.is_runtime_invoke && call.machine_arguments.is_empty() && call.evidence_arguments.is_empty()
-            && target.is_some_and(|symbol| context.root_items_by_symbol.binary_search_by_key(&symbol, |&(raw,_)| raw).ok().is_some_and(|slot| {
-                matches!(syntax.items.item(context.root_items_by_symbol[slot].1), Item::Machine(callee) if callee.type_parameters.is_empty() && !callee.boundary)
-            }));
+            independent &= !call.is_runtime_invoke
+                && call.machine_arguments.is_empty()
+                && call.lifetime_arguments.is_empty()
+                && call.evidence_arguments.is_empty()
+                && target.is_some_and(|symbol| {
+                    let Ok(slot) = context.root_items_by_symbol
+                        .binary_search_by_key(&symbol, |&(raw, _)| raw) else {
+                        return false;
+                    };
+                    matches!(syntax.items.item(context.root_items_by_symbol[slot].1),
+                        Item::Machine(callee) if callee.type_parameters.is_empty() && !callee.boundary)
+                });
         },
     );
     independent
@@ -2553,6 +2574,7 @@ fn layout_policy_type_references_keep_distinct_compiled_plans() {
             root_items_by_symbol: &roots,
             layout_storage_symbols_sorted: &[],
         };
+        assert_eq!(plan_ignores_types(&context, item, 0), expected == 1);
         let mut plans = PlanInvocations::default();
         for raw in args {
             plans
