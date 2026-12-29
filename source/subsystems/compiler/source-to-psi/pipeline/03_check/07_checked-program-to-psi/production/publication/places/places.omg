@@ -483,6 +483,220 @@ machine emit_fixed_byte_window_recast(
     outcome
 }
 
+machine is_plain_view_referent(
+    typed: @|typed_table|::LoweredTypes,
+    referent: u32
+) -> bool8 {
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, referent);
+    |projection|::nominal(@typed.pool, referent) || (kind == |typed_table|::TY_KIND_ARRAY && |typed_table|::array_length(@typed.pool, referent) in |typed_table|::FixedArrayLength::Literal)
+}
+
+machine permits_plain_view_access(
+    source_access: u8,
+    dest_access: u8
+) -> bool8 {
+    transition dest_access {
+        |declaration|::ACCESS_SHARED_BORROW -> source_access == |declaration|::ACCESS_SHARED_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+        |declaration|::ACCESS_MUTABLE_BORROW -> source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+        |declaration|::ACCESS_WRITE_ONLY_BORROW ->
+            source_access == |declaration|::ACCESS_WRITE_ONLY_BORROW || source_access == |declaration|::ACCESS_MUTABLE_BORROW,
+        _ -> false
+    }
+}
+
+machine is_plain_storage_view_recast(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64
+) -> bool8 {
+    let outcome: bool8 = match slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+            let source_id: u64 = instruction.arg_a as u64;
+            match {
+                instruction.op != |lowered_ir|::OP_CAST || source_id == 0u64 || source_id > slot -> false,
+                instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 || instruction.selection != 0u32 -> false,
+                _ -> {
+                    let source_type: u32 = |lowered_ir|::insts_at(program, source_id - 1u64).type_id as u32;
+                    let dest_type: u32 = instruction.type_id as u32;
+                    let both_refs: bool8 = |typed_table|::type_kind(@typed.pool, source_type) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_kind(
+                        @typed.pool,
+                        dest_type
+                    ) == |typed_table|::TY_KIND_REFERENCE;
+                    let source_referent: u32 = |typed_table|::type_data_a(@typed.pool, source_type);
+                    let dest_referent: u32 = |typed_table|::type_data_a(@typed.pool, dest_type);
+                    let source_carrier: u32 = |typed_table|::runtime_carrier(typed, source_referent);
+                    let dest_carrier: u32 = |typed_table|::runtime_carrier(typed, dest_referent);
+                    both_refs && source_carrier != |typed_table|::TYPE_NONE && dest_carrier != |typed_table|::TYPE_NONE && source_carrier != dest_carrier
+                        && is_plain_view_referent(typed, source_referent) && is_plain_view_referent(typed, dest_referent)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine finalize_plain_storage_view(
+    cast_slot: u64,
+    source_place: |projection|::Place,
+    path_start: u32,
+    referent_id: u64,
+    dest_access: u8,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires cast_slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let capacity_err: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY);
+    let reference_storage: u64 = |canonical_publish|::reference_type(@mutable workspace.input, referent_id, dest_access);
+    let offset_slot: u64 = workspace.input.op_count;
+    let outcome: |block_state|::MachineBlockState = match {
+        reference_storage == 0u64 ->
+            match workspace.input.exhausted {
+                true -> capacity_err,
+                false -> invalid
+            },
+        offset_slot >= workspace.input.ops.length -> {
+            workspace.input.exhausted = true;
+            capacity_err
+        },
+        _ -> {
+            let offset_val: u64 = state.next_value_id;
+            workspace.input.ops[offset_slot] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue {
+                    id: offset_val,
+                    scalar_type: |scalar_body|::unsigned_type(64u16)
+                },
+                kind: |scalar_body|::INTEGER_CONSTANT,
+                constant: 0u64,
+                ..
+            };
+            workspace.input.op_count = offset_slot + 1u64;
+            let ref_op_id: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
+            let next_val: u64 = |block_state|::increment_u64_clamped(offset_val);
+            let view_place: u64 = |canonical_publish|::establish_plain_storage_view(
+                @mutable workspace.input,
+                ref_op_id,
+                reference_storage,
+                |canonical_publish|::PublishedStructArg {
+                    place_id: source_place.id,
+                    access: dest_access,
+                    first_seg: path_start,
+                    seg_count: source_place.seg_count
+                },
+                offset_val
+            );
+            match view_place == 0u64 {
+                true ->
+                    match workspace.input.exhausted {
+                        true -> capacity_err,
+                        false -> invalid
+                    },
+                false -> {
+                    let projected: |projection|::Place = |returned_borrow|::project(@mutable workspace.input, view_place, referent_id, dest_access);
+                    match projected.id == 0u64 {
+                        true ->
+                            match workspace.input.exhausted {
+                                true -> capacity_err,
+                                false -> invalid
+                            },
+                        false -> {
+                            match (dest_access == |declaration|::ACCESS_MUTABLE_BORROW || dest_access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
+                                    && source_place.id > 0u64 && source_place.id <= arenas.block.changed_homes.length {
+                                true -> {
+                                    let changes: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.block.changed_homes);
+                                    changes[source_place.id - 1u64] = true;
+                                },
+                                false -> {}
+                            };
+                            |arenas_mod|::set_value_places(arenas, cast_slot, projected);
+                            |arenas_mod|::set_value_place_resident_source(arenas, cast_slot, (cast_slot +| 1u64) as u32);
+                            |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(ref_op_id), next_val)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_plain_storage_view_for_place(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    cast_slot: u64,
+    source_place: |projection|::Place,
+    dest_referent: u32,
+    dest_access: u8,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires cast_slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let capacity_err: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY);
+    let path_start: u64 = match source_place.seg_count == 0u32 {
+        true -> 0u64,
+        false -> |index_evidence|::operand(@mutable workspace.input, source_place.first_seg, source_place.seg_count)
+    };
+    let path_ok: bool8 = source_place.seg_count == 0u32 || (path_start < workspace.input.path_segs.length && path_start <= 4294967295u64);
+    let outcome: |block_state|::MachineBlockState = match !path_ok {
+        true ->
+            match workspace.input.exhausted {
+                true -> capacity_err,
+                false -> invalid
+            },
+        false ->
+            match |storage|::declare(resolved, typed, program, dest_referent, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                |storage|::Declaration::Full -> capacity_err,
+                |storage|::Declaration::Ready { id as referent_id } ->
+                    finalize_plain_storage_view(cast_slot, source_place, path_start as u32, referent_id, dest_access, state, workspace, arenas)
+            }
+    };
+    outcome
+}
+
+machine emit_plain_storage_view_recast(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    cast_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires cast_slot <= 2147483647u64
+{
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let cast: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cast_slot);
+    let source_id: u64 = cast.arg_a as u64;
+    let outcome: |block_state|::MachineBlockState = match source_id == 0u64 || source_id > cast_slot {
+        true -> invalid,
+        false -> {
+            let source_type: u32 = |lowered_ir|::insts_at(program, source_id - 1u64).type_id as u32;
+            let dest_type: u32 = cast.type_id as u32;
+            let source_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, source_type));
+            let dest_access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, dest_type));
+            let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source_id - 1u64);
+            let dest_referent: u32 = |typed_table|::type_data_a(@typed.pool, dest_type);
+            match {
+                source_access == 0u8 || dest_access == 0u8 || source_place.id == 0u64 -> invalid,
+                source_place.scalar_source != 0u32 || source_place.prefix != 0u32 || source_place.seg_count > 16u32 -> invalid,
+                source_place.access != source_access || !permits_plain_view_access(source_access, dest_access) -> invalid,
+                _ -> emit_plain_storage_view_for_place(resolved, typed, program, cast_slot, source_place, dest_referent, dest_access, state, workspace, arenas)
+            }
+        }
+    };
+    outcome
+}
+
 machine materialize_constructor_references(
     typed: @|typed_table|::LoweredTypes,
     program: @|lowered_ir|::LoweredProgram,
@@ -852,6 +1066,8 @@ machine emit_place(
                 }
             }
         },
+        instruction.op == |lowered_ir|::OP_CAST && is_plain_storage_view_recast(typed, program, slot) ->
+            emit_plain_storage_view_recast(resolved, typed, program, slot, state, workspace, arenas),
         instruction.op == |lowered_ir|::OP_DEREF || (instruction.op == |lowered_ir|::OP_CAST && instruction.imm_u64 == 0 && left != 0 && left <= slot && ((left == slot && |lowered_ir|::insts_at(program, left - 1).op == |lowered_ir|::OP_COLLECTION_WINDOW && is_fixed_byte_window_recast(typed, program, left - 1)) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32)))) -> {
             match {
                 left == 0 || left > slot || instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 -> invalid,

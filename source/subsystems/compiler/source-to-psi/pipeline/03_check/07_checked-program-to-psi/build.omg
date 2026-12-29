@@ -33,4 +33,5 @@ machine build(
     _ = builder.tests.group::<|stage07_tests|::Stage07WriteCapacityTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::ExtendedOpcodeTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::RefWriteNllViewTests::run>();
+    _ = builder.tests.group::<|ext_op_tests|::PlainStorageViewRecastTests::run>();
 }
