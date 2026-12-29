@@ -10020,7 +10020,7 @@ machine caller_cpu_guards_satisfy_disjunction(
 
 // True when any instruction in `|lowered_program|::blocks_at(program, first_block + slot)`
 // (optionally restricted to `inst_id < before_inst_id` when `before_inst_id != 0u32`)
-// is an `OP_AUTHORED_ASSEMBLY` marked `ASM_SEL_INVALIDATES_VECTOR_STATE`.
+// is a typed `OP_REGISTER_ACCESS` write to CR0 (`0x010a`) or CR4 (`0x010d`).
 machine block_has_vector_control_write(
     program: @|lowered_program|::LoweredProgram,
     first_block: u64,
@@ -10052,8 +10052,6 @@ machine block_has_vector_control_write(
         let outcome: bool8 = match {
             offset >= count || position >= program.insts.length || position >= (program.inst_count as u64) -> false,
             before_id != 0u64 && instruction_id >= before_id -> false,
-            |lowered_program|::insts_at(program, position).op == |lowered_program|::OP_AUTHORED_ASSEMBLY && |lowered_program|::insts_at(program, position).selection == |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE ->
-                true,
             |lowered_program|::insts_at(program, position).op == |lowered_program|::OP_REGISTER_ACCESS && (|lowered_program|::insts_at(program, position).arg_a == 0x010au32 || |lowered_program|::insts_at(program, position).arg_a == 0x010du32) ->
                 true,
             _ -> scan(program, start, count, offset + 1u64, before_id)

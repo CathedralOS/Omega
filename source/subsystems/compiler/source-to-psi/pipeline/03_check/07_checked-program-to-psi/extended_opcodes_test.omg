@@ -4,7 +4,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // OP_FLOAT_OPERATION (60 -> wire 45 for exact nearest FMA, fail closed otherwise),
 // OP_BYTE_WORD_READ (56 -> wire 151), OP_BYTE_WORD_WRITE (57 -> wire 152),
 // OP_ATOMIC_OP (52 -> wire 93, fail closed on CompareExchangeOnce/domain),
-// and OP_AUTHORED_ASSEMBLY (48 -> explicit CANONICAL_PUB_UNSUPPORTED_OP).
+// and unknown opcodes (-> explicit CANONICAL_PUB_UNSUPPORTED_OP).
 
 use publish_canonical_psiart.omg as publisher;
 use production/build_requests.omg;
@@ -1101,7 +1101,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
-    // OP_AUTHORED_ASSEMBLY fails closed explicitly in emit_one_inst.
+    // Unknown opcodes fail closed explicitly in emit_one_inst.
     mutable asm_state: |block_state|::MachineBlockState = fresh_state();
     match |build_requests|::companion_name_pools_create() {
         |build_requests|::CompanionNamePoolsOutcome::Failed -> {
@@ -1119,11 +1119,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
                 @types,
                 @verdict,
                 @program,
-                |lowered_program|::LoweredInst {
-                    op: |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                    type_id: |typed_table|::TYPE_UNIT,
-                    ..
-                },
+                |lowered_program|::LoweredInst { op: 250u8, type_id: |typed_table|::TYPE_UNIT, .. },
                 0u64,
                 0u64,
                 1u64,

@@ -5284,7 +5284,7 @@ machine check_instruction(
     match {
         (operation_code == |lowered_program|::OP_FIELD_READ || operation_code == |lowered_program|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, instruction_id, program, facts, instruction) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a),
-        instruction.selection != 0 && operation_code != |lowered_program|::OP_BOUNDARY_CALL && operation_code != |lowered_program|::OP_FLOAT_OPERATION && operation_code != |lowered_program|::OP_AUTHORED_ASSEMBLY && operation_code != |lowered_program|::OP_REGISTER_ACCESS && operation_code != |lowered_program|::OP_DESCRIPTOR_OP ->
+        instruction.selection != 0 && operation_code != |lowered_program|::OP_BOUNDARY_CALL && operation_code != |lowered_program|::OP_FLOAT_OPERATION && operation_code != |lowered_program|::OP_REGISTER_ACCESS && operation_code != |lowered_program|::OP_DESCRIPTOR_OP ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, instruction_id, instruction.arg_a),
         operation_code == |lowered_program|::OP_CONST_UINT || (operation_code == |lowered_program|::OP_CONST_INT && is_signed) -> {
             match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && carrier.known && effective_width <= 64u32) {
@@ -8445,26 +8445,6 @@ machine check_instruction(
                         false -> {}
                     };
                 },
-                false ->
-                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
-            };
-        },
-        operation_code == |lowered_program|::OP_AUTHORED_ASSEMBLY -> {
-            match instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a != 0u32 && instruction.imm_u64 <= |lowered_program|::MAX_LOWERED_ARGS
-                    && instruction.selection <= |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE {
-                true ->
-                    |value_transfer|::check_arg_list(
-                        program,
-                        facts,
-                        instruction,
-                        instruction_id,
-                        block_local_slot,
-                        machine_idx,
-                        block_idx,
-                        states,
-                        workspace,
-                        verdict
-                    ),
                 false ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
             };

@@ -85,8 +85,8 @@ machine check_arg_list(
     requires block < 4294967294u64
 {
     let uses_arg_b: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL
-        || inst.op == |lowered_program|::OP_AUTHORED_ASSEMBLY || inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP
-        || inst.op == |lowered_program|::OP_ATOMIC_OP || inst.op == |lowered_program|::OP_FLOAT_OPERATION;
+        || inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP || inst.op == |lowered_program|::OP_ATOMIC_OP
+        || inst.op == |lowered_program|::OP_FLOAT_OPERATION;
     let first: u64 = match uses_arg_b {
         true -> inst.arg_b as u64,
         false -> inst.arg_a as u64

@@ -872,9 +872,8 @@ public machine collect_services(
             at >= program.insts.length || at >= program.inst_count as u64 -> false,
             _ -> {
                 let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
-                opaque[0] = opaque[0] || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_AUTHORED_ASSEMBLY
-                    || inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP || (inst.op == |lowered_program|::OP_CALL
-                    && inst.selection != 0);
+                opaque[0] = opaque[0] || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_REGISTER_ACCESS
+                    || inst.op == |lowered_program|::OP_DESCRIPTOR_OP || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0);
                 let recorded: bool8 = match {
                     inst.op == |lowered_program|::OP_BORROW_AT -> {
                         let added: u8 = match |types|::type_kind(@typed.pool, inst.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(

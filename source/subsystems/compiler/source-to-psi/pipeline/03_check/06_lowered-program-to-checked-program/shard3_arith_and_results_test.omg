@@ -2200,18 +2200,50 @@ machine stamp_asm_sel(
     };
 }
 
+machine emit_lang01_reg_op(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    asm_kind: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match asm_kind {
+        0u32 -> {
+            _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
+        },
+        1u32 -> {
+            let val: u32 = |support|::emit_u64_const(program, block_id, 0u64);
+            let arg_base: u32 = program.arg_count;
+            _ = |lowered_program|::append_arg(program, val);
+            let reg_id: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_REGISTER_ACCESS,
+                |lowered_types|::TYPE_UNIT,
+                0x010du32,
+                arg_base,
+                1u64
+            );
+            stamp_asm_sel(program, reg_id, 2u32);
+        },
+        _ -> {
+            _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x9999u32, 0u32, 0u64);
+        }
+    };
+}
+
 machine run_lang01_ctrl_write_case(
     mode: u8,
-    asm_sel: u32
+    asm_kind: u32
 ) -> u8
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
     mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
-    // mode 0: branch cpu_supports(Avx2) -> call BEFORE asm -> admit
-    // mode 1: branch cpu_supports(Avx2) -> asm -> call -> refused if asm_sel == INVALIDATES
-    // mode 2: branch cpu_supports(Avx2) -> mid block(asm) -> call block -> refused if asm_sel == INVALIDATES
-    // mode 3: entry CpuFeatureGuard(Avx2) -> asm -> call -> refused if asm_sel == INVALIDATES
+    // mode 0: branch cpu_supports(Avx2) -> call BEFORE register op -> admit
+    // mode 1: branch cpu_supports(Avx2) -> register op -> call -> refused if asm_kind == 1 (CR4 write)
+    // mode 2: branch cpu_supports(Avx2) -> mid block(register op) -> call block -> refused if asm_kind == 1
+    // mode 3: entry CpuFeatureGuard(Avx2) -> register op -> call -> refused if asm_kind == 1
     |support|::initialize_test_program(@mutable program);
 
     // Machine 1 (callee, spec 701): () -> u64 requiring Ssse3 (tag 5)
@@ -2244,16 +2276,7 @@ machine run_lang01_ctrl_write_case(
             |support|::terminate_branch(@mutable program, second_block, feat, true_block, false_block);
             |lowered_program|::begin_block_insts(@mutable program, true_block);
             let range_value: u32 = |support|::emit_call(@mutable program, true_block, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
-            let a_id: u32 = |lowered_program|::append_inst(
-                @mutable program,
-                true_block,
-                |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                |lowered_types|::TYPE_UNIT,
-                1u32,
-                0u32,
-                0u64
-            );
-            stamp_asm_sel(@mutable program, a_id, asm_sel);
+            emit_lang01_reg_op(@mutable program, true_block, asm_kind);
             |support|::terminate_return(@mutable program, true_block, range_value);
             |lowered_program|::begin_block_insts(@mutable program, false_block);
             let third_value: u32 = |support|::emit_u64_const(@mutable program, false_block, 0u64);
@@ -2275,16 +2298,7 @@ machine run_lang01_ctrl_write_case(
             );
             |support|::terminate_branch(@mutable program, second_block, feat, true_block, false_block);
             |lowered_program|::begin_block_insts(@mutable program, true_block);
-            let a_id: u32 = |lowered_program|::append_inst(
-                @mutable program,
-                true_block,
-                |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                |lowered_types|::TYPE_UNIT,
-                1u32,
-                0u32,
-                0u64
-            );
-            stamp_asm_sel(@mutable program, a_id, asm_sel);
+            emit_lang01_reg_op(@mutable program, true_block, asm_kind);
             let right_value: u32 = |support|::emit_call(@mutable program, true_block, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
             |support|::terminate_return(@mutable program, true_block, right_value);
             |lowered_program|::begin_block_insts(@mutable program, false_block);
@@ -2308,16 +2322,7 @@ machine run_lang01_ctrl_write_case(
             );
             |support|::terminate_branch(@mutable program, second_block, feat, middle_block, false_block);
             |lowered_program|::begin_block_insts(@mutable program, middle_block);
-            let a_id: u32 = |lowered_program|::append_inst(
-                @mutable program,
-                middle_block,
-                |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                |lowered_types|::TYPE_UNIT,
-                1u32,
-                0u32,
-                0u64
-            );
-            stamp_asm_sel(@mutable program, a_id, asm_sel);
+            emit_lang01_reg_op(@mutable program, middle_block, asm_kind);
             |support|::terminate_jump(@mutable program, middle_block, call_block);
             |lowered_program|::begin_block_insts(@mutable program, call_block);
             let row: u32 = |support|::emit_call(@mutable program, call_block, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
@@ -2334,16 +2339,7 @@ machine run_lang01_ctrl_write_case(
                 702u32
             );
             |lowered_program|::begin_block_insts(@mutable program, second_block);
-            let a_id: u32 = |lowered_program|::append_inst(
-                @mutable program,
-                second_block,
-                |lowered_program|::OP_AUTHORED_ASSEMBLY,
-                |lowered_types|::TYPE_UNIT,
-                1u32,
-                0u32,
-                0u64
-            );
-            stamp_asm_sel(@mutable program, a_id, asm_sel);
+            emit_lang01_reg_op(@mutable program, second_block, asm_kind);
             let remainder: u32 = |support|::emit_call(@mutable program, second_block, |lowered_types|::TYPE_U64, 701u32, 0u32, 0u64);
             |support|::terminate_return(@mutable program, second_block, remainder);
             1u32
@@ -2362,9 +2358,9 @@ public machine test_lang01_same_block_ctrl_write_twins()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    |support|::require_true(run_lang01_ctrl_write_case(0u8, |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(run_lang01_ctrl_write_case(1u8, |lowered_program|::ASM_SEL_NONE) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(run_lang01_ctrl_write_case(1u8, |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    |support|::require_true(run_lang01_ctrl_write_case(0u8, 1u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_lang01_ctrl_write_case(1u8, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_lang01_ctrl_write_case(1u8, 1u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_lang01_cross_block_ctrl_write_twins()
@@ -2372,8 +2368,8 @@ public machine test_lang01_cross_block_ctrl_write_twins()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    |support|::require_true(run_lang01_ctrl_write_case(2u8, |lowered_program|::ASM_SEL_NONE) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(run_lang01_ctrl_write_case(2u8, |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    |support|::require_true(run_lang01_ctrl_write_case(2u8, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_lang01_ctrl_write_case(2u8, 1u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_lang01_entry_guard_ctrl_write_twins()
@@ -2381,8 +2377,8 @@ public machine test_lang01_entry_guard_ctrl_write_twins()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    |support|::require_true(run_lang01_ctrl_write_case(3u8, |lowered_program|::ASM_SEL_NONE) == |verdict|::CHECK_REFUSAL_NONE);
-    |support|::require_true(run_lang01_ctrl_write_case(3u8, |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    |support|::require_true(run_lang01_ctrl_write_case(3u8, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_lang01_ctrl_write_case(3u8, 1u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_lang01_unknown_asm_selection_refused()

@@ -95,9 +95,6 @@ public const OP_COLLECTION_LENGTH: u8 = 43u8;
 public const OP_COLLECTION_WINDOW: u8 = 44u8;
 public const OP_MACHINE_VALUE: u8 = 46u8;
 public const OP_CONST_FLOAT: u8 = 47u8;
-public const OP_AUTHORED_ASSEMBLY: u8 = 48u8;
-public const ASM_SEL_NONE: u32 = 0u32;
-public const ASM_SEL_INVALIDATES_VECTOR_STATE: u32 = 1u32;
 // Canonical Psi wire `assembly_target` values on `PublishedMachineSpec`
 // (matching `encoding.md` and `machine_checks.omg`: 0 = Any, 1 = X86_64, 2 = Aarch64).
 public const ASM_WIRE_TARGET_ANY: u8 = 0u8;

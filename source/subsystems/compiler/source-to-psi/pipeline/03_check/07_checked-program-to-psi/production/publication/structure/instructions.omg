@@ -734,11 +734,6 @@ machine emit_one_inst(
                 }
             };
         },
-        |lowered_ir|::OP_AUTHORED_ASSEMBLY -> {
-            // Unlowered multi-block authored assembly graphs have no single Psi
-            // OperationKind wire tag; fail closed until lowered to typed ops.
-            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
-        },
         |lowered_ir|::OP_REGISTER_ACCESS -> {
             let current: |block_state|::MachineBlockState = $state;
             let next: |block_state|::MachineBlockState = |hardware_ops|::emit_register_access_op(

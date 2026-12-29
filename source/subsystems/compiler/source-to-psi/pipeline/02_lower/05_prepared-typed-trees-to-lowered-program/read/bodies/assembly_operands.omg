@@ -1,4 +1,4 @@
-// Stage 05 checks the graph before publishing OP_AUTHORED_ASSEMBLY.
+// Stage 05 checks authored assembly graphs before lowering into typed CFG/hardware IR.
 // Instruction operands name either an expression range or a single
 // transition target. All rows belong to the graph's syntax generation.
 use {omega_source_text}/source_text.omg;
@@ -617,6 +617,226 @@ public machine compute_assembly_target(
                     false -> merged
                 };
                 scan_operand_targets(tables, operands, generation, offset + 1u32, next_target, program)
+            }
+        };
+        outcome
+    }
+}
+
+// Looks up an `Identifier` (such as a `RegisterBinding.name`) as a modeled
+// hardware scratch register (excluding synthetic `zf` / `asm#flags*` slots).
+public machine register_binding_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    ident: |identifiers|::Identifier,
+    generation: u32
+) -> |scratch_regs|::ScratchRegisterResult {
+    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { slot: 0u64, found: false, target: 0u8 };
+    let outcome: |scratch_regs|::ScratchRegisterResult = match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+        false -> not_found,
+        true -> {
+            let span: |relocation|::SyntaxSpan = ident.source_span.span;
+            let scratch: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::scratch_register(|strings|::spelling(
+                @tables.spellings,
+                span.start as u64,
+                span.end as u64
+            ));
+            match scratch.found && |inline_asm|::asm_register_view_from_scratch_slot(scratch.slot).found {
+                true -> scratch,
+                false -> not_found
+            }
+        }
+    };
+    outcome
+}
+
+// Looks up a bare single-segment non-applied `ExpressionNode::Name` as a
+// modeled hardware scratch register (excluding synthetic `zf` / `asm#flags*`).
+public machine bare_scratch_slot_at(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> |scratch_regs|::ScratchRegisterResult {
+    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { slot: 0u64, found: false, target: 0u8 };
+    let expression_index: u64 = handle.arena_index as u64;
+    let outcome: |scratch_regs|::ScratchRegisterResult = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count
+            || expression_index > tables.expressions.nodes.length {
+        true -> not_found,
+        false ->
+            match |expressions|::expr_nodes_get(@tables.expressions, expression_index - 1u64) {
+                |expressions|::ExpressionNode::Name { members, extra } -> {
+                    let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
+                    let member_index: u64 = members.start.arena_index as u64;
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0u32 -> not_found,
+                        members.count != 1u32 || members.start.generation != generation -> not_found,
+                        member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                            not_found,
+                        _ -> register_binding_slot(tables, |expressions|::expr_path_members_get(@tables.expressions, member_index - 1u64), generation)
+                    }
+                },
+                _ -> not_found
+            }
+    };
+    outcome
+}
+
+// True when `handle` is a bare single-segment non-applied Name spelled `"zf"`.
+public machine is_zf_identifier_at(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> bool8 {
+    let expression_index: u64 = handle.arena_index as u64;
+    let outcome: bool8 = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count || expression_index > tables.expressions.nodes.length {
+        true -> false,
+        false ->
+            match |expressions|::expr_nodes_get(@tables.expressions, expression_index - 1u64) {
+                |expressions|::ExpressionNode::Name { members, extra } -> {
+                    let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
+                    let member_index: u64 = members.start.arena_index as u64;
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0u32 -> false,
+                        members.count != 1u32 || members.start.generation != generation -> false,
+                        member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                            false,
+                        _ -> {
+                            let ident: |identifiers|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, member_index - 1u64);
+                            let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                            match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+                                false -> false,
+                                true -> {
+                                    let text: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
+                                    text.length == 2u64 && text[0] == 122u8 && text[1] == 102u8
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+public machine is_bare_register_or_zf(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> bool8 {
+    bare_scratch_slot_at(tables, handle, generation).found || is_zf_identifier_at(tables, handle, generation)
+}
+
+// Resolves a bare Name expression handle to its 1-based block offset
+// (`1..=graph_blocks.count`) inside `graph_blocks`, or `0u32` if not found.
+public machine resolve_block_label_offset(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    handle: |relocation|::PageHandle,
+    generation: u32
+) -> u32 {
+    let expression_index: u64 = handle.arena_index as u64;
+    let outcome: u32 = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count || expression_index > tables.expressions.nodes.length {
+        true -> 0u32,
+        false ->
+            match |expressions|::expr_nodes_get(@tables.expressions, expression_index - 1u64) {
+                |expressions|::ExpressionNode::Name { members, extra } -> {
+                    let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
+                    let member_index: u64 = members.start.arena_index as u64;
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0u32 -> 0u32,
+                        members.count != 1u32 || members.start.generation != generation -> 0u32,
+                        member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                            0u32,
+                        _ -> {
+                            let ident: |identifiers|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, member_index - 1u64);
+                            let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                            match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+                                false -> 0u32,
+                                true ->
+                                    find_label_offset(tables, graph_blocks, |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64), 0u32)
+                            }
+                        }
+                    }
+                },
+                _ -> 0u32
+            }
+    };
+    outcome
+
+    machine find_label_offset(
+        tables: @|trees|::SyntaxTreeTables,
+        graph_blocks: |relocation|::PageHandleSpan,
+        name: @[u8],
+        offset: u32
+    ) -> u32
+        requires offset <= graph_blocks.count
+        terminates by graph_blocks.count - offset
+    {
+        let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
+        let outcome: u32 = match {
+            name.length == 0u64 || offset == graph_blocks.count || index == 0u64 || index > tables.statements.assembly.blocks.length || index >(tables.statements.assembly.used.blocks as u64) ->
+                0u32,
+            matches_label(tables, graph_blocks.start.generation, name, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1u64).label) ->
+                offset + 1u32,
+            _ -> find_label_offset(tables, graph_blocks, name, offset + 1u32)
+        };
+        outcome
+    }
+}
+
+// Resolves `AssemblyOperands::Transition { target }` to its 1-based block
+// offset (`1..=graph_blocks.count`) inside `graph_blocks`, or `0u32` on error.
+public machine resolve_transition_target_offset(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    target_handle: |relocation|::PageHandle,
+    generation: u32
+) -> u32 {
+    let target_index: u64 = target_handle.arena_index as u64;
+    let outcome: u32 = match target_handle.generation != generation || target_index == 0u64 || target_index >(tables.statements.target_count as u64)
+            || target_index > tables.statements.targets.length {
+        true -> 0u32,
+        false -> {
+            let expr_handle: |relocation|::PageHandle = |flow|::target_expression(|flow|::stmt_targets_get(@tables.statements, target_index - 1u64));
+            resolve_block_label_offset(tables, graph_blocks, expr_handle, generation)
+        }
+    };
+    outcome
+}
+
+// True when any block in `graph_blocks` lists `block_offset` as its lexical
+// `parent` (meaning `block_offset` has nested continuations and cannot exit via
+// implicit fallthrough without an explicit transfer or `ret`).
+public machine has_nested_children(
+    tables: @|trees|::SyntaxTreeTables,
+    graph_blocks: |relocation|::PageHandleSpan,
+    block_offset: u32
+) -> bool8 {
+    let parent_arena: u64 = (graph_blocks.start.arena_index as u64) + (block_offset as u64);
+    transition block_offset >= graph_blocks.count || parent_arena == 0u64 || parent_arena > 4294967295u64 {
+        true -> false,
+        false -> scan_children(tables, graph_blocks, parent_arena as u32, 0u32)
+    }
+
+    machine scan_children(
+        tables: @|trees|::SyntaxTreeTables,
+        graph_blocks: |relocation|::PageHandleSpan,
+        parent_arena: u32,
+        offset: u32
+    ) -> bool8
+        requires offset <= graph_blocks.count
+        terminates by graph_blocks.count - offset
+    {
+        let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
+        let outcome: bool8 = match {
+            offset == graph_blocks.count || index == 0u64 || index > tables.statements.assembly.blocks.length || index >(tables.statements.assembly.used.blocks as u64) ->
+                false,
+            _ -> {
+                let child: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1u64);
+                match child.parent.generation == graph_blocks.start.generation && child.parent.arena_index == parent_arena {
+                    true -> true,
+                    false -> scan_children(tables, graph_blocks, parent_arena, offset + 1u32)
+                }
             }
         };
         outcome
