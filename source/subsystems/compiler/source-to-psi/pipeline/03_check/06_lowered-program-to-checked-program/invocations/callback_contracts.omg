@@ -74,7 +74,7 @@ machine ref_access_is_exclusive(
     type_id: u32
 ) -> bool8 {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
-    let access: u32 = |lowered_types|::type_data_a(@facts.pool, type_id);
+    let access: u32 = |lowered_types|::type_data_b(@facts.pool, type_id);
     kind == |lowered_types|::TY_KIND_REFERENCE && (access == |lowered_types|::REF_ACCESS_MUTABLE || access == |lowered_types|::REF_ACCESS_WRITE_ONLY)
 }
 
