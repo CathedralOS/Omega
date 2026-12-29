@@ -191,7 +191,7 @@ public machine resolve_retained_product(
                 extras
             );
             match {
-                !(result in |resolver|::ModuleResult::Complete) -> finished(result),
+                !(result in |resolver|::ModuleResult::Complete) -> resolved_pass(result),
                 !collected -> ProductPass::Finished { result: ProductResolution::MissingProviders },
                 extras.rows.length > previous -> ProductPass::RetainMore,
                 !|providers|::request_root_providers(build, build_pool, build_roots, planning, policy_names, policy_bufs, |build_sources|::product_view(inputs, @scratch.sources), packages_bufs, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), product_pool, resolved) ->
@@ -252,8 +252,8 @@ public machine resolve_unbound_product_no_children(
                 resolved
             );
             match result in |resolver|::ModuleResult::Complete {
-                false -> finished(result),
-                true -> finished(finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved))
+                false -> resolved_pass(result),
+                true -> resolved_pass(finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved))
             }
         },
         |batch|::BatchResult::InvalidSource -> ProductPass::Finished {
@@ -326,18 +326,18 @@ machine finish_provider_bodies(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ProductPass = match {
-        !(result in |resolver|::ModuleResult::Complete) -> finished(result),
+        !(result in |resolver|::ModuleResult::Complete) -> resolved_pass(result),
         retained_children.providers.length != 0 && !|child_selections|::request_providers(retained_children, |build_sources|::product_view(inputs, @scratch.sources), package_buffers, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), product_pool, resolved) ->
             provider_failure(resolved),
         _ -> {
             let bodies: |resolver|::ModuleResult = finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved);
             let previous: u64 = extras.rows.length;
             match {
-                !(bodies in |resolver|::ModuleResult::Complete) -> finished(bodies),
+                !(bodies in |resolver|::ModuleResult::Complete) -> resolved_pass(bodies),
                 retained_children.providers.length != 0 && !|child_selections|::collect_missing_providers(retained_children, |build_sources|::product_view(inputs, @scratch.sources), package_buffers, |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings), product_pool, resolved, extras) ->
                     ProductPass::Finished { result: ProductResolution::MissingProviders },
                 extras.rows.length > previous -> ProductPass::RetainMore,
-                _ -> finished(bodies)
+                _ -> resolved_pass(bodies)
             }
         }
     };
@@ -349,7 +349,7 @@ machine provider_failure(
 ) -> ProductPass {
     let outcome: ProductPass = match |symbols|::is_ok(resolved) {
         true -> ProductPass::Finished { result: ProductResolution::MissingProviders },
-        false -> finished(|resolver|::ModuleResult::Refused { source_id: 0, refusal: resolved.refusal })
+        false -> resolved_pass(|resolver|::ModuleResult::Refused { source_id: 0, refusal: resolved.refusal })
     };
     outcome
 }
@@ -369,7 +369,7 @@ machine finish_bodies(
     }
 }
 
-machine finished(
+machine resolved_pass(
     resolution: |resolver|::ModuleResult
 ) -> ProductPass {
     ProductPass::Finished { result: ProductResolution::Resolved { resolved: resolution } }
