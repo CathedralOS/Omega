@@ -1,0 +1,469 @@
+// Positive and fail-closed negative twins for relational subjectless match
+// coverage over slice `.length` operands, entry comparisons, and negated
+// earlier conjunctions (including the exact `packing.omg:88` shape).
+use read/coverage/relational_order.omg as relational;
+use lower/lower_syntax.omg as syntax_lowerer;
+use lower/lower_test_support.omg as support;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as preparation;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait RelationalOrderTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_relational_order_coverage()
+    satisfies RelationalOrderTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_compose_order_table();
+    test_packing_slice_length_and_conjunction_twins();
+    test_slice_length_constant_interval_twins();
+}
+
+machine test_compose_order_table()
+    crashes? Trap
+{
+    |support|::require_ok(|relational|::compose_order(|relational|::LESS, |relational|::LESS) == |relational|::LESS);
+    |support|::require_ok(|relational|::compose_order(|relational|::LESS, |relational|::EQUAL) == |relational|::LESS);
+    |support|::require_ok(|relational|::compose_order(|relational|::LESS, |relational|::LESS | |relational|::EQUAL) == |relational|::LESS);
+    |support|::require_ok(|relational|::compose_order(|relational|::LESS, |relational|::GREATER) == |relational|::ALL);
+    |support|::require_ok(|relational|::compose_order(|relational|::EQUAL, |relational|::EQUAL) == |relational|::EQUAL);
+    |support|::require_ok(|relational|::compose_order(|relational|::GREATER, |relational|::GREATER) == |relational|::GREATER);
+    |support|::require_ok(|relational|::compose_order(|relational|::GREATER, |relational|::LESS) == |relational|::ALL);
+    |support|::require_ok(|relational|::compose_order(0u8, |relational|::LESS) == 0u8);
+}
+
+machine seed_empty_block_expression(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    slot: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |exprs|::expr_nodes_set(@mutable tables.expressions, slot, |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { .. } });
+    |types|::expr_types_set(typed, slot, |types|::TYPE_UNIT);
+}
+
+machine run_lower_expect(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    owner: u32,
+    declaration: |machines|::Machine,
+    program: @mutable |lowered_program|::LoweredProgram,
+    expect_ok: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |support|::lower_machine_direct("", tables, resolved, typed, prepared, parameters, clauses, declaration, owner, program);
+    match expect_ok {
+        true -> |support|::require_ok(|syntax_lowerer|::is_ok(program) && program.machine_count > 0u32 && program.local_count > 0u32),
+        false -> |support|::require_ok(!|syntax_lowerer|::is_ok(program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION)
+    };
+}
+
+// Mirrors `source/library/system/console_process/platforms/posix/packing/packing.omg:88`:
+//   requires index <= items.length
+//   match {
+//     items.length >= pointers.length -> {},
+//     index < items.length && index < pointers.length -> {},
+//     index == items.length -> {}
+//   };
+machine test_packing_slice_length_and_conjunction_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |preparation|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machines|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "pack_strings", 0u32, 0u64, 0u64);
+    let symbol_items: u32 = |support|::declare_parameter(@mutable resolved, owner, "items", 0u32, 0u64, 0u64);
+    let symbol_pointers: u32 = |support|::declare_parameter(@mutable resolved, owner, "pointers", 1u32, 0u64, 0u64);
+    let symbol_index: u32 = |support|::declare_parameter(@mutable resolved, owner, "index", 2u32, 0u64, 0u64);
+    let symbol_flag: u32 = |support|::declare_parameter(@mutable resolved, owner, "flag", 3u32, 0u64, 0u64);
+
+    let slice_u64: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
+    let reference_items: u32 = |support|::intern_reference_type(@mutable typed, slice_u64, |types|::REF_ACCESS_SHARED);
+    let reference_pointers: u32 = |support|::intern_reference_type(@mutable typed, slice_u64, |types|::REF_ACCESS_MUTABLE);
+
+    |support|::set_symbol_type(@mutable typed, symbol_items, reference_items);
+    |support|::set_symbol_type(@mutable typed, symbol_pointers, reference_pointers);
+    |support|::set_symbol_type(@mutable typed, symbol_index, |types|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, symbol_flag, |types|::TYPE_BOOL);
+
+    |types|::pool_args_set(@mutable typed.pool, 0u64, reference_items);
+    |types|::pool_args_set(@mutable typed.pool, 1u64, reference_pointers);
+    |types|::pool_args_set(@mutable typed.pool, 2u64, |types|::TYPE_U64);
+    |types|::pool_args_set(@mutable typed.pool, 3u64, |types|::TYPE_BOOL);
+    typed.pool.args_count = 4u32;
+    let machine_signature: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 4u32, |types|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, owner, machine_signature);
+    |support|::require_ok(|preparation|::register_monomorphic_spec(@mutable prepared, owner, 0u32, false) != |preparation|::SPEC_NONE);
+
+    |machines|::param_items_set(@mutable parameters, 0u64, |machines|::StateParameterNode { .. });
+    |machines|::param_items_set(@mutable parameters, 1u64, |machines|::StateParameterNode { .. });
+    |machines|::param_items_set(@mutable parameters, 2u64, |machines|::StateParameterNode { .. });
+    |machines|::param_items_set(@mutable parameters, 3u64, |machines|::StateParameterNode { .. });
+    parameters.used = 4u32;
+
+    // Slots 0..3: parameter names (`items`, `pointers`, `index`, `flag`).
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, symbol_items, reference_items);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, symbol_pointers, reference_pointers);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 2u64, symbol_index, |types|::TYPE_U64);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 3u64, symbol_flag, |types|::TYPE_BOOL);
+
+    // Slots 4..5: `items.length`, `pointers.length`.
+    |support|::set_length_member_expression(@mutable tables, @mutable typed, 4u64, |support|::make_handle(0u64));
+    |support|::set_length_member_expression(@mutable tables, @mutable typed, 5u64, |support|::make_handle(1u64));
+
+    // Slot 6: `requires index <= items.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        6u64,
+        |exprs|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(2u64),
+        |support|::make_handle(4u64),
+        |types|::TYPE_BOOL
+    );
+
+    // Slot 7: Arm 0 guard: `items.length >= pointers.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        7u64,
+        |exprs|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(4u64),
+        |support|::make_handle(5u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 8: `index < items.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |exprs|::BinaryOperator::Less,
+        |support|::make_handle(2u64),
+        |support|::make_handle(4u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 9: `index < pointers.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        9u64,
+        |exprs|::BinaryOperator::Less,
+        |support|::make_handle(2u64),
+        |support|::make_handle(5u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 10: Arm 1 guard: `index < items.length && index < pointers.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        10u64,
+        |exprs|::BinaryOperator::And,
+        |support|::make_handle(8u64),
+        |support|::make_handle(9u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 11: Arm 2 (final) guard: `index == items.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        11u64,
+        |exprs|::BinaryOperator::Equal,
+        |support|::make_handle(2u64),
+        |support|::make_handle(4u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 12: Empty block body for arms.
+    seed_empty_block_expression(@mutable tables, @mutable typed, 12u64);
+    // Slot 13: Adversarial extra unproved conjunct `((index < items.length && index < pointers.length) && flag)`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |exprs|::BinaryOperator::And,
+        |support|::make_handle(10u64),
+        |support|::make_handle(3u64),
+        |types|::TYPE_BOOL
+    );
+    // Slot 14: Conjunctive final guard `index == items.length && index < pointers.length`.
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        14u64,
+        |exprs|::BinaryOperator::And,
+        |support|::make_handle(11u64),
+        |support|::make_handle(9u64),
+        |types|::TYPE_BOOL
+    );
+
+    // Arms 0..2: valid `packing.omg:88` shape.
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(7u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(10u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(11u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+    tables.expressions.arm_count = 3u32;
+
+    // Slot 15: subjectless `match { arm0, arm1, arm2 }`.
+    let match_three: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: |support|::make_span(0u64, 3u64), .. };
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 15u64, |exprs|::ExpressionNode::Match { value: match_three });
+    |types|::expr_types_set(@mutable typed, 15u64, |types|::TYPE_UNIT);
+    tables.expressions.count = 16u64;
+
+    |flow|::stmt_statements_set(@mutable tables.statements, 0u64, |flow|::StatementNode::Expression { expression: |support|::make_handle(15u64) });
+    |flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    // Clause 0: `requires index <= items.length`.
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(6u64), owner);
+    clauses.fact_count = 1u32;
+    |machines|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::Requires,
+            facts: |support|::make_span(0u64, 1u64),
+            ..
+        }
+    );
+    clauses.used = 1u32;
+
+    let with_requires: |machines|::Machine = |machines|::Machine {
+        parameters: |support|::make_span(0u64, 4u64),
+        clauses: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    let without_requires: |machines|::Machine = |machines|::Machine {
+        parameters: |support|::make_span(0u64, 4u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    // 1. Positive twin A (exact `packing.omg:88`): admitted!
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, true);
+
+    // 2. Positive twin B: conjunctive final guard `index == items.length && index < pointers.length` is also proved!
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(14u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, true);
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        2u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(11u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+
+    // 3. Negative twin A: drop `requires index <= items.length` -> `index > items.length` unrefuted -> refused!
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, without_requires, @mutable program, false);
+
+    // 4. Negative twin B: drop Arm 0 (`items.length >= pointers.length`) -> `index < items.length` unrefuted -> refused!
+    let match_two: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: |support|::make_span(1u64, 2u64), .. };
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 15u64, |exprs|::ExpressionNode::Match { value: match_two });
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, false);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 15u64, |exprs|::ExpressionNode::Match { value: match_three });
+
+    // 5. Negative twin C: add unproved boolean conjunct `flag` to Arm 1 -> fail-closed refused!
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(13u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, false);
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(10u64),
+            value: |support|::make_handle(12u64),
+            ..
+        }
+    );
+
+    // 6. Negative twin D: mark `index` mutable -> cannot trust immutable entry/earlier comparisons -> refused!
+    |machines|::param_items_set(@mutable parameters, 2u64, |machines|::StateParameterNode { is_mutable: true,.. });
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, false);
+    |machines|::param_items_set(@mutable parameters, 2u64, |machines|::StateParameterNode { .. });
+
+    // 7. Negative twin E: mark `items` slice binding mutable -> refused!
+    |machines|::param_items_set(@mutable parameters, 0u64, |machines|::StateParameterNode { is_mutable: true,.. });
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, with_requires, @mutable program, false);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+// Also verify single-operand slice `.length` vs constant interval coverage (`items.length == 0`, `items.length > 0`).
+machine test_slice_length_constant_interval_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |preparation|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machines|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "check_len", 0u32, 0u64, 0u64);
+    let symbol_items: u32 = |support|::declare_parameter(@mutable resolved, owner, "items", 0u32, 0u64, 0u64);
+
+    let slice_u8: u32 = |support|::intern_type(@mutable typed, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let reference_items: u32 = |support|::intern_reference_type(@mutable typed, slice_u8, |types|::REF_ACCESS_SHARED);
+    |support|::set_symbol_type(@mutable typed, symbol_items, reference_items);
+    |types|::pool_args_set(@mutable typed.pool, 0u64, reference_items);
+    typed.pool.args_count = 1u32;
+    let machine_signature: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 1u32, |types|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, owner, machine_signature);
+    |support|::require_ok(|preparation|::register_monomorphic_spec(@mutable prepared, owner, 0u32, false) != |preparation|::SPEC_NONE);
+
+    |machines|::param_items_set(@mutable parameters, 0u64, |machines|::StateParameterNode { .. });
+    parameters.used = 1u32;
+
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, symbol_items, reference_items);
+    |support|::set_length_member_expression(@mutable tables, @mutable typed, 1u64, |support|::make_handle(0u64));
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 2u64, 0u64);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 3u64, 1u64);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        4u64,
+        |exprs|::BinaryOperator::Equal,
+        |support|::make_handle(1u64),
+        |support|::make_handle(2u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        5u64,
+        |exprs|::BinaryOperator::Greater,
+        |support|::make_handle(1u64),
+        |support|::make_handle(2u64),
+        |types|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        6u64,
+        |exprs|::BinaryOperator::Greater,
+        |support|::make_handle(1u64),
+        |support|::make_handle(3u64),
+        |types|::TYPE_BOOL
+    );
+    seed_empty_block_expression(@mutable tables, @mutable typed, 7u64);
+
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(4u64),
+            value: |support|::make_handle(7u64),
+            ..
+        }
+    );
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(5u64),
+            value: |support|::make_handle(7u64),
+            ..
+        }
+    );
+    tables.expressions.arm_count = 2u32;
+
+    let dispatch: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: |support|::make_span(0u64, 2u64), .. };
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 8u64, |exprs|::ExpressionNode::Match { value: dispatch });
+    |types|::expr_types_set(@mutable typed, 8u64, |types|::TYPE_UNIT);
+    tables.expressions.count = 9u64;
+
+    |flow|::stmt_statements_set(@mutable tables.statements, 0u64, |flow|::StatementNode::Expression { expression: |support|::make_handle(8u64) });
+    |flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let machine_declaration: |machines|::Machine = |machines|::Machine {
+        parameters: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    // Positive twin: `items.length == 0` and `items.length > 0` cover all `u64`.
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, machine_declaration, @mutable program, true);
+
+    // Negative twin: `items.length == 0` and `items.length > 1` misses `1` -> refused!
+    |exprs|::expr_arms_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::TableMatchArm {
+            guard: |support|::make_handle(6u64),
+            value: |support|::make_handle(7u64),
+            ..
+        }
+    );
+    run_lower_expect(@tables, @resolved, @typed, @prepared, @parameters, @clauses, owner, machine_declaration, @mutable program, false);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}

@@ -3,12 +3,12 @@
 // a miss narrows the values still able to reach the next arm. Wait for
 // this instance's entry comparisons and ranges before proving either.
 use read/coverage/match_rows.omg as rows;
+use read/coverage/relational_order.omg as relational;
 use read/proofs/parameter_bounds.omg as contracts;
 use {compiler_foundation}/numerics/integer_carrier.omg as integers;
 use read/proofs/parameter_bounds/float_and_intervals.omg as intervals;
 use {prepared_source}/prepared_syntax_side_table.omg as preparation;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
-use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -31,6 +31,8 @@ public data Obligation [copy] {
     carrier: u32;
     covered: u8;
     dispatch: |rows|::Dispatch;
+    left_length: bool8;
+    relational_guard: bool8;
 }
 
 // Preserve finite proofs and their diagnostics. Subjectless matches and
@@ -63,25 +65,48 @@ public machine check_final_row(
             |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let last: u32 = count - 1;
-            let final_test: OrderTest = read_test(tables, resolved, typed, dispatch, last);
-            match final_test.outcomes == 0 {
-                true -> status,
-                false -> {
-                    let covered: u8 = match final_test.right == 0 {
-                        true -> 0,
-                        false -> collect(tables, resolved, typed, dispatch, last, final_test, final_test.outcomes)
-                    };
+            let relational_carrier: u32 = |relational|::final_arm_carrier(tables, resolved, typed, dispatch, last);
+            match relational_carrier != 0u32 {
+                true -> {
                     let obligation: Obligation = Obligation {
                         span: span,
-                        left: final_test.left,
-                        right: final_test.right,
-                        carrier: final_test.carrier,
-                        covered: covered,
-                        dispatch: dispatch
+                        left: 0u32,
+                        right: 0u32,
+                        carrier: relational_carrier,
+                        covered: 0u8,
+                        dispatch: dispatch,
+                        left_length: false,
+                        relational_guard: true
                     };
                     match |dynamic_buffer|::push_in_place::<Obligation>(pending, obligation) {
                         true -> |lowered_program|::LOWER_REFUSAL_NONE,
                         false -> |lowered_program|::LOWER_REFUSAL_CAPACITY
+                    }
+                },
+                false -> {
+                    let final_test: OrderTest = read_test(tables, resolved, typed, dispatch, last);
+                    match final_test.outcomes == 0 {
+                        true -> status,
+                        false -> {
+                            let covered: u8 = match final_test.right == 0 {
+                                true -> 0,
+                                false -> collect(tables, resolved, typed, dispatch, last, final_test, final_test.outcomes)
+                            };
+                            let obligation: Obligation = Obligation {
+                                span: span,
+                                left: final_test.left,
+                                right: final_test.right,
+                                carrier: final_test.carrier,
+                                covered: covered,
+                                dispatch: dispatch,
+                                left_length: final_test.left_length,
+                                relational_guard: false
+                            };
+                            match |dynamic_buffer|::push_in_place::<Obligation>(pending, obligation) {
+                                true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                                false -> |lowered_program|::LOWER_REFUSAL_CAPACITY
+                            }
+                        }
                     }
                 }
             }
@@ -97,30 +122,7 @@ data OrderTest [copy] {
     outcomes: u8;
     // When right is zero, constant is the slot of the other operand.
     constant: u64;
-}
-
-machine variable(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    slot: u64
-) -> u32 {
-    let outcome: u32 = match {
-        slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length || |symbols|::result_owner_get(resolved, slot) != 0 ->
-            0,
-        _ -> {
-            let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
-            let kind: u8 = match symbol > 0 && symbol <= resolved.symbol_count && (symbol as u64) <= resolved.symbol_kind.length {
-                true -> |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64),
-                false -> 0
-            };
-            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                |exprs|::ExpressionNode::Name { members, extra } if members.count == 1 && |names|::plain_name_extra(@tables.expressions, extra) && (kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL) ->
-                    symbol,
-                _ -> 0
-            }
-        }
-    };
-    outcome
+    left_length: bool8;
 }
 
 machine read_test(
@@ -154,8 +156,10 @@ machine comparison(
         ) || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
         true -> invalid,
         false -> {
-            let left: u32 = variable(tables, resolved, pair.left);
-            let right: u32 = variable(tables, resolved, pair.right);
+            let left_operand: |relational|::Operand = |relational|::operand_of_slot(tables, resolved, typed, pair.left);
+            let right_operand: |relational|::Operand = |relational|::operand_of_slot(tables, resolved, typed, pair.right);
+            let left: u32 = left_operand.symbol;
+            let right: u32 = right_operand.symbol;
             let subject: u64 = match left == 0 {
                 true -> pair.right,
                 false -> pair.left
@@ -186,24 +190,28 @@ machine comparison(
                 |exprs|::BinaryOperator::ShiftRight -> 0,
                 |exprs|::BinaryOperator::Subtract -> 0
             };
-            match outcomes == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || (other != carrier && (other != |types|::TYPE_UNTYPED_INT
-                    || (left != 0 && right != 0))) {
+            match outcomes == 0 || (left == right && left_operand.is_length == right_operand.is_length) || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT
+                    || (other != carrier && (other != |types|::TYPE_UNTYPED_INT || (left != 0 && right != 0))) {
                 true -> invalid,
                 false ->
                     match left == 0 {
-                        true -> OrderTest {
+                        true ->
+                            OrderTest {
                                 left: right,
                                 carrier: carrier,
                                 outcomes: reverse(outcomes),
                                 constant: constant,
+                                left_length: right_operand.is_length,
                                 ..
                             },
-                        false -> OrderTest {
+                        false ->
+                            OrderTest {
                                 left: left,
                                 right: right,
                                 carrier: carrier,
                                 outcomes: outcomes,
-                                constant: constant
+                                constant: constant,
+                                left_length: left_operand.is_length
                             }
                     }
             }
@@ -270,18 +278,32 @@ public machine discharge(
         _ -> {
             let obligation: Obligation = pending[index];
             let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-            let proved: bool8 = match obligation.right == 0 {
-                true -> {
-                    let local: u32 = |lowered_program|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
-                    interval_covered(tables, resolved, typed, prepared, program, local, obligation) || (immutable(program, local, obligation.carrier)
-                        && entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, clauses.count, program))
-                },
-                false -> {
-                    let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
-                    let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
-                    let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
-                    immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
-                }
+            let proved: bool8 = match obligation.relational_guard {
+                true -> |relational|::prove_relational(tables, resolved, typed, obligation.dispatch, owner, first_comparison, obligation.carrier, program),
+                false ->
+                    match obligation.right == 0 {
+                        true -> {
+                            let local: u32 = |lowered_program|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
+                            interval_covered(tables, resolved, typed, prepared, program, target, local, obligation) || (!obligation.left_length
+                                && immutable(program, local, obligation.carrier) && entry_covers(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                page,
+                                clauses,
+                                obligation,
+                                clauses.count,
+                                program
+                            ))
+                        },
+                        false -> {
+                            let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
+                            let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
+                            let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
+                            immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
+                        }
+                    }
             };
             match proved {
                 true -> discharge(tables, resolved, typed, prepared, page, clauses, pending, index + 1, owner, first_comparison, program),
@@ -359,16 +381,22 @@ machine interval_covered(
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
     program: @|lowered_program|::LoweredProgram,
+    target: |lowered_program|::LoweredMachine,
     local: u32,
     obligation: Obligation
 ) -> bool8 {
     let local_id: u64 = local as u64;
     let carrier: u32 = obligation.carrier;
-    let outcome: bool8 = match {
-        local_id == 0 || local_id > program.locals.length || local > program.local_count -> false,
-        |lowered_program|::locals_at(program, local_id - 1).is_mutable || |lowered_program|::locals_at(program, local_id - 1).type_id != carrier -> false,
-        _ -> {
-            let prior: |lowered_program|::EntryRange = match |lowered_program|::locals_at(program, local_id - 1).is_param {
+    let valid_operand: bool8 = match obligation.left_length {
+        true -> |relational|::is_immutable_local_operand(typed, program, target, local, true, carrier),
+        false ->
+            local_id > 0 && local_id <= program.locals.length && local <= program.local_count && !|lowered_program|::locals_at(program, local_id - 1).is_mutable
+                && |lowered_program|::locals_at(program, local_id - 1).type_id == carrier
+    };
+    let outcome: bool8 = match !valid_operand {
+        true -> false,
+        false -> {
+            let prior: |lowered_program|::EntryRange = match !obligation.left_length && |lowered_program|::locals_at(program, local_id - 1).is_param {
                 true -> |lowered_program|::local_entry_range_at(program, local_id - 1),
                 false -> |lowered_program|::EntryRange::Unrestricted
             };
@@ -452,8 +480,8 @@ machine narrow_misses(
         true -> gap,
         false -> {
             let test: OrderTest = read_test(tables, resolved, typed, obligation.dispatch, remaining - 1);
-            let value: |preparation|::ConstValue = match test.right == 0 && test.left == obligation.left && test.carrier == obligation.carrier
-                    && test.constant < prepared.expr_const.length {
+            let value: |preparation|::ConstValue = match test.right == 0 && test.left == obligation.left && test.left_length == obligation.left_length
+                    && test.carrier == obligation.carrier && test.constant < prepared.expr_const.length {
                 true -> |preparation|::expr_const_get(prepared, test.constant),
                 false -> |preparation|::ConstValue { .. }
             };
