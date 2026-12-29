@@ -268,7 +268,7 @@ pub(super) fn analyze_loop_at_header(
     ) {
         return Err("no_header_branch");
     }
-    let bases = reduction::ForwardedBases::parse(header).ok_or("invalid_base_reload")?;
+    let bases = reduction::ForwardedBases::parse(function, header).ok_or("invalid_base_reload")?;
     let reloads = bases.instruction_count();
     // Retain the length load before the vector guard and the scalar fallback.
     let (iv, limit, body_edge, bound_source) =

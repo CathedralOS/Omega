@@ -388,15 +388,22 @@ struct ForwardedBindingInfo {
 }
 
 fn forwarded_entry_binding(
+    function: &SelectedFunction,
     entry_edge: &SelectedSuccessor,
     bases: &reduction::ForwardedBases,
     place: PlaceId,
     base: BasePointerSource,
 ) -> Option<ForwardedBindingInfo> {
-    let BasePointerSource::Direct { ptr_vreg } = base else {
-        return None;
+    let (ptr_vreg, field_offset) = match base {
+        BasePointerSource::Direct { ptr_vreg } => (ptr_vreg, 0u64),
+        BasePointerSource::Field { root, byte_offset } => (root, u64::from(byte_offset)),
+        BasePointerSource::Descriptor { .. } => return None,
     };
-    let slot = bases.slot_for_register(ptr_vreg)?;
+    let reloaded_slot = if field_offset == 0 {
+        bases.slot_for_register(ptr_vreg)
+    } else {
+        None
+    };
     let mut matched = None;
     for binding in &entry_edge.structural_bindings {
         if binding.semantic.parameter != place {
@@ -414,7 +421,19 @@ fn forwarded_entry_binding(
         else {
             return None;
         };
-        if destination != slot {
+        let matches_binding = if let Some(slot) = reloaded_slot {
+            destination == slot
+        } else if bases.has_forwarded_slot(destination) {
+            let (ptr_root, ptr_offset) =
+                resolve_canonical_register_root(function, ptr_vreg, field_offset)?;
+            let (binding_root, binding_base_offset) =
+                resolve_address_base_root(function, addr_base)?;
+            let binding_start = binding_base_offset.checked_add(u64::from(byte_offset))?;
+            ptr_root == binding_root && ptr_offset == binding_start
+        } else {
+            false
+        };
+        if !matches_binding {
             return None;
         }
         matched = Some(ForwardedBindingInfo {
@@ -739,7 +758,8 @@ pub(in crate::auto_vectorize) fn proves_forwarded_block_parameter_disjointness(
     let Some(structural) = structural else {
         return false;
     };
-    let Some(dst) = forwarded_entry_binding(entry_edge, bases, dst_place, dst_base) else {
+    let Some(dst) = forwarded_entry_binding(function, entry_edge, bases, dst_place, dst_base)
+    else {
         return false;
     };
     if !matches!(
@@ -800,7 +820,7 @@ pub(in crate::auto_vectorize) fn proves_forwarded_block_parameter_disjointness(
             continue;
         };
         saw_load = true;
-        if let Some(src) = forwarded_entry_binding(entry_edge, bases, place, base) {
+        if let Some(src) = forwarded_entry_binding(function, entry_edge, bases, place, base) {
             if src.root_place != dst.root_place {
                 if !root_place_is_distinct_known_storage(structural, src.root_place) {
                     return false;
@@ -875,6 +895,10 @@ pub(in crate::auto_vectorize) fn proves_forwarded_block_parameter_disjointness(
             if place == dst_place
                 || place == dst.root_place
                 || bases.slot_for_register(base.root_vreg()).is_some()
+                || entry_edge
+                    .structural_bindings
+                    .iter()
+                    .any(|binding| binding.semantic.parameter == place)
                 || !root_place_is_distinct_known_storage(structural, place)
             {
                 return false;
@@ -1174,12 +1198,12 @@ mod tests {
                 destination_pointer,
             ),
         ]);
-        let bases = reduction::ForwardedBases::parse(&header).expect("valid forwarded bases");
-
         let (mut function, _, _, _) = crate::auto_vectorize::tests::build_loop_fixture(
             target::NativeTarget::linux_x64(),
             crate::auto_vectorize::tests::TestLoopKind::I32Copy,
         );
+        let bases =
+            reduction::ForwardedBases::parse(&function, &header).expect("valid forwarded bases");
         let idx_val = ValueId::new(120).unwrap();
         let val_id = ValueId::new(132).unwrap();
         let obligation = ObligationId::new(1).unwrap();
@@ -1460,7 +1484,6 @@ mod tests {
                 dst_ptr,
             ),
         ]);
-        let bases = reduction::ForwardedBases::parse(&header).expect("valid forwarded bases");
 
         let idx_val = ValueId::new(120).unwrap();
         let val_id = ValueId::new(132).unwrap();
@@ -1639,6 +1662,8 @@ mod tests {
         }];
         let check = |src_slot: LocalStorageSlotId, src_frame_offset: u32| {
             let (function, place_index) = build_fn(src_slot, src_frame_offset);
+            let bases = reduction::ForwardedBases::parse(&function, &header)
+                .expect("valid forwarded bases");
             proves_forwarded_block_parameter_disjointness(ForwardedMapDisjointness {
                 function: &function,
                 structural: Some(&contract),
@@ -1660,5 +1685,346 @@ mod tests {
         assert!(!check(root_slot, 1500));
         // Negative: mismatched local slot fails closed.
         assert!(!check(other_slot, 0));
+    }
+
+    #[test]
+    fn forwarded_bases_parse_admits_dead_frame_address_and_rejects_live_unpaired_address() {
+        let header_block = BlockId::new(71).unwrap();
+        let source_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: header_block,
+            place: PlaceId::new(6).unwrap(),
+        };
+        let destination_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: header_block,
+            place: PlaceId::new(7).unwrap(),
+        };
+        let source_addr_reg = VirtualRegisterId(25);
+        let destination_addr_reg = VirtualRegisterId(26);
+        let dead_consumer_reg = VirtualRegisterId(27);
+        let make_frame_address =
+            |id: u32, slot: LocalStorageSlotId, reg: VirtualRegisterId| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                constraint: RegisterConstraintKey::instruction(0),
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: reg,
+                    class: RegisterClassId(0),
+                    access: RegisterOperandAccess::Def,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+
+        let header = empty_entry(vec![
+            make_frame_address(52, source_slot, source_addr_reg),
+            make_frame_address(53, destination_slot, destination_addr_reg),
+        ]);
+        let (mut function, _, _, _) = crate::auto_vectorize::tests::build_loop_fixture(
+            target::NativeTarget::linux_x64(),
+            crate::auto_vectorize::tests::TestLoopKind::I32Copy,
+        );
+
+        // Positive: dead orphaned FrameAddress rows left by local_slot_forwarding
+        // count toward the header prefix and record forwarded slots without a reload register.
+        let parsed = reduction::ForwardedBases::parse(&function, &header)
+            .expect("dead forwarded FrameAddress prefix must parse");
+        assert_eq!(parsed.instruction_count(), 2);
+        assert!(parsed.has_forwarded_slot(source_slot));
+        assert!(parsed.has_forwarded_slot(destination_slot));
+        assert_eq!(parsed.slot_for_register(source_addr_reg), None);
+        assert!(!parsed.forwards(source_slot, source_addr_reg));
+
+        // Negative twin: if an unpaired FrameAddress register is still read anywhere
+        // in the function, parsing must fail closed.
+        function.blocks[0].instructions.push(simple_inst(
+            99,
+            SelectedInstructionKind::CopyI64,
+            source_addr_reg,
+            dead_consumer_reg,
+        ));
+        assert!(
+            reduction::ForwardedBases::parse(&function, &header).is_none(),
+            "live unpaired FrameAddress must fail closed"
+        );
+    }
+
+    #[test]
+    fn forwarded_direct_source_and_destination_bases_prove_disjointness_and_fail_closed() {
+        use operation_operands::values::AbstractStructuralBinding;
+        use selected_instructions::{
+            FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockOrigin,
+            SelectedStructuralBinding, SelectedStructuralTransport, SelectedSuccessorRole,
+        };
+        use semantic_vocabulary::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+        use target_vocabulary::LegalizedStructuralContract;
+        use terminal_psi::{
+            StructuralAccess, StructuralArgument, StructuralMultiplicity,
+            StructuralPlaceDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+        };
+
+        let root_place = PlaceId::new(1).unwrap();
+        let source_place = PlaceId::new(6).unwrap();
+        let destination_place = PlaceId::new(7).unwrap();
+        let root_slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: root_place,
+        };
+        let header_block = BlockId::new(71).unwrap();
+        let source_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: header_block,
+            place: source_place,
+        };
+        let destination_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: header_block,
+            place: destination_place,
+        };
+
+        let root_type = StructuralTypeId::new(8).unwrap();
+        let contract = LegalizedStructuralContract {
+            result: None,
+            structural_types: vec![StructuralTypeDeclaration {
+                id: root_type,
+                declaration_identity: Default::default(),
+                identity: Default::default(),
+                shape: StructuralTypeShape::FixedArray {
+                    element: root_type,
+                    length: terminal_psi::ArrayExtent::Literal(3116),
+                },
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            }]
+            .into(),
+            parameters: std::sync::Arc::from([]),
+            structural_places: std::sync::Arc::from([
+                StructuralPlaceDeclaration {
+                    id: root_place,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(1).unwrap(),
+                        structural_type: root_type,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: source_place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: header_block,
+                        position: 0,
+                    },
+                },
+                StructuralPlaceDeclaration {
+                    id: destination_place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: header_block,
+                        position: 1,
+                    },
+                },
+            ]),
+            entry_claims: std::sync::Arc::from([]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        };
+
+        let root_base_reg = VirtualRegisterId(4);
+        let dead_source_addr_reg = VirtualRegisterId(25);
+        let dead_destination_addr_reg = VirtualRegisterId(26);
+        let source_direct_reg = VirtualRegisterId(95);
+        let destination_direct_reg = VirtualRegisterId(97);
+
+        let make_frame_address =
+            |id: u32, slot: LocalStorageSlotId, reg: VirtualRegisterId| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                constraint: RegisterConstraintKey::instruction(0),
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: reg,
+                    class: RegisterClassId(0),
+                    access: RegisterOperandAccess::Def,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+
+        let header = empty_entry(vec![
+            make_frame_address(52, source_slot, dead_source_addr_reg),
+            make_frame_address(53, destination_slot, dead_destination_addr_reg),
+        ]);
+
+        let index_value = ValueId::new(133).unwrap();
+        let stored_value = ValueId::new(134).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([9; 32]);
+        let load_instruction = SelectedInstructionId(56);
+        let store_instruction = SelectedInstructionId(59);
+
+        let check = |entry_source_offset: u32,
+                     actual_source_offset: u32,
+                     include_header_slots: bool| {
+            let (mut function, _, _, _) = crate::auto_vectorize::tests::build_loop_fixture(
+                target::NativeTarget::linux_x64(),
+                crate::auto_vectorize::tests::TestLoopKind::I32Copy,
+            );
+            function.blocks[0].origin = SelectedBlockOrigin::Source(BlockId::new(1).unwrap());
+            function.blocks[0].instructions = vec![
+                make_frame_address(10, root_slot, root_base_reg),
+                simple_inst(
+                    11,
+                    SelectedInstructionKind::AddressOffset {
+                        byte_offset: actual_source_offset,
+                    },
+                    root_base_reg,
+                    source_direct_reg,
+                ),
+                simple_inst(
+                    12,
+                    SelectedInstructionKind::AddressOffset { byte_offset: 2942 },
+                    root_base_reg,
+                    destination_direct_reg,
+                ),
+            ];
+            function.memory_accesses = vec![
+                SelectedMemoryAccess {
+                    instruction: load_instruction,
+                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(135).unwrap()),
+                    place: source_place,
+                    byte_offset: 0,
+                    byte_count: 1,
+                    role: SelectedMemoryAccessRole::ReadIndexedPrimitive {
+                        index: index_value,
+                        stride: 1,
+                        extent: Some(173),
+                        obligation,
+                        accepted_fact,
+                    },
+                },
+                SelectedMemoryAccess {
+                    instruction: store_instruction,
+                    origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(137).unwrap()),
+                    place: destination_place,
+                    byte_offset: 0,
+                    byte_count: 1,
+                    role: SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                        index: index_value,
+                        value: stored_value,
+                        stride: 1,
+                        extent: Some(173),
+                        obligation,
+                        accepted_fact,
+                    },
+                },
+            ];
+            let entry_edge = SelectedSuccessor {
+                role: SelectedSuccessorRole::EdgeTransferContinuation,
+                psi_edge: Some(EdgeId::new(91).unwrap()),
+                block: SelectedBlockId(11),
+                source_target: header_block,
+                bindings: Vec::new(),
+                structural_bindings: vec![
+                    SelectedStructuralBinding {
+                        semantic: AbstractStructuralBinding {
+                            parameter: source_place,
+                            argument: StructuralArgument {
+                                place: root_place,
+                                path: Vec::new().into(),
+                                access: StructuralAccess::SharedBorrow,
+                            },
+                        },
+                        transport: SelectedStructuralTransport::Address {
+                            base: SelectedAddressBase::Register(root_base_reg),
+                            byte_offset: entry_source_offset,
+                            byte_count: 173,
+                            destination: source_slot,
+                        },
+                        source_indices: Vec::new(),
+                    },
+                    SelectedStructuralBinding {
+                        semantic: AbstractStructuralBinding {
+                            parameter: destination_place,
+                            argument: StructuralArgument {
+                                place: root_place,
+                                path: Vec::new().into(),
+                                access: StructuralAccess::MutableBorrow,
+                            },
+                        },
+                        transport: SelectedStructuralTransport::Address {
+                            base: SelectedAddressBase::Register(root_base_reg),
+                            byte_offset: 2942,
+                            byte_count: 173,
+                            destination: destination_slot,
+                        },
+                        source_indices: Vec::new(),
+                    },
+                ],
+                structural_case: None,
+                work: Vec::new(),
+            };
+            let used_header = if include_header_slots {
+                header.clone()
+            } else {
+                empty_entry(Vec::new())
+            };
+            let bases = reduction::ForwardedBases::parse(&function, &used_header)
+                .expect("valid forwarded bases");
+            let place_index = MemoryPlaceIndex::build(&function);
+            let dag = vec![VecDagNode::Load {
+                lane_bytes: 1,
+                base: BasePointerSource::Direct {
+                    ptr_vreg: source_direct_reg,
+                },
+                place: source_place,
+                instruction: load_instruction,
+                tap_elements: 0,
+                offset_exact: true,
+            }];
+            proves_forwarded_block_parameter_disjointness(ForwardedMapDisjointness {
+                function: &function,
+                structural: Some(&contract),
+                entry_edge: &entry_edge,
+                bases: &bases,
+                limit: LoopLimit::Constant(172),
+                elem_size: 1,
+                dst_place: destination_place,
+                dst_base: BasePointerSource::Direct {
+                    ptr_vreg: destination_direct_reg,
+                },
+                store_instruction,
+                dag: &dag,
+                place_index: &place_index,
+            })
+        };
+
+        // Positive: disjoint forwarded fields [1730, 1903) and [2942, 3115) in owned local slot.
+        assert!(check(1730, 1730, true));
+        // Negative: overlapping range [2900, 3073) vs [2942, 3115) fails closed.
+        assert!(!check(2900, 2900, true));
+        // Negative: actual direct pointer offset disagrees with entry binding fails closed.
+        assert!(!check(1730, 2942, true));
+        // Negative: missing forwarded header slot witness fails closed.
+        assert!(!check(1730, 1730, false));
     }
 }
