@@ -162,6 +162,12 @@ public data PropertyCalls {
     property_reply: Symbol in Entry::Loaded;
 }
 
+public machine load_randr(
+) -> u64 {
+    let library_name: [u8; 15] = "libXrandr.so.2\0";
+    Loader::load(@library_name[0], 2)
+}
+
 public machine load_bridge(
 ) -> u64 {
     let library_name: [u8; 16] = "libX11-xcb.so.1\0";
@@ -315,6 +321,49 @@ public machine read_default(
 }
 
 public boundary trait Calls {
+    machine query_pointer(
+        display: u64,
+        root: u64,
+        root_return: @mutable u64,
+        child: @mutable u64,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        local_x: @mutable i32,
+        local_y: @mutable i32,
+        modifiers: @mutable u32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine randr_query(
+        display: u64,
+        major: @mutable i32,
+        minor: @mutable i32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_resources(
+        display: u64,
+        root: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_info(
+        display: u64,
+        resources: u64,
+        identifier: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_free(
+        allocation: u64,
+        symbol: @Symbol in Entry::Loaded
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine lookup(
         display: u64,
         key: u8,
@@ -720,6 +769,49 @@ Arm64Calling satisfies |abi|::CallingPolicy {
 }
 
 boundary trait X64Imports: |abi|::Calling<X64Calling> {
+    machine query_pointer(
+        display: u64,
+        root: u64,
+        root_return: @mutable u64,
+        child: @mutable u64,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        local_x: @mutable i32,
+        local_y: @mutable i32,
+        modifiers: @mutable u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine randr_query(
+        display: u64,
+        major: @mutable i32,
+        minor: @mutable i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_resources(
+        display: u64,
+        root: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_info(
+        display: u64,
+        resources: u64,
+        identifier: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_free(
+        allocation: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine lookup(
         display: u64,
         key: u8,
@@ -1088,6 +1180,54 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
 }
 
 X64Calls satisfies Calls {
+    machine query_pointer(
+        display: u64,
+        root: u64,
+        root_return: @mutable u64,
+        child: @mutable u64,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        local_x: @mutable i32,
+        local_y: @mutable i32,
+        modifiers: @mutable u32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        X64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine randr_query(
+        display: u64,
+        major: @mutable i32,
+        minor: @mutable i32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        X64Imports::randr_query(display, major, minor, symbol)
+    }
+
+    machine randr_resources(
+        display: u64,
+        root: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64 {
+        X64Imports::randr_resources(display, root, symbol)
+    }
+
+    machine randr_info(
+        display: u64,
+        resources: u64,
+        identifier: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64 {
+        X64Imports::randr_info(display, resources, identifier, symbol)
+    }
+
+    machine randr_free(
+        allocation: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) {
+        X64Imports::randr_free(allocation, symbol)
+    }
+
     machine lookup(
         display: u64,
         key: u8,
@@ -1498,6 +1638,49 @@ X64Calls satisfies Calls {
 }
 
 boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
+    machine query_pointer(
+        display: u64,
+        root: u64,
+        root_return: @mutable u64,
+        child: @mutable u64,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        local_x: @mutable i32,
+        local_y: @mutable i32,
+        modifiers: @mutable u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::GlobalInputObservation;
+
+    machine randr_query(
+        display: u64,
+        major: @mutable i32,
+        minor: @mutable i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_resources(
+        display: u64,
+        root: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_info(
+        display: u64,
+        resources: u64,
+        identifier: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine randr_free(
+        allocation: u64,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine lookup(
         display: u64,
         key: u8,
@@ -1866,6 +2049,54 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
 }
 
 Arm64Calls satisfies Calls {
+    machine query_pointer(
+        display: u64,
+        root: u64,
+        root_return: @mutable u64,
+        child: @mutable u64,
+        root_x: @mutable i32,
+        root_y: @mutable i32,
+        local_x: @mutable i32,
+        local_y: @mutable i32,
+        modifiers: @mutable u32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        Arm64Imports::query_pointer(display, root, root_return, child, root_x, root_y, local_x, local_y, modifiers, symbol)
+    }
+
+    machine randr_query(
+        display: u64,
+        major: @mutable i32,
+        minor: @mutable i32,
+        symbol: @Symbol in Entry::Loaded
+    ) -> i32 {
+        Arm64Imports::randr_query(display, major, minor, symbol)
+    }
+
+    machine randr_resources(
+        display: u64,
+        root: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64 {
+        Arm64Imports::randr_resources(display, root, symbol)
+    }
+
+    machine randr_info(
+        display: u64,
+        resources: u64,
+        identifier: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) -> u64 {
+        Arm64Imports::randr_info(display, resources, identifier, symbol)
+    }
+
+    machine randr_free(
+        allocation: u64,
+        symbol: @Symbol in Entry::Loaded
+    ) {
+        Arm64Imports::randr_free(allocation, symbol)
+    }
+
     machine lookup(
         display: u64,
         key: u8,

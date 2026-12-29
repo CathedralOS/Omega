@@ -97,6 +97,14 @@ for that screen. Pass only those bytes and a case-sensitive name to
 The result distinguishes zero from a missing or malformed setting.
 Applications choose their own units and fallback policy.
 
+For monitor geometry, pass a root position from `linux::x11_pointer_position`
+or a point in root pixels to `linux::x11_monitor`. It returns the active
+monitor at that point, falling back to the first active monitor. The
+rectangle is in pixels and the physical size is in millimeters. Width zero
+means no monitor was found. An output may report zero physical dimensions.
+The first query loads `libXrandr.so.2` if available and requires RandR 1.2
+or newer. Closing the display releases the library.
+
 The X11 backend opens `libX11-xcb.so.1` when available. It sends a
 checked property request on the existing X connection so a disappearing
 settings owner can fail without closing the application. A missing bridge
