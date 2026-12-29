@@ -1244,6 +1244,8 @@ public data BoundaryFieldPath [copy] {
     is_length: bool8;
     require_nonneg: bool8;
     param_index: u32;
+    has_index: bool8;
+    index_const: u64;
     offsets: [u32; 16];
     depth: u64;
 }

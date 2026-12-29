@@ -87,7 +87,8 @@ public machine test_assembly_target_and_fence_hint_twins()
     //  17..19: "sy"
     //  19..22: "bad"
     //  22..29: "unknown"
-    let source: @[u8] = "noplfencepausedmbsybadunknown";
+    //  29..34: "yield"
+    let source: @[u8] = "noplfencepausedmbsybadunknownyield";
     let decoded: @[u8] = "";
 
     mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
@@ -279,6 +280,36 @@ public machine test_assembly_target_and_fence_hint_twins()
         @mutable program
     );
     |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // AArch64 yield carries target information without a register operation.
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(29u32, 34u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 1u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        declaration,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    |support|::require_ok(|lowered_program|::assembly_target_at(@program, 0u64) == |lowered_program|::ASM_WIRE_TARGET_AARCH64);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0506u32, 0u64) == 0u32);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_REGISTER_ACCESS, 0x0509u32, 0u64) == 0u32);
 
     // Negative twin 3: unknown mnemonic `"unknown"` fails closed.
     |assembly|::asm_instructions_set(

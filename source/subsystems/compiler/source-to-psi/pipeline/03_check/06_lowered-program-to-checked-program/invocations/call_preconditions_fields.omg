@@ -25,10 +25,7 @@ machine call_param_field_bound_extra(
     arg_val: u32,
     bound: |lowered_program|::ParameterFieldBound
 ) -> bool8 {
-    let block: u64 = match caller_machine_idx > 0u32 && ((caller_machine_idx as u64) - 1u64) < program.machines.length && block_idx > 0u32 {
-        true -> ((block_idx as u64) - 1u64) -| (|lowered_program|::machines_at(program, (caller_machine_idx as u64) - 1u64).block_start as u64),
-        false -> workspace.dominators.length
-    };
+    let block: u64 = |cp_shared|::caller_block_slot(program, workspace, caller_machine_idx, block_idx);
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
     let requirement_minimum: i128 = match bound.lower {
         false -> 0i128,
@@ -1732,13 +1729,27 @@ machine prove_indexed_param_field_bound(
                 false -> 0u32
             }
     };
-    let outcome: bool8 = match bound.index_param != 0u32 && index_value == 0u32 {
+    indexed_argument_holds(program, facts, block_idx, machine_idx, workspace, verdict, arg_value, index_value, bound)
+}
+
+machine indexed_argument_holds(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_idx: u32,
+    machine_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    arg_value: u32,
+    index_value: u32,
+    bound: |lowered_program|::ParameterFieldBound
+) -> bool8 {
+    let outcome: bool8 = match !bound.has_index || (bound.index_param != 0u32 && index_value == 0u32) {
         true -> false,
         false ->
             |parameter_indices|::param_index_bound_holds(program, block_idx, machine_idx, workspace, verdict, arg_value, index_value, bound) || cp_indexed_branch_pfb_holds(
                 program,
                 facts,
-                block_idx,
+                |cp_shared|::caller_block_slot(program, workspace, machine_idx, block_idx),
                 workspace,
                 verdict,
                 arg_value,
@@ -2044,22 +2055,21 @@ machine pfb_field_projection_call_holds(
     }
 }
 
-// Pass 8 (P8-9): constant-index `OP_INDEX_READ` dominating branch discharge for
-// `ParameterFieldBound` (`has_index && index_param == 0`, `depth <= 1`, e.g. `name[7] == 0`, `input.tokens[0] >= 2`).
+// A dominating comparison can establish a constant-index bound only on the
+// same immutable collection and the same element.
 machine cp_indexed_branch_pfb_holds(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
-    block_idx: u32,
+    block: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     arg_value: u32,
     bound: |lowered_program|::ParameterFieldBound
 ) -> bool8 {
-    let block: u64 = (block_idx as u64) -| 1u64;
-    let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
-    let outcome: bool8 = match !bound.has_index || bound.index_param != 0u32 || bound.is_length || bound.depth > 1u64 || block_idx == 0u32 || block >= workspace.dominators.length {
+    let outcome: bool8 = match !bound.has_index || bound.index_param != 0u32 || bound.is_length || bound.depth > 1u64 || block >= workspace.dominators.length {
         true -> false,
         false -> {
+            let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
             let argument_base: u32 = peel_borrow_idx(program, arg_value, 4u8);
             let argument_base_local: u32 = |branch_bounds|::stable_local(program, argument_base);
             let initial_interval: |cp_shared|::CpInterval = |cp_shared|::CpInterval { .. };
@@ -2104,7 +2114,8 @@ machine cp_indexed_branch_pfb_holds(
                     false -> negative_branch_interval.max_val <= endpoint
                 }
             );
-            lo_ok && hi_ok && (negative_branch_interval.has_min || negative_branch_interval.has_max)
+            lo_ok && hi_ok && (negative_branch_interval.has_min || negative_branch_interval.has_max) && (!negative_branch_interval.has_min || !negative_branch_interval.has_max
+                || negative_branch_interval.min_val <= negative_branch_interval.max_val)
         }
     };
     outcome
@@ -2121,9 +2132,14 @@ machine cp_indexed_branch_pfb_holds(
             false -> {
                 let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, val);
                 let row: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
-                match row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF {
-                    true -> peel_borrow_idx(program, row.arg_a, fuel - 1u8),
-                    false -> immutable_initializer
+                match {
+                    row.op == |lowered_program|::OP_BORROW -> peel_borrow_idx(program, row.arg_a, fuel - 1u8),
+                    // An immutable array is its own snapshot, even if its
+                    // initializer was a call or a read through a reference.
+                    row.op == |lowered_program|::OP_FIELD_READ -> immutable_initializer,
+                    |branch_bounds|::stable_local(program, val) != 0 -> val,
+                    row.op == |lowered_program|::OP_DEREF -> peel_borrow_idx(program, row.arg_a, fuel - 1u8),
+                    _ -> immutable_initializer
                 }
             }
         };
@@ -2189,11 +2205,24 @@ machine cp_indexed_branch_pfb_holds(
         arg_loc: u32,
         bound: |lowered_program|::ParameterFieldBound
     ) -> bool8 {
-        let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, expr_id);
-        let row: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
-        let read_id: u32 = match row.op == |lowered_program|::OP_CAST && row.arg_a != 0u32 {
-            true -> |branch_bounds|::unique_immutable_init(program, row.arg_a),
-            false -> immutable_initializer
+        let initial: u32 = |branch_bounds|::unique_immutable_init(program, expr_id);
+        let widened: u32 = |branch_bounds|::before_widening(program, facts, initial);
+        let subject: u32 = |branch_bounds|::unique_immutable_init(program, widened);
+        let row: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, subject);
+        let read_id: u32 = match row.op == |lowered_program|::OP_CAST && row.arg_a != 0u32 && row.arg_a < subject && row.imm_u64 == 0 && row.arg_b == 0
+                && row.selection == 0 {
+            false -> subject,
+            true -> {
+                let source: u32 = |branch_bounds|::unwrap_integer_carrier(facts, |cp_shared|::cp_inst(program, row.arg_a).type_id as u32);
+                let destination: u32 = |branch_bounds|::unwrap_integer_carrier(facts, row.type_id as u32);
+                match source != |lowered_types|::TYPE_NONE && destination != |lowered_types|::TYPE_NONE && (source == destination || |cverdict|::exact_arithmetic_proved_at(
+                        verdict,
+                        (subject as u64) - 1
+                    )) {
+                    true -> |branch_bounds|::unique_immutable_init(program, row.arg_a),
+                    false -> subject
+                }
+            }
         };
         let right_instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, read_id);
         let outcome: bool8 = match right_instruction.op != |lowered_program|::OP_INDEX_READ || !idx_const_eq(

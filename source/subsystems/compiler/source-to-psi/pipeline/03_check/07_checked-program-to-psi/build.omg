@@ -30,8 +30,10 @@ machine build(
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
     _ = builder.tests.group::<|invocation_tests|::InvocationTests::run>();
     _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::run>();
+    _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::boundary_providers>();
     _ = builder.tests.group::<|stage07_tests|::Stage07Wave2Tests::run>();
     _ = builder.tests.group::<|stage07_tests|::Stage07WriteCapacityTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::ExtendedOpcodeTests::run>();
+    _ = builder.tests.group::<|ext_op_tests|::ExtendedOpcodeTests::checked_values>();
     _ = builder.tests.group::<|ext_op_tests|::RefWriteNllViewTests::run>();
 }

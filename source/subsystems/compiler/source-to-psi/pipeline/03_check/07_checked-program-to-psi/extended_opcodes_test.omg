@@ -62,6 +62,10 @@ public trait ExtendedOpcodeTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
+
+    machine checked_values()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
 }
 
 machine check(
@@ -5110,10 +5114,167 @@ public machine test_restricted_atomic_access_twins()
     |publisher|::release_arena(move _test_arena);
 }
 
+public machine test_shared_constant_borrow_twins()
+    satisfies ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_constant_borrow(|typed_table|::REF_ACCESS_SHARED, |typed_table|::TYPE_U64, true);
+    check_constant_borrow(|typed_table|::REF_ACCESS_MUTABLE, |typed_table|::TYPE_U64, false);
+    check_constant_borrow(|typed_table|::REF_ACCESS_WRITE_ONLY, |typed_table|::TYPE_U64, false);
+    check_constant_borrow(|typed_table|::REF_ACCESS_SHARED, |typed_table|::TYPE_U32, false);
+}
+
+machine check_constant_borrow(
+    access: u32,
+    referent: u32,
+    accepted: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    let resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    let verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable publication: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publication);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    types.pool.count = 21u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0, 64);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0, 32);
+    seed_pool_type(@mutable types, 21, |typed_table|::TY_KIND_REFERENCE, referent, access);
+    let source: u32 = |lowered_program|::append_inst(@mutable program, 1, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 42);
+    let loan: u32 = |lowered_program|::append_inst(@mutable program, 1, |lowered_program|::OP_BORROW, 21, source, access, 0);
+    check(source == 1 && loan == 2);
+    |arenas_mod|::set_val_remap(@mutable arenas, 0, 1);
+    |arenas_mod|::set_val_types(@mutable arenas, 0, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    mutable state: |block_state|::MachineBlockState = fresh_state();
+    |instructions|::emit_borrow_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::insts_at(@program, 1),
+        1,
+        0,
+        0,
+        0,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    let place: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 1);
+    match accepted {
+        true -> {
+            check(state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 1);
+            check(place.id != 0 && place.storage != 0 && place.access == |decl_tags|::ACCESS_SHARED_BORROW);
+        },
+        false -> check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.struct_op_count == 0 && place.id == 0)
+    };
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move publication);
+}
+
+public machine test_fixed_array_dereference_twins()
+    satisfies ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_array_read(|typed_table|::REF_ACCESS_SHARED, |decl_tags|::ACCESS_SHARED_BORROW, false, true);
+    check_array_read(|typed_table|::REF_ACCESS_MUTABLE, |decl_tags|::ACCESS_MUTABLE_BORROW, false, true);
+    check_array_read(|typed_table|::REF_ACCESS_WRITE_ONLY, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, false, false);
+    check_array_read(|typed_table|::REF_ACCESS_SHARED, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, false, false);
+    check_array_read(|typed_table|::REF_ACCESS_SHARED, |decl_tags|::ACCESS_SHARED_BORROW, true, false);
+}
+
+machine check_array_read(
+    reference_access: u32,
+    place_access: u8,
+    owns_linear_claim: bool8,
+    readable: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    let resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    let verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable publication: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable publication);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+    types.pool.count = 21u32;
+    types.pool.length_count = 1u32;
+    _ = |typed_table|::set_pool_length_at(@mutable types.pool, 0u64, |typed_table|::FixedArrayLength::Literal { value: 4u64 });
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U64, 1u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, reference_access);
+    let declared: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 20, true, @mutable arenas.storage_types, @mutable workspace.input);
+    let storage_id: u64 = match declared {
+        |storage|::Declaration::Ready { id } -> id,
+        _ -> 0
+    };
+    check(storage_id != 0);
+    let parameter: u64 = |codec|::declare_parameter_place(@mutable workspace.input, 0, storage_id, place_access, false);
+    check(parameter == 1);
+    let source: u64 = |codec|::bind_parameter_place(@mutable workspace.input, 0);
+    check(source != 0);
+    match owns_linear_claim && storage_id > 0 && storage_id <= workspace.input.structural_types.length {
+        true -> {
+            workspace.input.structural_types[storage_id - 1].owns_linear_claim = true;
+        },
+        false -> {}
+    };
+    let operand: u32 = |lowered_program|::append_inst(@mutable program, 1, |lowered_program|::OP_PARAM, 21, 1, 0, 0);
+    let read: u32 = |lowered_program|::append_inst(@mutable program, 1, |lowered_program|::OP_DEREF, 20, operand, 0, 0);
+    check(operand == 1 && read == 2);
+    |arenas_mod|::set_value_places(@mutable arenas, 0, |projection|::Place { id: source, storage: storage_id, access: place_access,.. });
+    mutable state: |block_state|::MachineBlockState = fresh_state();
+    |instructions|::emit_deref_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::insts_at(@program, 1),
+        1,
+        0,
+        0,
+        1,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    let copied: |projection|::Place = |arenas_mod|::value_places_at(@arenas, 1);
+    match readable {
+        true -> {
+            check(state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 1);
+            check(copied.id != 0 && copied.id != source && copied.storage == storage_id && copied.access == |decl_tags|::ACCESS_OWNED);
+            check(workspace.input.struct_ops.length > 0 && workspace.input.struct_ops[0].op_tag == |structural_operation_encode|::OP_STRUCTURAL_LEAF_COPY
+                && workspace.input.struct_ops[0].id_a == source);
+        },
+        false -> check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.struct_op_count == 0 && copied.id == 0)
+    };
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move publication);
+}
+
 // Positive and fail-closed negative twins for 128-bit narrowing and cross-sign exact casts
 // (i128 -> i64, i128 -> u32, u128 -> u64, i128 -> u128, u128 -> i128) through emit_one_inst.
 public machine test_128bit_narrowing_exact_cast_twins()
-    satisfies ExtendedOpcodeTests::run
+    satisfies ExtendedOpcodeTests::checked_values
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -5433,6 +5594,48 @@ public machine test_128bit_narrowing_exact_cast_twins()
                 @mutable companion_names
             );
             check(st_overflow.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+            // A guard can narrow this same value at a proved cast. A
+            // range disjoint from the producer must never be evidence.
+            |cverdict|::set_value_range(@mutable verdict, 5u32, |cverdict|::Interval { known: true, minimum: 10i128, maximum: 5000000000i128 });
+            |cverdict|::set_value_range(@mutable verdict, 14u32, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 9i128 });
+            mutable contradictory: |block_state|::MachineBlockState = fresh_state();
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 13u64),
+                13u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable contradictory,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(contradictory.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+
+            |cverdict|::set_value_range(@mutable verdict, 14u32, |cverdict|::Interval { known: true, minimum: 10i128, maximum: 255i128 });
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lowered_program|::insts_at(@program, 13u64),
+                13u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable st,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            check(st.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.evidence_seal_count == 6u64);
 
             // Negative twin 4: missing operand bounds fails closed.
             mutable st_missing: |block_state|::MachineBlockState = fresh_state();

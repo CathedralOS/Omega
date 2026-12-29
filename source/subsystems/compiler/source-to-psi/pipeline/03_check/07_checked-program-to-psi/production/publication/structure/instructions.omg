@@ -34,6 +34,7 @@ use {psi_artifact_codec}/integer_evidence.omg as int_facts;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -1151,6 +1152,59 @@ machine emit_machine_value_op(
     };
 }
 
+// Shared references to scalar constants need addressable storage. Named
+// values and projections must keep the identity of their original places.
+machine emit_constant_borrow(
+    typed: @|typed_table|::LoweredTypes,
+    loan: |lowered_ir|::LoweredInst,
+    constant: |lowered_ir|::LoweredInst,
+    slot: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) {
+    let reference: u32 = loan.type_id as u32;
+    let referent: u32 = |typed_table|::type_data_a(@typed.pool, reference);
+    let value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), loan.arg_a);
+    let code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), loan.arg_a);
+    let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(code);
+    match {
+        loan.arg_b != |typed_table|::REF_ACCESS_SHARED || loan.imm_u64 != 0 || loan.selection != 0 || |typed_table|::type_kind(@typed.pool, reference) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, reference) != |typed_table|::REF_ACCESS_SHARED || constant.type_id != referent || constant.selection != 0 || !|storage|::scalar_referent(typed, referent) || value == 0 || !|scalar_body|::same_type(carrier, |storage|::scalar_type_for_type_id(typed, referent)) -> {
+            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+        },
+        _ -> {
+            let place: |projection|::Place = materialize_scalar(value, carrier, |declaration|::ACCESS_SHARED_BORROW, state, workspace);
+            workspace.value_places_dirty = true;
+            |arenas_mod|::set_value_places(arenas, slot, place);
+        }
+    };
+}
+
+machine materialize_scalar(
+    value: u64,
+    carrier: |scalar_body|::ScalarType,
+    access: u8,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |projection|::Place {
+    let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
+    let cell: u64 = match storage == 0 {
+        true -> 0,
+        false -> |canonical_publish|::push_primitive_local(@mutable workspace.input, state.next_op_id, storage, value)
+    };
+    let place: |projection|::Place = match cell == 0 {
+        true -> {
+            state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+            |projection|::Place { .. }
+        },
+        false -> {
+            advance_op_and_value(state, true, false);
+            |projection|::Place { id: cell, storage: storage, access: access, .. }
+        }
+    };
+    place
+}
+
 machine emit_borrow_op(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -1168,8 +1222,15 @@ machine emit_borrow_op(
     requires inst_slot <= 2147483647u64
 {
     let type_id: u32 = instruction.type_id as u32;
+    let source: u64 = instruction.arg_a as u64;
+    let producer: |lowered_ir|::LoweredInst = match source > inst_base && source <= inst_slot && source <= program.insts.length {
+        true -> |lowered_ir|::insts_at(program, source - 1),
+        false -> |lowered_ir|::LoweredInst { .. }
+    };
     match {
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
+        producer.op == |lowered_ir|::OP_CONST_INT || producer.op == |lowered_ir|::OP_CONST_UINT || producer.op == |lowered_ir|::OP_CONST_INTEGER128 || producer.op == |lowered_ir|::OP_CONST_BOOL || producer.op == |lowered_ir|::OP_CONST_FLOAT ->
+            emit_constant_borrow(typed, instruction, producer, inst_slot, state, workspace, arenas),
         |arenas_mod|::needs_value_at(arenas, inst_slot) && |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, type_id)) -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;
@@ -1213,10 +1274,61 @@ machine emit_deref_op(
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
         |place_uses|::observes_place(program, inst_slot) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, type_id)) ->
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+        |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_ARRAY -> {
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = copy_array_referent(typed, program, instruction, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
         |scalar_views|::handles(typed, instruction) ->
             emit_scalar_view_op(typed, program, instruction, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
     };
+}
+
+// A by-value read through a fixed-array reference produces a fresh owned
+// array. The reference remains a loan. Only the same whole, readable array
+// can feed this copy, and the structural declaration must permit copying.
+machine copy_array_referent(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let operand: u64 = instruction.arg_a as u64;
+    let array_type: u32 = instruction.type_id as u32;
+    let type_slot: u64 = (array_type as u64) -| 1;
+    let outcome: |block_state|::MachineBlockState = match {
+        operand == 0 || operand > slot || operand > program.insts.length || operand > arenas.value_places.length -> invalid,
+        instruction.arg_b != 0 || instruction.imm_u64 != 0 || instruction.selection != 0 || type_slot >= arenas.storage_types.ids.length -> invalid,
+        _ -> {
+            let reference: u32 = |lowered_ir|::insts_at(program, operand - 1).type_id as u32;
+            let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, reference));
+            let source: |projection|::Place = |arenas_mod|::value_places_at(arenas, operand - 1);
+            let storage_id: u64 = |storage|::id_at(@arenas.storage_types, type_slot);
+            match {
+                |typed_table|::type_kind(@typed.pool, reference) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_a(@typed.pool, reference) != array_type ->
+                    invalid,
+                access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
+                |projection|::whole(source) == 0 || source.access != access || source.storage != storage_id -> invalid,
+                storage_id == 0 || storage_id > workspace.input.structural_type_count || storage_id > workspace.input.structural_types.length -> invalid,
+                _ -> {
+                    let shape: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage_id - 1];
+                    mutable empty: |projection|::Projection;
+                    match shape.id == storage_id && shape.shape_tag == |type_wire|::TAG_FIXED_ARRAY && shape.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                            && !shape.owns_linear_claim && shape.descriptor_cleanup {
+                        true -> |place_uses|::capture_field(array_type, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas),
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine emit_load_or_param(
@@ -1737,34 +1849,12 @@ machine emit_store_scalar_local_with_count(
                                     |storage|::scalar_type_for_type_id(typed, local.type_id as u32)
                                 ) {
                                 true -> {
-                                    let storage_id: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, stored_type, false, 0u64);
-                                    let cell: u64 = |canonical_publish|::push_primitive_local(
-                                        @mutable workspace.input,
-                                        state.next_op_id,
-                                        storage_id,
-                                        stored_value
-                                    );
-                                    |arenas_mod|::set_local_places(
-                                        arenas,
-                                        local_slot,
-                                        |projection|::Place {
-                                            id: cell,
-                                            storage: storage_id,
-                                            access: |declaration|::ACCESS_OWNED,
-                                            ..
-                                        }
-                                    );
-                                    match !local.is_mutable {
+                                    let home: |projection|::Place = materialize_scalar(stored_value, stored_type, |declaration|::ACCESS_OWNED, state, workspace);
+                                    |arenas_mod|::set_local_places(arenas, local_slot, home);
+                                    match home.id != 0 && !local.is_mutable {
                                         true -> {
                                             |arenas_mod|::set_local_val(arenas, local_slot, stored_value);
                                             |arenas_mod|::set_local_types(arenas, local_slot, stored_code);
-                                        },
-                                        false -> {}
-                                    };
-                                    state.next_op_id = state.next_op_id +| 1u64;
-                                    match cell == 0u64 || storage_id == 0u64 {
-                                        true -> {
-                                            state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                                         },
                                         false -> {}
                                     };

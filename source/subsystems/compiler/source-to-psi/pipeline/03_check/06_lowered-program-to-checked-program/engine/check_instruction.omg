@@ -5071,6 +5071,32 @@ machine successor_fits(
     outcome
 }
 
+// Keep operand ranges at their definitions. A tighter range established
+// by a branch is valid at the guarded addition only. Retain its two value
+// IDs there so publication can use the checked relation without changing
+// either operand on a sibling path.
+machine retain_arithmetic_evidence(
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    instruction: |lowered_program|::LoweredInst,
+    left_range: |cverdict|::Interval,
+    right_range: |cverdict|::Interval,
+    bounded_sum: bool8
+) {
+    match left_range.known && !|cverdict|::range_known_at(verdict, (instruction.arg_a as u64) -| 1) {
+        true -> |cverdict|::set_value_range(verdict, instruction.arg_a, left_range),
+        false -> {}
+    };
+    match right_range.known && !|cverdict|::range_known_at(verdict, (instruction.arg_b as u64) -| 1) {
+        true -> |cverdict|::set_value_range(verdict, instruction.arg_b, right_range),
+        false -> {}
+    };
+    match bounded_sum {
+        true -> |cverdict|::set_bounded_sum(verdict, slot, |cverdict|::BoundedSum { left: instruction.arg_a, right: instruction.arg_b }),
+        false -> {}
+    };
+}
+
 machine normalize_bitwise_kb_width(
     bits: |s6_kb|::KnownBits,
     target_width: u32
@@ -6090,6 +6116,8 @@ machine check_instruction(
                             let right_operand_slot: u64 = (instruction.arg_b - 1u32) as u64;
                             let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, instruction.arg_a);
                             let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, instruction.arg_b);
+                            let left_range: |cverdict|::Interval = |scalar_facts|::interval(verdict, left_operand_slot, left.range);
+                            let right_range: |cverdict|::Interval = |scalar_facts|::interval(verdict, right_operand_slot, right.range);
                             let a: |cverdict|::Interval = tighten_interval_with_disj_upper(
                                 program,
                                 facts,
@@ -6097,7 +6125,7 @@ machine check_instruction(
                                 instruction.arg_a,
                                 |check_workspace|::branches_slice(workspace),
                                 current,
-                                |scalar_facts|::interval(verdict, left_operand_slot, left.range)
+                                left_range
                             );
                             let b: |cverdict|::Interval = tighten_interval_with_disj_upper(
                                 program,
@@ -6106,7 +6134,7 @@ machine check_instruction(
                                 instruction.arg_b,
                                 |check_workspace|::branches_slice(workspace),
                                 current,
-                                |scalar_facts|::interval(verdict, right_operand_slot, right.range)
+                                right_range
                             );
                             let relation: |branch_bounds|::Order = match operation_code == |lowered_program|::OP_SUB {
                                 false -> |branch_bounds|::Order { less: true, equal: true, greater: true },
@@ -6394,13 +6422,6 @@ machine check_instruction(
                             ) || branch_diff.proved);
                             let base_result: |cverdict|::Interval = match sum {
                                 true -> {
-                                    |cverdict|::set_value_range(verdict, instruction.arg_a, a);
-                                    |cverdict|::set_value_range(verdict, instruction.arg_b, b);
-                                    |cverdict|::set_bounded_sum(
-                                        verdict,
-                                        inst_slot,
-                                        |cverdict|::BoundedSum { left: instruction.arg_a, right: instruction.arg_b }
-                                    );
                                     let strict_midpoint: bool8 = carrier.maximum > carrier.minimum && (|scalar_facts|::strictly_fits_distance(
                                         @mutable workspace.calls,
                                         program,
@@ -6497,14 +6518,9 @@ machine check_instruction(
                             };
                             match (result.known) {
                                 true -> {
-                                    match !|cverdict|::range_known_at(verdict, left_operand_slot) && a.known {
-                                        true -> |cverdict|::set_value_range(verdict, instruction.arg_a, a),
-                                        false -> {}
-                                    };
-                                    match !|cverdict|::range_known_at(verdict, right_operand_slot) && b.known {
-                                        true -> |cverdict|::set_value_range(verdict, instruction.arg_b, b),
-                                        false -> {}
-                                    };
+                                    let guarded_sum: bool8 = operation_code == |lowered_program|::OP_ADD && instruction.imm_u64 == 0u64 && !is_signed
+                                        && carrier.known && (sum || a.maximum < left_range.maximum || b.maximum < right_range.maximum);
+                                    retain_arithmetic_evidence(verdict, inst_slot, instruction, left_range, right_range, guarded_sum);
                                     |cverdict|::set_value_range(verdict, instruction_id, result);
                                     match result.minimum == result.maximum && effective_width <= 64u32 {
                                         true -> {
@@ -6634,6 +6650,10 @@ machine check_instruction(
                                                         instruction_id,
                                                         |cverdict|::unsigned_interval(0u64, 18446744073709551615u64)
                                                     ),
+                                                false -> {}
+                                            };
+                                            match embed_u64_add_ok || disjunctive_u64_add_valid || efb_sub_u64_add_ok || lin_u64_add_ok {
+                                                true -> retain_arithmetic_evidence(verdict, inst_slot, instruction, left_range, right_range, true),
                                                 false -> {}
                                             };
                                             match embed_u64_sub_ok && instruction.arg_a != instruction.arg_b {

@@ -3,6 +3,7 @@
 // share a service, while repeated calls reuse the same declaration.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {wire}/numerics/intrinsics.omg as numerics;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/publication_facts.omg as primitives;
 use {lowered_program_names}/publication_facts.omg as syntax;
@@ -38,6 +39,49 @@ public data Catalog<'storage> {
     applications: @'storage mutable [u32];
     owners: @'storage mutable [u32];
     owner_receivers: @'storage mutable [u32];
+}
+
+// Numeric calls have a sealed toolchain declaration and no source application.
+// Both provider passes must keep the boundary ID in the table while excluding
+// it from source selection. A missing application alone proves nothing.
+public data CallOrigin [copy] {
+    case Invalid;
+    case Numeric;
+    case Declared(id: u32, application: |types|::BoundaryApplication);
+}
+
+public machine call_origin(
+    input: @|codec|::CanonicalPublishInput,
+    typed: @|types|::LoweredTypes,
+    index: u64,
+    application: u32
+) -> CallOrigin {
+    let identity: u64 = application as u64;
+    let outcome: CallOrigin = match {
+        index >= input.boundary_machine_count || index >= input.boundary_machines.length -> CallOrigin::Invalid,
+        _ -> {
+            let boundary: @|codec|::PublishedBoundaryMachineSpec = @input.boundary_machines[index];
+            let primitive: bool8 = boundary.source.execution.tag == |execution|::NUMERIC_PRIMITIVE;
+            match {
+                boundary.id != index + 1 -> CallOrigin::Invalid,
+                primitive || boundary.source.numeric_intrinsic.some -> {
+                    let signature: |numerics|::NumericSignature = |numerics|::numeric_intrinsic_signature(boundary.source.numeric_intrinsic.value);
+                    match identity == 0 && primitive && boundary.source.numeric_intrinsic.some && boundary.source.present && boundary.source.toolchain
+                            && boundary.role == |calling|::BOUNDARY_ROLE_CALLABLE && boundary.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE
+                            && !boundary.has_owning_service && signature.valid && signature.operand_count == boundary.param_order_count {
+                        true -> CallOrigin::Numeric,
+                        false -> CallOrigin::Invalid
+                    }
+                },
+                identity == 0 || identity > typed.boundary_count || identity > typed.boundary_applications.length -> CallOrigin::Invalid,
+                _ -> CallOrigin::Declared {
+                        id: application,
+                        application: |types|::boundary_application_at(typed, identity - 1)
+                    }
+            }
+        }
+    };
+    outcome
 }
 
 // Reset only live counters and previously dirtied pending preparation slots so

@@ -3531,7 +3531,7 @@ machine push_assembly_source_operands(
             true -> {},
             false -> {
                 let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, base + (remaining - 1u64));
-                let mask: u8 = |authored_assembly_lower|::assembly_source_operand_mask(tables, instruction, generation);
+                let mask: u8 = |authored_assembly_lower|::assembly_source_operand_mask(tables, instruction, generation, program);
                 match instruction.operands {
                     |assembly|::AssemblyOperands::Expressions { handles } if mask != 0u8 -> {
                         let op_base: u64 = handles.start.arena_index as u64;
@@ -3575,7 +3575,9 @@ machine push_assembly_source_operands(
                             false -> {}
                         };
                     },
-                    _ -> {}
+                    |assembly|::AssemblyOperands::Expressions { .. } -> {},
+                    // Transition targets are resolved when the block exit is emitted.
+                    |assembly|::AssemblyOperands::Transition { .. } -> {}
                 };
                 push_insts_rev(tables, resolved, local_start, base, remaining - 1u64, generation, stack, program)
             }
@@ -3837,7 +3839,7 @@ machine finish_authored_assembly(
                 true -> current_exit,
                 false -> {
                     let instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, base + offset);
-                    let mask: u8 = |authored_assembly_lower|::assembly_source_operand_mask(tables, instruction, generation);
+                    let mask: u8 = |authored_assembly_lower|::assembly_source_operand_mask(tables, instruction, generation, program);
                     let pre0: u32 = match instruction.operands {
                         |assembly|::AssemblyOperands::Expressions { handles } if (mask & 1u8) != 0u8 -> lookup_operand_val(tables, handles, 0u32, val_map),
                         _ -> |lowered_program|::VALUE_NONE

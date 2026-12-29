@@ -6,6 +6,31 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use engine/check_workspace.omg;
 
+// The instruction names a one-based program block. Branch facts and
+// dominators are indexed from zero within the current caller.
+machine caller_block_slot(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    caller: u32,
+    block_id: u32
+) -> u64 {
+    let owner: u64 = caller as u64;
+    let absolute: u64 = block_id as u64;
+    let invalid: u64 = workspace.dominators.length;
+    let outcome: u64 = match owner == 0 || owner >(program.machine_count as u64) || owner > program.machines.length {
+        true -> invalid,
+        false -> {
+            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner - 1);
+            let first: u64 = machine_row.block_start as u64;
+            match absolute > first && absolute - first <= (machine_row.block_count as u64) {
+                true -> absolute - first - 1,
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
 data PendingUpper [copy] {
     left: u32;
     left_length: bool8;

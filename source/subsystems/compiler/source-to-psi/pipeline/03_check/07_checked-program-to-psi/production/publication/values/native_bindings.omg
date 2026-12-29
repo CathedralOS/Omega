@@ -1,5 +1,6 @@
 use production/providers/native_services.omg;
 use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
+use production/boundary_calls.omg;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {compiler_foundation}/native_bindings.omg as build_bindings;
@@ -29,7 +30,7 @@ public machine collect_published_native_bindings(
     let nb_bytes_s: @[u8] = |lowered_ir|::native_binding_bytes_slice(program);
     let outcome: bool8 = match {
         program.native_binding_count > nb_s.length || length > nb_bytes_s.length || length > bytes.length -> false,
-        !collect(@nb_s[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
+        !collect(@nb_s[..program.native_binding_count], typed, input, applications, output_rows, @mutable count, length, 0) -> false,
         count == 0 -> true,
         count > output_rows.length || !|native_services|::attach(resolved, typed, applications, @output_rows[..count], input, text, surface_scratch) -> false,
         _ -> {
@@ -61,6 +62,7 @@ public machine collect_published_native_bindings(
     machine collect(
         rows: @[|lowered_ir|::NativeBinding],
         typed: @|typed_table|::LoweredTypes,
+        input: @|codec|::CanonicalPublishInput,
         applications: @[u32],
         output: @mutable [|build_bindings|::Published],
         count: @mutable u64,
@@ -73,12 +75,10 @@ public machine collect_published_native_bindings(
         let outcome: bool8 = match index == applications.length {
             true -> true,
             false -> {
-                let application_id: u64 = applications[index] as u64;
-                let slot: u64 = application_id -| 1u64;
-                match {
-                    application_id == 0 || application_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
-                    _ -> {
-                        let application: |typed_table|::BoundaryApplication = |typed_table|::boundary_application_at(typed, slot);
+                match |boundary_calls|::call_origin(input, typed, index, applications[index]) {
+                    |boundary_calls|::CallOrigin::Invalid -> false,
+                    |boundary_calls|::CallOrigin::Numeric -> collect(rows, typed, input, applications, output, count, length, index + 1),
+                    |boundary_calls|::CallOrigin::Declared { application,.. } -> {
                         let position: u64 = find_member(rows, application.symbol, 0);
                         match {
                             position < rows.length && ($count >= output.length || !publish_binding(rows[position], length, typed, application.signature, index + 1, @mutable output[$count])) ->
@@ -90,7 +90,7 @@ public machine collect_published_native_bindings(
                                     },
                                     false -> {}
                                 };
-                                collect(rows, typed, applications, output, count, length, index + 1)
+                                collect(rows, typed, input, applications, output, count, length, index + 1)
                             }
                         }
                     }

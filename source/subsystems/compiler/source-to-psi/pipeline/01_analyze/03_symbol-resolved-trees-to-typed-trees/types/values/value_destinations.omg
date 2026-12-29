@@ -154,7 +154,7 @@ machine shared_slice(
 }
 
 // Only a literal under a written shared borrow receives the destination
-// element type. A named place keeps its declared type and access.
+// referent type. A named place keeps its declared type and access.
 machine borrowed_literal_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -166,20 +166,34 @@ machine borrowed_literal_type(
     requires slot < tables.expressions.nodes.length && slot < typed.expr_types.length
 {
     let referent: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, expected);
-    let child: u64 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-        |exprs|::ExpressionNode::Borrow { expression } ->
-            match expression.access == |semantics|::REF_SHARED {
-                true -> expression.target.arena_index as u64,
-                false -> 0
-            },
-        _ -> 0
+    let target: |relocation|::PageHandle = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+        |exprs|::ExpressionNode::Borrow { expression } if expression.access == |semantics|::REF_SHARED -> expression.target,
+        _ -> |relocation|::PageHandle { .. }
     };
+    let child: u64 = target.arena_index as u64;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, referent);
     let outcome: u32 = match {
         child == 0 || child > tables.expressions.count || child > tables.expressions.nodes.length || child > typed.expr_types.length -> actual,
-        |typed_syntax_side_table|::type_kind(@typed.pool, referent) != |typed_syntax_side_table|::TY_KIND_ARRAY -> actual,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, child - 1) {
-                |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                |exprs|::ExpressionNode::Integer { slot as literal_slot } if kind == |typed_syntax_side_table|::TY_KIND_INT && (literal_slot as u64) < tables.expressions.integer_expressions.length -> {
+                    let literal: |numbers|::IntegerLiteral = |exprs|::expr_integer_expressions_get(@tables.expressions, literal_slot as u64).value;
+                    let original: u32 = |queries|::get_expr_type(typed, target);
+                    let carrier: |numbers|::LandedIntegerType = carrier_type_to_landed(@typed.pool, referent);
+                    match {
+                        literal.has_landing || original != |typed_syntax_side_table|::TYPE_UNTYPED_INT || carrier.kind != |numbers|::LANDED_FIXED -> actual,
+                        !landed_admits_literal(carrier, literal) -> {
+                            reject_destination(@tables.expressions, target, |typed_syntax_side_table|::TypeEvidence::None, referent, original, typed);
+                            |typed_syntax_side_table|::TYPE_NONE
+                        },
+                        _ -> {
+                            |typed_syntax_side_table|::expr_types_set(typed, child - 1, referent);
+                            |typed_syntax_side_table|::expr_types_set(typed, slot, expected);
+                            expected
+                        }
+                    }
+                },
+                |exprs|::ExpressionNode::ArrayLiteral { elements } if kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> {
                     let landed: u32 = array_destination_type(tables, resolved, elements, child - 1, referent, typed);
                     match landed == referent {
                         true -> {
