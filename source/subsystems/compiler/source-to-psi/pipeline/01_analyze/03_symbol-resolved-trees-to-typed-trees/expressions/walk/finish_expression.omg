@@ -782,9 +782,10 @@ machine finish_expression_type(
                                         destination_type
                                     ));
                                     let recast: bool8 = |semantics|::cast_form_is_recast(expression.form);
-                                    let recast_access: u32 = match expression.form.recast_access == |semantics|::REF_MUTABLE {
-                                        true -> |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
-                                        false -> |typed_syntax_side_table|::REF_ACCESS_SHARED
+                                    let recast_access: u32 = match {
+                                        expression.form.recast_access == |semantics|::REF_MUTABLE -> |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+                                        expression.form.recast_access == |semantics|::REF_WRITE_ONLY -> |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY,
+                                        _ -> |typed_syntax_side_table|::REF_ACCESS_SHARED
                                     };
                                     let value_index: u64 = expression.value.arena_index as u64;
                                     let policy_value_cast: bool8 = kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER && expression.form.tag == |semantics|::CAST_FORM_VALUE

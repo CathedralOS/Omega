@@ -257,6 +257,11 @@ public machine finish_prep_expr(
                 ) {
                 false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
+                    let destination_symbol: u32 = work.destination_symbol;
+                    let destination_type: u32 = match destination_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && (destination_symbol as u64) <= typed.sym_types.length {
+                        true -> |typed_syntax_side_table|::sym_types_get(typed, (destination_symbol - 1u32) as u64),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
                     let evaluated: |prepared_syntax_side_table|::ConstValue = match |exprs|::expr_nodes_get(@tables.expressions, expression_slot) {
                         |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
                             let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64);
@@ -309,7 +314,16 @@ public machine finish_prep_expr(
                             }
                         },
                         |exprs|::ExpressionNode::Boolean { value } -> |prepared_syntax_side_table|::const_bool(value),
-                        |exprs|::ExpressionNode::Float { .. } -> |prepared_syntax_side_table|::const_float(),
+                        |exprs|::ExpressionNode::Float { slot as float_slot } ->
+                            |prepare_syntax_contracts_and_call_sites|::eval_float_const(
+                                tables,
+                                typed,
+                                expression_slot,
+                                float_slot,
+                                destination_type,
+                                require_const,
+                                prepared
+                            ),
                         |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < tables.expressions.struct_literals.length && |prepare_syntax_contracts_and_call_sites|::constant_children(@tables.expressions, SPAN_FIELDS, |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields, |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields.count, prepared) -> {
                             let value: |exprs|::TableStructLiteral = |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64);
                             let owner: u32 = |typed_syntax_side_table|::type_data_a(
@@ -520,6 +534,8 @@ public machine finish_prep_expr(
                                                 expression.policy,
                                                 prepared
                                             ),
+                                        expression.negation && expression.operator in |exprs|::BinaryOperator::Subtract && right.kind == |prepared_syntax_side_table|::CONST_FLOAT && |prepare_syntax_const_and_calls|::is_integer(left) && left.u64_val == 0u64 && left.i64_val == 0i64 ->
+                                            |prepare_syntax_contracts_and_call_sites|::eval_float_negation_const(right, result_type),
                                         _ ->
                                             |prepare_syntax_const_and_calls|::eval_binary_const(
                                                 expression.operator,
@@ -791,10 +807,27 @@ public machine finish_prep_expr(
                     match symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
                         false -> {},
                         true -> {
+                            let is_float_destination: bool8 = destination_type == |typed_syntax_side_table|::TYPE_F32 || destination_type == |typed_syntax_side_table|::TYPE_F64;
+                            let destination_is_f64: bool8 = destination_type == |typed_syntax_side_table|::TYPE_F64;
+                            let published: |prepared_syntax_side_table|::ConstValue = match {
+                                is_float_destination && |prepare_syntax_const_and_calls|::is_integer(evaluated) ->
+                                    |prepare_syntax_contracts_and_call_sites|::eval_integer_to_float_const(evaluated, destination_is_f64),
+                                is_float_destination && evaluated.kind == |prepared_syntax_side_table|::CONST_FLOAT && evaluated.bool_val != destination_is_f64 -> {
+                                    |prepared_syntax_side_table|::record_refusal(
+                                        prepared,
+                                        |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR,
+                                        expr_span_start(tables, expression_slot),
+                                        expr_span_end(tables, expression_slot),
+                                        symbol
+                                    );
+                                    |prepared_syntax_side_table|::const_none()
+                                },
+                                _ -> evaluated
+                            };
                             match symbol as u64 <= typed.sym_types.length && |prepare_syntax_const_and_calls|::integer_overflows(
                                     typed,
-                                    |typed_syntax_side_table|::sym_types_get(typed, (symbol - 1) as u64),
-                                    evaluated
+                                    destination_type,
+                                    published
                                 ) {
                                 true ->
                                     |prepared_syntax_side_table|::record_refusal(
@@ -807,7 +840,7 @@ public machine finish_prep_expr(
                                 false -> {}
                             };
                             // Closed arguments also have destinations, but only declarations own an active evaluation.
-                            |prepare_syntax_contracts_and_call_sites|::publish_const_symbol_result(tables, expression_slot, symbol, evaluated, prepared);
+                            |prepare_syntax_contracts_and_call_sites|::publish_const_symbol_result(tables, expression_slot, symbol, published, prepared);
                         }
                     };
                 }

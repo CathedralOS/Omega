@@ -14703,3 +14703,204 @@ public machine test_executable_membership_access_policy_and_conformance_requires
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public trait FloatAndDeferredConstLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_const_float_and_deferred_call_lowering_twins()
+    satisfies FloatAndDeferredConstLowerTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let module_a: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        "mod_a",
+        0u32
+    );
+    let module_b: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        "mod_b",
+        1u32
+    );
+    let owner: u32 = |support|::declare_machine(@mutable resolved, "main", 2u32, 0u64, 4u64);
+    let c_neg_f32: u32 = |support|::declare_constant(@mutable resolved, module_a, "NegZeroF32", 3u32, 5u64, 15u64);
+    let c_neg_f64: u32 = |support|::declare_constant(@mutable resolved, module_a, "NegZeroF64", 4u32, 16u64, 26u64);
+    let c_deferred: u32 = |support|::declare_constant(@mutable resolved, module_a, "OBSERVED", 5u32, 27u64, 35u64);
+    let c_foreign: u32 = |support|::declare_constant(@mutable resolved, module_b, "FOREIGN", 6u32, 36u64, 43u64);
+    |support|::require_ok(module_a != 0u32 && module_b != 0u32 && owner != 0u32 && c_neg_f32 != 0u32 && c_neg_f64 != 0u32 && c_deferred != 0u32
+        && c_foreign != 0u32);
+    resolved.active_module = module_a;
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    let sig_u64: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 0u32, |typed_syntax_side_table|::TYPE_U64);
+    let sig_f32: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 0u32, |typed_syntax_side_table|::TYPE_F32);
+    |support|::set_symbol_type(@mutable typed, owner, sig_f32);
+    |support|::set_symbol_type(@mutable typed, c_neg_f32, |typed_syntax_side_table|::TYPE_F32);
+    |support|::set_symbol_type(@mutable typed, c_neg_f64, |typed_syntax_side_table|::TYPE_F64);
+    |support|::set_symbol_type(@mutable typed, c_deferred, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, c_foreign, |typed_syntax_side_table|::TYPE_U64);
+
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    |support|::require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, owner, 0u32, false) != |prepared_syntax_side_table|::SPEC_NONE);
+    |prepared_syntax_side_table|::set_sym_const(@mutable prepared, c_neg_f32, |prepared_syntax_side_table|::const_float_bits(2147483648u64, false));
+    |prepared_syntax_side_table|::set_sym_const(@mutable prepared, c_neg_f64, |prepared_syntax_side_table|::const_float_bits(9223372036854775808u64, true));
+    // Expr 0: Name(c_neg_f32), Expr 1: Name(c_neg_f64) with mismatched TYPE_F32
+    // Expr 2: uint(41), Expr 3: uint(1), Expr 4: Binary(Add, 2, 3) marked CONST_DEFERRED_CALL
+    // Expr 5: Name(c_deferred) whose sym_const is CONST_DEFERRED_CALL(literal=handle(4), module_a)
+    // Expr 6: Name(c_foreign) whose sym_const is CONST_DEFERRED_CALL(literal=handle(4), module_b)
+    let deferred_ok_val: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::ConstValue {
+        kind: |prepared_syntax_side_table|::CONST_DEFERRED_CALL,
+        source_expression: 5u32,
+        source_module: module_a,
+        ..
+    };
+    let deferred_foreign_val: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::ConstValue {
+        kind: |prepared_syntax_side_table|::CONST_DEFERRED_CALL,
+        source_expression: 5u32,
+        source_module: module_b,
+        ..
+    };
+    |prepared_syntax_side_table|::set_sym_const(@mutable prepared, c_deferred, deferred_ok_val);
+    |prepared_syntax_side_table|::set_sym_const(@mutable prepared, c_foreign, deferred_foreign_val);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 2u64, |prepared_syntax_side_table|::const_uint(41u64));
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 3u64, |prepared_syntax_side_table|::const_uint(1u64));
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 4u64, deferred_ok_val);
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    let int_41: |expression_values|::ExpressionNode = |expression_values|::ExpressionNode::Integer {
+        slot: |expression_values|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(41i64), |relocation|::SyntaxSpan { .. }, 0u64)
+    };
+    let int_1: |expression_values|::ExpressionNode = |expression_values|::ExpressionNode::Integer {
+        slot: |expression_values|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(1i64), |relocation|::SyntaxSpan { .. }, 0u64)
+    };
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 0u64, |expression_values|::ExpressionNode::Name { .. });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 1u64, |expression_values|::ExpressionNode::Name { .. });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 2u64, int_41);
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 3u64, int_1);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        4u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                left: |support|::make_handle(2u64),
+                operator: |expression_values|::BinaryOperator::Add,
+                right: |support|::make_handle(3u64),
+                policy: |numeric|::ARITH_EXACT,
+                negation: false
+            }
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Name { .. });
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Name { .. });
+    tables.expressions.count = 7u64;
+
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, c_neg_f32);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, c_neg_f64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 5u64, c_deferred);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 6u64, c_foreign);
+
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_F32);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_F32);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_U64);
+
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machine_declarations|::Machine = |machine_declarations|::Machine { statements: |support|::make_span(0u64, 1u64), .. };
+
+    // Positive 1: Name referencing CONST_FLOAT(-0.0f32) emits OP_CONST_FLOAT with exact IEEE-754 bits 0x80000000.
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(0u64) }
+    );
+    |support|::lower_spelled("main", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, body_decl, owner, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && has_const_float(@program, |typed_syntax_side_table|::TYPE_F32, 0u32, 2147483648u64, 0u64));
+
+    // Negative 1: CONST_FLOAT(f64) lowered at TYPE_F32 refuses fail-closed.
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(1u64) }
+    );
+    |support|::lower_spelled("main", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, body_decl, owner, @mutable program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program));
+
+    // Positive 2: CONST_DEFERRED_CALL on a Binary expression expands its children via WORK_EXPR_EXPAND and lowers valid SSA OP_ADD.
+    |support|::set_symbol_type(@mutable typed, owner, sig_u64);
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(5u64) }
+    );
+    |support|::lower_spelled("main", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, body_decl, owner, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && has_valid_add(@program, 0u64));
+
+    // Negative 2: cross-module CONST_DEFERRED_CALL refuses fail-closed with LOWER_REFUSAL_INVALID_HANDLE.
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(6u64) }
+    );
+    |support|::lower_spelled("main", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, body_decl, owner, @mutable program);
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+
+    machine has_const_float(
+        program: @|lowered_program|::LoweredProgram,
+        expected_type: u32,
+        expected_width_flag: u32,
+        expected_bits: u64,
+        index: u64
+    ) -> bool8
+        requires index <= |lowered_program|::MAX_LOWERED_INSTS
+        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+    {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+            false -> false,
+            true -> {
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
+                match instruction.op == |lowered_program|::OP_CONST_FLOAT && instruction.type_id == expected_type && instruction.arg_a == expected_width_flag
+                        && instruction.imm_u64 == expected_bits {
+                    true -> true,
+                    false -> has_const_float(program, expected_type, expected_width_flag, expected_bits, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_valid_add(
+        program: @|lowered_program|::LoweredProgram,
+        index: u64
+    ) -> bool8
+        requires index <= |lowered_program|::MAX_LOWERED_INSTS
+        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+    {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+            false -> false,
+            true -> {
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
+                match instruction.op == |lowered_program|::OP_ADD && instruction.arg_a != 0u32 && instruction.arg_b != 0u32 {
+                    true -> true,
+                    false -> has_valid_add(program, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

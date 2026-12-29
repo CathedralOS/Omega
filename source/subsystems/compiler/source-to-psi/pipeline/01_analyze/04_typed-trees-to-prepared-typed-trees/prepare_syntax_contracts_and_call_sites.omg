@@ -6,12 +6,14 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg;
+use {omega_source_text}/float_literal.omg as source_lexer;
 use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -2175,5 +2177,243 @@ public machine eval_deferred_binary_const(
                 source_module: resolved.active_module,
                 ..
             }
+    }
+}
+
+machine parse_signed_float_const_bits(
+    bytes: @[u8],
+    start: u64,
+    byte_length: u64,
+    want_f64: bool8
+) -> |source_lexer|::ParsedFloat {
+    let invalid: |source_lexer|::ParsedFloat = |source_lexer|::ParsedFloat {
+        bits: 0u64,
+        is_f64: 0u8,
+        suf_kind: |source_lexer|::FLT_SUF_NONE,
+        ok: false
+    };
+    let outcome: |source_lexer|::ParsedFloat = match byte_length > 0u64 && start < bytes.length && byte_length <= bytes.length - start {
+        false -> invalid,
+        true -> {
+            let negative: bool8 = bytes[start] == 45u8;
+            let body_start: u64 = match negative {
+                true -> start + 1u64,
+                false -> start
+            };
+            let body_length: u64 = match negative {
+                true -> byte_length - 1u64,
+                false -> byte_length
+            };
+            match body_length == 0u64 {
+                true -> invalid,
+                false -> {
+                    let parsed: |source_lexer|::ParsedFloat = |source_lexer|::parse_float_span(bytes, body_start, body_length, want_f64);
+                    match !parsed.ok {
+                        true -> invalid,
+                        false -> {
+                            let sign_bit: u64 = match parsed.is_f64 != 0u8 {
+                                true -> 9223372036854775808u64,
+                                false -> 2147483648u64
+                            };
+                            let final_bits: u64 = match negative {
+                                true -> parsed.bits ^ sign_bit,
+                                false -> parsed.bits
+                            };
+                            |source_lexer|::ParsedFloat {
+                                bits: final_bits,
+                                is_f64: parsed.is_f64,
+                                suf_kind: parsed.suf_kind,
+                                ok: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine eval_float_const(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    expr_slot: u64,
+    float_slot: u32,
+    destination_type: u32,
+    require_const: bool8,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> |prepared_syntax_side_table|::ConstValue
+    requires expr_slot < typed.expr_types.length && expr_slot < tables.expressions.spans.length
+{
+    let raw_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, expr_slot);
+    let target_type: u32 = match {
+        raw_type == |typed_syntax_side_table|::TYPE_F32 || raw_type == |typed_syntax_side_table|::TYPE_F64 -> raw_type,
+        destination_type == |typed_syntax_side_table|::TYPE_F32 || destination_type == |typed_syntax_side_table|::TYPE_F64 -> destination_type,
+        _ -> raw_type
+    };
+    let is_f32: bool8 = target_type == |typed_syntax_side_table|::TYPE_F32;
+    let is_f64: bool8 = target_type == |typed_syntax_side_table|::TYPE_F64;
+    let is_untyped: bool8 = target_type == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT;
+    let outcome: |prepared_syntax_side_table|::ConstValue = match (!is_f32 && !is_f64 && !is_untyped) || (float_slot as u64) >= tables.expressions.float_spellings.length {
+        true ->
+            match require_const {
+                true -> |ps_body|::refuse_non_const(tables, expr_slot, true, prepared),
+                false -> |prepared_syntax_side_table|::const_float()
+            },
+        false -> {
+            let spelling: |fspell|::FloatSpelling = |exprs|::float_at(@tables.expressions, float_slot);
+            match spelling.kind == |fspell|::FLOAT_KIND_MATERIALIZED {
+                true -> {
+                    let mat_f64: bool8 = spelling.format == |fspell|::FLOAT_FMT_F64;
+                    let mat_f32: bool8 = spelling.format == |fspell|::FLOAT_FMT_F32;
+                    let format_ok: bool8 = (mat_f32 && (is_f32 || is_untyped)) || (mat_f64 && (is_f64 || is_untyped));
+                    match format_ok {
+                        true -> |prepared_syntax_side_table|::const_float_bits(spelling.presented_bits, mat_f64),
+                        false ->
+                            match require_const {
+                                true -> |ps_body|::refuse_non_const(tables, expr_slot, true, prepared),
+                                false -> |prepared_syntax_side_table|::const_float()
+                            }
+                    }
+                },
+                false -> {
+                    let want_f64: bool8 = !is_f32;
+                    let parsed: |source_lexer|::ParsedFloat = match spelling.kind == |fspell|::FLOAT_KIND_OWNED {
+                        true -> parse_signed_float_const_bits(@spelling.owned_bytes[..], 0u64, spelling.owned_len, want_f64),
+                        false -> {
+                            let start: u64 = spelling.span_start as u64;
+                            let end: u64 = spelling.span_end as u64;
+                            match spelling.kind == |fspell|::FLOAT_KIND_SOURCE_BACKED && start < end && end <= tables.spellings.length {
+                                true -> parse_signed_float_const_bits(|spelling_pool|::spelling(@tables.spellings, start, end), 0u64, end - start, want_f64),
+                                false -> |source_lexer|::ParsedFloat {
+                                        bits: 0u64,
+                                        is_f64: 0u8,
+                                        suf_kind: |source_lexer|::FLT_SUF_NONE,
+                                        ok: false
+                                    }
+                            }
+                        }
+                    };
+                    let suffix_mismatch: bool8 = (parsed.suf_kind == |source_lexer|::FLT_SUF_F32 && is_f64) || (parsed.suf_kind == |source_lexer|::FLT_SUF_F64
+                        && is_f32);
+                    match parsed.ok && !suffix_mismatch {
+                        true -> |prepared_syntax_side_table|::const_float_bits(parsed.bits, parsed.is_f64 != 0u8),
+                        false ->
+                            match require_const {
+                                true -> |ps_body|::refuse_non_const(tables, expr_slot, true, prepared),
+                                false -> |prepared_syntax_side_table|::const_float()
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine eval_float_negation_const(
+    right: |prepared_syntax_side_table|::ConstValue,
+    result_type: u32
+) -> |prepared_syntax_side_table|::ConstValue {
+    let is_f64: bool8 = match {
+        result_type == |typed_syntax_side_table|::TYPE_F64 -> true,
+        result_type == |typed_syntax_side_table|::TYPE_F32 -> false,
+        _ -> right.bool_val
+    };
+    let sign_bit: u64 = match is_f64 {
+        true -> 9223372036854775808u64,
+        false -> 2147483648u64
+    };
+    |prepared_syntax_side_table|::const_float_bits(right.u64_val ^ sign_bit, is_f64)
+}
+
+public machine eval_integer_to_float_const(
+    value: |prepared_syntax_side_table|::ConstValue,
+    is_f64: bool8
+) -> |prepared_syntax_side_table|::ConstValue {
+    let literal: |numbers|::IntegerLiteral = match value.kind == |prepared_syntax_side_table|::CONST_INT {
+        true -> |numbers|::int_lit_from_value(value.i64_val),
+        false -> |numbers|::IntegerLiteral { magnitude: value.u64_val, .. }
+    };
+    let bits: u64 = exact_integer_to_ieee_bits(literal.negative, literal.magnitude, is_f64);
+    |prepared_syntax_side_table|::const_float_bits(bits, is_f64)
+
+    machine find_msb(
+        magnitude: u64,
+        bit: u64
+    ) -> u64
+        requires magnitude > 0u64 && bit <= 63u64
+        ensures result <= 63u64
+        terminates by bit
+    {
+        transition {
+            (magnitude >> bit) != 0u64 -> bit,
+            bit == 0u64 -> 0u64,
+            _ -> find_msb(magnitude, bit - 1u64)
+        }
+    }
+
+    machine exact_integer_to_ieee_bits(
+        negative: bool8,
+        magnitude: u64,
+        is_f64: bool8
+    ) -> u64 {
+        let outcome: u64 = match magnitude == 0u64 {
+            true -> 0u64,
+            false -> {
+                let msb: u64 = find_msb(magnitude, 63u64);
+                let shift: u64 = 63u64 - msb;
+                let normalized: u64 = magnitude <<% shift;
+                let unsigned_bits: u64 = match is_f64 {
+                    true -> {
+                        let raw_mantissa: u64 = normalized >> 11u64;
+                        let guard: u64 = (normalized >> 10u64) & 1u64;
+                        let sticky: bool8 = (normalized & 1023u64) != 0u64;
+                        let round_increment: u64 = match guard == 1u64 && (sticky || (raw_mantissa & 1u64) == 1u64) {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let rounded: u64 = raw_mantissa + round_increment;
+                        let carried: bool8 = rounded >= 9007199254740992u64;
+                        let final_mantissa: u64 = match carried {
+                            true -> rounded >> 1u64,
+                            false -> rounded
+                        };
+                        let final_exponent: u64 = match carried {
+                            true -> msb + 1u64,
+                            false -> msb
+                        };
+                        ((final_exponent + 1023u64) << 52u64) | (final_mantissa & 4503599627370495u64)
+                    },
+                    false -> {
+                        let raw_mantissa: u64 = normalized >> 40u64;
+                        let guard: u64 = (normalized >> 39u64) & 1u64;
+                        let sticky: bool8 = (normalized & 549755813887u64) != 0u64;
+                        let round_increment: u64 = match guard == 1u64 && (sticky || (raw_mantissa & 1u64) == 1u64) {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let rounded: u64 = raw_mantissa + round_increment;
+                        let carried: bool8 = rounded >= 16777216u64;
+                        let final_mantissa: u64 = match carried {
+                            true -> rounded >> 1u64,
+                            false -> rounded
+                        };
+                        let final_exponent: u64 = match carried {
+                            true -> msb + 1u64,
+                            false -> msb
+                        };
+                        ((final_exponent + 127u64) << 23u64) | (final_mantissa & 8388607u64)
+                    }
+                };
+                let sign_bit: u64 = match {
+                    !negative -> 0u64,
+                    is_f64 -> 9223372036854775808u64,
+                    _ -> 2147483648u64
+                };
+                unsigned_bits | sign_bit
+            }
+        };
+        outcome
     }
 }

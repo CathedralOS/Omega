@@ -11934,3 +11934,194 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public trait ViewRecastTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_view_recast_write_mutable_and_bool8_twins()
+    satisfies ViewRecastTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let owner: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "recast_owner", true, 0u32, 0u64, 12u64);
+    let param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, owner, "x", false, 0u32, 13u64, 14u64);
+    let data_a: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Original", true, 1u32, 15u64, 23u64);
+    let data_b: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Viewed", true, 2u32, 24u64, 30u64);
+    require_ok(owner != 0u32 && param != 0u32 && data_a != 0u32 && data_b != 0u32);
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, param);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } });
+    tables.type_references.count = 1u64;
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::ExpressionNode::Name {
+            members: |relocation|::PageHandleSpan { .. },
+            extra: |expressions|::store_name_extra(
+                @mutable tables.expressions,
+                make_ident(13u64, 14u64),
+                |relocation|::PageHandleSpan { .. },
+                |expressions|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    tables.expressions.count = 2u64;
+    set_stmt_expr(@mutable tables.statements, 0u64, 1u64);
+    tables.statements.count = 1u32;
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    tables.statements.handle_count = 1u32;
+
+    // 1. Structural `@write` view recasts through full `type_machine_body` (verifying `recast_access` preserves REF_ACCESS_WRITE_ONLY).
+    |resolved_table|::type_syms_set(@mutable resolved, 0u64, data_b);
+    let write_form: |semantics|::CastForm = |semantics|::cast_form_recast(|semantics|::REF_WRITE_ONLY);
+    let mut_form: |semantics|::CastForm = |semantics|::cast_form_recast(|semantics|::REF_MUTABLE);
+    let shared_form: |semantics|::CastForm = |semantics|::cast_form_recast(|semantics|::REF_SHARED);
+
+    // Positive: `@write Original as @write Viewed` and `@mutable Original as @write Viewed`.
+    check_structural(@mutable tables, @resolved, owner, data_a, |typed_table|::REF_ACCESS_WRITE_ONLY, write_form, true, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    check_structural(@mutable tables, @resolved, owner, data_a, |typed_table|::REF_ACCESS_MUTABLE, write_form, true, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    // Negative: `@Original as @write Viewed`, `@write Original as @mutable Viewed`, and `@write Original as @Viewed` refuse fail-closed.
+    check_structural(@mutable tables, @resolved, owner, data_a, |typed_table|::REF_ACCESS_SHARED, write_form, false, |typed_table|::REF_ACCESS_SHARED);
+    check_structural(@mutable tables, @resolved, owner, data_a, |typed_table|::REF_ACCESS_WRITE_ONLY, mut_form, false, |typed_table|::REF_ACCESS_MUTABLE);
+    check_structural(@mutable tables, @resolved, owner, data_a, |typed_table|::REF_ACCESS_WRITE_ONLY, shared_form, false, |typed_table|::REF_ACCESS_SHARED);
+
+    // 2. Mutable scalar view recasts (`@mutable i32 as @mutable u32`) and sized Boolean recasts (`bool8` <-> `u8`).
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let bool8_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_BOOL, 0u32, 8u32, 0u32);
+    let ref_mut_i32: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let ref_shared_i32: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_I32,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_shared_u8: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U8,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_mut_u8: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U8,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let ref_write_u8: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U8,
+        |typed_table|::REF_ACCESS_WRITE_ONLY,
+        0u32
+    );
+    let ref_shared_bool8: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        bool8_type,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_shared_u16: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U16,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+
+    let cast_mut: |expressions|::TableCastExpression = |expressions|::TableCastExpression { domain: |numeric|::ARITH_EXACT, form: mut_form, .. };
+    let cast_shared: |expressions|::TableCastExpression = |expressions|::TableCastExpression { domain: |numeric|::ARITH_EXACT, form: shared_form, .. };
+    let cast_write: |expressions|::TableCastExpression = |expressions|::TableCastExpression { domain: |numeric|::ARITH_EXACT, form: write_form, .. };
+    let cast_domain_qualified: |expressions|::TableCastExpression = |expressions|::TableCastExpression {
+        domain: |numeric|::ARITH_EXACT,
+        form: shared_form,
+        semantic_domain: |types|::DomainConstraint {
+            name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+            ..
+        },
+        ..
+    };
+
+    // Positive scalar & bool8 recasts.
+    require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_mut, ref_mut_i32, |typed_table|::TYPE_U32));
+    require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_u8, bool8_type));
+    require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_bool8, |typed_table|::TYPE_U8));
+    require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_mut, ref_mut_u8, bool8_type));
+    require_ok(|compatibility|::view_recast_admitted(@typed.pool, cast_write, ref_write_u8, bool8_type));
+
+    // Negative scalar & bool8 recasts fail closed.
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_mut, ref_shared_i32, |typed_table|::TYPE_U32));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_u16, bool8_type));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_shared_u8, |typed_table|::TYPE_BOOL));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_domain_qualified, ref_shared_u8, bool8_type));
+    require_ok(!|compatibility|::view_recast_admitted(@typed.pool, cast_shared, ref_write_u8, bool8_type));
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine check_structural(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        source_data: u32,
+        source_access: u32,
+        form: |semantics|::CastForm,
+        accepted: bool8,
+        expected_access: u32
+    )
+        crashes? Trap
+    {
+        |expressions|::expr_nodes_set(
+            @mutable tables.expressions,
+            1u64,
+            |expressions|::ExpressionNode::Cast {
+                slot: |expressions|::store_cast(
+                    @mutable tables.expressions,
+                    |expressions|::TableCastExpression {
+                        value: make_handle(0u64),
+                        target_type: make_handle(0u64),
+                        domain: |numeric|::ARITH_EXACT,
+                        form: form,
+                        ..
+                    }
+                )
+            }
+        );
+        mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(resolved);
+        let src_data_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, source_data, 0u32, 0u32);
+        let view_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, src_data_ty, source_access, 0u32);
+        let symbol: u64 = |resolved_table|::expr_syms_get(resolved, 0u64) as u64;
+        require_ok(symbol > 0u64 && symbol <= typed.sym_types.length);
+        |typed_table|::sym_types_set(@mutable typed, symbol - 1u64, view_ty);
+        let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+        mutable parameters: |machines|::ParameterPage = create_test_parameters();
+        mutable clauses: |machines|::ClausePage = create_test_clauses();
+        |fixtures|::prepare(@mutable tables.spellings, "recast_owner x Original Viewed");
+        |typer|::type_machine_body(tables, resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+        let target: u32 = |typed_table|::expr_types_get(@typed, 1u64);
+        match accepted {
+            false -> require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_CAST),
+            true -> {
+                require_ok(|typed_table|::is_ok(@typed));
+                require_ok(|typed_table|::type_kind(@typed.pool, target) == |typed_table|::TY_KIND_REFERENCE);
+                require_ok(|typed_table|::type_data_b(@typed.pool, target) == expected_access);
+            }
+        };
+        |machines|::parameter_page_release(move parameters);
+        |machines|::clause_page_release(move clauses);
+        |typed_table|::typed_syntax_side_table_release(move typed);
+    }
+}

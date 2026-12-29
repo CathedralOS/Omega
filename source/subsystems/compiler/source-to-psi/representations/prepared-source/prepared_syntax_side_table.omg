@@ -1165,6 +1165,13 @@ public machine const_float(
     ConstValue { kind: CONST_FLOAT, .. }
 }
 
+public machine const_float_bits(
+    bits: u64,
+    is_f64: bool8
+) -> ConstValue {
+    ConstValue { kind: CONST_FLOAT, u64_val: bits, bool_val: is_f64, .. }
+}
+
 public machine const_aggregate(
     expression: u32,
     owner: u32

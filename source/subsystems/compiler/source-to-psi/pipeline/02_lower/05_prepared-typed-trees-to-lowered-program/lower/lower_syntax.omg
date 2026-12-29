@@ -3297,6 +3297,12 @@ machine schedule_aggregate_constant(
         generation: handle.generation
     };
     match {
+        constant.kind == |prepared_syntax_side_table|::CONST_DEFERRED_CALL ->
+            match {
+                constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                _ -> push_work(stack, WORK_EXPR_EXPAND, literal, 0, program)
+            },
         constant.kind != |prepared_syntax_side_table|::CONST_AGGREGATE -> {},
         imported_aggregate(constant, resolved.active_module) ->
             schedule_aggregate(typed, prepared, program, stack, handle, get_expr_type(typed, handle), constant, 0, symbol),
@@ -3940,13 +3946,129 @@ machine lower_aggregate(
     };
 }
 
+machine integer_const_to_ieee_bits(
+    negative: bool8,
+    magnitude: u64,
+    is_f64: bool8
+) -> u64 {
+    let outcome: u64 = match magnitude == 0u64 {
+        true -> 0u64,
+        false -> {
+            let msb: u64 = find_msb(magnitude, 63u64);
+            let shift: u64 = 63u64 - msb;
+            let normalized: u64 = magnitude <<% shift;
+            let unsigned_bits: u64 = match is_f64 {
+                true -> {
+                    let raw_mantissa: u64 = normalized >> 11u64;
+                    let guard: u64 = (normalized >> 10u64) & 1u64;
+                    let sticky: bool8 = (normalized & 1023u64) != 0u64;
+                    let round_increment: u64 = match guard == 1u64 && (sticky || (raw_mantissa & 1u64) == 1u64) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let rounded: u64 = raw_mantissa + round_increment;
+                    let carried: bool8 = rounded >= 9007199254740992u64;
+                    let final_mantissa: u64 = match carried {
+                        true -> rounded >> 1u64,
+                        false -> rounded
+                    };
+                    let final_exponent: u64 = match carried {
+                        true -> msb + 1u64,
+                        false -> msb
+                    };
+                    ((final_exponent + 1023u64) << 52u64) | (final_mantissa & 4503599627370495u64)
+                },
+                false -> {
+                    let raw_mantissa: u64 = normalized >> 40u64;
+                    let guard: u64 = (normalized >> 39u64) & 1u64;
+                    let sticky: bool8 = (normalized & 549755813887u64) != 0u64;
+                    let round_increment: u64 = match guard == 1u64 && (sticky || (raw_mantissa & 1u64) == 1u64) {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let rounded: u64 = raw_mantissa + round_increment;
+                    let carried: bool8 = rounded >= 16777216u64;
+                    let final_mantissa: u64 = match carried {
+                        true -> rounded >> 1u64,
+                        false -> rounded
+                    };
+                    let final_exponent: u64 = match carried {
+                        true -> msb + 1u64,
+                        false -> msb
+                    };
+                    ((final_exponent + 127u64) << 23u64) | (final_mantissa & 8388607u64)
+                }
+            };
+            let sign_bit: u64 = match {
+                !negative -> 0u64,
+                is_f64 -> 9223372036854775808u64,
+                _ -> 2147483648u64
+            };
+            unsigned_bits | sign_bit
+        }
+    };
+    outcome
+
+    machine find_msb(
+        magnitude: u64,
+        bit: u64
+    ) -> u64
+        requires magnitude > 0u64 && bit <= 63u64
+        ensures result <= 63u64
+        terminates by bit
+    {
+        transition {
+            (magnitude >> bit) != 0u64 -> bit,
+            bit == 0u64 -> 0u64,
+            _ -> find_msb(magnitude, bit - 1u64)
+        }
+    }
+}
+
 machine emit_const_value(
     program: @mutable |lowered_program|::LoweredProgram,
     block_id: u32,
     type_id: u32,
     cval: |prepared_syntax_side_table|::ConstValue
 ) -> u32 {
+    let float_destination: bool8 = type_id == |typed_syntax_side_table|::TYPE_F32 || type_id == |typed_syntax_side_table|::TYPE_F64;
+    let destination_is_f64: bool8 = type_id == |typed_syntax_side_table|::TYPE_F64;
     let outcome: u32 = match {
+        cval.kind == |prepared_syntax_side_table|::CONST_FLOAT -> {
+            let is_f32: bool8 = type_id == |typed_syntax_side_table|::TYPE_F32;
+            let is_f64: bool8 = type_id == |typed_syntax_side_table|::TYPE_F64;
+            let is_untyped: bool8 = type_id == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT;
+            let width_matches: bool8 = (cval.bool_val && (is_f64 || is_untyped)) || (!cval.bool_val && (is_f32 || is_untyped));
+            match width_matches {
+                false -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, type_id);
+                    |lowered_program|::VALUE_NONE
+                },
+                true -> {
+                    let target_type: u32 = match cval.bool_val {
+                        true -> |typed_syntax_side_table|::TYPE_F64,
+                        false -> |typed_syntax_side_table|::TYPE_F32
+                    };
+                    let width_flag: u32 = match cval.bool_val {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_FLOAT, target_type, width_flag, 0u32, cval.u64_val)
+                }
+            }
+        },
+        float_destination && (cval.kind == |prepared_syntax_side_table|::CONST_INT || cval.kind == |prepared_syntax_side_table|::CONST_UINT) -> {
+            let literal: |numbers|::IntegerLiteral = match cval.kind == |prepared_syntax_side_table|::CONST_INT {
+                true -> |numbers|::int_lit_from_value(cval.i64_val),
+                false -> |numbers|::IntegerLiteral { magnitude: cval.u64_val, .. }
+            };
+            let bits: u64 = integer_const_to_ieee_bits(literal.negative, literal.magnitude, destination_is_f64);
+            let width_flag: u32 = match destination_is_f64 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_FLOAT, type_id, width_flag, 0u32, bits)
+        },
         cval.kind == |prepared_syntax_side_table|::CONST_INT ->
             |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_INT, type_id, 0, 0, |bits|::i64_to_raw_u64(cval.i64_val)),
         cval.kind == |prepared_syntax_side_table|::CONST_UINT ->
@@ -4734,6 +4856,25 @@ machine finish_lower_expr(
                                                     |lowered_program|::VALUE_NONE
                                                 }
                                             }
+                                        },
+                                        symbol_constant.kind == |prepared_syntax_side_table|::CONST_DEFERRED_CALL -> {
+                                            let deferred: |relocation|::PageHandle = |relocation|::PageHandle {
+                                                arena_index: symbol_constant.source_expression,
+                                                generation: handle.generation
+                                            };
+                                            let lowered_deferred: u32 = get_expr_val(val_map, deferred);
+                                            match lowered_deferred == |lowered_program|::VALUE_NONE {
+                                                true ->
+                                                    |lowered_program|::record_refusal(
+                                                        program,
+                                                        |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+                                                        span_start,
+                                                        span_end,
+                                                        symbol_id
+                                                    ),
+                                                false -> {}
+                                            };
+                                            lowered_deferred
                                         },
                                         symbol_constant.kind == |prepared_syntax_side_table|::CONST_AGGREGATE -> {
                                             let literal: |relocation|::PageHandle = |relocation|::PageHandle {
@@ -7117,7 +7258,7 @@ machine drain_lower_worklist(
                                         },
                                         |exprs|::ExpressionNode::Binary { expression } -> {
                                             match {
-                                                folded.kind != |prepared_syntax_side_table|::CONST_NONE ->
+                                                folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 ->
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
                                                     let result: u32 = instance_type(
@@ -7148,8 +7289,9 @@ machine drain_lower_worklist(
                                             };
                                         },
                                         |exprs|::ExpressionNode::Match { value } ->
-                                            match folded.kind == |prepared_syntax_side_table|::CONST_NONE {
-                                                true ->
+                                            match folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT
+                                                    || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 {
+                                                false ->
                                                     expand_row(
                                                         tables,
                                                         resolved,
@@ -7168,7 +7310,7 @@ machine drain_lower_worklist(
                                                         stack,
                                                         program
                                                     ),
-                                                false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
+                                                true -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                             },
                                         |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                                             expand_cast(

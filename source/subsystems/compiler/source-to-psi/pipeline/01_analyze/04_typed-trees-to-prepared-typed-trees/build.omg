@@ -9,6 +9,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "typed_trees_to_prepared_typed_trees" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/bignum" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/source-text" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/layouts/geometry" }));
@@ -42,5 +43,6 @@ machine build(
     _ = builder.tests.group::<|prepare_tests|::ConstLiteralCarrierTests::run>();
     _ = builder.tests.group::<|prepare_tests|::CallAndLayoutPrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::ConformancePolicyTests::run>();
+    _ = builder.tests.group::<|prepare_tests|::NamedFloatConstPrepareTests::run>();
     _ = builder.tests.group::<|growth_tests|::Stage04GrowthTests::run>();
 }
