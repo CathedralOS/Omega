@@ -293,6 +293,86 @@ public machine preserves_range(
     }
 }
 
+// Extract the distinct fields referenced by `clauses` into `target[0..used]`.
+// Fails closed on malformed framing or when referenced fields exceed `target.length`.
+public machine collect_clause_fields(
+    clauses: @[u8],
+    selected: u64,
+    target: @mutable [|predicates|::Field],
+    used: @mutable u64
+) -> bool8 {
+    $used = 0u64;
+    mutable reader: |wire|::WireReader;
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, clauses, 1u64);
+    transition count.status == |err|::CODEC_OK && count.value != 0u64 && count.value <= 4294967295u64 {
+        false -> false,
+        true -> scan_clauses(clauses, @mutable reader, |predicates|::Subject { root: 1, selected: selected }, target, used, count.value as u32)
+    }
+
+    machine scan_clauses(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        subject: |predicates|::Subject,
+        target: @mutable [|predicates|::Field],
+        used: @mutable u64,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
+            true -> reader.offset == bytes.length,
+            false -> {
+                let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(reader, bytes, 1);
+                mutable stack: |terms|::TermTableStack = begin.stack;
+                match begin.status == |err|::CODEC_OK && scan_rows(bytes, reader, subject, target, used, @mutable stack, begin.stack.row_count) {
+                    false -> false,
+                    true -> scan_clauses(bytes, reader, subject, target, used, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_rows(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        subject: |predicates|::Subject,
+        target: @mutable [|predicates|::Field],
+        used: @mutable u64,
+        stack: @mutable |terms|::TermTableStack,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let start: u64 = reader.offset;
+        mutable operands: |proposition|::Operands;
+        let outcome: bool8 = match {
+            remaining == 0 -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK,
+            start >= bytes.length || |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
+            _ -> {
+                let tag: u8 = bytes[start];
+                let stop: u64 = reader.offset;
+                let row_ok: bool8 = match tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL && operands.left < operands.right
+                        && operands.right < stop && stop <= bytes.length {
+                    true ->
+                        |predicates|::collect_term_fields(@bytes[operands.left..operands.right], subject, target, used) && |predicates|::collect_term_fields(
+                            @bytes[operands.right..stop],
+                            subject,
+                            target,
+                            used
+                        ),
+                    false -> true
+                };
+                match row_ok && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
+                    true -> scan_rows(bytes, reader, subject, target, used, stack, remaining - 1),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine proves(
     clauses: @[u8],
     selected: u64,

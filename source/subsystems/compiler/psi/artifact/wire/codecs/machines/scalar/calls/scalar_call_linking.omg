@@ -1429,7 +1429,8 @@ machine proves_call(
                                 match position < caller.layout.field_cases.length && caller.layout.field_cases[position] == 0 {
                                     false -> guarded,
                                     true ->
-                                        |range_evidence|::parameter_range(
+                                        |range_evidence|::parameter_range_with_facts(
+                                            parameter_facts,
                                             bytes,
                                             caller,
                                             table,

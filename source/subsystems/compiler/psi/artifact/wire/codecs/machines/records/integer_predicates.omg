@@ -150,6 +150,188 @@ machine exact(
     outcome
 }
 
+public machine same_key(
+    left: @|homes|::FieldKey,
+    right: @|homes|::FieldKey
+) -> bool8 {
+    left.depth == right.depth && left.element == right.element && left.record_depth == right.record_depth && left.record_element == right.record_element
+        && same_ids(left, right, left.depth)
+
+    machine same_ids(
+        first: @|homes|::FieldKey,
+        second: @|homes|::FieldKey,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > first.ids.length || remaining > second.ids.length || first.ids[remaining - 1] != second.ids[remaining - 1] -> false,
+            _ -> same_ids(first, second, remaining - 1)
+        }
+    }
+}
+
+machine bind_field_key(
+    path: @|homes|::FieldPath,
+    key: @mutable |homes|::FieldKey,
+    index: u64
+) -> bool8
+    requires index <= path.segments.length
+    terminates by path.segments.length - index
+{
+    let outcome: bool8 = match {
+        index == path.len -> key.depth != 0,
+        index >= path.segments.length || key.depth >= key.ids.length -> false,
+        _ -> {
+            let segment: |paths|::CanonicalStructuralSegment = path.segments[index];
+            match {
+                segment.tag == |paths|::SEG_FIELD && segment.value != 0 -> {
+                    key.ids[key.depth] = segment.value;
+                    key.depth = key.depth + 1;
+                    bind_field_key(path, key, index + 1)
+                },
+                segment.tag == |paths|::SEG_FIXED_INDEX && key.element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 == path.len -> {
+                    key.element = segment.value + 1;
+                    true
+                },
+                segment.tag == |paths|::SEG_FIXED_INDEX && key.record_element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 < path.len && index + 1 < path.segments.length && path.segments[index + 1].tag == |paths|::SEG_FIELD -> {
+                    key.record_element = segment.value + 1;
+                    key.record_depth = key.depth;
+                    bind_field_key(path, key, index + 1)
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+// Collect the distinct (FieldKey, ScalarType) leaves referenced by a canonical
+// integer term slice for `subject`. Inactive sum-case or malformed leaves are
+// skipped so full proposition evaluation (including implications and disjunctions)
+// stays identical to dense field lookup. Returns false only on scratch overflow.
+public machine collect_term_fields(
+    bytes: @[u8],
+    subject: Subject,
+    target: @mutable [Field],
+    used: @mutable u64
+) -> bool8 {
+    mutable reader: |wire|::WireReader;
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+    transition count_result.status == |err|::CODEC_OK && count_result.value <= 4294967295u64 {
+        false -> true,
+        true -> scan(bytes, @mutable reader, subject, target, used, count_result.value as u32)
+    }
+
+    machine scan(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        subject: Subject,
+        target: @mutable [Field],
+        used: @mutable u64,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
+            true -> true,
+            false -> {
+                let tag_read: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                let handled_tag: bool8 = tag_read.status == |err|::CODEC_OK && (tag_read.value == 3u8 || tag_read.value == 35u8 || (tag_read.value >= 25u8
+                    && tag_read.value <= 29u8));
+                match handled_tag {
+                    false -> true,
+                    true ->
+                        match {
+                            tag_read.value >= 25u8 && tag_read.value <= 29u8 -> {
+                                _ = |places|::decode_integer_type_wire(reader, bytes);
+                                _ = |wire|::read_u32(reader, bytes);
+                                _ = |wire|::read_u32(reader, bytes);
+                                scan(bytes, reader, subject, target, used, remaining - 1)
+                            },
+                            tag_read.value == 3u8 -> {
+                                _ = literal(bytes, reader);
+                                scan(bytes, reader, subject, target, used, remaining - 1)
+                            },
+                            _ -> {
+                                let root_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                                mutable path: |homes|::FieldPath;
+                                let path_status: u8 = |homes|::read_field_path(reader, bytes, false, @mutable path);
+                                let type_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+                                match root_read.status != |err|::CODEC_OK || path_status != |err|::CODEC_OK || type_read.status != |err|::CODEC_OK {
+                                    true -> true,
+                                    false -> {
+                                        let scalar_type: |scalar|::ScalarType = |scalar|::admitted_type(type_read.value);
+                                        mutable key: |homes|::FieldKey;
+                                        let payload: bool8 = subject.selected != 0;
+                                        let valid_ref: bool8 = root_read.value != 0 && root_read.value == subject.root && scalar_type.tag != 0
+                                            && (!payload || (path.len == 2 && path.segments[0].tag == |paths|::SEG_CASE && path.segments[0].value == subject.selected))
+                                            && bind_field_key(
+                                            @path,
+                                            @mutable key,
+                                            match payload {
+                                                true -> 1,
+                                                false -> 0
+                                            }
+                                        );
+                                        match !valid_ref || record_field(target, used, @key, scalar_type) {
+                                            true -> scan(bytes, reader, subject, target, used, remaining - 1),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine record_field(
+        target: @mutable [Field],
+        used: @mutable u64,
+        key: @|homes|::FieldKey,
+        scalar_type: |scalar|::ScalarType
+    ) -> bool8 {
+        let count: u64 = $used;
+        let outcome: bool8 = match {
+            count > target.length -> false,
+            contains_field(@target [..], count, 0, key, scalar_type) -> true,
+            count == target.length -> false,
+            _ -> {
+                target [count] = Field {
+                    key: $key,
+                    value: |ranges|::ScalarInterval { ty: scalar_type, .. },
+                    ..
+                };
+                $used = count + 1;
+                true
+            }
+        };
+        outcome
+    }
+
+    machine contains_field(
+        target: @[Field],
+        count: u64,
+        index: u64,
+        key: @|homes|::FieldKey,
+        scalar_type: |scalar|::ScalarType
+    ) -> bool8
+        requires count <= target.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
+            index == count -> false,
+            same_key(@target [index].key, key) && |scalar|::same_type(target [index].value.ty, scalar_type) -> true,
+            _ -> contains_field(target, count, index + 1, key, scalar_type)
+        };
+        outcome
+    }
+}
+
 machine leaf(
     bytes: @[u8],
     reader: @mutable |wire|::WireReader,
@@ -175,48 +357,13 @@ machine leaf(
                 root == 0 || root != subject.root -> invalid,
                 |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
                 payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
-                !bind_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
+                !bind_field_key(@path, @mutable key, match payload { true -> 1, false -> 0 }) -> invalid,
                 _ -> lookup(fields, 0, @key, |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value))
             }
         },
         _ -> invalid
     };
     outcome
-
-    machine bind_key(
-        path: @|homes|::FieldPath,
-        key: @mutable |homes|::FieldKey,
-        index: u64
-    ) -> bool8
-        requires index <= path.segments.length
-        terminates by path.segments.length - index
-    {
-        let outcome: bool8 = match {
-            index == path.len -> key.depth != 0,
-            index >= path.segments.length || key.depth >= key.ids.length -> false,
-            _ -> {
-                let segment: |paths|::CanonicalStructuralSegment = path.segments[index];
-                match {
-                    segment.tag == |paths|::SEG_FIELD && segment.value != 0 -> {
-                        key.ids[key.depth] = segment.value;
-                        key.depth = key.depth + 1;
-                        bind_key(path, key, index + 1)
-                    },
-                    segment.tag == |paths|::SEG_FIXED_INDEX && key.element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 == path.len -> {
-                        key.element = segment.value + 1;
-                        true
-                    },
-                    segment.tag == |paths|::SEG_FIXED_INDEX && key.record_element == 0 && key.depth != 0 && segment.value < 18446744073709551615u64 && index + 1 < path.len && index + 1 < path.segments.length && path.segments[index + 1].tag == |paths|::SEG_FIELD -> {
-                        key.record_element = segment.value + 1;
-                        key.record_depth = key.depth;
-                        bind_key(path, key, index + 1)
-                    },
-                    _ -> false
-                }
-            }
-        };
-        outcome
-    }
 
     machine lookup(
         fields: @[Field],
@@ -229,25 +376,10 @@ machine leaf(
     {
         let outcome: Field = match {
             index == fields.length -> Field { .. },
-            fields[index].key.depth == key.depth && fields[index].key.element == key.element && fields[index].key.record_depth == key.record_depth && fields[index].key.record_element == key.record_element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
-                fields[index],
+            same_key(@fields[index].key, key) && |scalar|::same_type(fields[index].value.ty, ty) -> fields[index],
             _ -> lookup(fields, index + 1, key, ty)
         };
         outcome
-    }
-
-    machine same(
-        left: @|homes|::FieldKey,
-        right: @|homes|::FieldKey,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 -> true,
-            remaining > left.ids.length || remaining > right.ids.length || left.ids[remaining - 1] != right.ids[remaining - 1] -> false,
-            _ -> same(left, right, remaining - 1)
-        }
     }
 }
 

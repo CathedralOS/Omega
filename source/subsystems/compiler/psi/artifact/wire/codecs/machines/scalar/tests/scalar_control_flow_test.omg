@@ -24,6 +24,7 @@ use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/place_set.omg as sets;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 
@@ -3918,4 +3919,354 @@ public machine test_short_circuit_arrival_checks_the_rejected_argument()
     |support|::require_dispatch_arrival_with_runtime(true, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
     arguments[1] = 13;
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
+}
+
+// Positive + fail-closed negative twins for collecting proved structural
+// block-parameter field invariants and narrowing unchanged reads in loop
+// headers and successor blocks without leaking across writes or non-parameters.
+public machine test_structural_block_parameter_field_facts_and_invalidations()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap
+{
+    mutable inv_conj: [u8; 95];
+    |support|::write_chunk(
+        @mutable inv_conj[..],
+        0,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    );
+    mutable inv_disj: [u8; 163];
+    |support|::write_chunk(
+        @mutable inv_disj[..],
+        0,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0"
+    );
+
+    let carrier: |body|::ScalarType = |body|::signed_type(32);
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 4;
+    locals.parameter_fields = 2;
+    locals.slots[0] = |homes|::Place { storage: 9, first: 0, count: 2, .. };
+    locals.slots[1] = |homes|::Place { block: 2, storage: 9, first: 2, count: 2, .. };
+    locals.readable_parameters = |sets|::set(locals.readable_parameters, 2, true);
+    locals.writable_parameters = |sets|::set(locals.writable_parameters, 2, true);
+    locals.member_count = 2;
+    locals.members[0] = |homes|::Member { id: 1, first: 2, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { id: 2, first: 3, width: 1, next: 2, .. };
+    locals.scalars[0] = |body|::scalar_type_to_wire(carrier);
+    locals.scalars[1] = |body|::scalar_type_to_wire(carrier);
+    locals.scalars[2] = |body|::scalar_type_to_wire(carrier);
+    locals.scalars[3] = |body|::scalar_type_to_wire(carrier);
+
+    // 3-block loop CFG:
+    //   block 1 (entry, place 1) -> Jump block 2 (passing place 1)
+    //   block 2 (loop header, structural param place 2, 0 scalar params) -> Conditional:
+    //       true -> block 2 (back-edge passing place 2), false -> block 3 (exit, 0 params)
+    //   block 3 (exit, inherits place 2 from unique predecessor block 2)
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 3;
+    store.blocks.records.count = 4;
+    store.records[0] = |inputs|::Input {
+        place: 1,
+        storage: 9,
+        count: 2,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    store.records[1] = |inputs|::Input {
+        place: 2,
+        storage: 9,
+        count: 2,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    store.records[2] = |inputs|::Input {
+        place: 1,
+        storage: 9,
+        count: 2,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    store.records[3] = |inputs|::Input {
+        place: 2,
+        storage: 9,
+        count: 2,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+
+    store.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        first_op: 0,
+        op_count: 0,
+        transfers: |inputs|::BlockInputs { taken: |inputs|::Span { first: 2, count: 1,.. }, .. },
+        exit: |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 1, target: 2,.. } },
+        ..
+    };
+    store.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_op: 0,
+        op_count: 2,
+        has_transfer_parameters: true,
+        transfers: |inputs|::BlockInputs {
+            parameters: |inputs|::Span { first: 1, count: 1, .. },
+            taken: |inputs|::Span { first: 3, count: 1, .. },
+            ..
+        },
+        exit: |body|::ScalarExit::Conditional {
+            condition: 10,
+            when_true: |body|::ScalarSuccessor { edge: 2, target: 2, .. },
+            when_false: |body|::ScalarSuccessor { edge: 3, target: 3, .. }
+        },
+        ..
+    };
+    store.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 2,
+        op_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
+        ..
+    };
+
+    // Twin 2A: collect_parameter_facts collects structural block-parameter field bounds
+    // even when param_count == 0, and fails closed on non-block / wrong-block / write-only / disjunctions.
+    let no_scalars: [|body|::ScalarValue; 0] = [];
+    mutable facts: [|conditions|::Comparison; 4];
+    mutable written: u64;
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_conj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 1 && facts[0].relation == |proposition|::LESS && |conditions|::same(
+        facts[0].left,
+        |conditions|::Term::Field { place: 2, slot: 0 }
+    ) && |conditions|::same(facts[0].right, |conditions|::Term::Constant { bits: 5 }));
+
+    // Negative: machine parameter (block == 0) must never be promoted into parameter_facts.
+    written = 0;
+    locals.slots[1].block = 0;
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_conj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 0);
+
+    // Negative: parameter belonging to another block (block == 3 != 2) must not be collected.
+    written = 0;
+    locals.slots[1].block = 3;
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_conj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 0);
+
+    // Negative: write-only structural block parameter must not be collected.
+    written = 0;
+    locals.slots[1].block = 2;
+    locals.readable_parameters = |sets|::set(locals.readable_parameters, 2, false);
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_conj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 0);
+    locals.readable_parameters = |sets|::set(locals.readable_parameters, 2, true);
+
+    // Negative: disjunction header invariant must roll back and collect zero facts.
+    written = 0;
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_disj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 0);
+
+    // Re-collect the valid fact for Twin 2B.
+    written = 0;
+    |support|::require_true(|arrivals|::collect_parameter_facts(
+        @inv_conj[..],
+        @locals,
+        @store.rows[..3],
+        @no_scalars[..],
+        @mutable facts[..],
+        @mutable written,
+        3
+    ));
+    |support|::require_true(written == 1);
+
+    // Twin 2B: incoming_field_range_with_facts recovers the header invariant in the
+    // loop header and across the unchanged exit edge, and fails closed after any write
+    // or for a place not declared on that block.
+    mutable checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 3,
+        operation_count: 3,
+        ..
+    };
+    checked.layout.parameters.span = |inputs|::Span { first: 0, count: 1, .. };
+    mutable operations: [|body|::ScalarOperation; 3];
+    operations[0] = |support|::constant_operation(1, 1, carrier, |body|::INTEGER_CONSTANT, 0);
+    operations[1] = |support|::constant_operation(2, 10, |body|::boolean_type(), |body|::INTEGER_CONSTANT, 0);
+    operations[2] = |support|::constant_operation(3, 2, carrier, |body|::INTEGER_CONSTANT, 0);
+
+    // Baseline without facts returns unknown across the cyclic header.
+    let without_facts: |ranges|::ScalarInterval = |arrivals|::incoming_field_range(
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        1,
+        1,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(!without_facts.valid);
+
+    // Positive: unchanged read inside loop header block 2 narrows to `< 5` (`hi == 4`).
+    let in_header: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        1,
+        1,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(in_header.valid && in_header.hi == 4);
+
+    // Positive: unchanged read/call in successor block 3 traces back to loop header block 2 (`hi == 4`).
+    let in_exit: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        2,
+        3,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(in_exit.valid && in_exit.hi == 4);
+
+    // Negative: writing to `(place 2, slot 0)` inside block 2 invalidates the header bound.
+    operations[0] = |support|::field_store_operation(1, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 2, 0, 1);
+    let after_header_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        1,
+        1,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(!after_header_write.valid);
+    // Negative: writing in block 2 also invalidates the successor block 3 arrival!
+    let after_pred_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        2,
+        3,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(!after_pred_write.valid);
+
+    // Negative: writing to `(place 2, slot 0)` inside block 3 itself invalidates the exit bound.
+    operations[0] = |support|::constant_operation(1, 1, carrier, |body|::INTEGER_CONSTANT, 0);
+    operations[2] = |support|::field_store_operation(3, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 2, 0, 1);
+    let after_exit_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        2,
+        3,
+        2,
+        0,
+        carrier
+    );
+    |support|::require_true(!after_exit_write.valid);
+
+    // Negative: a forged fact targeting a place not declared in block 2's transfers.parameters is ignored.
+    operations[2] = |support|::constant_operation(3, 2, carrier, |body|::INTEGER_CONSTANT, 0);
+    facts[0].left = |conditions|::Term::Field { place: 1, slot: 0 };
+    let forged_place: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
+        @facts[..1],
+        "",
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @store.blocks,
+        @store.rows[..3],
+        @store.records[..4],
+        @checked,
+        @operations[..],
+        1,
+        1,
+        1,
+        0,
+        carrier
+    );
+    |support|::require_true(!forged_place.valid);
 }

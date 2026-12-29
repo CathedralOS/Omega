@@ -134,6 +134,43 @@ public machine parameter_range(
     scalar_type: |scalar|::ScalarType,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
+    let none: [|conditions|::Comparison; 0] = [];
+    parameter_range_with_facts(
+        @none[..],
+        bytes,
+        body,
+        table,
+        block_rows,
+        record_rows,
+        operations,
+        rt_rows,
+        rr_rows,
+        end,
+        block,
+        place,
+        position,
+        scalar_type,
+        known
+    )
+}
+
+public machine parameter_range_with_facts(
+    parameter_facts: @[|conditions|::Comparison],
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    operations: @[|scalar|::ScalarOperation],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    end: u64,
+    block: u64,
+    place: u64,
+    position: u64,
+    scalar_type: |scalar|::ScalarType,
+    known: |ranges|::ScalarInterval
+) -> |ranges|::ScalarInterval {
     let span: |inputs|::Span = body.layout.parameters.span;
     let from_sum: |ranges|::ScalarInterval = sum_payload_range(bytes, @body.layout, place, position, scalar_type, known);
     let at: u64 = (span.first as u64) +| (place -| 1);
@@ -149,7 +186,8 @@ public machine parameter_range(
             // Trace the read through the current block as well as its
             // predecessors. A fixed copy selects the same numbered leaf
             // of its source at the copy site.
-            let arrived: |ranges|::ScalarInterval = |crash_guards|::incoming_field_range(
+            let arrived: |ranges|::ScalarInterval = |crash_guards|::incoming_field_range_with_facts(
+                parameter_facts,
                 bytes,
                 rt_rows,
                 rr_rows,
@@ -172,6 +210,33 @@ public machine parameter_range(
 
 // Use the declaration of the exact input at block entry. The caller
 // first checks every write from that point to the use or transfer.
+machine find_structural_parameter(
+    records: @[|inputs|::Input],
+    span: |inputs|::Span,
+    place: u64,
+    remaining: u64
+) -> |inputs|::Input
+    terminates by remaining
+{
+    let index: u64 = (span.first as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 || index >= records.length -> |inputs|::Input { .. },
+        records[index].place == place -> records[index],
+        _ -> find_structural_parameter(records, span, place, remaining - 1)
+    }
+}
+
+public machine has_structural_parameter(
+    records: @[|inputs|::Input],
+    span: |inputs|::Span,
+    place: u64,
+    position: u64
+) -> bool8 {
+    let formal: |inputs|::Input = find_structural_parameter(records, span, place, span.count as u64);
+    place != 0 && formal.place == place && formal.storage != 0 && position < formal.count && !formal.reference && formal.via == 0 && formal.projection.position == 0
+        && (formal.access == |tags|::ACCESS_MUTABLE_BORROW || formal.access == |tags|::ACCESS_SHARED_BORROW || formal.access == |tags|::ACCESS_OWNED)
+}
+
 public machine input_range(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
@@ -186,28 +251,12 @@ public machine input_range(
         true -> body.layout.parameters.span,
         false -> row.transfers.parameters
     };
-    let formal: |inputs|::Input = parameter(records, formals, place, formals.count as u64);
+    let formal: |inputs|::Input = find_structural_parameter(records, formals, place, formals.count as u64);
     transition {
         formal.place != place || formal.storage == 0 || position >= formal.count || formal.reference || formal.via != 0 || formal.projection.position != 0 ->
             known,
         formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW && formal.access != |tags|::ACCESS_OWNED -> known,
         _ -> declared_range(bytes, @body.layout, formal, place, position, scalar_type, known)
-    }
-
-    machine parameter(
-        records: @[|inputs|::Input],
-        span: |inputs|::Span,
-        place: u64,
-        remaining: u64
-    ) -> |inputs|::Input
-        terminates by remaining
-    {
-        let index: u64 = (span.first as u64) +| (remaining -| 1);
-        transition {
-            remaining == 0 || index >= records.length -> |inputs|::Input { .. },
-            records[index].place == place -> records[index],
-            _ -> parameter(records, span, place, remaining - 1)
-        }
     }
 }
 
@@ -287,6 +336,7 @@ machine nested(
 // An indexed field can reach any element in the admitted span. Every
 // candidate needs its own reaching value and declaration-relative bound.
 machine projected_range(
+    parameter_facts: @[|conditions|::Comparison],
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
@@ -345,7 +395,8 @@ machine projected_range(
                 parameters,
                 prior
             );
-            let value: |ranges|::ScalarInterval = parameter_range(
+            let value: |ranges|::ScalarInterval = parameter_range_with_facts(
+                parameter_facts,
                 bytes,
                 body,
                 table,
@@ -369,6 +420,7 @@ machine projected_range(
                 false -> joined,
                 true ->
                     projected_range(
+                        parameter_facts,
                         bytes,
                         body,
                         table,
@@ -485,6 +537,7 @@ public machine result_interval(
                 false -> 1
             };
             let span: |ranges|::ScalarInterval = projected_range(
+                parameter_facts,
                 bytes,
                 body,
                 table,
