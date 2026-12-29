@@ -22,10 +22,56 @@ machine require_ok(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+data StackDemandScratch4 {
+    nodes: [|stack_demand|::VisitNode; 4];
+    stack: [|stack_demand|::DfsFrame; 4];
+    path: [u64; 4];
+    contributing: [u64; 4];
+}
+
+machine run_derive_stack_demand(
+    program_entry: u64,
+    requested: |stack_demand|::StackEntry,
+    functions: @[|physical_stack|::PhysicalStackFunction],
+    calls: @[|physical_stack|::PhysicalStackCall],
+    foreign_calls: @[|physical_stack|::PhysicalForeignStackCall],
+    callbacks: @[u64],
+    private_demands: @[|physical_stack|::PrivateDemandEntry],
+    scratch: @mutable StackDemandScratch4
+) -> |stack_demand|::StackDemandResult {
+    |stack_demand|::derive_physical_stack_demand(
+        program_entry,
+        requested,
+        1u32,
+        functions,
+        calls,
+        foreign_calls,
+        callbacks,
+        private_demands,
+        @mutable scratch.nodes[..],
+        @mutable scratch.stack[..],
+        @mutable scratch.path[..],
+        @mutable scratch.contributing[..]
+    )
+}
+
+machine run_derive_simple_stack_demand(
+    program_entry: u64,
+    requested: |stack_demand|::StackEntry,
+    functions: @[|physical_stack|::PhysicalStackFunction],
+    calls: @[|physical_stack|::PhysicalStackCall],
+    scratch: @mutable StackDemandScratch4
+) -> |stack_demand|::StackDemandResult {
+    let foreign_calls: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
+    let callbacks: [u64; 0] = [];
+    let private_demands: [|physical_stack|::PrivateDemandEntry; 0] = [];
+    run_derive_stack_demand(program_entry, requested, functions, calls, @foreign_calls[..], @callbacks[..], @private_demands[..], scratch)
 }
 
 public machine test_diamond_call_graph_ceiling_and_peak_path()
@@ -61,45 +107,25 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
         |physical_stack|::PhysicalStackCall { target: 40, caller_live_bytes: 96, .. },
         |physical_stack|::PhysicalStackCall { target: 40, caller_live_bytes: 240, .. }
     ];
-    let foreign_calls: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
-    let callbacks: [u64; 0] = [];
-    let private_demands: [|physical_stack|::PrivateDemandEntry; 0] = [];
-    mutable nodes: [|stack_demand|::VisitNode; 4];
-    mutable stack: [|stack_demand|::DfsFrame; 4];
-    mutable path: [u64; 4];
-    mutable contributing: [u64; 4];
-    let root: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    mutable scratch: StackDemandScratch4;
+    let root: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(
         10u64,
         |stack_demand|::StackEntry::Primary { primary: 10u64 },
-        1u32,
         @functions[..],
         @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable scratch
     );
     require_ok(root.status == |stack_demand|::ERR_OK && root.known_stack_bytes == 352);
     require_ok(root.contributing_count == 4 && !|stack_demand|::stack_demand_requires_host_stack(root));
-    require_ok(root.peak_path_len == 3 && path[0] == 10 && path[1] == 30 && path[2] == 40);
+    require_ok(root.peak_path_len == 3 && scratch.path[0] == 10 && scratch.path[1] == 30 && scratch.path[2] == 40);
 
     // Reuse the same scratch for a member whose peak excludes the larger sibling.
-    let selected: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    let selected: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(
         10u64,
         |stack_demand|::StackEntry::Cohort { primary: 10u64, member: 20u64 },
-        1u32,
         @functions[..],
         @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable scratch
     );
     require_ok(selected.status == |stack_demand|::ERR_OK && |stack_demand|::entry_machine(selected.root) == 20 && selected.known_stack_bytes == 176);
     require_ok(selected.contributing_count == 2 && selected.peak_path_len == 2);
@@ -110,25 +136,18 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
             |stack_demand|::StackEntry::Cohort { primary, member } -> primary == 10 && member == 20
         }
     );
-    let standalone: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    let standalone: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(
         20,
         |stack_demand|::StackEntry::Primary { primary: 20 },
-        1,
         @functions[..],
         @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable scratch
     );
     require_ok(standalone.status == |stack_demand|::ERR_OK && standalone.known_stack_bytes == selected.known_stack_bytes);
     require_ok(|stack_demand|::entry_machine(standalone.root) == |stack_demand|::entry_machine(selected.root));
     require_ok(|stack_demand|::is_primary(standalone.root) && !|stack_demand|::is_primary(selected.root));
     require_ok(bridged.ok && bridged.demand.known_stack_bytes == 192 && bridged.demand.stack_alignment == 32);
-    require_ok(path[0] == 20 && path[1] == 40);
+    require_ok(scratch.path[0] == 20 && scratch.path[1] == 40);
 }
 
 public machine test_foreign_callback_composition_and_hosted_flags()
@@ -148,59 +167,45 @@ public machine test_foreign_callback_composition_and_hosted_flags()
             ..
         }
     ];
-    mutable nodes: [|stack_demand|::VisitNode; 1];
-    mutable stack: [|stack_demand|::DfsFrame; 1];
-    mutable path: [u64; 1];
-    mutable contributing: [u64; 1];
-    let result: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    mutable scratch: StackDemandScratch4;
+    let primary_one: |stack_demand|::StackEntry = |stack_demand|::StackEntry::Primary { primary: 1u64 };
+    let result: |stack_demand|::StackDemandResult = run_derive_stack_demand(
         1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
+        primary_one,
         @functions[..],
         @calls[..],
         @foreign_calls[..],
         @callbacks[..],
         @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable scratch
     );
     require_ok(result.status == |stack_demand|::ERR_OK && result.known_stack_bytes == 256);
     require_ok(result.has_hosted_bindings && |stack_demand|::stack_demand_requires_host_stack(result));
     require_ok(result.peak_path_len == 1);
+
     private_demands[0].identity_id = 200;
-    let duplicate: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    require_ok(run_derive_stack_demand(
         1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
+        primary_one,
         @functions[..],
         @calls[..],
         @foreign_calls[..],
         @callbacks[..],
         @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(duplicate.status == |stack_demand|::ERR_INVALID_PRIVATE_IDENTITY);
+        @mutable scratch
+    ).status == |stack_demand|::ERR_INVALID_PRIVATE_IDENTITY);
+
     private_demands[1].identity_id = 100;
-    let unsorted: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    require_ok(run_derive_stack_demand(
         1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
+        primary_one,
         @functions[..],
         @calls[..],
         @foreign_calls[..],
         @callbacks[..],
         @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(unsorted.status == |stack_demand|::ERR_INVALID_PRIVATE_IDENTITY);
+        @mutable scratch
+    ).status == |stack_demand|::ERR_INVALID_PRIVATE_IDENTITY);
 }
 
 public machine test_cycle_and_missing_entry_rejection()
@@ -226,92 +231,35 @@ public machine test_cycle_and_missing_entry_rejection()
         |physical_stack|::PhysicalStackCall { target: 2, caller_live_bytes: 16, .. },
         |physical_stack|::PhysicalStackCall { target: 1, caller_live_bytes: 16, .. }
     ];
-    let foreign_calls: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
-    let callbacks: [u64; 0] = [];
-    let private_demands: [|physical_stack|::PrivateDemandEntry; 0] = [];
-    mutable nodes: [|stack_demand|::VisitNode; 2];
-    mutable stack: [|stack_demand|::DfsFrame; 2];
-    mutable path: [u64; 2];
-    mutable contributing: [u64; 2];
-    let cycle: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(cycle.status == |stack_demand|::ERR_CYCLE);
+    mutable scratch: StackDemandScratch4;
+    let primary_one: |stack_demand|::StackEntry = |stack_demand|::StackEntry::Primary { primary: 1u64 };
+    require_ok(run_derive_simple_stack_demand(1u64, primary_one, @functions[..], @calls[..], @mutable scratch).status == |stack_demand|::ERR_CYCLE);
+
     functions[1].call_count = 0u32;
-    let reused: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
+    let reused: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(1u64, primary_one, @functions[..], @calls[..], @mutable scratch);
     require_ok(reused.status == |stack_demand|::ERR_OK && reused.known_stack_bytes == 64);
-    let wrong: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 99u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(wrong.status == |stack_demand|::ERR_DIFFERENT_ENTRY);
-    let wrong_primary: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+
+    require_ok(run_derive_simple_stack_demand(1u64, |stack_demand|::StackEntry::Primary { primary: 99u64 }, @functions[..], @calls[..], @mutable scratch).status == |stack_demand|::ERR_DIFFERENT_ENTRY);
+
+    let wrong_primary: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(
         1u64,
         |stack_demand|::StackEntry::Cohort { primary: 99u64, member: 2u64 },
-        1u32,
         @functions[..],
         @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
+        @mutable scratch
     );
     require_ok(wrong_primary.status == |stack_demand|::ERR_DIFFERENT_ENTRY);
     require_ok(!|stack_demand|::stack_demand_has_finite_ceiling(wrong_primary));
     require_ok(!|stack_demand|::stack_demand_has_same_stack_supply(wrong_primary));
     require_ok(!|stack_demand|::stack_demand_with_entry_cost(wrong_primary, 16, 16).ok);
-    let missing: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+
+    require_ok(run_derive_simple_stack_demand(
         1u64,
         |stack_demand|::StackEntry::Cohort { primary: 1u64, member: 99u64 },
-        1u32,
         @functions[..],
         @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(missing.status == |stack_demand|::ERR_ENTRY_MISSING);
+        @mutable scratch
+    ).status == |stack_demand|::ERR_ENTRY_MISSING);
 }
 
 public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
@@ -332,59 +280,16 @@ public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
         }
     ];
     let calls: [|physical_stack|::PhysicalStackCall; 1] = [|physical_stack|::PhysicalStackCall { target: 2, caller_live_bytes: 1,.. }];
-    let foreign_calls: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
-    let callbacks: [u64; 0] = [];
-    let private_demands: [|physical_stack|::PrivateDemandEntry; 0] = [];
-    mutable nodes: [|stack_demand|::VisitNode; 2];
-    mutable stack: [|stack_demand|::DfsFrame; 2];
-    mutable path: [u64; 2];
-    mutable contributing: [u64; 2];
-    let bad_range: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(bad_range.status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
+    mutable scratch: StackDemandScratch4;
+    let primary_one: |stack_demand|::StackEntry = |stack_demand|::StackEntry::Primary { primary: 1u64 };
+
+    require_ok(run_derive_simple_stack_demand(1u64, primary_one, @functions[..], @calls[..], @mutable scratch).status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
+
     functions[0].call_count = 1u32;
-    let overflow: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
-    require_ok(overflow.status == |stack_demand|::ERR_OVERFLOW);
+    require_ok(run_derive_simple_stack_demand(1u64, primary_one, @functions[..], @calls[..], @mutable scratch).status == |stack_demand|::ERR_OVERFLOW);
+
     functions[1].local.bytes = 18446744073709551614u64;
-    let exact: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @functions[..],
-        @calls[..],
-        @foreign_calls[..],
-        @callbacks[..],
-        @private_demands[..],
-        @mutable nodes[..],
-        @mutable stack[..],
-        @mutable path[..],
-        @mutable contributing[..]
-    );
+    let exact: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(1u64, primary_one, @functions[..], @calls[..], @mutable scratch);
     require_ok(exact.status == |stack_demand|::ERR_OK && exact.known_stack_bytes == 18446744073709551615u64);
     let with_entry: |stack_demand|::EntryCostResult = |stack_demand|::stack_demand_with_entry_cost(exact, 1u64, 32u32);
     require_ok(!with_entry.ok);
@@ -394,18 +299,17 @@ public machine test_hosted_frames_merge_and_open_addressed_intern()
     satisfies NativeStackDemandTests::run
     crashes? Trap
 {
-    let second_value: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 1u64, w1: 0u64, w2: 0u64, w3: 0u64 };
-    let r2: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 2u64, w1: 0u64, w2: 0u64, w3: 0u64 };
-    let r3: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 3u64, w1: 0u64, w2: 0u64, w3: 0u64 };
-    let r4: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 9u64, w1: 7u64, w2: 0u64, w3: 0u64 };
+    let second_value: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 1u64, .. };
+    let r2: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 2u64, .. };
+    let r3: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 3u64, .. };
+    let r4: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 9u64, w1: 7u64, .. };
 
     // 1. Two-pointer union merges {r1, r3} and {r2, r3, r4} -> {r1, r2, r3, r4} without duplicates.
     require_ok(|hosted_frames_and_intern|::digest_words_eq(second_value, second_value) && !|hosted_frames_and_intern|::digest_words_eq(second_value, r2));
     let set_a: [|hosted_frames_and_intern|::DigestWords; 2] = [second_value, r3];
     let set_b: [|hosted_frames_and_intern|::DigestWords; 3] = [r2, r3, r4];
     let expected: [|hosted_frames_and_intern|::DigestWords; 4] = [second_value, r2, r3, r4];
-    let zero_d: |hosted_frames_and_intern|::DigestWords = |hosted_frames_and_intern|::DigestWords { w0: 0u64, w1: 0u64, w2: 0u64, w3: 0u64 };
-    mutable merged: [|hosted_frames_and_intern|::DigestWords; 5] = [zero_d, zero_d, zero_d, zero_d, zero_d];
+    mutable merged: [|hosted_frames_and_intern|::DigestWords; 5];
     let count: u64 = |hosted_frames_and_intern|::merge_sorted_hosted_receipts(@set_a[..], @set_b[..], @mutable merged[..]);
     require_ok(count == 4u64);
     require_ok(|hosted_frames_and_intern|::hosted_receipts_eq(@merged[0u64..4u64], @expected[..]));
@@ -413,17 +317,7 @@ public machine test_hosted_frames_merge_and_open_addressed_intern()
 
     // 2. Open-addressed 256-bit digest interning handles hits and linear-probe collisions.
     // Table size 8: r1 (w0=1 -> slot 1) and r4 (w0=9 -> slot 1) collide and probe to slot 2!
-    let empty_slot: |hosted_frames_and_intern|::InternSlot = |hosted_frames_and_intern|::InternSlot { occupied: false, digest: zero_d, row_index: 0u32 };
-    mutable table: [|hosted_frames_and_intern|::InternSlot; 8] = [
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot
-    ];
+    mutable table: [|hosted_frames_and_intern|::InternSlot; 8];
     let ins1: |hosted_frames_and_intern|::InternOutcome = |hosted_frames_and_intern|::intern_digest_open_addressed(@mutable table[..], second_value, 10u32);
     require_ok(!ins1.found_existing && ins1.row_index == 10u32 && ins1.slot_index == 1u64);
     let ins4: |hosted_frames_and_intern|::InternOutcome = |hosted_frames_and_intern|::intern_digest_open_addressed(@mutable table[..], r4, 11u32);
@@ -441,72 +335,40 @@ public machine test_invalid_physical_evidence_fails_closed()
     let ps_fn0: |physical_stack|::PhysicalStackFunction = |physical_stack|::PhysicalStackFunction {
         machine_id: 0u64,
         local: |physical_stack|::local_finite(32u64),
-        call_start: 0u32,
-        call_count: 0u32,
-        foreign_start: 0u32,
-        foreign_count: 0u32
+        ..
     };
     let dup_zero_functions: [|physical_stack|::PhysicalStackFunction; 2] = [ps_fn0, ps_fn0];
     let ps_no_calls: [|physical_stack|::PhysicalStackCall; 0] = [];
-    let ps_no_foreign: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
     let ps_no_cbs: [u64; 0] = [];
     let ps_no_privs: [|physical_stack|::PrivateDemandEntry; 0] = [];
-    mutable d_nodes: [|stack_demand|::VisitNode; 2];
-    mutable d_stack: [|stack_demand|::DfsFrame; 2];
-    mutable d_peak_path: [u64; 2];
-    mutable d_contrib: [u64; 2];
-    let r_dup0: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    mutable scratch: StackDemandScratch4;
+    let primary_zero: |stack_demand|::StackEntry = |stack_demand|::StackEntry::Primary { primary: 0u64 };
+    let r_dup0: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(
         0u64,
-        |stack_demand|::StackEntry::Primary { primary: 0u64 },
-        1u32,
+        primary_zero,
         @dup_zero_functions[..],
         @ps_no_calls[..],
-        @ps_no_foreign[..],
-        @ps_no_cbs[..],
-        @ps_no_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
+        @mutable scratch
     );
     require_ok(r_dup0.status == |stack_demand|::ERR_CONFLICTING_EVIDENCE && r_dup0.error_machine == 0u64);
 
     mutable single_function: [|physical_stack|::PhysicalStackFunction; 1] = [ps_fn0];
     single_function[0u64].local.kind = 99u8;
-    let r_bad_location: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        0u64,
-        |stack_demand|::StackEntry::Primary { primary: 0u64 },
-        1u32,
-        @single_function[..],
-        @ps_no_calls[..],
-        @ps_no_foreign[..],
-        @ps_no_cbs[..],
-        @ps_no_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
-    );
-    require_ok(r_bad_location.status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
+    require_ok(run_derive_simple_stack_demand(0u64, primary_zero, @single_function[..], @ps_no_calls[..], @mutable scratch).status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
 
     single_function[0u64].local = |physical_stack|::local_finite(32u64);
     single_function[0u64].foreign_count = 1u32;
-    let ps_bad_foreign: [|physical_stack|::PhysicalForeignStackCall; 1] = [|physical_stack|::PhysicalForeignStackCall { owner_id: 7u64, caller_live_bytes: 16u32, extent_kind: 99u8, has_extent_bytes: true, extent_bytes: 16u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 0u64 }];
-    let r_bad_for: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    let ps_bad_foreign: [|physical_stack|::PhysicalForeignStackCall; 1] = [|physical_stack|::PhysicalForeignStackCall { owner_id: 7u64, caller_live_bytes: 16u32, extent_kind: 99u8, has_extent_bytes: true, extent_bytes: 16u64, has_hosted_receipt: true, compiler_import_target: 1u32,.. }];
+    require_ok(run_derive_stack_demand(
         0u64,
-        |stack_demand|::StackEntry::Primary { primary: 0u64 },
-        1u32,
+        primary_zero,
         @single_function[..],
         @ps_no_calls[..],
         @ps_bad_foreign[..],
         @ps_no_cbs[..],
         @ps_no_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
-    );
-    require_ok(r_bad_for.status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
+        @mutable scratch
+    ).status == |stack_demand|::ERR_CONFLICTING_EVIDENCE);
 }
 
 // Mirrors Rust `stack-demand/tests.rs::reachable_hosted_instructions_keep_their_frame_and_require_the_loader_stack`:
@@ -523,90 +385,45 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
         |physical_stack|::PhysicalStackFunction {
             machine_id: 1u64,
             local: |physical_stack|::local_finite(32u64),
-            call_start: 0u32,
             call_count: 1u32,
-            foreign_start: 0u32,
-            foreign_count: 0u32
+            ..
         },
         |physical_stack|::PhysicalStackFunction {
             machine_id: 2u64,
             local: |physical_stack|::local_hosted_instruction(688u64),
-            call_start: 0u32,
-            call_count: 0u32,
-            foreign_start: 0u32,
-            foreign_count: 0u32
+            ..
         }
     ];
     let ps_calls: [|physical_stack|::PhysicalStackCall; 1] = [|physical_stack|::PhysicalStackCall { target: 2u64, owner_id: 10u32, caller_live_bytes: 48u32 }];
-    let ps_no_foreign: [|physical_stack|::PhysicalForeignStackCall; 0] = [];
-    let ps_no_cbs: [u64; 0] = [];
-    let ps_no_privs: [|physical_stack|::PrivateDemandEntry; 0] = [];
-    mutable d_nodes: [|stack_demand|::VisitNode; 2];
-    mutable d_stack: [|stack_demand|::DfsFrame; 2];
-    mutable d_peak_path: [u64; 2];
-    mutable d_contrib: [u64; 2];
-    let reachable: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @ps_functions[..],
-        @ps_calls[..],
-        @ps_no_foreign[..],
-        @ps_no_cbs[..],
-        @ps_no_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
-    );
-    require_ok(reachable.status == |stack_demand|::ERR_OK);
-    require_ok(reachable.known_stack_bytes == 48u64 + 688u64);
-    require_ok(!|stack_demand|::stack_demand_has_finite_ceiling(reachable));
-    require_ok(|stack_demand|::stack_demand_requires_host_stack(reachable));
+    mutable scratch: StackDemandScratch4;
+    let primary_one: |stack_demand|::StackEntry = |stack_demand|::StackEntry::Primary { primary: 1u64 };
+    let reachable: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(1u64, primary_one, @ps_functions[..], @ps_calls[..], @mutable scratch);
+    require_ok(reachable.status == |stack_demand|::ERR_OK && reachable.known_stack_bytes == 48u64 + 688u64);
+    require_ok(!|stack_demand|::stack_demand_has_finite_ceiling(reachable) && |stack_demand|::stack_demand_requires_host_stack(reachable));
     require_ok(!|stack_demand|::stack_demand_has_same_stack_supply(reachable));
     require_ok(!reachable.has_hosted_bindings && !reachable.has_compiler_imports && reachable.has_hosted_instruction);
 
     // Unreachable probe: clearing entry's call leaves entry finite (32B) with same-stack supply.
     ps_functions[0u64].call_count = 0u32;
-    let unrelated: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
-        1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
-        @ps_functions[..],
-        @ps_calls[..],
-        @ps_no_foreign[..],
-        @ps_no_cbs[..],
-        @ps_no_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
-    );
-    require_ok(unrelated.status == |stack_demand|::ERR_OK);
-    require_ok(unrelated.known_stack_bytes == 32u64);
-    require_ok(|stack_demand|::stack_demand_has_finite_ceiling(unrelated));
-    require_ok(!|stack_demand|::stack_demand_requires_host_stack(unrelated));
-    require_ok(|stack_demand|::stack_demand_has_same_stack_supply(unrelated));
-    require_ok(!unrelated.has_hosted_instruction);
+    let unrelated: |stack_demand|::StackDemandResult = run_derive_simple_stack_demand(1u64, primary_one, @ps_functions[..], @ps_calls[..], @mutable scratch);
+    require_ok(unrelated.status == |stack_demand|::ERR_OK && unrelated.known_stack_bytes == 32u64);
+    require_ok(|stack_demand|::stack_demand_has_finite_ceiling(unrelated) && !|stack_demand|::stack_demand_requires_host_stack(unrelated));
+    require_ok(|stack_demand|::stack_demand_has_same_stack_supply(unrelated) && !unrelated.has_hosted_instruction);
 
     // Callback with `has_hosted_instruction` propagates host-stack requirement across foreign call.
     ps_functions[0u64].foreign_count = 1u32;
-    let ps_foreign: [|physical_stack|::PhysicalForeignStackCall; 1] = [|physical_stack|::PhysicalForeignStackCall { owner_id: 20u64, caller_live_bytes: 16u32, extent_kind: |physical_stack|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 1u64 }];
+    let ps_foreign: [|physical_stack|::PhysicalForeignStackCall; 1] = [|physical_stack|::PhysicalForeignStackCall { owner_id: 20u64, caller_live_bytes: 16u32, extent_kind: |physical_stack|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64u64, has_hosted_receipt: true, compiler_import_target: 1u32, callback_count: 1u64,.. }];
     let ps_cbs: [u64; 1] = [500u64];
-    let ps_privs: [|physical_stack|::PrivateDemandEntry; 1] = [|physical_stack|::PrivateDemandEntry { identity_id: 500u64, ceiling_bytes: 128u64, has_hosted_bindings: false, has_compiler_imports: false, has_hosted_instruction: true, compiler_import_target: 1u32 }];
-    let via_cb: |stack_demand|::StackDemandResult = |stack_demand|::derive_physical_stack_demand(
+    let ps_privs: [|physical_stack|::PrivateDemandEntry; 1] = [|physical_stack|::PrivateDemandEntry { identity_id: 500u64, ceiling_bytes: 128u64, has_hosted_instruction: true, compiler_import_target: 1u32,.. }];
+    let via_cb: |stack_demand|::StackDemandResult = run_derive_stack_demand(
         1u64,
-        |stack_demand|::StackEntry::Primary { primary: 1u64 },
-        1u32,
+        primary_one,
         @ps_functions[..],
         @ps_calls[..],
         @ps_foreign[..],
         @ps_cbs[..],
         @ps_privs[..],
-        @mutable d_nodes[..],
-        @mutable d_stack[..],
-        @mutable d_peak_path[..],
-        @mutable d_contrib[..]
+        @mutable scratch
     );
     require_ok(via_cb.status == |stack_demand|::ERR_OK && via_cb.known_stack_bytes == 16u64 + 64u64 + 128u64);
     require_ok(via_cb.has_hosted_instruction && |stack_demand|::stack_demand_requires_host_stack(via_cb) && !|stack_demand|::stack_demand_has_same_stack_supply(via_cb));

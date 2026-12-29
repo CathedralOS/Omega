@@ -4,17 +4,17 @@ use {backend_target}/target_profile.omg;
 use {backend_register_model}/register_vocabulary.omg;
 use operands.omg;
 use instructions.omg;
-use addressing.omg as memory;
+use addressing.omg;
 use {selected_instruction_operations}/instructions/instruction_introspection.omg;
 use adapters.omg;
-use post_allocation_machine.omg as pame;
-use program.omg as prog;
+use post_allocation_machine.omg;
+use program.omg;
 
 public data PamTestBufs {
     enc: |digest_encoder|::DomainDigestEncoder;
-    roots: |prog|::ProgramRoots;
-    sel_funcs: [|prog|::SelectedFunctionSummary; 4];
-    sel_blocks: [|prog|::SelectedBlockSummary; 4];
+    roots: |program|::ProgramRoots;
+    sel_funcs: [|program|::SelectedFunctionSummary; 4];
+    sel_blocks: [|program|::SelectedBlockSummary; 4];
     sel_inst_ids: [u32; 8];
     phys_funcs: [|instructions|::PostAllocationMachineFunction; 4];
     phys_blocks: [|instructions|::PostAllocationMachineBlock; 4];
@@ -47,7 +47,7 @@ machine require_true(
 {
     transition ok {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
@@ -75,7 +75,7 @@ machine make_digest(
                 destination[index] = seed + (index as u8);
                 fill(destination, seed, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
@@ -101,12 +101,12 @@ machine init_valid_program(
 
     buffers.sel_inst_ids[0u64] = 10u32;
     buffers.sel_inst_ids[1u64] = 11u32;
-    buffers.sel_blocks[0u64] = |prog|::SelectedBlockSummary {
+    buffers.sel_blocks[0u64] = |program|::SelectedBlockSummary {
         block_id: 1u32,
         ordinary_inst_range: |register_vocabulary|::SliceRange { start: 0u64, end: 2u64 },
         terminator_inst_id: 12u32
     };
-    buffers.sel_funcs[0u64] = |prog|::SelectedFunctionSummary {
+    buffers.sel_funcs[0u64] = |program|::SelectedFunctionSummary {
         machine_id: 1u64,
         entry_block_id: 1u32,
         local_storage_slot_count: 2u32,
@@ -129,7 +129,7 @@ machine init_valid_program(
         blocks_range: |register_vocabulary|::SliceRange { start: 0u64, end: 1u64 }
     };
 
-    buffers.roots = |prog|::ProgramRoots {
+    buffers.roots = |program|::ProgramRoots {
         contracts_identity: contracts_id,
         psi_fingerprint: psi_fp,
         psi_vocabulary_marker: 1u16,
@@ -167,7 +167,54 @@ machine init_valid_program(
         function_count: 1u64,
         ..
     };
-    buffers.roots.identity = |prog|::recompute_program_identity(@mutable buffers.enc, @buffers.roots);
+    buffers.roots.identity = |program|::recompute_program_identity(@mutable buffers.enc, @buffers.roots);
+}
+
+machine run_validate_integrity(
+    bufs: @mutable PamTestBufs
+) -> u8 {
+    |program|::validate_current_program_integrity(
+        @mutable bufs.enc,
+        @bufs.roots,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    )
+}
+
+machine run_validate_current(
+    bufs: @mutable PamTestBufs,
+    replay: @|program|::PhysicalProgramReplay,
+    original_start: u64,
+    original_end: u64
+) -> u8
+    requires original_start <= original_end && original_end <= 4u64
+{
+    |program|::validate_current_program(
+        @mutable bufs.enc,
+        @bufs.roots,
+        replay,
+        @bufs.sel_funcs[0u64..1u64],
+        @bufs.sel_funcs[original_start..original_end],
+        @bufs.sel_blocks[0u64..1u64],
+        @bufs.sel_inst_ids[0u64..2u64],
+        @bufs.phys_funcs[0u64..1u64],
+        @bufs.phys_blocks[0u64..1u64],
+        @bufs.phys_insts[0u64..3u64]
+    )
+}
+
+machine require_fail_closed_adapter_clobbers(
+    operation: |adapters|::AdapterOperation,
+    architecture: u8
+)
+    crashes? Trap
+{
+    let effects: |adapters|::AdapterEffects = |adapters|::adapter_operation_effects(operation, architecture);
+    require_true(effects.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && effects.clobbered_state_mask == |adapters|::STATE_BIT_ALL);
 }
 
 public machine test_adapter_effects_x86_and_aarch64(
@@ -250,21 +297,12 @@ public machine test_adapter_effects_x86_and_aarch64(
     );
     require_true(bad_kind.reads_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_kind.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_kind.used_state_mask == |adapters|::STATE_BIT_ALL
         && bad_kind.clobbered_state_mask == |adapters|::STATE_BIT_ALL);
-    let bad_tmpl: |adapters|::AdapterEffects = |adapters|::adapter_operation_effects(
-        |adapters|::AdapterOperation { kind: |adapters|::ADAPTER_X86_FIXED, sub_kind: 99u8, .. },
-        |target_profile|::ARCH_X86_64
-    );
-    require_true(bad_tmpl.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_tmpl.clobbered_state_mask == |adapters|::STATE_BIT_ALL);
-    let bad_s32: |adapters|::AdapterEffects = |adapters|::adapter_operation_effects(
+    require_fail_closed_adapter_clobbers(|adapters|::AdapterOperation { kind: |adapters|::ADAPTER_X86_FIXED, sub_kind: 99u8,.. }, |target_profile|::ARCH_X86_64);
+    require_fail_closed_adapter_clobbers(
         |adapters|::AdapterOperation { kind: |adapters|::ADAPTER_X86_SCALAR32, sub_kind: 99u8, .. },
         |target_profile|::ARCH_X86_64
     );
-    require_true(bad_s32.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_s32.clobbered_state_mask == |adapters|::STATE_BIT_ALL);
-    let bad_arch: |adapters|::AdapterEffects = |adapters|::adapter_operation_effects(
-        |adapters|::AdapterOperation { kind: |adapters|::ADAPTER_CALL, .. },
-        |target_profile|::ARCH_WASM64
-    );
-    require_true(bad_arch.writes_mask == 0xFFFFFFFFFFFFFFFFu64 && bad_arch.clobbered_state_mask == |adapters|::STATE_BIT_ALL);
+    require_fail_closed_adapter_clobbers(|adapters|::AdapterOperation { kind: |adapters|::ADAPTER_CALL,.. }, |target_profile|::ARCH_WASM64);
 }
 
 public machine test_program_identity_and_integrity_validation(
@@ -274,91 +312,31 @@ public machine test_program_identity_and_integrity_validation(
     crashes? Trap
 {
     init_valid_program(bufs);
-    let ok: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(ok == |prog|::VAL_OK);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_OK);
 
     // Tamper instruction ID -> InstructionRosterMismatch.
     bufs.phys_insts[2u64].instruction_id = 999u32;
-    let error_instruction: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(error_instruction == |prog|::VAL_ERR_INSTRUCTION_ROSTER_MISMATCH);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_ERR_INSTRUCTION_ROSTER_MISMATCH);
     bufs.phys_insts[2u64].instruction_id = 12u32;
 
     // Tamper identity byte -> IdentityMismatch.
     bufs.roots.identity[0u64] = bufs.roots.identity[0u64] ^ 1u8;
-    let error_id: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(error_id == |prog|::VAL_ERR_IDENTITY_MISMATCH);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_ERR_IDENTITY_MISMATCH);
     bufs.roots.identity[0u64] = bufs.roots.identity[0u64] ^ 1u8;
 
     // Tamper preservation budget -> PreservationMismatch.
     bufs.roots.pres_budget = 99u64;
-    let preservation_error: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(preservation_error == |prog|::VAL_ERR_PRESERVATION_MISMATCH);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_ERR_PRESERVATION_MISMATCH);
     bufs.roots.pres_budget = 64u64;
 
     // Tamper phase receipt -> PhaseMismatch.
     bufs.roots.phase.phase_selections[0u64] = bufs.roots.phase.phase_selections[0u64] ^ 1u8;
-    let error_phase: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(error_phase == |prog|::VAL_ERR_PHASE_MISMATCH);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_ERR_PHASE_MISMATCH);
     bufs.roots.phase.phase_selections[0u64] = bufs.roots.phase.phase_selections[0u64] ^ 1u8;
 
     // Tamper roots.target -> RegisterMismatch.
     bufs.roots.target.architecture = |target_profile|::ARCH_AARCH64;
-    let error_target: u8 = |prog|::validate_current_program_integrity(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(error_target == |prog|::VAL_ERR_REGISTER_MISMATCH);
+    require_true(run_validate_integrity(bufs) == |program|::VAL_ERR_REGISTER_MISMATCH);
 }
 
 public machine test_operand_footprint_lookup_and_instruction_counts(
@@ -399,24 +377,23 @@ public machine test_replay_correspondence_and_function_lookup(
 {
     init_valid_program(bufs);
     // Dense 1-based function lookup + sparse fallback.
-    let f1: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 1u64);
-    let fm: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 9u64);
+    let f1: |program|::OptFunctionIndex = |program|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 1u64);
+    let fm: |program|::OptFunctionIndex = |program|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 9u64);
     require_true(f1.found && f1.index == 0u64 && !fm.found);
-    let s1: |prog|::OptFunctionIndex = |prog|::find_selected_function(@bufs.sel_funcs[0u64..1u64], 1u64);
+    let s1: |program|::OptFunctionIndex = |program|::find_selected_function(@bufs.sel_funcs[0u64..1u64], 1u64);
     require_true(s1.found && s1.index == 0u64);
 
     // Sparse machine_id = 9 hits linear fallback.
     bufs.phys_funcs[1u64] = |instructions|::PostAllocationMachineFunction {
         machine_id: 9u64,
-        local_storage_slot_count: 0u32,
-        outgoing_argument_count: 0u32,
-        blocks_range: |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 }
+        blocks_range: |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
+        ..
     };
-    let f9: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..2u64], 9u64);
+    let f9: |program|::OptFunctionIndex = |program|::find_machine_function(@bufs.phys_funcs[0u64..2u64], 9u64);
     require_true(f9.found && f9.index == 1u64);
 
     // Full replay validation matches valid program and catches tampering across roots.
-    mutable replay: |prog|::PhysicalProgramReplay = |prog|::PhysicalProgramReplay {
+    mutable replay: |program|::PhysicalProgramReplay = |program|::PhysicalProgramReplay {
         selected_contracts_identity: bufs.roots.contracts_identity,
         selected_plan_identity: bufs.roots.machine_selected_identity,
         selected_psi_fingerprint: bufs.roots.psi_fingerprint,
@@ -435,67 +412,22 @@ public machine test_replay_correspondence_and_function_lookup(
         current_pub_identity: make_digest(0x73u8),
         original_phase: bufs.roots.phase
     };
-    let ok: u8 = |prog|::validate_current_program(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @replay,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    );
-    require_true(ok == |prog|::VAL_OK);
+    require_true(run_validate_current(bufs, @replay, 0u64, 1u64) == |program|::VAL_OK);
 
     // Tamper current machine identity -> MachineMismatch.
     replay.current_machine_identity[0u64] = replay.current_machine_identity[0u64] ^ 1u8;
-    require_true(|prog|::validate_current_program(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @replay,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    ) == |prog|::VAL_ERR_MACHINE_MISMATCH);
+    require_true(run_validate_current(bufs, @replay, 0u64, 1u64) == |program|::VAL_ERR_MACHINE_MISMATCH);
     replay.current_machine_identity[0u64] = replay.current_machine_identity[0u64] ^ 1u8;
 
     // Tamper selected entry -> SourceMismatch.
     replay.selected_entry_machine_id = 42u64;
-    require_true(|prog|::validate_current_program(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @replay,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
+    require_true(run_validate_current(bufs, @replay, 0u64, 1u64) == |program|::VAL_ERR_SOURCE_MISMATCH);
     replay.selected_entry_machine_id = bufs.roots.entry_machine_id;
 
     // Tamper original selected function machine_id -> SourceMismatch.
     bufs.sel_funcs[1u64] = bufs.sel_funcs[0u64];
     bufs.sel_funcs[1u64].machine_id = 77u64;
-    require_true(|prog|::validate_current_program(
-        @mutable bufs.enc,
-        @bufs.roots,
-        @replay,
-        @bufs.sel_funcs[0u64..1u64],
-        @bufs.sel_funcs[1u64..2u64],
-        @bufs.sel_blocks[0u64..1u64],
-        @bufs.sel_inst_ids[0u64..2u64],
-        @bufs.phys_funcs[0u64..1u64],
-        @bufs.phys_blocks[0u64..1u64],
-        @bufs.phys_insts[0u64..3u64]
-    ) == |prog|::VAL_ERR_SOURCE_MISMATCH);
+    require_true(run_validate_current(bufs, @replay, 1u64, 2u64) == |program|::VAL_ERR_SOURCE_MISMATCH);
 }
 
 public machine test_wired_body_facts_entrypoints(
@@ -504,7 +436,7 @@ public machine test_wired_body_facts_entrypoints(
     satisfies PostAllocationMachineTests::run
     crashes? Trap
 {
-    let _roots: @mutable |prog|::ProgramRoots = @mutable bufs.roots;
+    let _roots: @mutable |program|::ProgramRoots = @mutable bufs.roots;
     mutable sem: |body_facts|::SemanticEmissionFacts = |body_facts|::empty_semantic_facts();
     sem.retains_stage_inputs = true;
     sem.program_psi = 555u64;
@@ -518,17 +450,18 @@ public machine test_wired_body_facts_entrypoints(
         |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
         |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 1u64 }
     ];
-    let matching_actual: [|body_facts|::MachineFunctionIdentity; 2] = [
-        |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
-        |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 1u64 }
-    ];
-    let drifted_actual: [|body_facts|::MachineFunctionIdentity; 2] = [
-        |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 0u64 },
-        |body_facts|::MachineFunctionIdentity { program_digest: 555u64, kind: 1u8, ordinal: 9u64 }
-    ];
-    let ok_output: |body_facts|::FramedBodyFactsOutcome = |pame|::retain_and_frame_body_facts(sem, 0u64, 2u64, instructions, @stored[..], @matching_actual[..]);
+    let ok_output: |body_facts|::FramedBodyFactsOutcome = |post_allocation_machine|::retain_and_frame_body_facts(
+        sem,
+        0u64,
+        2u64,
+        instructions,
+        @stored[..],
+        @stored[..]
+    );
     require_true(ok_output.status == |body_facts|::BODY_FACTS_OK && ok_output.semantic.program_psi == 555u64);
-    let drift_output: |body_facts|::FramedBodyFactsOutcome = |pame|::retain_and_frame_body_facts(
+    mutable drifted_actual: [|body_facts|::MachineFunctionIdentity; 2] = stored;
+    drifted_actual[1u64].ordinal = 9u64;
+    let drift_output: |body_facts|::FramedBodyFactsOutcome = |post_allocation_machine|::retain_and_frame_body_facts(
         sem,
         0u64,
         2u64,
@@ -541,9 +474,9 @@ public machine test_wired_body_facts_entrypoints(
     mutable contracts: |body_facts|::BoundBodyContracts;
     contracts.installations.has_installed_entry_execution = true;
     contracts.installations.fatal_entries_count = 1u64;
-    require_true(|pame|::body_contracts_require_branch_checks(contracts));
+    require_true(|post_allocation_machine|::body_contracts_require_branch_checks(contracts));
     contracts.installations.fatal_entries_count = 0u64;
-    require_true(!|pame|::body_contracts_require_branch_checks(contracts));
+    require_true(!|post_allocation_machine|::body_contracts_require_branch_checks(contracts));
 }
 
 public machine test_wired_all_post_allocation_machine_direct_modules(
@@ -555,21 +488,21 @@ public machine test_wired_all_post_allocation_machine_direct_modules(
     let _f: @mutable [|operands|::PhysicalOperandFootprint; 8] = @mutable bufs.footprints;
 
     // 1. adapters.omg (positive valid reg bit vs fail-closed >=64)
-    require_true(|pame|::pam_reg_bit(0u8) == 1u64);
-    require_true(|pame|::pam_reg_bit(64u8) == 0u64);
+    require_true(|post_allocation_machine|::pam_reg_bit(0u8) == 1u64);
+    require_true(|post_allocation_machine|::pam_reg_bit(64u8) == 0u64);
 
     // 2. instructions.omg + 3. operands.omg (fail-closed empty footprint pool)
     mutable empty_instruction: |instructions|::PostAllocationMachineInstruction;
     let empty_pool: [|operands|::PhysicalOperandFootprint; 0] = [];
-    require_true(!|pame|::pam_find_operand_footprint(@empty_instruction, @empty_pool[..], 0u16).found);
+    require_true(!|post_allocation_machine|::pam_find_operand_footprint(@empty_instruction, @empty_pool[..], 0u16).found);
 
     // 4. program.omg (positive matching digest vs fail-closed mismatch)
     mutable da: [u8; 32];
     mutable db: [u8; 32];
     da[0u64] = 9u8;
     db[0u64] = 10u8;
-    require_true(|pame|::pam_digest32_eq(@da, @da));
-    require_true(!|pame|::pam_digest32_eq(@da, @db));
+    require_true(|post_allocation_machine|::pam_digest32_eq(@da, @da));
+    require_true(!|post_allocation_machine|::pam_digest32_eq(@da, @db));
 }
 
 public machine test_physical_address_geometry(
@@ -589,20 +522,20 @@ public machine test_physical_address_geometry(
         byte_size: 4,
         ..
     }));
-    let cmp: |memory|::PhysicalAddressOperation = resolved(|instruction_introspection|::SelectedInstructionKindDesc {
+    let cmp: |addressing|::PhysicalAddressOperation = resolved(|instruction_introspection|::SelectedInstructionKindDesc {
         tag: |instruction_introspection|::SIK_COMPARE_MEM_I64_IMMEDIATE,
         byte_size: 1,
         displacement: -9,
         ..
     });
-    require_true(cmp.kind == |memory|::AddressKind::CompareMemI64Immediate && cmp.byte_size == 1 && cmp.byte_offset == -9);
-    let natural: |memory|::PhysicalAddressOperation = resolved(desc);
-    require_true(natural.kind == |memory|::AddressKind::LoadIndexed && natural.byte_size == 2 && natural.scale == 2 && natural.index_operand == 1);
+    require_true(cmp.kind == |addressing|::AddressKind::CompareMemI64Immediate && cmp.byte_size == 1 && cmp.byte_offset == -9);
+    let natural: |addressing|::PhysicalAddressOperation = resolved(desc);
+    require_true(natural.kind == |addressing|::AddressKind::LoadIndexed && natural.byte_size == 2 && natural.scale == 2 && natural.index_operand == 1);
     desc.tag = |instruction_introspection|::SIK_LOAD_INDEXED;
     desc.displacement = -9;
     desc.byte_size = 4;
     desc.scale = 8;
-    let indexed: |memory|::PhysicalAddressOperation = resolved(desc);
+    let indexed: |addressing|::PhysicalAddressOperation = resolved(desc);
     require_true(indexed.byte_offset == -9 && indexed.scale == 8 && indexed.byte_size == 4);
     desc.scale = 3;
     require_true(invalid(desc));
@@ -615,29 +548,29 @@ public machine test_physical_address_geometry(
     desc.slot.kind = |instruction_introspection|::FRAME_SLOT_LOCAL;
     desc.slot.local_kind = |instruction_introspection|::LOCAL_SLOT_SPILL;
     desc.slot.slot_index = 3;
-    let frame: |memory|::PhysicalAddressOperation = resolved(desc);
-    require_true(frame.kind == |memory|::AddressKind::LoadFrame && frame.byte_size == 64 && frame.byte_offset == 19 && frame.slot.slot_index == 3
+    let frame: |addressing|::PhysicalAddressOperation = resolved(desc);
+    require_true(frame.kind == |addressing|::AddressKind::LoadFrame && frame.byte_size == 64 && frame.byte_offset == 19 && frame.slot.slot_index == 3
         && frame.slot.local_kind == |instruction_introspection|::LOCAL_SLOT_SPILL);
     desc = |instruction_introspection|::SelectedInstructionKindDesc {
         tag: |instruction_introspection|::SIK_LOAD64,
         byte_offset: 17,
         ..
     };
-    let load: |memory|::PhysicalAddressOperation = resolved(desc);
-    require_true(load.kind == |memory|::AddressKind::Load && load.byte_size == 8 && load.byte_offset == 17);
+    let load: |addressing|::PhysicalAddressOperation = resolved(desc);
+    require_true(load.kind == |addressing|::AddressKind::Load && load.byte_size == 8 && load.byte_offset == 17);
     desc.tag = |instruction_introspection|::SIK_LOAD8;
     require_true(resolved(desc).byte_size == 1);
     desc = |instruction_introspection|::SelectedInstructionKindDesc { tag: |instruction_introspection|::SIK_FRAME_ADDRESS, .. };
     desc.slot.kind = |instruction_introspection|::FRAME_SLOT_ACTIVATION_BASE;
-    require_true(resolved(desc).kind == |memory|::AddressKind::FrameAddress);
+    require_true(resolved(desc).kind == |addressing|::AddressKind::FrameAddress);
     desc.byte_offset = 1;
     require_true(invalid(desc));
     desc.byte_offset = 0;
     desc.tag = |instruction_introspection|::SIK_STORE64;
     require_true(invalid(desc));
     desc.slot.kind = |instruction_introspection|::FRAME_SLOT_OUTGOING;
-    let store: |memory|::PhysicalAddressOperation = resolved(desc);
-    require_true(store.kind == |memory|::AddressKind::StoreFrame && store.byte_size == 8);
+    let store: |addressing|::PhysicalAddressOperation = resolved(desc);
+    require_true(store.kind == |addressing|::AddressKind::StoreFrame && store.byte_size == 8);
     desc.slot.kind = |instruction_introspection|::FRAME_SLOT_INCOMING;
     require_true(invalid(desc));
     desc = |instruction_introspection|::SelectedInstructionKindDesc {
@@ -648,17 +581,17 @@ public machine test_physical_address_geometry(
     desc.form.write = true;
     desc.form.bytes = 4;
     desc.contract[31] = 17;
-    let accessor: |memory|::PhysicalAddressOperation = resolved(desc);
-    require_true(accessor.kind == |memory|::AddressKind::AccessorScalarAccess && accessor.form.write && accessor.form.bytes == 4 && accessor.contract[31] == 17);
+    let accessor: |addressing|::PhysicalAddressOperation = resolved(desc);
+    require_true(accessor.kind == |addressing|::AddressKind::AccessorScalarAccess && accessor.form.write && accessor.form.bytes == 4 && accessor.contract[31] == 17);
 
     machine resolved(
         desc: |instruction_introspection|::SelectedInstructionKindDesc
-    ) -> |memory|::PhysicalAddressOperation
+    ) -> |addressing|::PhysicalAddressOperation
         crashes? Trap
     {
-        let outcome: |memory|::PhysicalAddressOperation = match |memory|::resolve(desc) {
-            |memory|::Resolution::Valid { address } -> address,
-            |memory|::Resolution::Invalid -> {
+        let outcome: |addressing|::PhysicalAddressOperation = match |addressing|::resolve(desc) {
+            |addressing|::Resolution::Valid { address } -> address,
+            |addressing|::Resolution::Invalid -> {
                 crash Trap;
             }
         };
@@ -668,9 +601,9 @@ public machine test_physical_address_geometry(
     machine invalid(
         desc: |instruction_introspection|::SelectedInstructionKindDesc
     ) -> bool8 {
-        let outcome: bool8 = match |memory|::resolve(desc) {
-            |memory|::Resolution::Valid { address } -> false,
-            |memory|::Resolution::Invalid -> true
+        let outcome: bool8 = match |addressing|::resolve(desc) {
+            |addressing|::Resolution::Valid { address } -> false,
+            |addressing|::Resolution::Invalid -> true
         };
         outcome
     }
