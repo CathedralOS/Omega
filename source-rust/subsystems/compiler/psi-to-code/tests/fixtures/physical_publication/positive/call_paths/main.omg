@@ -3,6 +3,7 @@ machine pick(
     answer: u64
 ) -> u64
     requires count >= 1
+    requires answer >= 1
     terminates?
 {
     let chosen: u64 = match count {
