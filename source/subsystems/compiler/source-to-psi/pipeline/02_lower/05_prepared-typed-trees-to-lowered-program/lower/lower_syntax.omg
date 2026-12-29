@@ -4176,6 +4176,18 @@ machine initialize_local(
 // A constrained element can have the same type ID as its carrier. Walk
 // the declared type alongside its specialization through every array layer.
 // At the parameter itself, require a proved default for its selected image.
+machine can_zero_type_alias(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    symbol: u32
+) -> bool8 {
+    symbol > 0u32 && (symbol as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol as u64) - 1u64) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+        && |lowered_program|::record_for(program, symbol) in |lowered_program|::SourceRecord::Absent && |lowered_program|::is_zeroable_record(
+        program,
+        (symbol as u64) - 1u64
+    )
+}
+
 machine can_zero_layout_storage_application(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -4227,13 +4239,14 @@ machine can_zero_declaration(
                         kind == |typed_syntax_side_table|::TY_KIND_DATA ->
                             |resolved_syntax_side_table|::named_declaration(resolved, symbol) == owner && |lowered_program|::can_zero_record(program, owner),
                         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
-                            symbol == owner && (|lowered_program|::can_zero_application(program, owner, ty) || can_zero_layout_storage_application(
+                            (symbol == owner && (|lowered_program|::can_zero_application(program, owner, ty) || can_zero_layout_storage_application(
                                 resolved,
                                 typed,
                                 program,
                                 owner,
                                 ty
-                            )),
+                            ))) || can_zero_type_alias(resolved, program, symbol),
+                        kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> can_zero_type_alias(resolved, program, symbol),
                         kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
                             can_zero_named_scalar(resolved, typed, name, symbol, ty) && |record_storage|::zero_available(
                                 @typed.pool,

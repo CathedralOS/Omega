@@ -59,10 +59,11 @@ public machine direct_storage(
                     count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
                 _ -> false
             };
-            layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage(
+            layout && |record_storage|::explicit_bounds(program, @typed.pool, owner, definition.requires_facts.count as u64) && |record_storage|::plain_storage_with_program(
                 @roots.tables,
                 resolved,
                 typed,
+                program,
                 definition,
                 false,
                 0
@@ -265,7 +266,14 @@ machine emit(
                                         program
                                     );
                                 },
-                                |records|::DataItem::Alias { definition } ->
+                                |records|::DataItem::Alias { definition } -> {
+                                    let alias_symbol: u32 = |typing|::lookup_page_root(
+                                        roots,
+                                        resolved,
+                                        symbols,
+                                        index,
+                                        |resolved_syntax_side_table|::KIND_TYPE_ALIAS
+                                    );
                                     |callable_bounds|::retain(
                                         @roots.tables.spellings,
                                         @roots.tables,
@@ -276,7 +284,9 @@ machine emit(
                                         typed,
                                         definition,
                                         program
-                                    )
+                                    );
+                                    |record_storage|::retain_alias_candidate(@roots.tables, resolved, typed, definition, alias_symbol, program);
+                                }
                             },
                         |parser|::Root::Domain { declaration } -> {
                             let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN);

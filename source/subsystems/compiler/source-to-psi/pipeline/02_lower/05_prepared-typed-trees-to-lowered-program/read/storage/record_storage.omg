@@ -168,7 +168,7 @@ public machine retain_candidate(
                             ),
                         _ -> zero_satisfies_bounds(program, @typed.pool, owner, first_bound)
                     };
-                    let permits: bool8 = plain_storage(tables, resolved, typed, definition, true, application) && bounds_ok;
+                    let permits: bool8 = plain_storage_with_program(tables, resolved, typed, program, definition, true, application) && bounds_ok;
                     match template && permits && record in |lowered_program|::SourceRecord::Fields {
                         true -> |lowered_program|::retain_default_template(program, owner_id - 1),
                         false -> {}
@@ -188,6 +188,121 @@ public machine retain_candidate(
             };
         }
     };
+}
+
+// Authenticate generic single-parameter `LayoutStorage<T, ...>` aliases (such
+// as `CLayout<T>`) whose first argument is literally the alias's own plain
+// type parameter `T`, and enqueue non-generic, non-linear transparent array or
+// generic-instance aliases (such as `DarwinFileTimes = [CLayout<DarwinTimespec>; 2]`)
+// whose defining-file expansion has plain defaultable syntax.
+public machine retain_alias_candidate(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    definition: |declarations|::TypeAliasDefinition,
+    owner: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner_id: u64 = owner as u64;
+    let linear_asserted: bool8 = match definition.asserted_multiplicity {
+        |declarations|::MultiplicityAssertion::Asserted { multiplicity } -> multiplicity == |semantics|::MULTIPLICITY_LINEAR,
+        |declarations|::MultiplicityAssertion::Inherited -> false
+    };
+    let generation: u32 = tables.text.sources[0].generation;
+    let ref_index: u64 = definition.expansion.arena_index as u64;
+    let base_valid: bool8 = |lowered_program|::is_ok(program) && !linear_asserted && definition.generics.lifetime_parameters.count == 0u32 && owner_id > 0u64
+        && owner_id <= |lowered_program|::MAX_RECORD_SYMBOLS && owner_id <= resolved.symbol_kind.length && owner_id <= typed.sym_types.length
+        && |symbols|::symbol_kind_get(resolved, owner_id - 1u64) == |symbols|::KIND_TYPE_ALIAS && (|lowered_program|::record_for(program, owner) in |lowered_program|::SourceRecord::Absent)
+        && generation != 0u32 && definition.expansion.generation == generation && ref_index > 0u64 && ref_index <= tables.type_references.count
+        && ref_index <= tables.type_references.nodes.length && ref_index <= resolved.type_syms.length && ref_index <= typed.type_ref_types.length;
+    match base_valid {
+        false -> {},
+        true ->
+            match definition.generics.type_parameters.count == 1u32 {
+                true ->
+                    match plain_layout_storage_alias_template(tables, resolved, owner, ref_index) {
+                        false -> {},
+                        true -> {
+                            |lowered_program|::expose_record_symbol_count(program, owner_id);
+                            |lowered_program|::retain_default_template(program, owner_id - 1u64);
+                        }
+                    },
+                false ->
+                    match definition.generics.type_parameters.count == 0u32 {
+                        false -> {},
+                        true -> {
+                            let aliased_type: u32 = |types|::sym_types_get(typed, owner_id - 1u64);
+                            let aliased_kind: u8 = |types|::type_kind(@typed.pool, aliased_type);
+                            match (aliased_kind == |types|::TY_KIND_ARRAY || aliased_kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_ref_types_get(
+                                    typed,
+                                    ref_index - 1u64
+                                ) == aliased_type && plain_type_reference(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    program,
+                                    true,
+                                    definition.expansion,
+                                    aliased_type,
+                                    FieldUse::Default
+                                ) {
+                                false -> {},
+                                true -> {
+                                    |lowered_program|::expose_record_symbol_count(program, owner_id);
+                                    match |lowered_program|::append_record_candidate(
+                                            program,
+                                            |lowered_program|::RecordCandidate { owner: owner, permits_zero: true, application: 0u32 }
+                                        ) {
+                                        true -> {},
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
+                                    };
+                                }
+                            };
+                        }
+                    }
+            }
+    };
+
+    machine plain_layout_storage_alias_template(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        alias_owner: u32,
+        expansion_ref: u64
+    ) -> bool8 {
+        let outcome: bool8 = match expansion_ref == 0u64 || expansion_ref > tables.type_references.nodes.length || expansion_ref > resolved.type_syms.length {
+            true -> false,
+            false ->
+                match |references|::tref_nodes_get(@tables.type_references, expansion_ref - 1u64) {
+                    |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
+                        let target_sym: u32 = |symbols|::type_syms_get(resolved, expansion_ref - 1u64);
+                        let first_arg_slot: u64 = arguments.start.arena_index as u64;
+                        match lifetime_arguments.count == 0u32 && arguments.count == 2u32 && |symbols|::layout_type(resolved, target_sym) == |symbols|::LAYOUT_STORAGE
+                                && first_arg_slot > 0u64 && first_arg_slot <= tables.type_references.argument_count && first_arg_slot <= tables.type_references.arguments.length {
+                            false -> false,
+                            true -> {
+                                let arg0_ref: u64 = |references|::tref_arguments_get(@tables.type_references, first_arg_slot - 1u64).arena_index as u64;
+                                match arg0_ref > 0u64 && arg0_ref <= tables.type_references.count && arg0_ref <= tables.type_references.nodes.length
+                                        && arg0_ref <= resolved.type_syms.length && (|references|::tref_nodes_get(@tables.type_references, arg0_ref - 1u64) in |references|::TypeReferenceNode::Named) {
+                                    false -> false,
+                                    true -> {
+                                        let param_sym: u64 = |symbols|::type_syms_get(resolved, arg0_ref - 1u64) as u64;
+                                        param_sym > 0u64 && param_sym <= resolved.symbol_count && param_sym <= resolved.symbol_kind.length && param_sym <= resolved.symbol_parent.length
+                                            && |symbols|::symbol_kind_get(resolved, param_sym - 1u64) == |symbols|::KIND_GENERIC_PARAM && |symbols|::symbol_parent_get(
+                                            resolved,
+                                            param_sym - 1u64
+                                        ) == alias_owner
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+    }
 }
 
 // Enqueue authenticated `LayoutStorage<T, Policy>` applications so the
@@ -1011,8 +1126,10 @@ machine close_candidates(
                             candidate.application
                         )),
                     |lowered_program|::SourceRecord::Absent ->
-                        |lowered_program|::record_for(program, symbol) in |lowered_program|::SourceRecord::Absent && candidate.application > 0u32
-                            && candidate.permits_zero && layout_storage_carrier_ready(typed, program, symbol, candidate.application),
+                        |lowered_program|::record_for(program, symbol) in |lowered_program|::SourceRecord::Absent && candidate.permits_zero && match candidate.application > 0u32 {
+                            true -> layout_storage_carrier_ready(typed, program, symbol, candidate.application),
+                            false -> alias_target_ready(typed, program, symbol)
+                        },
                     _ -> false
                 };
                 match (empty || (candidate.permits_zero && ready)) && symbol_id > 0 && symbol_id <= |lowered_program|::MAX_RECORD_SYMBOLS {
@@ -1162,6 +1279,28 @@ machine close_candidates(
                         }
                     }
                 }
+            }
+        };
+        outcome
+    }
+
+    machine alias_target_ready(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32
+    ) -> bool8 {
+        let owner_id: u64 = owner as u64;
+        let outcome: bool8 = match owner_id > 0u64 && owner_id <= typed.sym_types.length {
+            false -> false,
+            true -> {
+                let target: u32 = |types|::sym_types_get(typed, owner_id - 1u64);
+                let target_kind: u8 = |types|::type_kind(@typed.pool, target);
+                (target_kind == |types|::TY_KIND_ARRAY || target_kind == |types|::TY_KIND_GENERIC_INSTANCE) && zero_available(
+                    @typed.pool,
+                    program,
+                    target,
+                    typed.pool.count
+                )
             }
         };
         outcome
@@ -1360,7 +1499,31 @@ public machine plain_storage(
     definition: |declarations|::DataDefinition,
     defaulting: bool8,
     application: u32
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> false,
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as empty_program } -> {
+            let result: bool8 = plain_storage_with_program(tables, resolved, typed, @empty_program, definition, defaulting, application);
+            |lowered_program|::lowered_program_release(move empty_program);
+            result
+        }
+    };
+    outcome
+}
+
+public machine plain_storage_with_program(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    definition: |declarations|::DataDefinition,
+    defaulting: bool8,
+    application: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = (!defaulting || (definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && !definition.properties.erased))
@@ -1378,6 +1541,7 @@ public machine plain_storage(
                 tables,
                 resolved,
                 typed,
+                program,
                 base,
                 base + count,
                 defaulting
@@ -1390,18 +1554,20 @@ public machine plain_storage(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
         first: u64,
         count: u64,
         defaulting: bool8
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         terminates by count
     {
         let outcome: bool8 = match {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_field(tables, resolved, typed, |trees|::tables_payload_fields_get(tables, first - 1), match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
+            !direct_field(tables, resolved, typed, program, |trees|::tables_payload_fields_get(tables, first - 1), match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
                 false,
-            _ -> payload_fields(tables, resolved, typed, first + 1, count - 1, defaulting)
+            _ -> payload_fields(tables, resolved, typed, program, first + 1, count - 1, defaulting)
         };
         outcome
     }
@@ -1410,10 +1576,12 @@ public machine plain_storage(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
         slot: u64,
         end: u64,
         defaulting: bool8
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         requires slot <= end && end <= tables.data_members.length
         terminates by end - slot
     {
@@ -1427,6 +1595,7 @@ public machine plain_storage(
                             tables,
                             resolved,
                             typed,
+                            program,
                             value,
                             match defaulting {
                                 true -> FieldUse::Default,
@@ -1438,6 +1607,7 @@ public machine plain_storage(
                             tables,
                             resolved,
                             typed,
+                            program,
                             payload.start.arena_index as u64,
                             payload.count as u64,
                             defaulting
@@ -1446,7 +1616,7 @@ public machine plain_storage(
                 match {
                     !supported -> false,
                     defaulting && member in |declarations|::DataMember::Variant -> true,
-                    _ -> eligible(tables, resolved, typed, slot + 1, end, defaulting)
+                    _ -> eligible(tables, resolved, typed, program, slot + 1, end, defaulting)
                 }
             }
         };
@@ -1549,10 +1719,12 @@ public machine plain_default_arguments_into(
                     true -> {
                         let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(page, index - 1);
                         let symbol: u64 = |symbols|::type_syms_get(resolved, index - 1) as u64;
-                        let named: bool8 = symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(
-                            resolved,
-                            symbol - 1
-                        ) != |symbols|::KIND_TYPE_ALIAS;
+                        let symbol_kind: u8 = match symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length {
+                            true -> |symbols|::symbol_kind_get(resolved, symbol - 1),
+                            false -> 0u8
+                        };
+                        let named: bool8 = symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length && symbol_kind != |symbols|::KIND_TYPE_ALIAS
+                            && symbol_kind != |symbols|::KIND_DOMAIN;
                         let plain: bool8 = match node {
                             |references|::TypeReferenceNode::ConstExpression { .. } -> true,
                             |references|::TypeReferenceNode::Named { .. } -> named,
@@ -1621,17 +1793,41 @@ machine direct_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
     field: |declarations|::DataField,
     context: FieldUse
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let ref: u64 = field.type_reference.arena_index as u64;
     let outcome: bool8 = match {
         !(context in FieldUse::Default) && field.is_erased -> true,
         !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length -> {
             let type_id: u32 = |types|::type_ref_types_get(typed, ref - 1);
-            supported(tables, resolved, typed, ref, type_id, context, typed.pool.count)
+            plain_type_reference(tables, resolved, typed, program, true, field.type_reference, type_id, context)
         },
         _ -> false
+    };
+    outcome
+}
+
+machine plain_type_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    check_program_alias: bool8,
+    reference: |relocation|::PageHandle,
+    type_id: u32,
+    context: FieldUse
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ref: u64 = reference.arena_index as u64;
+    let outcome: bool8 = match reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length
+            && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == type_id {
+        true -> supported(tables, resolved, typed, program, check_program_alias, ref, type_id, context, typed.pool.count),
+        false -> false
     };
     outcome
 
@@ -1641,11 +1837,14 @@ machine direct_field(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        check_program_alias: bool8,
         ref: u64,
         ty: u32,
         context: FieldUse,
         depth: u32
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         terminates by depth
     {
         let outcome: bool8 = match {
@@ -1659,8 +1858,14 @@ machine direct_field(
                     |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                         |types|::closed_boolean_application(resolved, typed, ref, arguments.count, lifetime_arguments.count) || (arguments.count == 0
                             && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context)) || (arguments.count > 0
-                            && lifetime_arguments.count == 0 && generic_data_field(resolved, typed, ref, ty) && (!(context in FieldUse::Default)
-                            || plain_default_arguments(tables, resolved, arguments))),
+                            && lifetime_arguments.count == 0 && (generic_data_field(resolved, typed, ref, ty) || layout_storage_alias_field(
+                            resolved,
+                            typed,
+                            program,
+                            check_program_alias,
+                            ref,
+                            ty
+                        )) && (!(context in FieldUse::Default) || plain_default_arguments(tables, resolved, arguments))),
                     |references|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                         let base: u64 = base_type.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
@@ -1675,7 +1880,7 @@ machine direct_field(
                                     |types|::FixedArrayLength::Literal { value } ->
                                         match zero_byte_fields(tables, resolved, typed, constraints, value) {
                                             false -> false,
-                                            true -> supported(tables, resolved, typed, base, ty, context, depth - 1)
+                                            true -> supported(tables, resolved, typed, program, check_program_alias, base, ty, context, depth - 1)
                                         },
                                     _ -> false
                                 }
@@ -1686,7 +1891,17 @@ machine direct_field(
                         match depth > 0 && element_type.generation == tables.text.sources[0].generation && same_extent(length, resolved_length) {
                             false -> false,
                             true ->
-                                supported(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context, depth - 1)
+                                supported(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    program,
+                                    check_program_alias,
+                                    element_type.arena_index as u64,
+                                    |types|::type_data_a(@typed.pool, ty),
+                                    context,
+                                    depth - 1
+                                )
                         }
                     },
                     |references|::TypeReferenceNode::Reference { referee, access,.. } -> {
@@ -1715,6 +1930,8 @@ machine direct_field(
                                                                             tables,
                                                                             resolved,
                                                                             typed,
+                                                                            program,
+                                                                            check_program_alias,
                                                                             element_type.arena_index as u64,
                                                                             |types|::type_data_a(@typed.pool, referent),
                                                                             context,
@@ -1729,7 +1946,17 @@ machine direct_field(
                                             }
                                         },
                                     depth > 0u32 && referee.generation == tables.text.sources[0].generation ->
-                                        supported(tables, resolved, typed, referee.arena_index as u64, referent, context, depth - 1u32),
+                                        supported(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            program,
+                                            check_program_alias,
+                                            referee.arena_index as u64,
+                                            referent,
+                                            context,
+                                            depth - 1u32
+                                        ),
                                     _ -> false
                                 }
                             }
@@ -1855,6 +2082,27 @@ machine direct_field(
             _ -> matches_extent(declared, resolved)
         };
         outcome
+    }
+
+    machine layout_storage_alias_field(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        check_program_alias: bool8,
+        reference: u64,
+        instance: u32
+    ) -> bool8 {
+        let ref_symbol: u64 = match reference > 0 && reference <= resolved.type_syms.length {
+            true -> |symbols|::type_syms_get(resolved, reference - 1) as u64,
+            false -> 0u64
+        };
+        let ref_kind: u8 = match ref_symbol > 0 && ref_symbol <= resolved.symbol_count && ref_symbol <= resolved.symbol_kind.length {
+            true -> |symbols|::symbol_kind_get(resolved, ref_symbol - 1),
+            false -> 0u8
+        };
+        let owner_ok: bool8 = (ref_kind == |symbols|::KIND_DATA && |symbols|::layout_type(resolved, ref_symbol as u32) == |symbols|::LAYOUT_STORAGE)
+            || (check_program_alias && ref_kind == |symbols|::KIND_TYPE_ALIAS && |lowered_program|::permits_default_application(program, ref_symbol as u32));
+        owner_ok && |types|::layout_argument(resolved, @typed.pool, instance, |symbols|::LAYOUT_STORAGE) != |types|::TYPE_NONE
     }
 
     machine generic_data_field(
@@ -2494,6 +2742,7 @@ machine append_fields(
             match valid {
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                 true -> {
+                    mark_field_defaults(tables, resolved, typed, payload, base, first, 0u64, count, program);
                     match !payload {
                         true -> {
                             |lowered_program|::set_record_at(
@@ -2509,6 +2758,80 @@ machine append_fields(
             }
         }
     };
+}
+
+machine mark_field_defaults(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    payload: bool8,
+    base: u64,
+    first: u64,
+    offset: u64,
+    count: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    requires offset <= count
+    terminates by count - offset
+{
+    let entry_position: u64 = base +| offset;
+    let field_slot: u64 = first +| offset;
+    match offset < count && field_slot < program.fields.length {
+        true -> {
+            let row_type: u32 = |lowered_program|::fields_at(program, field_slot).type_id;
+            let ok: bool8 = match payload {
+                true ->
+                    match entry_position < tables.payload_fields.length {
+                        true -> {
+                            let source: |declarations|::DataField = |trees|::tables_payload_fields_get(tables, entry_position);
+                            let ref: u64 = source.type_reference.arena_index as u64;
+                            ref > 0u64 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1u64) == row_type && direct_field(
+                                tables,
+                                resolved,
+                                typed,
+                                program,
+                                source,
+                                FieldUse::Default
+                            )
+                        },
+                        false -> false
+                    },
+                false ->
+                    match entry_position < tables.data_members.length {
+                        true ->
+                            match |trees|::tables_data_members_get(tables, entry_position) {
+                                |declarations|::DataMember::Field { value as source } -> {
+                                    let ref: u64 = source.type_reference.arena_index as u64;
+                                    ref > 0u64 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1u64) == row_type
+                                        && direct_field(tables, resolved, typed, program, source, FieldUse::Default)
+                                },
+                                |declarations|::DataMember::Variant { .. } -> false
+                            },
+                        false -> false
+                    }
+            };
+            match ok {
+                true -> {
+                    mutable updated: |lowered_program|::SourceField = |lowered_program|::fields_at(program, field_slot);
+                    updated.permits_payload_default = true;
+                    let mutable_fields: @mutable [|lowered_program|::SourceField] = |lowered_program|::fields_mut_slice(program);
+                    match field_slot < mutable_fields.length {
+                        true -> {
+                            mutable_fields[field_slot] = updated;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    transition offset < count {
+        true -> mark_field_defaults(tables, resolved, typed, payload, base, first, offset + 1u64, count, program),
+        false -> {}
+    }
 }
 
 machine fields(
@@ -2539,31 +2862,7 @@ machine fields(
                     match row.symbol != 0 {
                         false -> false,
                         true -> {
-                            row.permits_payload_default = match payload {
-                                true ->
-                                    match entry_position < tables.payload_fields.length {
-                                        true -> {
-                                            let source: |declarations|::DataField = |trees|::tables_payload_fields_get(tables, entry_position);
-                                            let ref: u64 = source.type_reference.arena_index as u64;
-                                            ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
-                                                && direct_field(tables, resolved, typed, source, FieldUse::Default)
-                                        },
-                                        false -> false
-                                    },
-                                false ->
-                                    match entry_position < tables.data_members.length {
-                                        true ->
-                                            match |trees|::tables_data_members_get(tables, entry_position) {
-                                                |declarations|::DataMember::Field { value as source } -> {
-                                                    let ref: u64 = source.type_reference.arena_index as u64;
-                                                    ref > 0 && ref <= typed.type_ref_types.length && |types|::type_ref_types_get(typed, ref - 1) == row.type_id
-                                                        && direct_field(tables, resolved, typed, source, FieldUse::Default)
-                                                },
-                                                |declarations|::DataMember::Variant { .. } -> false
-                                            },
-                                        false -> false
-                                    }
-                            };
+                            // Field defaultability is populated in `mark_field_defaults` after `fields` releases `program.fields`.
                             output[offset] = row;
                             fields(tables, resolved, typed, prepared, owner, payload, base, offset + 1, output)
                         }

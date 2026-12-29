@@ -1436,6 +1436,166 @@ machine array_init_element_range(
     }
 }
 
+// Propagate collection_length for a collection/view element read from an
+// immutable OP_ARRAY_INIT (including multi-hop immutable local copies such
+// as `let selected = windows; selected[0][0]`). Constant indices read the
+// exact element's length; dynamic indices take the sound hull across all
+// elements and fail closed if any element length is unknown.
+machine selected_element_collection_length(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    read: |lowered_program|::LoweredInst
+) -> |cverdict|::Interval {
+    let index: u64 = read.arg_b as u64;
+    let collection: u64 = read.arg_a as u64;
+    let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
+    let outcome: |cverdict|::Interval = match {
+        index == 0u64 || index > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || collection == 0u64 || collection > program.insts.length -> unknown,
+        _ -> {
+            let array: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, collection - 1u64);
+            let origin: u64 = resolve_array_init_origin(program, block, workspace, read.arg_a, 8u64) as u64;
+            match origin == 0u64 || origin > program.insts.length {
+                true -> unknown,
+                false -> {
+                    let constructor: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, origin - 1u64);
+                    let extent: |cverdict|::Interval = declared_length(facts, array.type_id as u32);
+                    let start: u64 = constructor.arg_a as u64;
+                    let count: u64 = constructor.arg_b as u64;
+                    let argument_limit: u64 = program.arg_count as u64;
+                    match constructor.op != |lowered_program|::OP_ARRAY_INIT || count == 0u64 || !extent.known || extent.minimum != (count as i128)
+                            || extent.maximum != extent.minimum || start > argument_limit || count > argument_limit - start || start + count > program.args.length {
+                        true -> unknown,
+                        false -> {
+                            let position: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index - 1u64);
+                            match position.known && position.minimum == position.maximum && position.minimum >= 0i128 && position.minimum < (count as i128) {
+                                true -> selected_element_length_at(program, workspace, start +| (position.minimum as u64), origin, read.type_id as u32),
+                                false -> union_element_lengths(program, workspace, start, 0u64, count, origin, read.type_id as u32, unknown)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine resolve_array_init_origin(
+        program: @|lowered_program|::LoweredProgram,
+        block_idx: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        value_id: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        let value_slot: u64 = (value_id as u64) -| 1u64;
+        let outcome: u32 = match fuel == 0u64 || value_id == 0u32 || value_slot >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, value_slot);
+                match row.op == |lowered_program|::OP_ARRAY_INIT {
+                    true -> value_id,
+                    false -> {
+                        let reached: u32 = |projection_bounds|::reaching_initializer(program, @workspace.history, value_id);
+                        let step_a: u32 = match reached != 0u32 {
+                            true -> reached,
+                            false -> {
+                                let imm_block: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, value_id);
+                                match imm_block != value_id {
+                                    true -> imm_block,
+                                    false -> |branch_bounds|::unique_immutable_init(program, value_id)
+                                }
+                            }
+                        };
+                        let step_b: u32 = match step_a != 0u32 && step_a != value_id {
+                            true -> step_a,
+                            false ->
+                                match value_slot < |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(workspace, value_slot) != |lowered_program|::VALUE_NONE {
+                                    true -> |check_workspace|::val_ctor_origin_at(workspace, value_slot),
+                                    false -> 0u32
+                                }
+                        };
+                        match step_b == 0u32 || step_b == value_id {
+                            true -> 0u32,
+                            false -> resolve_array_init_origin(program, block_idx, workspace, step_b, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine selected_element_length_at(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        argument: u64,
+        origin: u64,
+        element_type: u32
+    ) -> |cverdict|::Interval {
+        let outcome: |cverdict|::Interval = match argument < program.args.length && argument < (program.arg_count as u64) {
+            false -> |cverdict|::Interval { .. },
+            true -> {
+                let element: u64 = |lowered_program|::args_at(program, argument) as u64;
+                let slot: u64 = element -| 1u64;
+                match element != 0u64 && element < origin && slot < |lowered_program|::MAX_LOWERED_INSTS && slot < program.insts.length && |lowered_program|::insts_at(
+                        program,
+                        slot
+                    ).type_id == element_type {
+                    true -> |check_workspace|::collection_length_at(workspace, slot),
+                    false -> |cverdict|::Interval { .. }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine union_element_lengths(
+        program: @|lowered_program|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        start: u64,
+        offset: u64,
+        count: u64,
+        origin: u64,
+        element_type: u32,
+        accumulator: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires offset <= count && start <= program.args.length && count <= program.args.length - start
+        terminates by count - offset
+    {
+        let outcome: |cverdict|::Interval = match offset == count {
+            true -> accumulator,
+            false -> {
+                let element_length: |cverdict|::Interval = selected_element_length_at(program, workspace, start + offset, origin, element_type);
+                match !element_length.known {
+                    true -> |cverdict|::Interval { .. },
+                    false -> {
+                        let next: |cverdict|::Interval = match accumulator.known {
+                            false -> element_length,
+                            true -> {
+                                let lower_bound: i128 = match element_length.minimum < accumulator.minimum {
+                                    true -> element_length.minimum,
+                                    false -> accumulator.minimum
+                                };
+                                let upper_bound: i128 = match element_length.maximum > accumulator.maximum {
+                                    true -> element_length.maximum,
+                                    false -> accumulator.maximum
+                                };
+                                |cverdict|::Interval { known: true, minimum: lower_bound, maximum: upper_bound }
+                            }
+                        };
+                        union_element_lengths(program, workspace, start, offset + 1u64, count, origin, element_type, next)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine saturating_add_nonneg_i128(
     left: i128,
     right: i128

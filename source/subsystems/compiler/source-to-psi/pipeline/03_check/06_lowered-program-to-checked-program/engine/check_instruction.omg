@@ -7599,6 +7599,31 @@ machine check_instruction(
                         },
                         false -> {}
                     };
+                    match case_proved && receiver_clean && constructor_value != |lowered_program|::VALUE_NONE && ((constructor_value - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                        true -> {
+                            let ctor_slot: u64 = (constructor_value - 1u32) as u64;
+                            let ctor_length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, ctor_slot);
+                            match ctor_slot < program.insts.length && ctor_length.known && |lowered_types|::runtime_types_equal(
+                                    facts,
+                                    |lowered_program|::insts_at(program, ctor_slot).type_id as u32,
+                                    instruction.type_id as u32
+                                ) {
+                                true -> {
+                                    let existing_length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
+                                    let merged_ctor_length: |cverdict|::Interval = match existing_length.known {
+                                        true -> |scalar_facts|::intersect_intervals(existing_length, ctor_length),
+                                        false -> ctor_length
+                                    };
+                                    match merged_ctor_length.known {
+                                        true -> |check_workspace|::set_collection_length(workspace, inst_slot, merged_ctor_length),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     let length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
                     match receiver_clean && instruction.imm_u64 == 0u64 && length.known {
                         true -> {
@@ -8022,7 +8047,37 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                false -> {}
+                                false -> {
+                                    let elem_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, element_type);
+                                    let elem_kind: u8 = |lowered_types|::type_kind(@facts.pool, elem_carrier);
+                                    match elem_kind == |lowered_types|::TY_KIND_SLICE || elem_kind == |lowered_types|::TY_KIND_ARRAY {
+                                        true -> {
+                                            let elem_length: |cverdict|::Interval = |index_bounds|::selected_element_collection_length(
+                                                program,
+                                                facts,
+                                                block_idx,
+                                                workspace,
+                                                verdict,
+                                                instruction
+                                            );
+                                            match elem_length.known {
+                                                true -> {
+                                                    let current_length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
+                                                    let merged_length: |cverdict|::Interval = match current_length.known {
+                                                        true -> |scalar_facts|::intersect_intervals(current_length, elem_length),
+                                                        false -> elem_length
+                                                    };
+                                                    match merged_length.known {
+                                                        true -> |check_workspace|::set_collection_length(workspace, inst_slot, merged_length),
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         },
                         false ->
