@@ -181,7 +181,15 @@ impl EmitScratch {
         rewritten.resize(self.post_pgo_span_ranges.len(), false);
         for span in fragment.blocks.iter().flat_map(|block| &block.instructions) {
             let slot = span.instruction.0 as usize;
-            let (offset, count) = self.post_pgo_span_ranges[slot];
+            // Loop hoisting creates fresh reload IDs above the input roster.
+            // They have no original operands to certify, even if their bytes
+            // happen to equal another instruction's snapshot.
+            let Some(&(offset, count)) = self.post_pgo_span_ranges.get(slot) else {
+                if rewritten.len() <= slot {
+                    rewritten.resize(slot + 1, true);
+                }
+                continue;
+            };
             let (start, length) = if offset == u32::MAX {
                 let &(_, start, length) = self
                     .wide

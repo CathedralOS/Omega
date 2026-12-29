@@ -4044,3 +4044,21 @@ fn pcc_records_in_place_pair_and_removed_word() {
     assert_eq!(fragment.blocks[0].instructions[0].bytes.len(), 4);
     assert_eq!(changes, [true, true]);
 }
+
+#[test]
+fn pcc_excludes_new_hoisted_reloads_without_shifting_original_slots() {
+    let mut fragment = make_x86_single_block_fragment(&[&[0x90], &[0xc3]]);
+    let mut snapshot = super::EmitScratch::default();
+    snapshot.snapshot(&fragment);
+    let rows = &mut fragment.blocks[0].instructions;
+    let mut reload = rows[0].clone();
+    reload.instruction = selected_instructions::SelectedInstructionId(2);
+    rows.push(reload);
+    rows.rotate_right(1);
+    let mut rewritten = Vec::new();
+    snapshot.compare(&fragment, &mut rewritten);
+    assert_eq!(rewritten, [false, false, true]);
+    snapshot.snapshot(&fragment);
+    snapshot.compare(&fragment, &mut rewritten);
+    assert_eq!(rewritten, [false, false, false]);
+}
