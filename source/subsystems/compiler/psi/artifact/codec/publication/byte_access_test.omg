@@ -1127,3 +1127,110 @@ public machine test_wave2_terminating_inductive_ensures_twins(
     buffers.input.machines[0].promises.termination = false;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }
+
+public machine test_byte_access_resolves_cross_block_and_block_param_operands(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |canon|::reset_publish_input(@mutable buffers.input);
+    // Block 0 (owned by machine 1): defines u64 offset id=10, u32 wrong-type offset id=11, and u8 written value id=12.
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 10u64, scalar_type: |scalar|::unsigned_type(64u16) }, 17u64, 0u64);
+    buffers.input.ops[1] = |scalar|::integer_constant(2u64, |scalar|::ScalarValue { id: 11u64, scalar_type: |scalar|::unsigned_type(32u16) }, 17u64, 0u64);
+    buffers.input.ops[2] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 12u64, scalar_type: |scalar|::unsigned_type(8u16) }, 99u64, 0u64);
+    // Block 1 (owned by machine 1): block parameters id=20 (u64 offset), id=21 (u16 invalid write width), id=22 (u64 valid write width).
+    // Ops in block 1: ops[3] = OP_BYTE_SEQUENCE_LENGTH (id=30), ops[4] = access under test, ops[5] = later u64 op (id=40, must NOT satisfy ops[4]).
+    buffers.input.ops[3] = |scalar|::ScalarOperation {
+        id: 4u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        result: |scalar|::ScalarValue { id: 30u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        ..
+    };
+    buffers.input.ops[4] = |scalar|::ScalarOperation {
+        id: 5u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 31u64, scalar_type: |scalar|::unsigned_type(8u16) },
+        ..
+    };
+    buffers.input.ops[5] = |scalar|::integer_constant(6u64, |scalar|::ScalarValue { id: 40u64, scalar_type: |scalar|::unsigned_type(64u16) }, 1u64, 0u64);
+    // Block 2 (owned by ANOTHER machine 2): defines u64 offset id=50 (must NOT be visible to machine 1).
+    buffers.input.ops[6] = |scalar|::integer_constant(7u64, |scalar|::ScalarValue { id: 50u64, scalar_type: |scalar|::unsigned_type(64u16) }, 1u64, 0u64);
+    buffers.input.op_count = 7u64;
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_BYTE_SEQUENCE_LENGTH,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.blocks.params[0] = |scalar|::ScalarValue { id: 20u64, scalar_type: |scalar|::unsigned_type(64u16) };
+    buffers.input.blocks.params[1] = |scalar|::ScalarValue { id: 21u64, scalar_type: |scalar|::unsigned_type(16u16) };
+    buffers.input.blocks.params[2] = |scalar|::ScalarValue { id: 22u64, scalar_type: |scalar|::unsigned_type(64u16) };
+    buffers.input.blocks.param_count = 3u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1u64, first_op: 0u64, op_count: 3u64, .. };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 3u64,
+        first_op: 3u64,
+        op_count: 3u64,
+        ..
+    };
+    buffers.input.blocks.rows[2] = |scalar|::ScalarBlock { id: 3u64, first_op: 6u64, op_count: 1u64, .. };
+    buffers.input.blocks.count = 3u64;
+    let owner: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec { id: 1u64, first_block: 0u64, block_count: 2u64, .. };
+    let read_operation: |scalar|::ScalarOperation = buffers.input.ops[4];
+    let write_operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation { id: 5u64, kind: |canon|::OP_STRUCTURAL_DISPATCH, .. };
+    // Positive: cross-block u64 offset (id=10) from block 0.
+    let cross_block_read: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_BYTE_SEQUENCE_READ,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        id_a: 10u64,
+        id_b: 30u64,
+        id_c: 7u64,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, cross_block_read, |access|::ACCESS_SHARED_BORROW));
+    // Positive: current-block scalar block-parameter u64 offset (id=20).
+    mutable probe_read: |canon|::PublishedStructOp = cross_block_read;
+    probe_read.id_a = 20u64;
+    require_ok(|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, probe_read, |access|::ACCESS_SHARED_BORROW));
+    // Positive: cross-block u64 offset (id=10) + cross-block u8 value (id=12) write.
+    let cross_block_write: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_BYTE_SEQUENCE_WRITE,
+        result_kind: |block|::TAG_OP_RESULT_UNIT,
+        id_a: 10u64,
+        id_b: 12u64,
+        id_c: 30u64,
+        id_d: 7u64,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, write_operation, cross_block_write, |access|::ACCESS_MUTABLE_BORROW));
+    // Positive: block-param u64 offset (id=20) + block-param u64 value (id=22) write.
+    mutable probe_write: |canon|::PublishedStructOp = cross_block_write;
+    probe_write.id_a = 20u64;
+    probe_write.id_b = 22u64;
+    require_ok(|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, write_operation, probe_write, |access|::ACCESS_MUTABLE_BORROW));
+    // Negative (fail-closed): cross-block wrong offset type (u32, id=11).
+    probe_read = cross_block_read;
+    probe_read.id_a = 11u64;
+    require_ok(!|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, probe_read, |access|::ACCESS_SHARED_BORROW));
+    // Negative (fail-closed): block-param invalid write width (u16, id=21).
+    probe_write = cross_block_write;
+    probe_write.id_a = 20u64;
+    probe_write.id_b = 21u64;
+    require_ok(!|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, write_operation, probe_write, |access|::ACCESS_MUTABLE_BORROW));
+    // Negative (fail-closed): same-block later operation (id=40) must not satisfy preceding op.
+    probe_read = cross_block_read;
+    probe_read.id_a = 40u64;
+    require_ok(!|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, probe_read, |access|::ACCESS_SHARED_BORROW));
+    // Negative (fail-closed): value from another machine's block (id=50) must not satisfy owner.
+    probe_read = cross_block_read;
+    probe_read.id_a = 50u64;
+    require_ok(!|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, probe_read, |access|::ACCESS_SHARED_BORROW));
+}

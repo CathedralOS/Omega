@@ -98,7 +98,7 @@ machine validate_struct_op_result(
 }
 
 // Fixed arrays of plain primitive values use first_a/count_a in struct_ids.
-// Only arguments and preceding values in this block have known availability.
+// Element operands resolve across machine parameters, block parameters, preceding operations in this block, and other blocks owned by the machine.
 // foundation_validation/scalars/value_foundations.rs::validate_establish_byte_sequence_literal
 machine literal_destination(
     input: @|canon|::CanonicalPublishInput,
@@ -284,7 +284,7 @@ machine structural_elements(
                     element,
                     first_operation_index,
                     preceding
-                )) {
+                ) || produced_in_other_blocks(input, owner, source, element, first_operation_index, owner.first_block, owner.block_count)) {
                 false -> false,
                 true ->
                     structural_elements(input, owner, first_operation_index, preceding, element, expected_access, consume, destination, first + 1, count - 1)
@@ -421,6 +421,38 @@ machine structural_elements(
         };
         outcome
     }
+
+    machine produced_in_other_blocks(
+        input: @|canon|::CanonicalPublishInput,
+        owner: |canon|::PublishedMachineSpec,
+        place: u64,
+        element: u64,
+        current_block_first_op: u64,
+        block_index: u64,
+        remaining_blocks: u64
+    ) -> bool8
+        terminates by remaining_blocks
+    {
+        let outcome: bool8 = match {
+            remaining_blocks == 0u64 || block_index >= input.blocks.count || block_index >= input.blocks.rows.length -> false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[block_index];
+                let found: bool8 = row.op_count > 0u64 && row.first_op != current_block_first_op && produced(
+                    input,
+                    owner,
+                    place,
+                    element,
+                    row.first_op,
+                    row.op_count
+                );
+                match found {
+                    true -> true,
+                    false -> produced_in_other_blocks(input, owner, place, element, current_block_first_op, block_index + 1u64, remaining_blocks - 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine scalar_elements(
@@ -438,14 +470,7 @@ machine scalar_elements(
         count == 0 -> true,
         first >= input.struct_ids.length || input.struct_ids[first] == 0 -> false,
         _ -> {
-            let actual: |scalar|::ScalarType = element_type(
-                input,
-                input.struct_ids[first],
-                owner.first_param,
-                owner.param_count,
-                first_operation_index,
-                preceding
-            );
+            let actual: |scalar|::ScalarType = element_type(input, owner, input.struct_ids[first], first_operation_index, preceding);
             let wire: |places|::ScalarTypeWire = |canon|::publication_type(actual);
             match actual.tag == wire.tag && wire.tag == leaf.tag && wire.sub_tag == leaf.sub_tag && wire.width_bits == leaf.width_bits && wire.contract_id == leaf.contract_id {
                 true -> scalar_elements(input, owner, first_operation_index, preceding, leaf, first + 1, count - 1),
@@ -458,23 +483,100 @@ machine scalar_elements(
 
 machine element_type(
     input: @|canon|::CanonicalPublishInput,
+    owner: |canon|::PublishedMachineSpec,
     value: u64,
-    first_parameter: u64,
-    parameters: u64,
     first_operation_index: u64,
     remaining_operations: u64
+) -> |scalar|::ScalarType {
+    let outcome: |scalar|::ScalarType = match value == 0u64 {
+        true -> |scalar|::unknown_type(),
+        false -> {
+            let from_param: |scalar|::ScalarType = parameter_scalar_type(input, value, owner.first_param, owner.param_count);
+            match from_param.tag != 0u8 {
+                true -> from_param,
+                false -> {
+                    let from_current_block: |scalar|::ScalarType = preceding_type(input, value, first_operation_index, remaining_operations);
+                    match from_current_block.tag != 0u8 {
+                        true -> from_current_block,
+                        false -> machine_blocks_scalar_type(input, value, owner.first_block, owner.block_count, first_operation_index)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parameter_scalar_type(
+    input: @|canon|::CanonicalPublishInput,
+    value: u64,
+    first_parameter: u64,
+    remaining_parameters: u64
 ) -> |scalar|::ScalarType
-    terminates by parameters
+    terminates by remaining_parameters
 {
     let outcome: |scalar|::ScalarType = match {
-        parameters > 0 && first_parameter < input.param_count && first_parameter < input.params.length -> {
-            let param: |scalar|::ScalarValue = input.params[first_parameter].value;
-            match param.id == value {
-                true -> param.scalar_type,
-                false -> element_type(input, value, first_parameter + 1, parameters - 1, first_operation_index, remaining_operations)
+        remaining_parameters > 0u64 && first_parameter < input.param_count && first_parameter < input.params.length -> {
+            let parameter: |scalar|::ScalarValue = input.params[first_parameter].value;
+            match parameter.id == value {
+                true -> parameter.scalar_type,
+                false -> parameter_scalar_type(input, value, first_parameter + 1u64, remaining_parameters - 1u64)
             }
         },
-        _ -> preceding_type(input, value, first_operation_index, remaining_operations)
+        _ -> |scalar|::unknown_type()
+    };
+    outcome
+}
+
+machine block_param_scalar_type(
+    input: @|canon|::CanonicalPublishInput,
+    value: u64,
+    first_parameter: u64,
+    remaining_parameters: u64
+) -> |scalar|::ScalarType
+    terminates by remaining_parameters
+{
+    let outcome: |scalar|::ScalarType = match {
+        remaining_parameters > 0u64 && first_parameter < input.blocks.param_count && first_parameter < input.blocks.params.length -> {
+            let parameter: |scalar|::ScalarValue = input.blocks.params[first_parameter];
+            match parameter.id == value {
+                true -> parameter.scalar_type,
+                false -> block_param_scalar_type(input, value, first_parameter + 1u64, remaining_parameters - 1u64)
+            }
+        },
+        _ -> |scalar|::unknown_type()
+    };
+    outcome
+}
+
+machine machine_blocks_scalar_type(
+    input: @|canon|::CanonicalPublishInput,
+    value: u64,
+    block_index: u64,
+    remaining_blocks: u64,
+    current_block_first_op: u64
+) -> |scalar|::ScalarType
+    terminates by remaining_blocks
+{
+    let outcome: |scalar|::ScalarType = match {
+        remaining_blocks == 0u64 || block_index >= input.blocks.count || block_index >= input.blocks.rows.length -> |scalar|::unknown_type(),
+        _ -> {
+            let row: |scalar|::ScalarBlock = input.blocks.rows[block_index];
+            let from_block_param: |scalar|::ScalarType = block_param_scalar_type(input, value, row.first_param, row.param_count);
+            match from_block_param.tag != 0u8 {
+                true -> from_block_param,
+                false -> {
+                    let from_block_ops: |scalar|::ScalarType = match row.op_count > 0u64 && row.first_op != current_block_first_op {
+                        true -> preceding_type(input, value, row.first_op, row.op_count),
+                        false -> |scalar|::unknown_type()
+                    };
+                    match from_block_ops.tag != 0u8 {
+                        true -> from_block_ops,
+                        false -> machine_blocks_scalar_type(input, value, block_index + 1u64, remaining_blocks - 1u64, current_block_first_op)
+                    }
+                }
+            }
+        }
     };
     outcome
 }
@@ -544,7 +646,7 @@ machine valid_scalar_view(
                             false,
                         _ -> {
                             let home: |canon|::PublishedStructOpResult = input.struct_op_results[source_value];
-                            let actual: |scalar|::ScalarType = element_type(input, cell.id_a, owner.first_param, owner.param_count, first, preceding - 2);
+                            let actual: |scalar|::ScalarType = element_type(input, owner, cell.id_a, first, preceding - 2);
                             home.place_id == source.place_id && home.structural_type == stored && home.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
                                 && operation_result_home(input, home, local.id, start, count) && |canon|::same_scalar_wire(
                                 input.structural_types[stored - 1].primitive_scalar,
@@ -688,9 +790,9 @@ machine valid_byte_access(
         !write && (row.op_tag != |structural_operation_encode|::OP_BYTE_SEQUENCE_READ || row.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || row.id_a == row.id_b || row.id_d != 0 || (!mutable_view && access != |decl_tags|::ACCESS_SHARED_BORROW)) ->
             false,
         _ -> {
-            let offset: |scalar|::ScalarType = element_type(input, row.id_a, owner.first_param, owner.param_count, first, preceding - 1);
+            let offset: |scalar|::ScalarType = element_type(input, owner, row.id_a, first, preceding - 1);
             let carrier: |scalar|::ScalarType = match write {
-                true -> element_type(input, row.id_b, owner.first_param, owner.param_count, first, preceding - 1),
+                true -> element_type(input, owner, row.id_b, first, preceding - 1),
                 false -> operation.result.scalar_type
             };
             |scalar|::same_type(offset, |scalar|::unsigned_type(64)) && (|scalar|::same_type(carrier, |scalar|::unsigned_type(8)) || |scalar|::same_type(

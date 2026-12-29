@@ -109,3 +109,33 @@ machine append(
     };
     outcome
 }
+
+// Cross-block computed indices and block parameters feeding byte reads/writes
+// must validate cleanly in Stage 07 canonical publication, while unguarded
+// cross-block indexing remains rejected fail-closed at Stage 06.
+public machine test_cross_block_byte_read_and_write_publish_cleanly(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine read_cross_block(bytes: @[u8], offset: u64, pick: bool8) -> u64 { let r: u64 = match offset < 1007u64 { false -> 0u64, true -> { let high: u64 = offset + 17u64; let selected: u64 = match pick { true -> high, false -> offset }; match selected < bytes.length { false -> 0u64, true -> bytes[selected] as u64 } } }; r } public machine write_cross_block(bytes: @mutable [u8], offset: u64, value: u8) { match offset < 1007u64 { false -> {}, true -> { let high: u64 = offset + 17u64; match high < bytes.length { false -> {}, true -> { bytes[high] = value; } } } }; } public machine entry() -> u64 { mutable buf: [u8; 32]; write_cross_block(@mutable buf[..], 0u64, 7u8); read_cross_block(@buf[..], 0u64, true) }";
+    let result: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(result.ok && result.written > 0u64 && |frontend|::admitted(@workspace));
+    let negative: @[u8] = "public machine bad_cross_block(bytes: @[u8], offset: u64) -> u64 { let r: u64 = match offset < 1007u64 { false -> 0u64, true -> { let high: u64 = offset + 17u64; bytes[high] as u64 } }; r } public machine entry() -> u64 { mutable buf: [u8; 32]; bad_cross_block(@buf[..], 0u64) }";
+    let refused: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        negative,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!refused.ok && refused.written == 0u64 && !|frontend|::admitted(@workspace));
+    |frontend|::stage06_workspace_release(move workspace);
+}
