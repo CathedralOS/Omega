@@ -1600,3 +1600,50 @@ public machine test_erased_field_boundary_result_grants_and_value_index_invarian
     let plan_bad: |routes|::ValueIndexInvariantPlan = |routes|::plan_value_index_invariant(@value_ids[..], @one_invalid[..], @mutable unique_buffer[..]);
     assert_true(plan_bad.status == |routes|::ROUTE_ERR_PLANNED_REFUSED);
 }
+
+public machine test_applied_record_predicate_const_type_value_arg_classification()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    let one_type: [u8; 1] = [|routes|::APPLIED_PARAM_TYPE];
+    let one_const: [u8; 1] = [|routes|::APPLIED_PARAM_CONST];
+    let one_value: [u8; 1] = [|routes|::APPLIED_PARAM_VALUE];
+    let mixed_params: [u8; 3] = [
+        |routes|::APPLIED_PARAM_TYPE,
+        |routes|::APPLIED_PARAM_CONST,
+        |routes|::APPLIED_PARAM_VALUE
+    ];
+    let bad_param: [u8; 1] = [99u8];
+
+    let raw_arg: [u8; 1] = [|routes|::APPLIED_ARG_RAW];
+    let u64_arg: [u8; 1] = [|routes|::APPLIED_ARG_CONST_U64];
+    let bool_arg: [u8; 1] = [|routes|::APPLIED_ARG_CONST_BOOL];
+    let val_arg: [u8; 1] = [|routes|::APPLIED_ARG_VALUE_INDEX];
+    let mixed_args: [u8; 3] = [
+        |routes|::APPLIED_ARG_RAW,
+        |routes|::APPLIED_ARG_CONST_U64,
+        |routes|::APPLIED_ARG_VALUE_INDEX
+    ];
+
+    // Positive twins: Type/Raw, Const/{ConstU64,ConstBool,Raw}, Value/ValueIndex, and mixed.
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_type[..], @raw_arg[..], 1u64, 0u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_const[..], @u64_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_const[..], @bool_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_const[..], @raw_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_value[..], @val_arg[..], 0u64, 0u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @mixed_params[..], @mixed_args[..], 1u64, 1u64) == |routes|::APPLIED_DOMAIN_RECORD_PREDICATE);
+    // Default predicate fallback when not an applied record predicate with facts.
+    assert_true(|routes|::classify_applied_record_predicate_args(false, true, true, true, @one_const[..], @u64_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, false, true, true, @one_const[..], @u64_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, false, true, @one_const[..], @u64_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_DEFAULT_PREDICATE);
+
+    // Negative fail-closed twins: kind mismatch, unbound const/type params, arity/owner mismatch, unknown tag.
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_type[..], @u64_arg[..], 1u64, 0u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_const[..], @val_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_value[..], @raw_arg[..], 0u64, 0u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @one_const[..], @u64_arg[..], 0u64, 0u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @mixed_params[..], @mixed_args[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @mixed_params[..], @raw_arg[..], 1u64, 0u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, false, @one_const[..], @u64_arg[..], 0u64, 1u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+    assert_true(|routes|::classify_applied_record_predicate_args(true, true, true, true, @bad_param[..], @raw_arg[..], 0u64, 0u64) == |routes|::APPLIED_DOMAIN_UNSUPPORTED);
+}

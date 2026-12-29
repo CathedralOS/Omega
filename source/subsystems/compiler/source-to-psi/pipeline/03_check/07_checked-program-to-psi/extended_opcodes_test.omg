@@ -9827,3 +9827,162 @@ public machine descriptor_and_fxstate_ops_publish_wire_tags_133_to_137_and_154_t
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
 }
+
+public machine test_covariant_affine_deref_reborrow_and_escalation_refusal()
+    satisfies RefWriteNllViewTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    // Affine Cell record (20 -> storage 1) and references:
+    //   21 = @Cell, 22 = @mutable Cell, 23 = @write Cell
+    seed_pool_type(@mutable types, 20u32, |typed_table|::TY_KIND_DATA, 1u32, 0u32);
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_SHARED);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_MUTABLE);
+    seed_pool_type(@mutable types, 23u32, |typed_table|::TY_KIND_REFERENCE, 20u32, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 1u64;
+    workspace.input.structural_place_count = 8u64;
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+    |storage|::set_id(@mutable arenas.storage_types, 19u64, 1u64);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 8u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|projection|::Place>(@mutable arenas.value_places, 8u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable arenas.needs_value, 8u64));
+    program.inst_count = 3u32;
+
+    // Helper setup: slot 0 = param ref (id 1), slot 1 = OP_DEREF (id 2), slot 2 = OP_BORROW (id 3).
+    // Positive 1: @mutable Cell -> @write $left (exact host_write_only pattern).
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 22u32, |decl_tags|::ACCESS_MUTABLE_BORROW, 23u32, |typed_table|::REF_ACCESS_WRITE_ONLY, false);
+    check(|projection|::deref_reborrow(@types, @program, 1u64, 20u32, |typed_table|::REF_ACCESS_MUTABLE));
+    let mut_to_write: |block_state|::MachineBlockState = |places|::emit_place(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(mut_to_write.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_op_count == 0u64);
+    let places_view1: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    let lent_write: |projection|::Place = |projection|::lend(@types, @program, @arenas.storage_types, places_view1, 2u64, @mutable workspace.input);
+    check(lent_write.id == 1u64 && lent_write.storage == 1u64 && lent_write.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW);
+
+    // Positive 2: @mutable Cell -> @ $left narrows to ACCESS_SHARED_BORROW.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 22u32, |decl_tags|::ACCESS_MUTABLE_BORROW, 21u32, |typed_table|::REF_ACCESS_SHARED, false);
+    check(|projection|::deref_reborrow(@types, @program, 1u64, 20u32, |typed_table|::REF_ACCESS_MUTABLE));
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    let places_view2: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    let lent_shared: |projection|::Place = |projection|::lend(@types, @program, @arenas.storage_types, places_view2, 2u64, @mutable workspace.input);
+    check(lent_shared.id == 1u64 && lent_shared.storage == 1u64 && lent_shared.access == |decl_tags|::ACCESS_SHARED_BORROW);
+
+    // Positive 3: @mutable Cell -> @mutable $left preserves ACCESS_MUTABLE_BORROW.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 22u32, |decl_tags|::ACCESS_MUTABLE_BORROW, 22u32, |typed_table|::REF_ACCESS_MUTABLE, false);
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    let places_view3: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    let lent_mut: |projection|::Place = |projection|::lend(@types, @program, @arenas.storage_types, places_view3, 2u64, @mutable workspace.input);
+    check(lent_mut.id == 1u64 && lent_mut.storage == 1u64 && lent_mut.access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
+    // Positive 4: @write Cell -> @write $left preserves ACCESS_WRITE_ONLY_BORROW.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 23u32, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, 23u32, |typed_table|::REF_ACCESS_WRITE_ONLY, false);
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    let places_view4: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    let lent_w2w: |projection|::Place = |projection|::lend(@types, @program, @arenas.storage_types, places_view4, 2u64, @mutable workspace.input);
+    check(lent_w2w.id == 1u64 && lent_w2w.storage == 1u64 && lent_w2w.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW);
+
+    // Negative 1: @Cell -> @write $left escalation fails closed.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 21u32, |decl_tags|::ACCESS_SHARED_BORROW, 23u32, |typed_table|::REF_ACCESS_WRITE_ONLY, false);
+    check(!|projection|::deref_reborrow(@types, @program, 1u64, 20u32, |typed_table|::REF_ACCESS_SHARED));
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let places_view5: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    check(|projection|::lend(@types, @program, @arenas.storage_types, places_view5, 2u64, @mutable workspace.input).id == 0u64);
+
+    // Negative 2: @write Cell -> @mutable $left escalation fails closed.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 23u32, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, 22u32, |typed_table|::REF_ACCESS_MUTABLE, false);
+    check(!|projection|::deref_reborrow(@types, @program, 1u64, 20u32, |typed_table|::REF_ACCESS_WRITE_ONLY));
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let places_view6: @[|projection|::Place] = |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places);
+    check(|projection|::lend(@types, @program, @arenas.storage_types, places_view6, 2u64, @mutable workspace.input).id == 0u64);
+
+    // Negative 3: @write Cell -> @ $left read escalation fails closed.
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 23u32, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, 21u32, |typed_table|::REF_ACCESS_SHARED, false);
+    check(!|projection|::deref_reborrow(@types, @program, 1u64, 20u32, |typed_table|::REF_ACCESS_WRITE_ONLY));
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative 4: needs_value == true on affine Cell deref refuses bypass (cannot copy affine).
+    set_deref_reborrow_case(@mutable program, @mutable arenas, 22u32, |decl_tags|::ACCESS_MUTABLE_BORROW, 23u32, |typed_table|::REF_ACCESS_WRITE_ONLY, true);
+    check(|places|::emit_place(@resolved, @types, @verdict, @program, 1u64, 0u64, 0u64, 0u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+
+    machine set_deref_reborrow_case(
+        program_mut: @mutable |lowered_program|::LoweredProgram,
+        arenas_mut: @mutable |arenas_mod|::Stage07TranslationArenas,
+        source_ref_type: u32,
+        source_place_access: u8,
+        target_ref_type: u32,
+        target_ref_access: u32,
+        deref_needs_value: bool8
+    )
+        crashes? Trap
+    {
+        let insts: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program_mut.insts);
+        match insts.length >= 3u64 {
+            true -> {
+                insts[0] = |lowered_program|::LoweredInst { op: |lowered_program|::OP_PARAM, type_id: source_ref_type, .. };
+                insts[1] = |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_DEREF,
+                    type_id: 20u32,
+                    arg_a: 1u32,
+                    ..
+                };
+                insts[2] = |lowered_program|::LoweredInst {
+                    op: |lowered_program|::OP_BORROW,
+                    type_id: target_ref_type,
+                    arg_a: 2u32,
+                    arg_b: target_ref_access,
+                    ..
+                };
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        |arenas_mod|::set_value_places(arenas_mut, 0u64, |projection|::Place { id: 1u64, storage: 1u64, access: source_place_access,.. });
+        |arenas_mod|::set_value_places(arenas_mut, 1u64, |projection|::Place { .. });
+        |arenas_mod|::set_value_places(arenas_mut, 2u64, |projection|::Place { .. });
+        let needs: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas_mut.needs_value);
+        match needs.length >= 3u64 {
+            true -> {
+                needs[1] = deref_needs_value;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+}

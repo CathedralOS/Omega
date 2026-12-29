@@ -1206,6 +1206,15 @@ public machine requires_boundary_slot_dispatch(
 // selects closed-argument record predicate lowering when publishing an applied
 // domain instance with facts on a record carrier; fails closed on owner, arity,
 // or non-raw argument mismatches.
+public const APPLIED_PARAM_TYPE: u8 = 0u8;
+public const APPLIED_PARAM_CONST: u8 = 1u8;
+public const APPLIED_PARAM_VALUE: u8 = 2u8;
+
+public const APPLIED_ARG_RAW: u8 = 0u8;
+public const APPLIED_ARG_CONST_U64: u8 = 1u8;
+public const APPLIED_ARG_CONST_BOOL: u8 = 2u8;
+public const APPLIED_ARG_VALUE_INDEX: u8 = 3u8;
+
 public machine classify_applied_domain_predicate_lowering(
     has_application_index: bool8,
     definition_has_facts: bool8,
@@ -1225,6 +1234,59 @@ public machine classify_applied_domain_predicate_lowering(
             }
     };
     outcome
+}
+
+// Mirrors `#29985` `access.rs` + `contracts/domains.rs::applied_record_predicate`:
+// binds `TypeParameterKind::Type` (`Raw`), `TypeParameterKind::Const` (`ConstU64` /
+// `ConstBool` / `Raw`), and `TypeParameterKind::Value` (`ValueIndex`) while counting
+// only `Type` parameters toward `expected_type_parameters` and failing closed if any
+// `Type` or `Const` parameter is mismatched or unbound.
+public machine classify_applied_record_predicate_args(
+    has_application_index: bool8,
+    definition_has_facts: bool8,
+    carrier_is_record: bool8,
+    owner_matches: bool8,
+    param_kinds: @[u8],
+    arg_kinds: @[u8],
+    bound_type_params: u64,
+    bound_const_params: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match !has_application_index || !definition_has_facts || !carrier_is_record {
+        true -> APPLIED_DOMAIN_DEFAULT_PREDICATE,
+        false ->
+            match owner_matches && param_kinds.length == arg_kinds.length {
+                false -> APPLIED_DOMAIN_UNSUPPORTED,
+                true -> check_pairs(param_kinds, arg_kinds, 0u64, 0u64, 0u64, bound_type_params, bound_const_params)
+            }
+    };
+    outcome
+
+    machine check_pairs(
+        params: @[u8],
+        args: @[u8],
+        index: u64,
+        expected_types: u64,
+        expected_consts: u64,
+        bound_types: u64,
+        bound_consts: u64
+    ) -> u8
+        requires params.length == args.length && index <= params.length
+        terminates by params.length - index
+    {
+        transition {
+            index == params.length && expected_types == bound_types && expected_consts == bound_consts -> APPLIED_DOMAIN_RECORD_PREDICATE,
+            index == params.length -> APPLIED_DOMAIN_UNSUPPORTED,
+            params[index] == APPLIED_PARAM_TYPE && args[index] == APPLIED_ARG_RAW ->
+                check_pairs(params, args, index + 1u64, expected_types +| 1u64, expected_consts, bound_types, bound_consts),
+            params[index] == APPLIED_PARAM_CONST && (args[index] == APPLIED_ARG_CONST_U64 || args[index] == APPLIED_ARG_CONST_BOOL || args[index] == APPLIED_ARG_RAW) ->
+                check_pairs(params, args, index + 1u64, expected_types, expected_consts +| 1u64, bound_types, bound_consts),
+            params[index] == APPLIED_PARAM_VALUE && args[index] == APPLIED_ARG_VALUE_INDEX ->
+                check_pairs(params, args, index + 1u64, expected_types, expected_consts, bound_types, bound_consts),
+            _ -> APPLIED_DOMAIN_UNSUPPORTED
+        }
+    }
 }
 
 // Mirrors `#24515` `bodies/coercion.rs::adapt_call_argument`:

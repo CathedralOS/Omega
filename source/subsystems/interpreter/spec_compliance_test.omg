@@ -21,6 +21,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as crash_wire;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as sfields;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -1536,4 +1537,339 @@ public machine test_aud3_14_formal_scalar_and_structural_qualifications(
     expect_true(run_struct_qual_case(bufs, true) in |engine|::RunEvent::CompleteUnit);
     // Negative 3: Unqualified structural place fails closed when formal requires [42].
     expect_true(run_struct_qual_case(bufs, false) in |engine|::RunEvent::Malformed);
+}
+
+machine write_spec_record_field(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    field_id: u64,
+    identity: u32,
+    child_type: u64
+) {
+    let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+        header: |sfield|::StructuralFieldHeader {
+            field_id: field_id,
+            identity: identity,
+            declaration_identity: identity,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: match child_type != 0u64 {
+            true -> |sfield|::FieldType::Structural { type_id: child_type },
+            false -> |sfield|::FieldType::Scalar { value: u64_type() }
+        },
+        end: 0u64
+    };
+    _ = |sfield|::encode_field(writer, buffer, @field);
+}
+
+machine write_spec_record_row(
+    writer: @mutable |wire|::WireWriter,
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    row_index: u64,
+    type_id: u64,
+    field_id: u64,
+    identity: u32,
+    child_type: u64
+)
+    requires row_index < 16u64
+    crashes? Trap
+{
+    let start: u64 = writer.offset;
+    _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 1u32);
+    write_spec_record_field(writer, @mutable buffers.semantic[..], field_id, identity, child_type);
+    let end: u64 = writer.offset;
+    let rows_id: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_id[row_index].header.type_id = type_id;
+    let rows_tag: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_tag[row_index].header.shape.shape_tag = |structural_type_wire|::TAG_RECORD_PACKED;
+    let rows_off: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_off[row_index].header.shape.offset = start;
+    let rows_cnt: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_cnt[row_index].field_count = 1u64;
+    let rows_end: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable buffers.catalog_bufs);
+    rows_end[row_index].payload_end = end;
+}
+
+machine run_reference_field_rebind_case(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    field_ref_type: u64,
+    initial_ref_access: u8,
+    initial_ref_mult: u8,
+    rebind_ref_type: u64,
+    rebind_ref_access: u8,
+    rebind_ref_mult: u8,
+    mode: u8
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    // mode 0: construct Carrier(ref cell_a), rebind carrier.cell = ref cell_b, read carrier.cell.val -> expect 22
+    // mode 1: construct WriteCarrier(@write cell_a), rebind carrier.cell = @write cell_b, write carrier.cell.val = 99, read cell_b.val -> expect 99
+    // mode 2: construct WriteCarrier(@write cell_a), borrow @WriteCarrier (shared), attempt read through @WriteCarrier.cell.val -> expect Malformed
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+
+    // Types:
+    //   10 = Cell { val (id=100, ident=100): u64 }
+    //   11 = @Cell (SHARED -> 10)
+    //   12 = @mutable Cell (MUTABLE -> 10)
+    //   13 = @write Cell (WRITE_ONLY -> 10)
+    //   14 = Carrier { cell (id=200, ident=200): field_ref_type }
+    //   15 = @Carrier (SHARED -> 14)
+    write_spec_record_row(@mutable writer, buffers, 0u64, 10u64, 100u64, 100u32, 0u64);
+    write_ref_type(buffers, 1u64, 11u64, 10u64, |tags|::ACCESS_SHARED_BORROW);
+    write_ref_type(buffers, 2u64, 12u64, 10u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_ref_type(buffers, 3u64, 13u64, 10u64, |tags|::ACCESS_WRITE_ONLY_BORROW);
+    write_spec_record_row(@mutable writer, buffers, 4u64, 14u64, 200u64, 200u32, field_ref_type);
+    write_ref_type(buffers, 5u64, 15u64, 14u64, |tags|::ACCESS_SHARED_BORROW);
+
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    let op_count: u32 = match mode {
+        1u8 -> 11u32,
+        2u8 -> 9u32,
+        _ -> 10u32
+    };
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, op_count);
+
+    // 1..3: scalar constants v1=11, v2=22, v3=99
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 1u64, u64_type(), 0u64, 11u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 2u64, u64_type(), 0u64, 22u64, 0u64);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 3u64, u64_type(), 0u64, 99u64, 0u64);
+
+    // 4: p1 = Cell { val: v1 (11) }
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 4u64, 1u64, 10u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 68u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], false, 0u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+    // 5: p2 = Cell { val: v2 (22) }
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 5u64, 2u64, 10u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 68u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], false, 0u64);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+    // 6: p3 = EstablishReference(p1, initial_ref_access) : field_ref_type
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 6u64, 3u64, field_ref_type, initial_ref_mult);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, initial_ref_access);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+    // 7: p4 = Carrier { cell: p3 }
+    write_op_struct(@mutable writer, @mutable buffers.semantic[..], 7u64, 4u64, 14u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 68u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 200u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 3u64, |tags|::ACCESS_OWNED);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+    match mode {
+        2u8 -> {
+            // 8: p5 = EstablishReference(p4, SHARED) : @Carrier (15)
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, 15u64, |tags|::MULTIPLICITY_AFFINE);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 4u64, |tags|::ACCESS_SHARED_BORROW);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+            // 9: v4 = Read(p5, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> must fail closed on @write inside @Carrier!
+            write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 9u64, 4u64, u64_type(), 0u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 5u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_FIELD);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 200u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_REFERENT);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        },
+        _ -> {
+            // 8: p5 = EstablishReference(p2, rebind_ref_access) : rebind_ref_type
+            write_op_struct(@mutable writer, @mutable buffers.semantic[..], 8u64, 5u64, rebind_ref_type, rebind_ref_mult);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 69u8);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, rebind_ref_access);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+            // 9: StoreStructuralFieldReplace(p4, path=[SEG_FIELD(200)], fid=0, val=p5)
+            write_op_unit(@mutable writer, @mutable buffers.semantic[..], 9u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 118u8);
+            _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 200u32);
+            _ = |wire|::write_u64(@mutable writer, @mutable buffers.semantic[..], 0u64);
+            write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 5u64, |tags|::ACCESS_OWNED);
+            write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+            match mode {
+                1u8 -> {
+                    // 10: StructuralScalarFieldStore(p4, [SEG_FIELD(200), SEG_REFERENT], field=100, value=v3(99))
+                    write_op_unit(@mutable writer, @mutable buffers.semantic[..], 10u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 46u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 1u8);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 200u32);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |places|::SEG_REFERENT);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 3u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+
+                    // 11: v4 = Read(p2, [], leaf=100) -> observe 99 written through @write loan to cell_b!
+                    write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 11u64, 4u64, u64_type(), 0u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 2u64);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                },
+                _ -> {
+                    // 10: v4 = Read(p4, [SEG_FIELD(200), SEG_REFERENT], leaf=100) -> observe 22 from cell_b!
+                    write_op_scalar_qual(@mutable writer, @mutable buffers.semantic[..], 10u64, 4u64, u64_type(), 0u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 38u8);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+                    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_FIELD);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 200u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], |sfields|::SEG_REFERENT);
+                    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 100u64);
+                    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+                }
+            };
+        }
+    };
+
+    // ReturnScalar(v4)
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 990u64);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 4u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
+
+    register_machine_row(buffers, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(buffers, writer.offset, 1u64, 0u64, 6u64)
+}
+
+public machine test_reference_field_store_and_write_only_loan_traversal(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    // Positive 1: @shared reference field rebind via OP_STORE_STRUCTURAL_FIELD_REPLACE (118u8) reads cell_b (22).
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        11u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        11u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8
+    ) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 22u64,
+            _ -> false
+        }
+    );
+    expect_true(!|storage|::frame_get_place(@bufs.vm, 5u64).found);
+
+    // Positive 2: @mutable reference field rebind via 118u8 consumes affine temp p5 and reads cell_b (22).
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        12u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        12u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8
+    ) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 22u64,
+            _ -> false
+        }
+    );
+    expect_true(!|storage|::frame_get_place(@bufs.vm, 5u64).found);
+
+    // Positive 3: @write reference field construct + rebind + write-through updates cell_b to 99.
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        1u8
+    ) in |engine|::RunEvent::CompleteNonUnit);
+    expect_true(
+        match bufs.vm.entry_result {
+            |storage|::EntryResult::Scalar { value } -> value.lo == 99u64,
+            _ -> false
+        }
+    );
+    expect_true(!|storage|::frame_get_place(@bufs.vm, 5u64).found);
+
+    // Negative 1: Following a stored @write loan through a @shared container fails closed.
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        2u8
+    ) in |engine|::RunEvent::Malformed);
+
+    // Negative 2: Rebinding a @mutable reference field with a @shared reference fails closed.
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        12u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        11u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        0u8
+    ) in |engine|::RunEvent::Malformed);
+
+    // Negative 3: Constructing a @write reference field from a non-affine (non-transferred) reference fails closed.
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_UNRESTRICTED,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        1u8
+    ) in |engine|::RunEvent::Malformed);
+
+    // Negative 4: Rebinding a @write reference field with a non-affine (non-transferred) reference fails closed.
+    expect_true(run_reference_field_rebind_case(
+        bufs,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_AFFINE,
+        13u64,
+        |tags|::ACCESS_WRITE_ONLY_BORROW,
+        |tags|::MULTIPLICITY_UNRESTRICTED,
+        1u8
+    ) in |engine|::RunEvent::Malformed);
 }
