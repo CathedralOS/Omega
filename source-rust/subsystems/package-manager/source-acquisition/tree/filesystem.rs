@@ -140,6 +140,8 @@ pub(crate) fn open_captured_directory_with_metadata(
 
 static ACTIVE_CAPTURE_SCOPES: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+static RETAINED_DIRECTORY_HANDLES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// Tracks one active concurrent capture scope so process-wide descriptor limits
 /// (such as macOS's default soft `RLIMIT_NOFILE = 256`) are divided fairly across
@@ -167,12 +169,48 @@ pub(crate) fn active_capture_scopes() -> usize {
         .max(1)
 }
 
+pub(crate) fn process_retained_directory_handle_budget() -> usize {
+    platform_custody::capability::fs::recommended_retained_directory_handles()
+}
+
 /// Host-aware directory-handle retention ceiling derived from the host's
 /// descriptor limit (`RLIMIT_NOFILE` on Unix, 4096 on Windows), divided across
 /// concurrently active capture scopes in this process.
 pub(crate) fn retained_directory_handles() -> usize {
-    let process_budget = platform_custody::capability::fs::recommended_retained_directory_handles();
-    process_budget / active_capture_scopes()
+    process_retained_directory_handle_budget() / active_capture_scopes()
+}
+
+/// Atomically reserve one process-wide retained directory handle slot under
+/// `budget` so staggered concurrent arenas cannot exceed the host FD ceiling.
+pub(crate) fn try_reserve_retained_directory_handle_within(budget: usize) -> bool {
+    let mut current_count = RETAINED_DIRECTORY_HANDLES.load(std::sync::atomic::Ordering::Acquire);
+    while current_count < budget {
+        match RETAINED_DIRECTORY_HANDLES.compare_exchange_weak(
+            current_count,
+            current_count + 1,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(observed_count) => current_count = observed_count,
+        }
+    }
+    false
+}
+
+pub(crate) fn try_reserve_retained_directory_handle() -> bool {
+    try_reserve_retained_directory_handle_within(process_retained_directory_handle_budget())
+}
+
+pub(crate) fn release_retained_directory_handles(released_count: usize) {
+    if released_count > 0 {
+        RETAINED_DIRECTORY_HANDLES.fetch_sub(released_count, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn live_retained_directory_handles() -> usize {
+    RETAINED_DIRECTORY_HANDLES.load(std::sync::atomic::Ordering::Acquire)
 }
 
 #[cfg(all(test, unix))]

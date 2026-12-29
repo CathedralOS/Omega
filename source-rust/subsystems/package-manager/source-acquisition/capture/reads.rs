@@ -3,7 +3,8 @@
 use crate::source_acquisition::limits::{SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_ENTRY_ABSOLUTE_LIMIT};
 use crate::source_acquisition::tree::capture::{FileBytes, workspace_arena};
 use crate::source_acquisition::tree::filesystem::{
-    require_unchanged_entry, retained_directory_handles,
+    release_retained_directory_handles, require_unchanged_entry, retained_directory_handles,
+    try_reserve_retained_directory_handle,
 };
 use platform_custody::capability::{
     ambient_authority,
@@ -421,6 +422,13 @@ pub struct LocalDiscoveryReader {
     use_workspace_arena: bool,
     root_dir: Option<Arc<CapabilityDir>>,
     subdirs: Vec<(String, Option<Arc<CapabilityDir>>)>, // Sorted by slash-separated relative dir path.
+    retained_open_count: usize,
+}
+
+impl Drop for LocalDiscoveryReader {
+    fn drop(&mut self) {
+        release_retained_directory_handles(self.retained_open_count);
+    }
 }
 
 impl LocalDiscoveryReader {
@@ -431,6 +439,7 @@ impl LocalDiscoveryReader {
                 use_workspace_arena: true,
                 root_dir: None,
                 subdirs: Vec::new(),
+                retained_open_count: 0,
             };
         }
         let root_dir = CapabilityDir::open_ambient_dir(root, ambient_authority())
@@ -441,7 +450,14 @@ impl LocalDiscoveryReader {
             use_workspace_arena: false,
             root_dir,
             subdirs: Vec::new(),
+            retained_open_count: 0,
         }
+    }
+
+    fn clear_subdirs(&mut self) {
+        release_retained_directory_handles(self.retained_open_count);
+        self.retained_open_count = 0;
+        self.subdirs.clear();
     }
 
     fn open_subdir(&mut self, relative_dir: &str) -> Option<Arc<CapabilityDir>> {
@@ -463,16 +479,48 @@ impl LocalDiscoveryReader {
             .and_then(|parent| parent.open_dir_nofollow(leaf).ok())
             .map(Arc::new);
         let limit = retained_directory_handles();
-        if self.subdirs.len() > limit {
-            self.subdirs.clear();
+        if self.subdirs.len() >= limit {
+            self.clear_subdirs();
         }
         if self.subdirs.len() < limit {
-            let insert_at = self
-                .subdirs
-                .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
-                .unwrap_or_else(|index| index);
-            self.subdirs.push((relative_dir.to_owned(), opened.clone()));
-            self.subdirs[insert_at..].rotate_right(1);
+            let can_cache = if opened.is_some() {
+                if try_reserve_retained_directory_handle() {
+                    true
+                } else if self.retained_open_count > 0 {
+                    self.clear_subdirs();
+                    try_reserve_retained_directory_handle()
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            if can_cache {
+                match self
+                    .subdirs
+                    .binary_search_by(|(existing, _)| existing.as_str().cmp(relative_dir))
+                {
+                    Ok(existing_slot) => {
+                        if opened.is_some() {
+                            release_retained_directory_handles(1);
+                        }
+                        if self.subdirs[existing_slot].1.is_none()
+                            && opened.is_some()
+                            && try_reserve_retained_directory_handle()
+                        {
+                            self.retained_open_count += 1;
+                            self.subdirs[existing_slot].1 = opened.clone();
+                        }
+                    }
+                    Err(insert_at) => {
+                        if opened.is_some() {
+                            self.retained_open_count += 1;
+                        }
+                        self.subdirs.push((relative_dir.to_owned(), opened.clone()));
+                        self.subdirs[insert_at..].rotate_right(1);
+                    }
+                }
+            }
         }
         opened
     }

@@ -88,11 +88,33 @@ public LinuxArm64PosixConsoleProcessIo satisfies |linux_console_process|::LinuxP
     machine execve(
         path: @[u8; 4096],
         argument_vector: @[u64; 129],
-        environment_vector: @[u64; 513]
+        environment_vector: u64
     ) -> i32
         reaches |authority|::ProgramLaunch
     {
         |linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::execve(path, argument_vector, environment_vector)
+    }
+
+    machine mmap(
+        addr: u64,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: i64,
+        offset: u64
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        |linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::mmap(addr, len, prot, flags, fd, offset)
+    }
+
+    machine munmap(
+        addr: u64,
+        len: u64
+    ) -> i64
+        reaches |authority|::ProgramLaunch
+    {
+        |linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::munmap(addr, len)
     }
 
     machine wait4(

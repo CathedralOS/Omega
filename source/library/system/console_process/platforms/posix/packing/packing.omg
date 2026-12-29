@@ -102,6 +102,25 @@ machine pack_strings(
     }
 }
 
+machine count_nul_terminated_entries(
+    slab: @[u8],
+    byte_offset: u64,
+    entry_count: u64,
+    in_entry: bool8
+) -> u64
+    requires byte_offset <= slab.length
+    reaches none
+    terminates by slab.length - byte_offset
+{
+    transition {
+        byte_offset == slab.length -> entry_count,
+        slab[byte_offset] != 0 && !in_entry && entry_count < 18446744073709551615u64 ->
+            count_nul_terminated_entries(slab, byte_offset + 1, entry_count + 1, true),
+        slab[byte_offset] != 0 && !in_entry -> 18446744073709551615u64,
+        _ -> count_nul_terminated_entries(slab, byte_offset + 1, entry_count, slab[byte_offset] != 0)
+    }
+}
+
 machine index_entries(
     slab: @[u8],
     slab_base: u64,
@@ -114,24 +133,31 @@ machine index_entries(
     reaches none
     terminates by slab.length - offset
 {
-    let result: bool8 = match {
-        count >= pointers.length || offset > 18446744073709551615u64 - slab_base -> false,
-        offset == slab.length && count < pointers.length -> {
-            pointers[count] = 0;
-            !in_entry
-        },
-        _ -> {
-            let nonzero: bool8 = slab[offset] != 0;
-            match nonzero && !in_entry {
-                true -> {
-                    pointers[count] = slab_base + offset;
-                    index_entries(slab, slab_base, pointers, offset + 1, count + 1, true)
-                },
-                false -> index_entries(slab, slab_base, pointers, offset + 1, count, nonzero)
-            }
-        }
+    let done_error: bool8 = count >= pointers.length || offset > 18446744073709551615u64 - slab_base;
+    let at_end: bool8 = !done_error && offset == slab.length;
+    let step_start: bool8 = match !done_error && offset < slab.length {
+        true -> slab[offset] != 0 && !in_entry,
+        false -> false
     };
-    result
+    let step_nonzero: bool8 = match !done_error && offset < slab.length {
+        true -> slab[offset] != 0,
+        false -> false
+    };
+    match {
+        at_end -> {
+            pointers[count] = 0;
+        },
+        step_start -> {
+            pointers[count] = slab_base + offset;
+        },
+        _ -> {}
+    };
+    transition {
+        done_error -> false,
+        at_end -> !in_entry,
+        step_start -> index_entries(slab, slab_base, pointers, offset + 1, count + 1, true),
+        _ -> index_entries(slab, slab_base, pointers, offset + 1, count, step_nonzero)
+    }
 }
 
 trait PackingTests {
@@ -324,9 +350,10 @@ machine inherited_terminator()
     reaches none
     crashes? Trap
 {
+    let counted: u64 = count_nul_terminated_entries("A=B\0C=D\0", 0u64, 0u64, false);
     mutable pointers: [u64; 3];
     let complete: bool8 = index_entries("A=B\0C=D\0", 1000, @mutable pointers[..], 0, 0, false);
-    transition complete && pointers[0] == 1000 && pointers[1] == 1004 && pointers[2] == 0 {
+    transition counted == 2u64 && complete && pointers[0] == 1000 && pointers[1] == 1004 && pointers[2] == 0 {
         true -> {},
         false -> {
             crash Trap;

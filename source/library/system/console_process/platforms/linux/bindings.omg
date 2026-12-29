@@ -36,6 +36,8 @@ machine configure(
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
+    Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::mmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 9 });
+    Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::munmap>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 11 });
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::clone_fork>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 56 });
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::execve>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 59 });
     Build::bind_native::<|linux_x86_cp_io|::PosixConsoleProcessLinuxX86::wait4>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 61 });
@@ -73,6 +75,8 @@ machine configure(
         linux_arm64,
         |native|::ForeignBinding::Syscall { number: 220 }
     );
+    Build::bind_native::<|linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::munmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 215 });
     Build::bind_native::<|linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::execve>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 221 });
+    Build::bind_native::<|linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::mmap>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 222 });
     Build::bind_native::<|linux_arm64_cp_io|::PosixConsoleProcessLinuxArm64::wait4>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 260 });
 }
