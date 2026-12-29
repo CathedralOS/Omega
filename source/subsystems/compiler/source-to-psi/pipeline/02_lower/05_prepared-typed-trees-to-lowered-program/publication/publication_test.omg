@@ -24,6 +24,103 @@ machine fail_if(
     }
 }
 
+machine fill_u64_slice(
+    entries: @mutable [u64],
+    value: u64
+) {
+    step(entries, value, 0u64);
+
+    machine step(
+        entries: @mutable [u64],
+        value: u64,
+        index: u64
+    )
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        let has_more: bool8 = index < entries.length;
+        transition has_more {
+            true -> write_entry(entries, value, index),
+            false -> done()
+        }
+    }
+
+    machine write_entry(
+        entries: @mutable [u64],
+        value: u64,
+        index: u64
+    )
+        requires index < entries.length
+        terminates by entries.length - index
+    {
+        entries[index] = value;
+        step(entries, value, index + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+machine claim_direct_input(
+    machine_id: u64,
+    has_dynamic_call: bool8,
+    callee_start: u64,
+    callee_count: u64,
+    place_type_start: u64,
+    place_type_count: u64
+) -> |claims|::MachineClaimDirectInput {
+    |claims|::MachineClaimDirectInput {
+        machine_id: machine_id,
+        has_dynamic_call: has_dynamic_call,
+        callee_start: callee_start,
+        callee_count: callee_count,
+        place_type_start: place_type_start,
+        place_type_count: place_type_count
+    }
+}
+
+machine reach_input(
+    has_authored_ceiling: bool8,
+    boundary_start: u64,
+    boundary_count: u64
+) -> |reach|::MachineReachInput {
+    |reach|::MachineReachInput {
+        has_authored_ceiling: has_authored_ceiling,
+        boundary_start: boundary_start,
+        boundary_count: boundary_count
+    }
+}
+
+machine structural_type_node(
+    type_id: u64,
+    has_nominal_cleanup: bool8,
+    cleanup_machine_id: u64,
+    child_start: u64,
+    child_count: u64
+) -> |claims|::StructuralTypeNode {
+    |claims|::StructuralTypeNode {
+        type_id: type_id,
+        has_nominal_cleanup: has_nominal_cleanup,
+        cleanup_machine_id: cleanup_machine_id,
+        child_start: child_start,
+        child_count: child_count
+    }
+}
+
+machine provenance_node(
+    valid: bool8,
+    has_authored_row: bool8,
+    has_template: bool8,
+    template_index: u32
+) -> |proof_scope|::ProvenanceNode {
+    |proof_scope|::ProvenanceNode {
+        valid: valid,
+        has_authored_row: has_authored_row,
+        has_template: has_template,
+        template_index: template_index
+    }
+}
+
 public machine test_service_map_lookup_and_sorted_union()
     satisfies Stage05PublicationTests::run
     crashes? Trap
@@ -273,11 +370,7 @@ machine init_call_chain(
         false -> {},
         true -> {
             let leaf: bool8 = index + 1u64 == machines.length;
-            machines[index] = |reach|::MachineReachInput {
-                has_authored_ceiling: leaf,
-                boundary_start: 0u64,
-                boundary_count: 0u64
-            };
+            machines[index] = reach_input(leaf, 0u64, 0u64);
             offsets[index] = index as u32;
             direct[index] = (index + 1u64) as u32;
             rows[index] = match leaf {
@@ -332,18 +425,7 @@ public machine test_service_reach_cycle_reuses_links_and_reports_short_storage()
     crashes? Trap
 {
     // Two distinct edges. Self calls and repeated calls need no extra links.
-    let machines: [|reach|::MachineReachInput; 2] = [
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        }
-    ];
+    let machines: [|reach|::MachineReachInput; 2] = [reach_input(false, 0u64, 0u64), reach_input(false, 0u64, 0u64)];
     let offsets: [u32; 3] = [0u32, 3u32, 4u32];
     mutable direct: [u32; 4] = [1u32, 0u32, 1u32, 0u32];
     let unused: [u64; 0] = [];
@@ -428,26 +510,10 @@ public machine test_service_reach_fixed_point_propagation()
     // m2 (authored ceiling {3}): calls m3, but authored ceiling freezes its row at {3}
     // m3 (no ceiling): initial operation reach {5}
     let machines: [|reach|::MachineReachInput; 4] = [
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 1u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: true,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        }
+        reach_input(false, 0u64, 1u64),
+        reach_input(false, 0u64, 0u64),
+        reach_input(true, 0u64, 0u64),
+        reach_input(false, 0u64, 0u64)
     ];
     let offsets: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 3u32];
     let direct_callees: [u32; 3] = [1u32, 2u32, 3u32];
@@ -491,27 +557,9 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
     crashes? Trap
 {
     let types: [|claims|::StructuralTypeNode; 3] = [
-        |claims|::StructuralTypeNode {
-            type_id: 1u64,
-            has_nominal_cleanup: false,
-            cleanup_machine_id: 0u64,
-            child_start: 0u64,
-            child_count: 4u64
-        },
-        |claims|::StructuralTypeNode {
-            type_id: 2u64,
-            has_nominal_cleanup: false,
-            cleanup_machine_id: 0u64,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |claims|::StructuralTypeNode {
-            type_id: 3u64,
-            has_nominal_cleanup: true,
-            cleanup_machine_id: 9u64,
-            child_start: 0u64,
-            child_count: 0u64
-        }
+        structural_type_node(1u64, false, 0u64, 0u64, 4u64),
+        structural_type_node(2u64, false, 0u64, 0u64, 0u64),
+        structural_type_node(3u64, true, 9u64, 0u64, 0u64)
     ];
     let children: [u64; 4] = [2u64, 2u64, 2u64, 3u64];
     let ordinals: [|claims|::MachineOrdinalPair; 1] = [|claims|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
@@ -595,20 +643,8 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
     crashes? Trap
 {
     let types: [|claims|::StructuralTypeNode; 2] = [
-        |claims|::StructuralTypeNode {
-            type_id: 7u64,
-            has_nominal_cleanup: false,
-            cleanup_machine_id: 0u64,
-            child_start: 0u64,
-            child_count: 1u64
-        },
-        |claims|::StructuralTypeNode {
-            type_id: 4u64,
-            has_nominal_cleanup: true,
-            cleanup_machine_id: 9u64,
-            child_start: 1u64,
-            child_count: 1u64
-        }
+        structural_type_node(7u64, false, 0u64, 0u64, 1u64),
+        structural_type_node(4u64, true, 9u64, 1u64, 1u64)
     ];
     mutable children: [u64; 2] = [4u64, 7u64];
     let ordinals: [|claims|::MachineOrdinalPair; 1] = [|claims|::MachineOrdinalPair { machine_id: 9u64, ordinal: 0u64 }];
@@ -679,30 +715,9 @@ public machine test_short_claim_storage_discards_incomplete_rows()
     crashes? Trap
 {
     let machines: [|claims|::MachineClaimDirectInput; 3] = [
-        |claims|::MachineClaimDirectInput {
-            machine_id: 1u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 2u64,
-            has_dynamic_call: false,
-            callee_start: 1u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 3u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        }
+        claim_direct_input(1u64, false, 0u64, 1u64, 0u64, 0u64),
+        claim_direct_input(2u64, false, 1u64, 1u64, 0u64, 0u64),
+        claim_direct_input(3u64, false, 0u64, 0u64, 0u64, 0u64)
     ];
     let callees: [u64; 2] = [2u64, 3u64];
     mutable types: [|claims|::StructuralTypeNode; 1];
@@ -741,46 +756,11 @@ public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
     // 7 and 3 form a cycle that also reaches 9. Machine 8 depends on
     // the dynamic machine 5. Machine 9 only reads itself.
     let machines: [|claims|::MachineClaimDirectInput; 5] = [
-        |claims|::MachineClaimDirectInput {
-            machine_id: 7u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 2u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 8u64,
-            has_dynamic_call: false,
-            callee_start: 2u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 5u64,
-            has_dynamic_call: true,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 3u64,
-            has_dynamic_call: false,
-            callee_start: 3u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 9u64,
-            has_dynamic_call: false,
-            callee_start: 4u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        }
+        claim_direct_input(7u64, false, 0u64, 2u64, 0u64, 0u64),
+        claim_direct_input(8u64, false, 2u64, 1u64, 0u64, 0u64),
+        claim_direct_input(5u64, true, 0u64, 0u64, 0u64, 0u64),
+        claim_direct_input(3u64, false, 3u64, 1u64, 0u64, 0u64),
+        claim_direct_input(9u64, false, 4u64, 1u64, 0u64, 0u64)
     ];
     let callees: [u64; 5] = [9u64, 3u64, 5u64, 7u64, 9u64];
     mutable types: [|claims|::StructuralTypeNode; 1];
@@ -836,30 +816,9 @@ public machine test_repeated_direct_calls_preserve_a_late_distinct_dependency()
     crashes? Trap
 {
     let machines: [|claims|::MachineClaimDirectInput; 3] = [
-        |claims|::MachineClaimDirectInput {
-            machine_id: 1u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 129u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 2u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 3u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        }
+        claim_direct_input(1u64, false, 0u64, 129u64, 0u64, 0u64),
+        claim_direct_input(2u64, false, 0u64, 0u64, 0u64, 0u64),
+        claim_direct_input(3u64, false, 0u64, 0u64, 0u64, 0u64)
     ];
     mutable callees: [u64; 129];
     fill_repeated_calls(@mutable callees[..], 128u64);
@@ -913,21 +872,8 @@ machine initialize_claim_batch(
                 true -> 1u64,
                 false -> 0u64
             };
-            machines[index] = |claims|::MachineClaimDirectInput {
-                machine_id: identity,
-                has_dynamic_call: false,
-                callee_start: 0u64,
-                callee_count: calls,
-                place_type_start: 0u64,
-                place_type_count: places
-            };
-            types[index] = |claims|::StructuralTypeNode {
-                type_id: identity,
-                has_nominal_cleanup: identity == 33u64,
-                cleanup_machine_id: 33u64,
-                child_start: 0u64,
-                child_count: 0u64
-            };
+            machines[index] = claim_direct_input(identity, false, 0u64, calls, 0u64, places);
+            types[index] = structural_type_node(identity, identity == 33u64, 33u64, 0u64, 0u64);
             initialize_claim_batch(machines, types, index + 1u64)
         }
     };
@@ -1024,22 +970,8 @@ machine check_claim_identity(
     crashes? Trap
 {
     let machines: [|claims|::MachineClaimDirectInput; 2] = [
-        |claims|::MachineClaimDirectInput {
-            machine_id: first_id,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 2u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        }
+        claim_direct_input(first_id, false, 0u64, 1u64, 0u64, 0u64),
+        claim_direct_input(2u64, false, 0u64, 0u64, 0u64, 0u64)
     ];
     let callees: [u64; 1] = [callee];
     mutable types: [|claims|::StructuralTypeNode; 1];
@@ -1103,56 +1035,16 @@ public machine test_static_claim_read_sets_with_generation_stamps()
     // m3 (id 3): leaf cleanup machine.
     // m4 (id 4): has dynamic call (incomplete).
     let machines: [|claims|::MachineClaimDirectInput; 4] = [
-        |claims|::MachineClaimDirectInput {
-            machine_id: 1u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 1u64,
-            place_type_start: 0u64,
-            place_type_count: 1u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 2u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 3u64,
-            has_dynamic_call: false,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        },
-        |claims|::MachineClaimDirectInput {
-            machine_id: 4u64,
-            has_dynamic_call: true,
-            callee_start: 0u64,
-            callee_count: 0u64,
-            place_type_start: 0u64,
-            place_type_count: 0u64
-        }
+        claim_direct_input(1u64, false, 0u64, 1u64, 0u64, 1u64),
+        claim_direct_input(2u64, false, 0u64, 0u64, 0u64, 0u64),
+        claim_direct_input(3u64, false, 0u64, 0u64, 0u64, 0u64),
+        claim_direct_input(4u64, true, 0u64, 0u64, 0u64, 0u64)
     ];
     let callee_pool: [u64; 1] = [2u64];
     let place_type_pool: [u64; 1] = [10u64];
     let types: [|claims|::StructuralTypeNode; 2] = [
-        |claims|::StructuralTypeNode {
-            type_id: 10u64,
-            has_nominal_cleanup: false,
-            cleanup_machine_id: 0u64,
-            child_start: 0u64,
-            child_count: 1u64
-        },
-        |claims|::StructuralTypeNode {
-            type_id: 11u64,
-            has_nominal_cleanup: true,
-            cleanup_machine_id: 3u64,
-            child_start: 0u64,
-            child_count: 0u64
-        }
+        structural_type_node(10u64, false, 0u64, 0u64, 1u64),
+        structural_type_node(11u64, true, 3u64, 0u64, 0u64)
     ];
     let child_pool: [u64; 1] = [11u64];
     let z_hdr: |claims|::ClosureRowHeader = |claims|::ClosureRowHeader { complete: false, start: 0u64, count: 0u64 };
@@ -1235,37 +1127,12 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
 
     // 3. Stack-guarded authored_ceiling_owner walks template chain and rejects cycles.
     let nodes: [|proof_scope|::ProvenanceNode; 5] = [
-        |proof_scope|::ProvenanceNode {
-            valid: true,
-            has_authored_row: false,
-            has_template: true,
-            template_index: 1u32
-        },
-        |proof_scope|::ProvenanceNode {
-            valid: true,
-            has_authored_row: true,
-            has_template: false,
-            template_index: 0u32
-        },
-        |proof_scope|::ProvenanceNode {
-            valid: true,
-            has_authored_row: false,
-            has_template: false,
-            template_index: 0u32
-        },
+        provenance_node(true, false, true, 1u32),
+        provenance_node(true, true, false, 0u32),
+        provenance_node(true, false, false, 0u32),
         // Cycle: 3 -> 4 -> 3
-        |proof_scope|::ProvenanceNode {
-            valid: true,
-            has_authored_row: false,
-            has_template: true,
-            template_index: 4u32
-        },
-        |proof_scope|::ProvenanceNode {
-            valid: true,
-            has_authored_row: false,
-            has_template: true,
-            template_index: 3u32
-        }
+        provenance_node(true, false, true, 4u32),
+        provenance_node(true, false, true, 3u32)
     ];
     mutable visited: [bool8; 5];
     let c_hit: |proof_scope|::CeilingOwnerResult = |proof_scope|::authored_ceiling_owner_with_scratch(@nodes[..], 0u32, @mutable visited[..]);
@@ -1291,77 +1158,9 @@ public machine test_calling_roster_and_visited_type_refs_fast_paths()
     fail_if(|proof_scope|::validate_sorted_signature_rosters(@left_slice[..], @b_mismatch[..]) != |proof_scope|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
     fail_if(|proof_scope|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |proof_scope|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
 
-    mutable visited: [u64; 48] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    let entry: u64 = |proof_scope|::VISITED_EMPTY_SLOT;
-    mutable slots: [u64; 64] = [
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry
-    ];
+    mutable visited: [u64; 48];
+    mutable slots: [u64; 64];
+    fill_u64_slice(@mutable slots[..], |proof_scope|::VISITED_EMPTY_SLOT);
     mutable set: |proof_scope|::VisitedTypeRefSet = |proof_scope|::new_visited_type_ref_set();
     let first_visited_insert_result: |proof_scope|::VisitedInsertResult = |proof_scope|::insert_visited_type_ref(
         @mutable set,
@@ -1494,209 +1293,12 @@ public machine test_service_map_open_index_inline_and_spill()
     satisfies Stage05PublicationTests::run
     crashes? Trap
 {
-    let empty_applied: |reach|::AppliedServiceBinding = |reach|::AppliedServiceBinding { machine: 0u64, source_reach: 0u64, service_id: 0u64 };
-    let empty_binding: |reach|::ServiceBinding = |reach|::ServiceBinding { source_reach: 0u64, service_id: 0u64 };
-    mutable applied: [|reach|::AppliedServiceBinding; 32] = [
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied,
-        empty_applied
-    ];
-    mutable bindings: [|reach|::ServiceBinding; 32] = [
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding,
-        empty_binding
-    ];
-    let entry: u64 = |reach|::SERVICE_LOOKUP_EMPTY_SLOT;
-    mutable applied_slots: [u64; 64] = [
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry
-    ];
-    mutable binding_slots: [u64; 64] = [
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry,
-        entry
-    ];
+    mutable applied: [|reach|::AppliedServiceBinding; 32];
+    mutable bindings: [|reach|::ServiceBinding; 32];
+    mutable applied_slots: [u64; 64];
+    mutable binding_slots: [u64; 64];
+    fill_u64_slice(@mutable applied_slots[..], |reach|::SERVICE_LOOKUP_EMPTY_SLOT);
+    fill_u64_slice(@mutable binding_slots[..], |reach|::SERVICE_LOOKUP_EMPTY_SLOT);
 
     _ = fill_service_bindings_step(0u64, 24u64, @mutable applied[..], @mutable bindings[..]);
     // Duplicate entries at slot 24 must preserve first-wins semantics.
@@ -2084,21 +1686,9 @@ public machine test_boundary_trait_invokes_validation_and_propagation()
     // Propagation: m0 (derived) calls m1 (derived) which invokes boundary 1 (invokes {11});
     // m2 (authored invokes {7}) also invokes boundary 1 and must keep its authored ceiling {7}.
     let machines: [|reach|::MachineReachInput; 3] = [
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 0u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: false,
-            boundary_start: 0u64,
-            boundary_count: 1u64
-        },
-        |reach|::MachineReachInput {
-            has_authored_ceiling: true,
-            boundary_start: 1u64,
-            boundary_count: 1u64
-        }
+        reach_input(false, 0u64, 0u64),
+        reach_input(false, 0u64, 1u64),
+        reach_input(true, 1u64, 1u64)
     ];
     let offsets: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
     let direct_callees: [u32; 1] = [1u32];
@@ -2167,12 +1757,7 @@ machine fill_provenance_chain(
                 true -> 0u32,
                 false -> (index - 1u64) as u32
             };
-            nodes[index] = |proof_scope|::ProvenanceNode {
-                valid: true,
-                has_authored_row: is_root,
-                has_template: !is_root,
-                template_index: parent
-            };
+            nodes[index] = provenance_node(true, is_root, !is_root, parent);
             fill_provenance_chain(nodes, index + 1u64, count)
         }
     };
@@ -2243,12 +1828,7 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     fail_if(owner_ok.status != |proof_scope|::CEILING_FOUND || owner_ok.owner_index != 0u32);
 
     // Close cycle 0 -> 31: must fail closed with `CEILING_ERR_CYCLE_OR_STALE`.
-    pnodes[0u64] = |proof_scope|::ProvenanceNode {
-        valid: true,
-        has_authored_row: false,
-        has_template: true,
-        template_index: 31u32
-    };
+    pnodes[0u64] = provenance_node(true, false, true, 31u32);
     let owner_cyc: |proof_scope|::CeilingOwnerResult = |publication|::publication_authored_ceiling_owner_with_scratch(@pnodes[..], 31u32, @mutable pvisited[..]);
     fail_if(owner_cyc.status != |proof_scope|::CEILING_ERR_CYCLE_OR_STALE);
 
@@ -2415,27 +1995,13 @@ public machine test_single_direct_claim_fast_path_soundness()
     crashes? Trap
 {
     let callees: [u64; 2] = [7u64, 1u64];
-    let leaf_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
-        machine_id: 1u64,
-        has_dynamic_call: false,
-        callee_start: 0u64,
-        callee_count: 1u64,
-        place_type_start: 0u64,
-        place_type_count: 0u64
-    };
+    let leaf_caller: |claims|::MachineClaimDirectInput = claim_direct_input(1u64, false, 0u64, 1u64, 0u64, 0u64);
     // Positive twin: clean single leaf callee succeeds inline.
     let ok_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(leaf_caller, @callees[..], true, 0u64);
     fail_if(!ok_receipt.handled || !ok_receipt.complete || ok_receipt.target_machine_id != 7u64);
 
     // Negative twin 1: dynamic call declines fast path.
-    let dynamic_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
-        machine_id: 1u64,
-        has_dynamic_call: true,
-        callee_start: 0u64,
-        callee_count: 1u64,
-        place_type_start: 0u64,
-        place_type_count: 0u64
-    };
+    let dynamic_caller: |claims|::MachineClaimDirectInput = claim_direct_input(1u64, true, 0u64, 1u64, 0u64, 0u64);
     let dynamic_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(dynamic_caller, @callees[..], true, 0u64);
     fail_if(dynamic_receipt.handled || dynamic_receipt.complete);
 
@@ -2444,26 +2010,12 @@ public machine test_single_direct_claim_fast_path_soundness()
     fail_if(transitive_receipt.handled || transitive_receipt.complete);
 
     // Negative twin 3: self-recursion declines fast path so root never enters its own row.
-    let self_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
-        machine_id: 1u64,
-        has_dynamic_call: false,
-        callee_start: 1u64,
-        callee_count: 1u64,
-        place_type_start: 0u64,
-        place_type_count: 0u64
-    };
+    let self_caller: |claims|::MachineClaimDirectInput = claim_direct_input(1u64, false, 1u64, 1u64, 0u64, 0u64);
     let self_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(self_caller, @callees[..], true, 0u64);
     fail_if(self_receipt.handled || self_receipt.complete);
 
     // Negative twin 4: out-of-bounds callee_start fails closed (`handled && !complete`).
-    let oob_caller: |claims|::MachineClaimDirectInput = |claims|::MachineClaimDirectInput {
-        machine_id: 1u64,
-        has_dynamic_call: false,
-        callee_start: 9u64,
-        callee_count: 1u64,
-        place_type_start: 0u64,
-        place_type_count: 0u64
-    };
+    let oob_caller: |claims|::MachineClaimDirectInput = claim_direct_input(1u64, false, 9u64, 1u64, 0u64, 0u64);
     let oob_receipt: |claims|::SingleDirectClaimReceipt = |claims|::collect_single_direct_claim_fast_path(oob_caller, @callees[..], true, 0u64);
     fail_if(!oob_receipt.handled || oob_receipt.complete);
 }
