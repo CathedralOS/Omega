@@ -867,7 +867,7 @@ public machine stage04_emit_verify_and_publish_executable(
                 admitted != |na_replay|::NAR_OK -> admitted,
                 admission.object_entry != bound.entry_machine_id -> |na_replay|::NAR_ERR_PROVIDER_ADMISSION_MISMATCH,
                 !|na_replay|::terminal_psi_id_eq(admission.object_psi, replay_header.object_psi) -> |na_replay|::NAR_ERR_SEMANTIC_IDENTITY_MISMATCH,
-                !|na_replay|::target_descriptor_eq(admission.object_target, replay_header.object_target) || decoded.error != |profile|::WIRE_ERR_NONE || decoded.target.architecture != emitted.architecture || decoded.target.object_format != emitted.object_format || !|profile|::native_target_eq(decoded.target, |profile|::profile_native_target(selected_profile, decoded.target)) ->
+                !|na_replay|::target_descriptor_eq(admission.object_target, replay_header.object_target) || decoded.error != |profile|::WIRE_ERR_NONE || decoded.target.architecture != emitted.architecture || decoded.target.object_format != emitted.object_format || !|profile|::native_target_eq(decoded.target, |profile|::profile_native_target(selected_profile, |profile|::target_invalid())) ->
                     |na_replay|::NAR_ERR_TARGET_MISMATCH,
                 !|identities|::bytes32_eq(admission.provider_selected_closure, replay_header.selected_provider_closure_digest) ->
                     |na_replay|::NAR_ERR_OBJECT_PROVIDER_CLOSURE_MISMATCH,

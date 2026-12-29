@@ -1094,6 +1094,50 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     );
     require_ok(!wrong_abi.admitted && wrong_abi.failed_stage == |driver|::STAGE_ADMIT && wrong_abi.status_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
     require_ok(wrong_abi.image_byte_length == 0);
+
+    // Unknown or invalid target profile tags must fail closed rather than falling back to host.
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let unknown_profile_zero: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_NONE,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!unknown_profile_zero.admitted && unknown_profile_zero.failed_stage == |driver|::STAGE_EMIT && unknown_profile_zero.image_byte_length == 0u64);
+    let unknown_profile_high: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        99u8,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!unknown_profile_high.admitted && unknown_profile_high.failed_stage == |driver|::STAGE_EMIT && unknown_profile_high.image_byte_length == 0u64);
 }
 
 machine seed_published_sum(

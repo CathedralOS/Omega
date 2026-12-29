@@ -1753,6 +1753,7 @@ machine wc_e1_run_admitted_with_pcc(
         },
         |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
             let compiled: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                "",
                 @buffers.input_program,
                 @buffers.import_entries[..import_count],
                 @buffers.import_names[..],
@@ -2041,6 +2042,7 @@ machine wc_e1_run_direct_emit(
 {
     buffers.emit_scratch = |emit_driver|::EmitScratch { .. };
     |emit_driver|::emit_batch(
+        "",
         @mutable buffers.text_bytes[..],
         @buffers.bound,
         @buffers.import_entries[..import_count],

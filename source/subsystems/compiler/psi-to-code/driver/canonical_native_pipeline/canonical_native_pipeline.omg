@@ -490,27 +490,22 @@ machine run_canonical_native_pipeline_with_imports(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable empty_text: [u8; 0];
-    mutable empty_wit: [u8; 0];
-    let outcome: CanonicalNativeResult = match |pcc_gate|::profile_requires_native_pcc(selected_profile) {
-        false ->
-            run_canonical_native_pipeline_no_pcc(
+    let outcome: CanonicalNativeResult = match {
+        selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64 ->
+            run_riscv64_pipeline(
                 literal_bytes,
                 input,
                 admitted_types,
                 admitted_bindings,
                 admitted_arguments,
-                admitted_evidence_index,
-                admitted_evidence_rows,
                 admitted_functions,
                 admitted_blocks,
                 admitted_operations,
                 selected_profile,
-                selections,
                 workspace,
                 image_output
             ),
-        true ->
+        |pcc_gate|::profile_requires_native_pcc(selected_profile) ->
             match |pcc_gate|::build_psi_index_from_admitted_input(input, admitted_bindings, admitted_functions, admitted_blocks, admitted_operations) {
                 |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } ->
                     CanonicalNativeResult {
@@ -524,6 +519,8 @@ machine run_canonical_native_pipeline_with_imports(
                         ..
                     },
                 |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+                    mutable empty_text: [u8; 0];
+                    mutable empty_witness: [u8; 0];
                     let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi(
                         literal_bytes,
                         input,
@@ -544,53 +541,14 @@ machine run_canonical_native_pipeline_with_imports(
                         image_output,
                         @owned_index,
                         @mutable empty_text[..],
-                        @mutable empty_wit[..]
+                        @mutable empty_witness[..]
                     );
                     |pcc_psi|::psi_index_release(move owned_index);
                     verified
                 }
-            }
-    };
-    outcome
-}
-
-machine run_canonical_native_pipeline_no_pcc(
-    literal_bytes: @[u8],
-    input: @|abstract_ir|::AdmittedNativeInputProgram,
-    admitted_types: @[u8],
-    admitted_bindings: @[|abstract_ir|::ScalarBinding],
-    admitted_arguments: @[u32],
-    admitted_evidence_index: @[u32],
-    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
-    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
-    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
-    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
-    selected_profile: u8,
-    selections: |selections|::OptimizationSelections,
-    workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> CanonicalNativeResult
-    reaches |virtual_memory|::OsPageMemory
-{
-    let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
-    let outcome: CanonicalNativeResult = match riscv_target {
-        true ->
-            run_riscv64_pipeline(
-                literal_bytes,
-                input,
-                admitted_types,
-                admitted_bindings,
-                admitted_arguments,
-                admitted_functions,
-                admitted_blocks,
-                admitted_operations,
-                selected_profile,
-                workspace,
-                image_output
-            ),
-        false ->
-            run_non_riscv64_pipeline_alpha_or_err(
-                literal_bytes,
+            },
+        _ -> {
+            let validation: CanonicalNativeResult = validate_non_riscv64_admitted_input(
                 input,
                 admitted_types,
                 admitted_bindings,
@@ -601,10 +559,33 @@ machine run_canonical_native_pipeline_no_pcc(
                 admitted_blocks,
                 admitted_operations,
                 selected_profile,
-                selections,
-                workspace,
-                image_output
-            )
+                false,
+                workspace
+            );
+            match validation.admitted {
+                false -> validation,
+                true -> {
+                    mutable result: CanonicalNativeResult = run_alpha_canonical_pipeline(
+                        literal_bytes,
+                        input,
+                        admitted_types,
+                        admitted_bindings,
+                        admitted_arguments,
+                        admitted_evidence_index,
+                        admitted_evidence_rows,
+                        admitted_functions,
+                        admitted_blocks,
+                        admitted_operations,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        image_output
+                    );
+                    result.program_fingerprint = validation.program_fingerprint;
+                    result
+                }
+            }
+        }
     };
     outcome
 }
@@ -634,7 +615,7 @@ machine run_canonical_native_pipeline_with_checked_psi(
     reaches |virtual_memory|::OsPageMemory
 {
     let riscv_target: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_RISCV64;
-    transition riscv_target {
+    let outcome: CanonicalNativeResult = match riscv_target {
         true ->
             run_riscv64_pipeline(
                 literal_bytes,
@@ -649,13 +630,9 @@ machine run_canonical_native_pipeline_with_checked_psi(
                 workspace,
                 image_output
             ),
-        false ->
-            run_non_riscv64_pipeline(
-                literal_bytes,
+        false -> {
+            let validation: CanonicalNativeResult = validate_non_riscv64_admitted_input(
                 input,
-                import_entries,
-                import_names,
-                import_params,
                 admitted_types,
                 admitted_bindings,
                 admitted_arguments,
@@ -665,154 +642,64 @@ machine run_canonical_native_pipeline_with_checked_psi(
                 admitted_blocks,
                 admitted_operations,
                 selected_profile,
-                selections,
-                workspace,
-                image_output,
-                psi_index,
-                pcc_text_out,
-                pcc_witness_out
-            )
-    }
-
-    machine run_non_riscv64_pipeline(
-        literal_bytes: @[u8],
-        input: @|abstract_ir|::AdmittedNativeInputProgram,
-        import_entries: @[|publication|::ExternalImportEntry],
-        import_names: @[u8],
-        import_params: @[u8],
-        admitted_types: @[u8],
-        admitted_bindings: @[|abstract_ir|::ScalarBinding],
-        admitted_arguments: @[u32],
-        admitted_evidence_index: @[u32],
-        admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
-        admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
-        admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
-        admitted_operations: @[|abstract_ir|::AdmittedOpInput],
-        selected_profile: u8,
-        selections: |selections|::OptimizationSelections,
-        workspace: @mutable CanonicalNativeWorkspace,
-        image_output: @mutable [u8],
-        psi_index: @|pcc_psi|::PsiVerificationIndex,
-        pcc_text_out: @mutable [u8],
-        pcc_witness_out: @mutable [u8]
-    ) -> CanonicalNativeResult
-        reaches |virtual_memory|::OsPageMemory
-    {
-        workspace.completed = AllocationSummary { .. };
-        let published: |publication|::PublishedEntry = match input.entry {
-            |abstract_ir|::EntryInput::Published { entry } -> entry,
-            _ -> |publication|::PublishedEntry { .. }
-        };
-        let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
-        let outcome: CanonicalNativeResult = match {
-            admitted_functions.length > ADMITTED_SLICE_U32_LIMIT || admitted_blocks.length > ADMITTED_SLICE_U32_LIMIT || admitted_operations.length > ADMITTED_SLICE_U32_LIMIT || admitted_bindings.length > ADMITTED_SLICE_U32_LIMIT || admitted_arguments.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_index.length > ADMITTED_SLICE_U32_LIMIT || admitted_evidence_rows.length > ADMITTED_SLICE_U32_LIMIT || input.function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
-                CanonicalNativeResult {
-                    failed_stage: STAGE_ADMIT,
-                    status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
-                    target_profile: selected_profile,
-                    entry_machine_id: input.entry_machine_id,
-                    program_fingerprint: published.terminal.program_fingerprint,
-                    ..
-                },
-            (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
-                CanonicalNativeResult {
-                    failed_stage: STAGE_ADMIT,
-                    status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
-                    target_profile: selected_profile,
-                    entry_machine_id: input.entry_machine_id,
-                    program_fingerprint: published.terminal.program_fingerprint,
-                    ..
-                },
-            stack_target ->
-                CanonicalNativeResult {
-                    failed_stage: STAGE_ADMIT,
-                    status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
-                    target_profile: selected_profile,
-                    entry_machine_id: input.entry_machine_id,
-                    program_fingerprint: published.terminal.program_fingerprint,
-                    ..
-                },
-            _ -> {
-                let valid_status: u32 = |front_half|::validate_input_for_batches(
-                    input,
-                    admitted_types,
-                    admitted_bindings,
-                    admitted_arguments,
-                    admitted_evidence_index,
-                    admitted_evidence_rows,
-                    admitted_functions,
-                    admitted_blocks,
-                    admitted_operations,
-                    @mutable workspace.abstract_batch
-                );
-                match valid_status != |abstract_ir|::ADMIT_OK {
-                    true ->
-                        CanonicalNativeResult {
-                            admitted: false,
-                            failed_stage: STAGE_ADMIT,
-                            status_code: valid_status,
-                            refusal_site: workspace.abstract_batch.refusal_site,
-                            entry_machine_id: input.entry_machine_id,
-                            machine_count: input.function_count,
-                            target_profile: selected_profile,
-                            program_fingerprint: published.terminal.program_fingerprint,
-                            ..
-                        },
-                    false -> {
-                        mutable result: CanonicalNativeResult = match selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP {
-                            true ->
-                                run_alpha_canonical_pipeline(
-                                    literal_bytes,
-                                    input,
-                                    admitted_types,
-                                    admitted_bindings,
-                                    admitted_arguments,
-                                    admitted_evidence_index,
-                                    admitted_evidence_rows,
-                                    admitted_functions,
-                                    admitted_blocks,
-                                    admitted_operations,
-                                    selected_profile,
-                                    selections,
-                                    workspace,
-                                    image_output
-                                ),
-                            false ->
-                                run_hosted_streamed_pipeline(
-                                    literal_bytes,
-                                    input,
-                                    import_entries,
-                                    import_names,
-                                    import_params,
-                                    admitted_types,
-                                    admitted_bindings,
-                                    admitted_arguments,
-                                    admitted_evidence_index,
-                                    admitted_evidence_rows,
-                                    admitted_functions,
-                                    admitted_blocks,
-                                    admitted_operations,
-                                    selected_profile,
-                                    selections,
-                                    workspace,
-                                    image_output,
-                                    psi_index,
-                                    pcc_text_out,
-                                    pcc_witness_out
-                                )
-                        };
-                        result.program_fingerprint = published.terminal.program_fingerprint;
-                        result
-                    }
+                |pcc_gate|::profile_requires_native_pcc(selected_profile),
+                workspace
+            );
+            match validation.admitted {
+                false -> validation,
+                true -> {
+                    mutable result: CanonicalNativeResult = match selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP {
+                        true ->
+                            run_alpha_canonical_pipeline(
+                                literal_bytes,
+                                input,
+                                admitted_types,
+                                admitted_bindings,
+                                admitted_arguments,
+                                admitted_evidence_index,
+                                admitted_evidence_rows,
+                                admitted_functions,
+                                admitted_blocks,
+                                admitted_operations,
+                                selected_profile,
+                                selections,
+                                workspace,
+                                image_output
+                            ),
+                        false ->
+                            run_hosted_streamed_pipeline(
+                                literal_bytes,
+                                input,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                admitted_types,
+                                admitted_bindings,
+                                admitted_arguments,
+                                admitted_evidence_index,
+                                admitted_evidence_rows,
+                                admitted_functions,
+                                admitted_blocks,
+                                admitted_operations,
+                                selected_profile,
+                                selections,
+                                workspace,
+                                image_output,
+                                psi_index,
+                                pcc_text_out,
+                                pcc_witness_out
+                            )
+                    };
+                    result.program_fingerprint = validation.program_fingerprint;
+                    result
                 }
             }
-        };
-        outcome
-    }
+        }
+    };
+    outcome
 }
 
-machine run_non_riscv64_pipeline_alpha_or_err(
-    literal_bytes: @[u8],
+machine validate_non_riscv64_admitted_input(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
@@ -823,11 +710,12 @@ machine run_non_riscv64_pipeline_alpha_or_err(
     admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @[|abstract_ir|::AdmittedOpInput],
     selected_profile: u8,
-    selections: |selections|::OptimizationSelections,
-    workspace: @mutable CanonicalNativeWorkspace,
-    image_output: @mutable [u8]
+    allow_hosted_pcc: bool8,
+    workspace: @mutable CanonicalNativeWorkspace
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
+    ensures !result.admitted
+        || (admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT && admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT)
 {
     workspace.completed = AllocationSummary { .. };
     let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
@@ -842,7 +730,7 @@ machine run_non_riscv64_pipeline_alpha_or_err(
                 program_fingerprint: published.terminal.program_fingerprint,
                 ..
             },
-        (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
+        (published.target_profile != 0u8 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
             CanonicalNativeResult {
                 failed_stage: STAGE_ADMIT,
                 status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
@@ -860,7 +748,7 @@ machine run_non_riscv64_pipeline_alpha_or_err(
                 program_fingerprint: published.terminal.program_fingerprint,
                 ..
             },
-        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
+        !allow_hosted_pcc && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             CanonicalNativeResult {
                 failed_stage: STAGE_EMIT,
                 status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET,
@@ -895,26 +783,15 @@ machine run_non_riscv64_pipeline_alpha_or_err(
                         program_fingerprint: published.terminal.program_fingerprint,
                         ..
                     },
-                false -> {
-                    mutable result: CanonicalNativeResult = run_alpha_canonical_pipeline(
-                        literal_bytes,
-                        input,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        selected_profile,
-                        selections,
-                        workspace,
-                        image_output
-                    );
-                    result.program_fingerprint = published.terminal.program_fingerprint;
-                    result
-                }
+                false ->
+                    CanonicalNativeResult {
+                        admitted: true,
+                        failed_stage: STAGE_NONE,
+                        target_profile: selected_profile,
+                        entry_machine_id: input.entry_machine_id,
+                        program_fingerprint: published.terminal.program_fingerprint,
+                        ..
+                    }
             }
         }
     };
