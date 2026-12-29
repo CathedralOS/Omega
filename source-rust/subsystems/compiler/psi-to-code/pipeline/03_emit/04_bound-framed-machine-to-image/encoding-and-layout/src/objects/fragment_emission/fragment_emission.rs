@@ -377,7 +377,7 @@ pub(super) fn emit_functions(
             is_checked_assembly,
             target.architecture,
             &peephole_rewritten,
-        );
+        )?;
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original, pcc_witness))
     };
     let parts: Vec<_> = jobs

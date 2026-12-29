@@ -10,7 +10,7 @@ use filesystem/live_directory.omg as live;
 use filesystem/platforms/windows/raw/transfer.omg;
 use text/platforms/windows/utf8.omg;
 
-domain[u16; 4096]::WinDirComponent requires self [4095] == 0;
+public domain[u16; 4096]::WinDirComponent requires self [4095] == 0;
 
 public data WinDirIoStatus [copy] {
     status: i64;
