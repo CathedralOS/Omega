@@ -213,21 +213,41 @@ public machine cpu_nop(
 machine read_assembly_header_flags(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
+    records: @[|record_types|::StructuralRow],
     assembly_target: @mutable u8,
-    assembly_verbatim: @mutable bool8
+    assembly_verbatim: @mutable bool8,
+    has_attachment: @mutable bool8,
+    attachment_type: @mutable u64
 ) -> bool8 {
     let target_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     let verbatim_byte: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-    let attachment_absent: bool8 = |row_fields|::byte_is(bytes, cursor_position, 0);
-    let valid: bool8 = target_byte.ok && target_byte.value <= 2u8 && verbatim_byte.ok && verbatim_byte.value <= 1u8 && attachment_absent;
-    match valid {
-        true -> {
+    let attachment_tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    let flags_ok: bool8 = target_byte.ok && target_byte.value <= 2u8 && verbatim_byte.ok && verbatim_byte.value <= 1u8 && attachment_tag.ok;
+    let outcome: bool8 = match {
+        !flags_ok -> false,
+        attachment_tag.value == 0u8 -> {
             $assembly_target = target_byte.value;
             $assembly_verbatim = verbatim_byte.value == 1u8;
+            $has_attachment = false;
+            $attachment_type = 0u64;
+            true
         },
-        false -> {}
+        attachment_tag.value == 1u8 -> {
+            let attached_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            match attached_id.ok && attached_id.value != 0u64 && |record_types|::structural_type_position(records, attached_id.value) < records.length {
+                true -> {
+                    $assembly_target = target_byte.value;
+                    $assembly_verbatim = verbatim_byte.value == 1u8;
+                    $has_attachment = true;
+                    $attachment_type = attached_id.value;
+                    true
+                },
+                false -> false
+            }
+        },
+        _ -> false
     };
-    valid
+    outcome
 }
 
 public machine direct_call(
@@ -837,6 +857,8 @@ public data ScalarBodyResult [copy] {
     result_bound: ResultBound;
     assembly_target: u8;
     assembly_verbatim: bool8;
+    has_attachment: bool8;
+    attachment_type: u64;
 }
 
 // A successor owns its transfer identity and a contiguous slice of runtime
@@ -2294,6 +2316,8 @@ machine reset_body_result(
     body.result_bound.bit_return = BitReturn::None;
     body.assembly_target = 0u8;
     body.assembly_verbatim = false;
+    body.has_attachment = false;
+    body.attachment_type = 0u64;
 }
 
 machine read_machine_header_and_layout(
@@ -2322,12 +2346,23 @@ machine read_machine_header_and_layout(
         @mutable table.records,
         record_rows,
         @mutable body.layout.parameters
-    ) && read_assembly_header_flags(bytes, cursor_position, @mutable body.assembly_target, @mutable body.assembly_verbatim) && read_ranked_scc(
+    ) && read_assembly_header_flags(
         bytes,
         cursor_position,
-        @mutable body.has_ranked_scc
-    ) && |signatures|::record_declarations(bytes, cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters)
-        && |row_fields|::empty_lists(bytes, cursor_position, 1) && (native_admission || locals.count == 0) && |field_layout|::field_layout(
+        records,
+        @mutable body.assembly_target,
+        @mutable body.assembly_verbatim,
+        @mutable body.has_attachment,
+        @mutable body.attachment_type
+    ) && read_ranked_scc(bytes, cursor_position, @mutable body.has_ranked_scc) && |signatures|::record_declarations(
+        bytes,
+        cursor_position,
+        records,
+        locals,
+        @mutable table.records,
+        record_rows,
+        @mutable body.layout.parameters
+    ) && |row_fields|::empty_lists(bytes, cursor_position, 1) && (native_admission || locals.count == 0) && |field_layout|::field_layout(
         locals,
         @mutable body.layout
     ) && |field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) && |field_layout|::parameter_memberships(

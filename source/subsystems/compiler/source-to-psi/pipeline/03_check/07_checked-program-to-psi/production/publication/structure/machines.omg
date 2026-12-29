@@ -285,6 +285,10 @@ machine declare_machines(
             let return_scalar_type: |scalar_body|::ScalarType = shape.carrier;
             let return_is_unit: bool8 = |value_bindings|::is_unit_scalar(return_scalar_type);
             let return_is_valid: bool8 = return_is_unit || |storage|::value_scalar(return_scalar_type);
+            let attachment: ResolvedAttachment = match !routes.invalid && return_is_valid && !(shape.referent != 0 && lowered_machine.param_count == 0) {
+                true -> declare_machine_attachment(resolved, typed, program, lowered_machine, workspace, arenas),
+                false -> ResolvedAttachment { error_code: |publisher|::CANONICAL_PUB_OK, .. }
+            };
             match {
                 routes.invalid -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
                 !return_is_valid ->
@@ -293,6 +297,7 @@ machine declare_machines(
                         false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
                     },
                 shape.referent != 0 && lowered_machine.param_count == 0 -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
+                attachment.error_code != |publisher|::CANONICAL_PUB_OK -> attachment.error_code,
                 _ -> {
                     let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
                     let callback: u32 = |lowered_ir|::callback_symbol_at(program, machine_slot);
@@ -414,6 +419,8 @@ machine declare_machines(
                                                 first_param_order: first_order as u32,
                                                 param_order_count: order as u32,
 
+                                                has_attachment: attachment.has_attachment,
+                                                attachment_type: attachment.type_id,
                                                 result_kind: shape.kind,
                                                 result_place_id: result_place,
                                                 result_structural_type: shape.storage,
@@ -639,7 +646,9 @@ machine translate_machines(
                                                 forwarded_return: 0,
                                                 transferred_view: 0u32,
                                                 machine_id: machine_id,
-                                                next_obligation_id: |scalar_contracts|::first_body_obligation(
+                                                next_obligation_id: |scalar_contracts|::first_body_obligation_for_machine(
+                                                    program,
+                                                    machine_slot,
                                                     |lowered_ir|::guarantee_at(program, machine_slot),
                                                     |lowered_ir|::result_range_at(program, machine_slot),
                                                     return_scalar_type
@@ -728,9 +737,25 @@ machine translate_machines(
                                                 _ -> {
                                                     let ext_count_delta: u64 = workspace.input.block_ext_count -| first_extension;
                                                     let place_count_delta: u64 = workspace.input.structural_place_count -| first_place;
-                                                    match ext_count_delta <= 4294967295u64 && place_count_delta <= 4294967295u64 {
-                                                        false -> |publisher|::CANONICAL_PUB_CAPACITY,
-                                                        true -> {
+                                                    let ranked: EmittedRankedComponents = match ext_count_delta <= 4294967295u64 && place_count_delta <= 4294967295u64 {
+                                                        false -> EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_CAPACITY, .. },
+                                                        true ->
+                                                            emit_machine_ranked_components(
+                                                                program,
+                                                                machine_slot,
+                                                                local_start,
+                                                                local_count,
+                                                                first_output_block,
+                                                                emitted_blocks,
+                                                                first_extension,
+                                                                ext_count_delta,
+                                                                arenas,
+                                                                @mutable workspace.input
+                                                            )
+                                                    };
+                                                    match ranked.error_code != |publisher|::CANONICAL_PUB_OK {
+                                                        true -> ranked.error_code,
+                                                        false -> {
                                                             workspace.input.machines[destination].first_structural_place = first_place as u32;
                                                             workspace.input.machines[destination].first_block_ext = first_extension as u32;
                                                             workspace.input.machines[destination].block_ext_count = ext_count_delta as u32;
@@ -742,6 +767,8 @@ machine translate_machines(
                                                                 @arenas.layout,
                                                                 local_entry_block
                                                             );
+                                                            workspace.input.machines[destination].first_ranked_component = ranked.first_component;
+                                                            workspace.input.machines[destination].ranked_component_count = ranked.component_count;
                                                             workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
                                                             workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
                                                             |arenas_mod|::set_caller(
@@ -951,6 +978,790 @@ machine storage_parameter(
                 }
             }
         }
+    };
+    outcome
+}
+
+// Matches `terminator_wire::TAG_STRUCTURAL_CASE` on `PublishedBlockExt::term_kind`.
+const BLOCK_EXT_STRUCTURAL_CASE: u8 = 16u8;
+
+data ResolvedAttachment [copy] {
+    error_code: u8;
+    has_attachment: bool8;
+    type_id: u64;
+}
+
+machine unwrap_reference_type(
+    typed: @|typed_table|::LoweredTypes,
+    type_id: u32
+) -> u32 {
+    let outcome: u32 = match |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_REFERENCE {
+        true -> |typed_table|::type_data_a(@typed.pool, type_id),
+        false -> type_id
+    };
+    outcome
+}
+
+machine matches_attached_data_symbol(
+    typed: @|typed_table|::LoweredTypes,
+    candidate_type: u32,
+    attached_data_symbol: u32
+) -> bool8 {
+    let base_type: u32 = unwrap_reference_type(typed, candidate_type);
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, base_type);
+    (kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE) && |typed_table|::type_data_a(@typed.pool, base_type) == attached_data_symbol
+}
+
+machine find_attached_type_in_params(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    parameter_start: u64,
+    offset: u64,
+    parameter_count: u64,
+    attached_data_symbol: u32
+) -> u32
+    requires offset <= parameter_count
+    terminates by parameter_count - offset
+{
+    let outcome: u32 = match offset == parameter_count {
+        true -> |typed_table|::TYPE_NONE,
+        false -> {
+            let slot: u64 = parameter_start +| offset;
+            match slot < (program.local_count as u64) && slot < program.locals.length {
+                false -> |typed_table|::TYPE_NONE,
+                true -> {
+                    let param_type: u32 = |lowered_ir|::locals_at(program, slot).type_id;
+                    match matches_attached_data_symbol(typed, param_type, attached_data_symbol) {
+                        true -> unwrap_reference_type(typed, param_type),
+                        false -> find_attached_type_in_params(typed, program, parameter_start, offset + 1u64, parameter_count, attached_data_symbol)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_attached_type_in_pool(
+    typed: @|typed_table|::LoweredTypes,
+    attached_data_symbol: u32,
+    index: u64,
+    limit: u64
+) -> u32
+    requires index <= limit && limit <= 4294967295u64
+    terminates by limit - index
+{
+    let outcome: u32 = match index == limit {
+        true -> |typed_table|::TYPE_NONE,
+        false -> {
+            let candidate_type: u32 = index as u32;
+            match |typed_table|::type_kind(@typed.pool, candidate_type) == |typed_table|::TY_KIND_DATA && |typed_table|::type_data_a(
+                    @typed.pool,
+                    candidate_type
+                ) == attached_data_symbol {
+                true -> candidate_type,
+                false -> find_attached_type_in_pool(typed, attached_data_symbol, index + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_attached_data_type(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    lowered_machine: |lowered_ir|::LoweredMachine,
+    attached_data_symbol: u32
+) -> u32 {
+    let from_params: u32 = find_attached_type_in_params(
+        typed,
+        program,
+        lowered_machine.param_start as u64,
+        0u64,
+        lowered_machine.param_count as u64,
+        attached_data_symbol
+    );
+    let outcome: u32 = match {
+        from_params != |typed_table|::TYPE_NONE -> from_params,
+        matches_attached_data_symbol(typed, lowered_machine.return_type, attached_data_symbol) -> unwrap_reference_type(typed, lowered_machine.return_type),
+        _ -> {
+            let data_slot: u64 = (attached_data_symbol as u64) -| 1u64;
+            let from_symbol: u32 = match data_slot < typed.sym_types.length {
+                true -> |typed_table|::sym_type_at(typed, data_slot),
+                false -> |typed_table|::TYPE_NONE
+            };
+            match {
+                from_symbol != |typed_table|::TYPE_NONE && matches_attached_data_symbol(typed, from_symbol, attached_data_symbol) ->
+                    unwrap_reference_type(typed, from_symbol),
+                |resolved_table|::parameter_count_at(resolved, data_slot) == 0u32 && |resolved_table|::data_lifetime_count_at(resolved, data_slot) == 0u32 -> {
+                    let pool_limit: u64 = match (typed.pool.count as u64) <= typed.pool.kind.length {
+                        true -> typed.pool.count as u64,
+                        false -> typed.pool.kind.length
+                    };
+                    match pool_limit > 1u64 && pool_limit <= 4294967295u64 {
+                        true -> find_attached_type_in_pool(typed, attached_data_symbol, 1u64, pool_limit),
+                        false -> |typed_table|::TYPE_NONE
+                    }
+                },
+                _ -> |typed_table|::TYPE_NONE
+            }
+        }
+    };
+    outcome
+}
+
+machine declare_machine_attachment(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    lowered_machine: |lowered_ir|::LoweredMachine,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> ResolvedAttachment {
+    let none_attachment: ResolvedAttachment = ResolvedAttachment { error_code: |publisher|::CANONICAL_PUB_OK, .. };
+    let unsupported: ResolvedAttachment = ResolvedAttachment { error_code: |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE, .. };
+    let machine_symbol_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
+    let attached_data_symbol: u32 = match lowered_machine.sym_id != 0u32 {
+        true -> |resolved_table|::machine_attached_data_at(resolved, machine_symbol_slot),
+        false -> 0u32
+    };
+    let outcome: ResolvedAttachment = match attached_data_symbol == 0u32 {
+        true -> none_attachment,
+        false -> {
+            let data_slot: u64 = (attached_data_symbol as u64) -| 1u64;
+            match attached_data_symbol > resolved.symbol_count || data_slot >= resolved.symbol_kind.length || |resolved_table|::symbol_kind_at(
+                    resolved,
+                    data_slot
+                ) != |resolved_table|::KIND_DATA {
+                true -> unsupported,
+                false -> {
+                    let attached_type_id: u32 = resolve_attached_data_type(resolved, typed, program, lowered_machine, attached_data_symbol);
+                    match {
+                        attached_type_id == |typed_table|::TYPE_NONE -> unsupported,
+                        |typed_table|::is_erased_data_type(typed, attached_type_id) -> none_attachment,
+                        _ ->
+                            match |storage|::declare(resolved, typed, program, attached_type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
+                                |storage|::Declaration::Ready { id } ->
+                                    match id != 0u64 {
+                                        true -> ResolvedAttachment {
+                                                error_code: |publisher|::CANONICAL_PUB_OK,
+                                                has_attachment: true,
+                                                type_id: id
+                                            },
+                                        false -> unsupported
+                                    },
+                                |storage|::Declaration::Full -> ResolvedAttachment { error_code: |publisher|::CANONICAL_PUB_CAPACITY, .. },
+                                |storage|::Declaration::Unsupported -> unsupported
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data EmittedRankedComponents [copy] {
+    error_code: u8;
+    first_component: u64;
+    component_count: u64;
+}
+
+machine scalar_type_to_rank_spec(
+    scalar_type: |scalar_body|::ScalarType
+) -> |canonical_publish|::PublishedScalarSpec {
+    let is_fixed_int: bool8 = |scalar_body|::fixed_integer(scalar_type);
+    transition {
+        scalar_type.is_address -> |canonical_publish|::PublishedScalarSpec {
+                kind: |canonical_publish|::SCALAR_KIND_ADDRESS,
+                width: scalar_type.width
+            },
+        is_fixed_int && scalar_type.signed ->
+            |canonical_publish|::PublishedScalarSpec {
+                kind: |canonical_publish|::SCALAR_KIND_SIGNED,
+                width: scalar_type.width
+            },
+        is_fixed_int -> |canonical_publish|::PublishedScalarSpec {
+                kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+                width: scalar_type.width
+            },
+        _ -> |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_NONE, width: 0u16 }
+    }
+}
+
+machine find_emitted_block_slot(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    block_id: u64,
+    offset: u64
+) -> u64
+    requires offset <= block_count && first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    terminates by block_count - offset
+{
+    transition {
+        offset == block_count -> block_count,
+        input.blocks.rows[first_block + offset].id == block_id -> offset,
+        _ -> find_emitted_block_slot(input, first_block, block_count, block_id, offset + 1u64)
+    }
+}
+
+machine find_block_extension_slot(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    first_ext: u64,
+    ext_count: u64,
+    block_slot: u64,
+    offset: u64
+) -> u64
+    requires offset <= ext_count && first_ext <= input.block_exts.length && ext_count <= input.block_exts.length - first_ext
+    terminates by ext_count - offset
+{
+    transition {
+        offset == ext_count -> input.block_exts.length,
+        input.block_exts[first_ext + offset].block_slot == block_slot -> first_ext + offset,
+        _ -> find_block_extension_slot(input, first_ext, ext_count, block_slot, offset + 1u64)
+    }
+}
+
+machine case_succs_have_back_edge(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    source_slot: u64,
+    first_case_succ: u64,
+    case_succ_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= case_succ_count && first_case_succ <= input.case_succs.length && case_succ_count <= input.case_succs.length - first_case_succ
+    requires first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    terminates by case_succ_count - offset
+{
+    let outcome: bool8 = match offset == case_succ_count {
+        true -> false,
+        false -> {
+            let target_slot: u64 = find_emitted_block_slot(input, first_block, block_count, input.case_succs[first_case_succ + offset].target_block, 0u64);
+            match target_slot < block_count && target_slot <= source_slot {
+                true -> true,
+                false -> case_succs_have_back_edge(input, first_block, block_count, source_slot, first_case_succ, case_succ_count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine cfg_has_back_edge(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    first_block: u64,
+    block_count: u64,
+    first_ext: u64,
+    ext_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= block_count && first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    requires first_ext <= input.block_exts.length && ext_count <= input.block_exts.length - first_ext
+    terminates by block_count - offset
+{
+    let outcome: bool8 = match offset == block_count {
+        true -> false,
+        false -> {
+            let block_slot: u64 = first_block + offset;
+            let ext_slot: u64 = find_block_extension_slot(input, first_ext, ext_count, block_slot, 0u64);
+            let has_back: bool8 = match ext_slot < input.block_exts.length && input.block_exts[ext_slot].term_kind != 0u8 {
+                true -> {
+                    let ext: |canonical_publish|::PublishedBlockExt = input.block_exts[ext_slot];
+                    let first_cs: u64 = ext.first_case_succ as u64;
+                    let count_cs: u64 = ext.case_succ_count as u64;
+                    ext.term_kind == BLOCK_EXT_STRUCTURAL_CASE && first_cs <= input.case_succ_count && count_cs <= input.case_succ_count - first_cs
+                        && first_cs <= input.case_succs.length && count_cs <= input.case_succs.length - first_cs && case_succs_have_back_edge(
+                        input,
+                        first_block,
+                        block_count,
+                        offset,
+                        first_cs,
+                        count_cs,
+                        0u64
+                    )
+                },
+                false -> {
+                    let row: |scalar_body|::ScalarBlock = input.blocks.rows[block_slot];
+                    match row.exit {
+                        |scalar_body|::ScalarExit::Jump { successor } -> {
+                            let target_slot: u64 = find_emitted_block_slot(input, first_block, block_count, successor.target, 0u64);
+                            target_slot < block_count && target_slot <= offset
+                        },
+                        |scalar_body|::ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                            let true_slot: u64 = find_emitted_block_slot(input, first_block, block_count, when_true.target, 0u64);
+                            let false_slot: u64 = find_emitted_block_slot(input, first_block, block_count, when_false.target, 0u64);
+                            (true_slot < block_count && true_slot <= offset) || (false_slot < block_count && false_slot <= offset)
+                        },
+                        |scalar_body|::ScalarExit::Return { .. } -> false,
+                        |scalar_body|::ScalarExit::ReturnUnit { .. } -> false,
+                        |scalar_body|::ScalarExit::ReturnStructural { .. } -> false,
+                        |scalar_body|::ScalarExit::StructuralCase { .. } -> false,
+                        |scalar_body|::ScalarExit::Crash { .. } -> false,
+                        |scalar_body|::ScalarExit::ExternalCompletion { .. } -> false
+                    }
+                }
+            };
+            match has_back {
+                true -> true,
+                false -> cfg_has_back_edge(input, first_block, block_count, first_ext, ext_count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_rank_values_for_machine(
+    program: @|lowered_ir|::LoweredProgram,
+    local_start: u64,
+    local_count: u64,
+    rank_start: u64,
+    rank_count: u64,
+    offset: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u8
+    requires offset <= rank_count
+    terminates by rank_count - offset
+{
+    let outcome: u8 = match offset == rank_count {
+        true -> |publisher|::CANONICAL_PUB_OK,
+        false -> {
+            let component_slot: u64 = rank_start +| offset;
+            match component_slot >= program.rank_components.length {
+                true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+                false -> {
+                    let component: |lowered_ir|::RankingComponent = |lowered_ir|::rank_components_at(program, component_slot);
+                    let rank_local: u64 = component.rank_local as u64;
+                    let local_slot: u64 = rank_local -| 1u64;
+                    let valid_local: bool8 = rank_local != 0u64 && local_slot >= local_start && (local_slot -| local_start) < local_count && local_slot < (program.local_count as u64)
+                        && local_slot < program.locals.length && |arenas_mod|::contains_local(arenas, local_slot);
+                    match !valid_local {
+                        true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+                        false -> {
+                            let value_id: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
+                            let scalar_type: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
+                            let rank_spec: |canonical_publish|::PublishedScalarSpec = scalar_type_to_rank_spec(scalar_type);
+                            let destination_slot: u64 = input.rank_value_count;
+                            match {
+                                value_id == 0u64 || !|canonical_publish|::is_valid_rank_scalar_spec(rank_spec) -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+                                destination_slot >= input.rank_values.length -> {
+                                    input.exhausted = true;
+                                    |publisher|::CANONICAL_PUB_CAPACITY
+                                },
+                                _ -> {
+                                    input.rank_values[destination_slot] = |canonical_publish|::PublishedRankValue { spec: rank_spec, value_id: value_id };
+                                    input.rank_value_count = destination_slot + 1u64;
+                                    emit_rank_values_for_machine(program, local_start, local_count, rank_start, rank_count, offset + 1u64, arenas, input)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_ranked_blocks_for_machine(
+    first_block: u64,
+    block_count: u64,
+    first_rank_value: u64,
+    rank_width: u64,
+    offset: u64,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u8
+    requires offset <= block_count && first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    terminates by block_count - offset
+{
+    let outcome: u8 = match offset == block_count {
+        true -> |publisher|::CANONICAL_PUB_OK,
+        false -> {
+            let block_id: u64 = input.blocks.rows[first_block + offset].id;
+            let destination_slot: u64 = input.ranked_block_count;
+            match {
+                block_id == 0u64 -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+                destination_slot >= input.ranked_blocks.length -> {
+                    input.exhausted = true;
+                    |publisher|::CANONICAL_PUB_CAPACITY
+                },
+                _ -> {
+                    input.ranked_blocks[destination_slot] = |canonical_publish|::PublishedRankedBlock {
+                        block_id: block_id,
+                        first_value: first_rank_value,
+                        value_count: rank_width
+                    };
+                    input.ranked_block_count = destination_slot + 1u64;
+                    emit_ranked_blocks_for_machine(first_block, block_count, first_rank_value, rank_width, offset + 1u64, input)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine has_emitted_ranked_edge_id(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    start: u64,
+    end: u64,
+    edge_id: u64
+) -> bool8
+    requires start <= end && end <= input.ranked_edges.length
+    terminates by end - start
+{
+    transition {
+        start == end -> false,
+        input.ranked_edges[start].edge_id == edge_id -> true,
+        _ -> has_emitted_ranked_edge_id(input, start + 1u64, end, edge_id)
+    }
+}
+
+machine push_one_ranked_edge(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    first_ranked_edge: u64,
+    first_block: u64,
+    block_count: u64,
+    source_slot: u64,
+    source_block_id: u64,
+    edge_id: u64,
+    target_block_id: u64,
+    first_rank_value: u64,
+    rank_width: u64
+) -> u8
+    requires first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+{
+    let target_slot: u64 = find_emitted_block_slot(@$input, first_block, block_count, target_block_id, 0u64);
+    let destination_slot: u64 = input.ranked_edge_count;
+    let outcome: u8 = match {
+        edge_id == 0u64 || source_block_id == 0u64 || target_block_id == 0u64 || target_slot >= block_count -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+        first_ranked_edge > destination_slot || destination_slot > input.ranked_edges.length -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+        has_emitted_ranked_edge_id(@$input, first_ranked_edge, destination_slot, edge_id) -> |publisher|::CANONICAL_PUB_INVALID_CFG,
+        destination_slot >= input.ranked_edges.length -> {
+            input.exhausted = true;
+            |publisher|::CANONICAL_PUB_CAPACITY
+        },
+        _ -> {
+            let comparison_tag: u8 = match target_slot <= source_slot {
+                true -> |canonical_publish|::RANK_CMP_STRICT,
+                false -> |canonical_publish|::RANK_CMP_PRESERVING
+            };
+            input.ranked_edges[destination_slot] = |canonical_publish|::PublishedRankedEdge {
+                edge_id: edge_id,
+                source_block: source_block_id,
+                target_block: target_block_id,
+                first_value: first_rank_value,
+                value_count: rank_width,
+                comparison: comparison_tag
+            };
+            input.ranked_edge_count = destination_slot + 1u64;
+            |publisher|::CANONICAL_PUB_OK
+        }
+    };
+    outcome
+}
+
+machine emit_ranked_case_edges(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    first_ranked_edge: u64,
+    first_block: u64,
+    block_count: u64,
+    source_slot: u64,
+    source_block_id: u64,
+    first_case_succ: u64,
+    case_succ_count: u64,
+    first_rank_value: u64,
+    rank_width: u64,
+    offset: u64
+) -> u8
+    requires offset <= case_succ_count && first_case_succ <= input.case_succs.length && case_succ_count <= input.case_succs.length - first_case_succ
+    requires first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    terminates by case_succ_count - offset
+{
+    let outcome: u8 = match offset == case_succ_count {
+        true -> |publisher|::CANONICAL_PUB_OK,
+        false -> {
+            let succ: |canonical_publish|::PublishedCaseSucc = input.case_succs[first_case_succ + offset];
+            let status: u8 = push_one_ranked_edge(
+                input,
+                first_ranked_edge,
+                first_block,
+                block_count,
+                source_slot,
+                source_block_id,
+                succ.edge_id,
+                succ.target_block,
+                first_rank_value,
+                rank_width
+            );
+            match status == |publisher|::CANONICAL_PUB_OK {
+                true ->
+                    emit_ranked_case_edges(
+                        input,
+                        first_ranked_edge,
+                        first_block,
+                        block_count,
+                        source_slot,
+                        source_block_id,
+                        first_case_succ,
+                        case_succ_count,
+                        first_rank_value,
+                        rank_width,
+                        offset + 1u64
+                    ),
+                false -> status
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_ranked_edges_for_machine(
+    first_block: u64,
+    block_count: u64,
+    first_ext: u64,
+    ext_count: u64,
+    first_ranked_edge: u64,
+    first_rank_value: u64,
+    rank_width: u64,
+    offset: u64,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u8
+    requires offset <= block_count && first_block <= input.
+    blocks.rows.length && block_count <= input.
+    blocks.rows.length - first_block
+    requires first_ext <= input.block_exts.length && ext_count <= input.block_exts.length - first_ext
+    terminates by block_count - offset
+{
+    let outcome: u8 = match offset == block_count {
+        true -> |publisher|::CANONICAL_PUB_OK,
+        false -> {
+            let block_slot: u64 = first_block + offset;
+            let row: |scalar_body|::ScalarBlock = input.blocks.rows[block_slot];
+            let ext_slot: u64 = find_block_extension_slot(@$input, first_ext, ext_count, block_slot, 0u64);
+            let status: u8 = match ext_slot < input.block_exts.length && input.block_exts[ext_slot].term_kind != 0u8 {
+                true -> {
+                    let ext: |canonical_publish|::PublishedBlockExt = input.block_exts[ext_slot];
+                    let first_cs: u64 = ext.first_case_succ as u64;
+                    let count_cs: u64 = ext.case_succ_count as u64;
+                    match ext.term_kind == BLOCK_EXT_STRUCTURAL_CASE {
+                        false -> |publisher|::CANONICAL_PUB_OK,
+                        true ->
+                            match first_cs <= input.case_succ_count && count_cs <= input.case_succ_count - first_cs && first_cs <= input.case_succs.length
+                                    && count_cs <= input.case_succs.length - first_cs {
+                                true ->
+                                    emit_ranked_case_edges(
+                                        input,
+                                        first_ranked_edge,
+                                        first_block,
+                                        block_count,
+                                        offset,
+                                        row.id,
+                                        first_cs,
+                                        count_cs,
+                                        first_rank_value,
+                                        rank_width,
+                                        0u64
+                                    ),
+                                false -> |publisher|::CANONICAL_PUB_INVALID_CFG
+                            }
+                    }
+                },
+                false ->
+                    match row.exit {
+                        |scalar_body|::ScalarExit::Jump { successor } ->
+                            push_one_ranked_edge(
+                                input,
+                                first_ranked_edge,
+                                first_block,
+                                block_count,
+                                offset,
+                                row.id,
+                                successor.edge,
+                                successor.target,
+                                first_rank_value,
+                                rank_width
+                            ),
+                        |scalar_body|::ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                            let true_status: u8 = push_one_ranked_edge(
+                                input,
+                                first_ranked_edge,
+                                first_block,
+                                block_count,
+                                offset,
+                                row.id,
+                                when_true.edge,
+                                when_true.target,
+                                first_rank_value,
+                                rank_width
+                            );
+                            match true_status == |publisher|::CANONICAL_PUB_OK {
+                                true ->
+                                    push_one_ranked_edge(
+                                        input,
+                                        first_ranked_edge,
+                                        first_block,
+                                        block_count,
+                                        offset,
+                                        row.id,
+                                        when_false.edge,
+                                        when_false.target,
+                                        first_rank_value,
+                                        rank_width
+                                    ),
+                                false -> true_status
+                            }
+                        },
+                        |scalar_body|::ScalarExit::Return { .. } -> |publisher|::CANONICAL_PUB_OK,
+                        |scalar_body|::ScalarExit::ReturnUnit { .. } -> |publisher|::CANONICAL_PUB_OK,
+                        |scalar_body|::ScalarExit::ReturnStructural { .. } -> |publisher|::CANONICAL_PUB_OK,
+                        |scalar_body|::ScalarExit::StructuralCase { .. } -> |publisher|::CANONICAL_PUB_OK,
+                        |scalar_body|::ScalarExit::Crash { .. } -> |publisher|::CANONICAL_PUB_OK,
+                        |scalar_body|::ScalarExit::ExternalCompletion { .. } -> |publisher|::CANONICAL_PUB_OK
+                    }
+            };
+            match status == |publisher|::CANONICAL_PUB_OK {
+                true ->
+                    emit_ranked_edges_for_machine(
+                        first_block,
+                        block_count,
+                        first_ext,
+                        ext_count,
+                        first_ranked_edge,
+                        first_rank_value,
+                        rank_width,
+                        offset + 1u64,
+                        input
+                    ),
+                false -> status
+            }
+        }
+    };
+    outcome
+}
+
+// Emit a canonical ranked SCC witness for every cyclic terminating machine
+// directly from Stage 05/06's `MachineProgress` ranking components. Acyclic
+// and explicitly diverging cyclic machines emit zero ranked components; cyclic
+// terminating machines lacking a valid scalar rank witness fail closed.
+machine emit_machine_ranked_components(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_slot: u64,
+    local_start: u64,
+    local_count: u64,
+    first_block: u64,
+    block_count: u64,
+    first_ext: u64,
+    ext_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> EmittedRankedComponents {
+    let empty_ok: EmittedRankedComponents = EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_OK, .. };
+    let outcome: EmittedRankedComponents = match !(first_block <= input.blocks.count && block_count <= input.blocks.count - first_block && first_block <= input.blocks.rows.length
+            && block_count <= input.blocks.rows.length - first_block && first_ext <= input.block_ext_count && ext_count <= input.block_ext_count - first_ext
+            && first_ext <= input.block_exts.length && ext_count <= input.block_exts.length - first_ext) {
+        true -> EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_INVALID_CFG, .. },
+        false ->
+            match !cfg_has_back_edge(@$input, first_block, block_count, first_ext, ext_count, 0u64) {
+                true -> empty_ok,
+                false -> {
+                    let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
+                    match progress.may_diverge {
+                        true -> empty_ok,
+                        false -> {
+                            let rank_start: u64 = progress.rank_start as u64;
+                            let rank_count: u64 = progress.rank_count as u64;
+                            let total_ranks: u64 = program.rank_component_count as u64;
+                            let saved_comp_count: u64 = input.ranked_component_count;
+                            let saved_block_count: u64 = input.ranked_block_count;
+                            let saved_edge_count: u64 = input.ranked_edge_count;
+                            let saved_value_count: u64 = input.rank_value_count;
+                            match {
+                                rank_count == 0u64 || rank_start > total_ranks || rank_count > total_ranks - rank_start || total_ranks > program.rank_components.length ->
+                                    EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_INVALID_CFG, .. },
+                                saved_comp_count >= input.ranked_components.length -> {
+                                    input.exhausted = true;
+                                    EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_CAPACITY, .. }
+                                },
+                                _ -> {
+                                    let values_status: u8 = emit_rank_values_for_machine(
+                                        program,
+                                        local_start,
+                                        local_count,
+                                        rank_start,
+                                        rank_count,
+                                        0u64,
+                                        arenas,
+                                        input
+                                    );
+                                    let blocks_status: u8 = match values_status == |publisher|::CANONICAL_PUB_OK {
+                                        true -> emit_ranked_blocks_for_machine(first_block, block_count, saved_value_count, rank_count, 0u64, input),
+                                        false -> values_status
+                                    };
+                                    let edges_status: u8 = match blocks_status == |publisher|::CANONICAL_PUB_OK {
+                                        true ->
+                                            emit_ranked_edges_for_machine(
+                                                first_block,
+                                                block_count,
+                                                first_ext,
+                                                ext_count,
+                                                saved_edge_count,
+                                                saved_value_count,
+                                                rank_count,
+                                                0u64,
+                                                input
+                                            ),
+                                        false -> blocks_status
+                                    };
+                                    let emitted_blocks_ok: bool8 = input.ranked_block_count == saved_block_count +| block_count;
+                                    let emitted_edges_ok: bool8 = input.ranked_edge_count > saved_edge_count;
+                                    match edges_status == |publisher|::CANONICAL_PUB_OK && emitted_blocks_ok && emitted_edges_ok {
+                                        true -> {
+                                            input.ranked_components[saved_comp_count] = |canonical_publish|::PublishedRankedComponent {
+                                                first_block_rank: saved_block_count,
+                                                block_rank_count: block_count,
+                                                first_edge: saved_edge_count,
+                                                edge_count: input.ranked_edge_count -| saved_edge_count
+                                            };
+                                            input.ranked_component_count = saved_comp_count + 1u64;
+                                            EmittedRankedComponents {
+                                                error_code: |publisher|::CANONICAL_PUB_OK,
+                                                first_component: saved_comp_count,
+                                                component_count: 1u64
+                                            }
+                                        },
+                                        false -> {
+                                            input.ranked_component_count = saved_comp_count;
+                                            input.ranked_block_count = saved_block_count;
+                                            input.ranked_edge_count = saved_edge_count;
+                                            input.rank_value_count = saved_value_count;
+                                            let failure_code: u8 = match edges_status != |publisher|::CANONICAL_PUB_OK {
+                                                true -> edges_status,
+                                                false -> |publisher|::CANONICAL_PUB_INVALID_CFG
+                                            };
+                                            EmittedRankedComponents { error_code: failure_code, .. }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 }

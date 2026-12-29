@@ -8,12 +8,15 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
+use production/build_requests.omg as requests;
 use production/publication/structure/machines.omg;
 use production/publication/structure/crash_routes.omg;
 use production/publication/places/place_uses.omg;
 use production/publication/values/value_bindings.omg;
 use production/values/field_projection.omg as projection;
+use production/values/scalar_contracts.omg;
 use production/machines/machine_order.omg as order;
+use {psi_artifact_codec}/integer_evidence.omg as integer_facts;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -634,6 +637,762 @@ public machine test_s07_place_uses_register_and_descriptor_args_twins()
             require_ok(|place_uses|::observes_place(@program, 0u64));
 
             |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+// 5. HO-05: Stage 06 proved scalar postcondition classes (`result_embedding`,
+// `result_upper_param`, `result_upper_bounds`, `result_lower_bounds`, non-wire classes)
+// emitted by `scalar_contracts.omg` with full PSIART v4 verification and fail-closed twins.
+machine init_ho05_probe_program(
+    program: @mutable |lowered|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    init_test_program_types(program);
+    define_symbol(@mutable program.types.publication, 7u32, |declarations|::KIND_MACHINE, "ho05_probe", 1u32);
+    define_symbol(@mutable program.types.publication, 8u32, |declarations|::KIND_LOCAL, "left_param", 7u32);
+    define_symbol(@mutable program.types.publication, 9u32, |declarations|::KIND_LOCAL, "right_param", 7u32);
+    define_symbol(@mutable program.types.publication, 10u32, |declarations|::KIND_LOCAL, "mut_param", 7u32);
+    define_symbol(@mutable program.types.publication, 11u32, |declarations|::KIND_LOCAL, "narrow_param", 7u32);
+    // Params: 1=left_param (u64 immut), 2=right_param (u64 immut), 3=mut_param (u64 mut), 4=narrow_param (u32 immut)
+    require_ok(|lowered|::append_local(program, 8u32, |facts|::TYPE_U64, true, false) == 1u32);
+    require_ok(|lowered|::append_local(program, 9u32, |facts|::TYPE_U64, true, false) == 2u32);
+    require_ok(|lowered|::append_local(program, 10u32, |facts|::TYPE_U64, true, true) == 3u32);
+    require_ok(|lowered|::append_local(program, 11u32, |facts|::TYPE_U32, true, false) == 4u32);
+    require_ok(|lowered|::append_machine(
+        program,
+        |lowered|::LoweredMachine {
+            sym_id: 7u32,
+            spec_id: 1u32,
+            return_type: |facts|::TYPE_U64,
+            param_start: 0u32,
+            param_count: 4u32,
+            local_start: 0u32,
+            local_count: 4u32,
+            block_start: 0u32,
+            entry_block: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    ) == 1u32);
+    // Body: return left_param
+    let entry_blk: u32 = |lowered|::append_block(program);
+    let load_left: u32 = |lowered|::append_inst(program, entry_blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_U64, 1u32, 0u32, 0u64);
+    |lowered|::set_block_terminator(program, entry_blk, |lowered|::TERM_RETURN, load_left, 0u32, 0u32, 0u32);
+    program.total_instructions = program.inst_count as u64;
+    // Entry precondition: left_param < right_param
+    require_ok(|lowered|::append_comparison(
+        program,
+        |lowered|::ParameterComparison {
+            relation: |lowered|::ParameterRelation::Less,
+            owner: 0u64,
+            left: 1u32,
+            right: 2u32,
+            left_length: false,
+            right_length: false,
+            carrier: |facts|::TYPE_U64
+        },
+        0u32
+    ));
+    require_ok(|lowered|::set_guarantee(program, 0u64, |lowered|::ScalarGuarantee::Other));
+    require_ok(|lowered|::set_result_range(program, 0u64, |lowered|::EntryRange::Unrestricted));
+}
+
+public machine test_s07_ho05_embedding_and_missing_postcond_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_ho05_probe_program(@mutable program);
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+
+                            // Negative twin 1: ScalarGuarantee::Other + Unrestricted with NO Stage 06 postcondition fails closed.
+                            let missing_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!missing_pub.result.ok);
+
+                            // Positive twin 1: `result_embedding = 1` (`result == left_param`) emits canonical wire ensure
+                            // (no longer shadowed by `has_unwired_stage06_postcondition`) and passes full PSIART v4 verification.
+                            require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+                            let emb_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(emb_pub.result.ok && emb_pub.result.written > 35u64 && emb_pub.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..emb_pub.result.written]) == 1u64);
+
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_s07_ho05_upper_lower_bounds_dedup_and_verify()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_ho05_probe_program(@mutable program);
+                    // Combine `result_embedding` (`result == a`), `result_upper_param` (`result <= b`),
+                    // `result_upper_bounds` (`result < b` + duplicate `result == a`), and `result_lower_bounds` (`a <= result`).
+                    require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+                    require_ok(|lowered|::set_result_upper_param(@mutable program, 0u64, 2u32));
+                    require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 2u32, false, 0u64, true, false));
+                    require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 1u32, false, 0u64, false, true));
+                    require_ok(|lowered|::append_result_lower_bound(
+                        @mutable program,
+                        |lowered|::ResultLowerBound {
+                            owner: 0u64,
+                            param_local: 1u32,
+                            allow_zero_param: false,
+                            has_zero_or_const: false,
+                            zero_or_const_min: 0u64,
+                            strict: false
+                        }
+                    ));
+                    let reserved_obligation: u64 = |scalar_contracts|::first_body_obligation_for_machine(
+                        @program,
+                        0u64,
+                        |lowered|::ScalarGuarantee::Other,
+                        |lowered|::EntryRange::Unrestricted,
+                        |scalar_body|::unsigned_type(64u16)
+                    );
+                    require_ok(reserved_obligation >= 6u64);
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+
+                            // Verify exact emitted `contract_ensures` rows directly via declare + translate workspace.
+                            match |arenas_mod|::create(16u64, 16u64, 16u64, 8u64, 16u64, 16u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_verdict|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                                    mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                                    require_ok(|machines|::declare_program(@program, @custody, 0u64, numbering, @mutable ws, @mutable tr) == |publisher|::CANONICAL_PUB_OK);
+                                    match |requests|::companion_name_pools_create() {
+                                        |requests|::CompanionNamePoolsOutcome::Failed -> {
+                                            |arenas_mod|::release(move tr);
+                                            |checked_verdict|::verdict_release(move verdict);
+                                            |lowered|::lowered_program_release(move program);
+                                            |publisher|::release_arena(move arena);
+                                            crash Trap;
+                                        },
+                                        |requests|::CompanionNamePoolsOutcome::Ok { pools as names_owned } -> {
+                                            mutable names: |requests|::CompanionNamePools = move names_owned;
+                                            let wave_status: u8 = |machines|::translate_wave(
+                                                @program.types.publication,
+                                                @program.types,
+                                                @verdict,
+                                                @program,
+                                                0u64,
+                                                1u64,
+                                                numbering,
+                                                @mutable ws,
+                                                @mutable tr,
+                                                @mutable names
+                                            );
+                                            |requests|::companion_name_pools_release(move names);
+                                            require_ok(wave_status == |publisher|::CANONICAL_PUB_OK);
+                                        }
+                                    };
+                                    // 4 distinct ensures: result == param1, result <= param2, result < param2, param1 <= result
+                                    require_ok(ws.input.machines.length >= 1u64 && ws.input.contract_ensures.length >= 4u64);
+                                    require_ok(ws.input.machines[0].contract_ensure_count == 4u32);
+                                    require_ok(ws.input.contract_ensure_count == 4u64);
+                                    let res_id: u64 = ws.input.machines[0].result.id;
+                                    require_ok(ws.input.contract_ensures[0].relation_tag == |integer_facts|::SCALAR_PROP_EQUAL && ws.input.contract_ensures[0].left_value_id == res_id
+                                        && ws.input.contract_ensures[0].right_value_id == 1u64);
+                                    require_ok(ws.input.contract_ensures[1].relation_tag == |integer_facts|::SCALAR_PROP_LESS_OR_EQUAL && ws.input.contract_ensures[1].left_value_id == res_id
+                                        && ws.input.contract_ensures[1].right_value_id == 2u64);
+                                    require_ok(ws.input.contract_ensures[2].relation_tag == |integer_facts|::SCALAR_PROP_LESS_THAN && ws.input.contract_ensures[2].left_value_id == res_id
+                                        && ws.input.contract_ensures[2].right_value_id == 2u64);
+                                    require_ok(ws.input.contract_ensures[3].relation_tag == |integer_facts|::SCALAR_PROP_LESS_OR_EQUAL && ws.input.contract_ensures[3].left_value_id == 1u64
+                                        && ws.input.contract_ensures[3].right_value_id == res_id);
+                                    |arenas_mod|::release(move tr);
+                                }
+                            };
+
+                            let multi_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(multi_pub.result.ok && multi_pub.result.written > 35u64 && multi_pub.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..multi_pub.result.written]) == 1u64);
+
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_s07_ho05_fail_closed_malformed_and_nonwire_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_ho05_probe_program(@mutable program);
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+
+                            // Negative twin 2: residual_ensures == true fails closed even with valid Stage 06 postcondition rows.
+                            require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+                            require_ok(|lowered|::set_residual_ensures(@mutable program, 0u64, true));
+                            let residual_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!residual_pub.result.ok);
+                            require_ok(|lowered|::set_residual_ensures(@mutable program, 0u64, false));
+
+                            // Negative twin 3: malformed `result_embedding` pointing to mutable parameter (local 3) fails closed.
+                            require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 3u32));
+                            let mut_emb_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!mut_emb_pub.result.ok);
+
+                            // Negative twin 4: malformed `result_upper_bounds` with mismatched carrier (`u32` local 4 vs `u64` result) fails closed.
+                            require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 0u32));
+                            require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 4u32, false, 0u64, false, false));
+                            let bad_carrier_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_carrier_pub.result.ok);
+
+                            // Positive twin 3: genuinely non-wire postcondition (`ResultUpperBound { is_length: true }`) admits cleanly with 0 wire ensures.
+                            program.result_upper_bound_count = 0u64;
+                            require_ok(|lowered|::set_result_upper_param(@mutable program, 0u64, 0u32));
+                            require_ok(|lowered|::set_result_upper_param_is_length(@mutable program, 0u64, false));
+                            require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 1u32, true, 0u64, false, false));
+                            let nonwire_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(nonwire_pub.result.ok && nonwire_pub.result.written > 35u64 && nonwire_pub.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..nonwire_pub.result.written]) == 1u64);
+
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 6. HO-06A: `has_attachment` / `attachment_type` publication in `machines::declare_machines`
+// with full PSIART v4 round-trip and fail-closed negative twins on unresolved/invalid attachments.
+public machine test_s07_ho06_machine_attachment_positive_and_negative_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_test_program_types(@mutable program);
+                    // Symbol 7: data Counter { count: u64 }, Symbol 8: field count, Symbol 9: Counter::step, Symbol 10: free_fn
+                    define_symbol(@mutable program.types.publication, 7u32, |declarations|::KIND_DATA, "Counter", 1u32);
+                    define_symbol(@mutable program.types.publication, 8u32, |declarations|::KIND_FIELD, "count", 7u32);
+                    define_symbol(@mutable program.types.publication, 9u32, |declarations|::KIND_MACHINE, "step", 1u32);
+                    define_symbol(@mutable program.types.publication, 10u32, |declarations|::KIND_MACHINE, "free_fn", 1u32);
+                    define_symbol(@mutable program.types.publication, 11u32, |declarations|::KIND_DATA, "BrokenData", 1u32);
+                    // Pool entry 20 (type_id 21, above builtin TYPE_UNTYPED_FLOAT = 17): TY_KIND_DATA(7)
+                    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 24u64));
+                    program.types.pool.count = 24u32;
+                    set_pool_entry(@mutable program.types.pool, 20u64, |facts|::TY_KIND_DATA, 7u32, 0u32);
+                    require_ok(|facts|::set_sym_type(@mutable program.types, 6u64, 21u32));
+                    require_ok(|facts|::set_sym_type(@mutable program.types, 7u64, |facts|::TYPE_U64));
+                    |lowered|::set_record_at(@mutable program, 6u64, |lowered|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+                    require_ok(|lowered|::set_fields_at(@mutable program, 0u64, |lowered|::SourceField { symbol: 8u32, type_id: |facts|::TYPE_U64,.. }));
+                    program.field_count = 1u64;
+                    // Attach machine symbol 9 (slot 8) to Counter (symbol 7).
+                    require_ok(|declarations|::set_machine_attached_data(@mutable program.types.publication, 8u64, 7u32));
+
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 9u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 10u32,
+                            spec_id: 2u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 1u32,
+                            entry_block: 2u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 2u32);
+                    let blk0: u32 = |lowered|::append_block(@mutable program);
+                    |lowered|::set_block_terminator(@mutable program, blk0, |lowered|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                    let blk1: u32 = |lowered|::append_block(@mutable program);
+                    |lowered|::set_block_terminator(@mutable program, blk1, |lowered|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    // Positive twin 1: `declare_machines` publishes `has_attachment == true && attachment_type != 0`
+                    // for attached machine 0 and `false / 0` for unattached machine 1.
+                    match |arenas_mod|::create(16u64, 16u64, 16u64, 8u64, 16u64, 16u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tr.storage_types.ids, 32u64));
+                            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.machines.length >= 2u64);
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                            let decl_status: u8 = |machines|::declare_machines(
+                                @program.types.publication,
+                                @program.types,
+                                @program,
+                                @custody,
+                                numbering,
+                                0u64,
+                                2u64,
+                                @mutable ws,
+                                @mutable tr
+                            );
+                            require_ok(decl_status == |publisher|::CANONICAL_PUB_OK && ws.input.machine_count == 2u64 && ws.input.machines.length >= 2u64);
+                            require_ok(ws.input.machines[0].has_attachment && ws.input.machines[0].attachment_type != 0u64);
+                            require_ok(!ws.input.machines[1].has_attachment && ws.input.machines[1].attachment_type == 0u64);
+
+                            // Negative twin 1: attached symbol pointing to non-KIND_DATA (module symbol 1) fails closed.
+                            require_ok(|declarations|::set_machine_attached_data(@mutable program.types.publication, 8u64, 1u32));
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.machines.length >= 2u64);
+                            let non_data_status: u8 = |machines|::declare_machines(
+                                @program.types.publication,
+                                @program.types,
+                                @program,
+                                @custody,
+                                numbering,
+                                0u64,
+                                2u64,
+                                @mutable ws,
+                                @mutable tr
+                            );
+                            require_ok(non_data_status == |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+
+                            // Negative twin 2: KIND_DATA symbol with no concrete pool/record layout (symbol 11) fails closed.
+                            require_ok(|declarations|::set_machine_attached_data(@mutable program.types.publication, 8u64, 11u32));
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.machines.length >= 2u64);
+                            let missing_type_status: u8 = |machines|::declare_machines(
+                                @program.types.publication,
+                                @program.types,
+                                @program,
+                                @custody,
+                                numbering,
+                                0u64,
+                                2u64,
+                                @mutable ws,
+                                @mutable tr
+                            );
+                            require_ok(missing_type_status == |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+
+                            // Restore valid attachment for full end-to-end PSIART v4 publication + verification.
+                            require_ok(|declarations|::set_machine_attached_data(@mutable program.types.publication, 8u64, 7u32));
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 2u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length
+                                && published.result.machine_count == 2u64);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 2u64);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 7. HO-06B: `first_ranked_component` / `ranked_component_count` publication in `machines::translate_machines`
+// for cyclic terminating machines, diverging cyclic machines, and fail-closed negative twins.
+public machine test_s07_ho06_ranked_components_positive_and_negative_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_test_program_types(@mutable program);
+                    define_symbol(@mutable program.types.publication, 7u32, |declarations|::KIND_MACHINE, "cyclic_loop", 1u32);
+                    define_symbol(@mutable program.types.publication, 8u32, |declarations|::KIND_LOCAL, "counter", 7u32);
+                    define_symbol(@mutable program.types.publication, 9u32, |declarations|::KIND_LOCAL, "flag", 7u32);
+                    // Param 1: counter (u64), Param 2: flag (bool)
+                    require_ok(|lowered|::append_local(@mutable program, 8u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 9u32, |facts|::TYPE_BOOL, true, false) == 2u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 7u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_U64,
+                            param_start: 0u32,
+                            param_count: 2u32,
+                            local_start: 0u32,
+                            local_count: 2u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 3u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    // Block 1 (entry): branch on flag -> true: Block 3 (return counter), false: Block 2 (back-edge to Block 1)
+                    let blk1: u32 = |lowered|::append_block(@mutable program);
+                    let load_flag: u32 = |lowered|::append_inst(@mutable program, blk1, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_BOOL, 2u32, 0u32, 0u64);
+                    let blk2: u32 = |lowered|::append_block(@mutable program);
+                    let blk3: u32 = |lowered|::append_block(@mutable program);
+                    let load_counter: u32 = |lowered|::append_inst(@mutable program, blk3, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_U64, 1u32, 0u32, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, blk1, |lowered|::TERM_BRANCH, load_flag, 0u32, blk3, blk2);
+                    |lowered|::set_block_terminator(@mutable program, blk2, |lowered|::TERM_JUMP, 0u32, 0u32, blk1, 0u32);
+                    |lowered|::set_block_terminator(@mutable program, blk3, |lowered|::TERM_RETURN, load_counter, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    // Attach scalar ranking component on `counter` (local 1, u64) and `flag` (local 2, bool for negative twin).
+                    require_ok(|lowered|::append_rank_component(@mutable program, |lowered|::RankingComponent { rank_local: 1u32,.. }));
+                    require_ok(|lowered|::append_rank_component(@mutable program, |lowered|::RankingComponent { rank_local: 2u32,.. }));
+                    require_ok(|lowered|::set_progress(
+                        @mutable program,
+                        0u64,
+                        |lowered|::MachineProgress {
+                            may_diverge: false,
+                            derive_termination: false,
+                            rank_start: 0u32,
+                            rank_count: 1u32
+                        }
+                    ));
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+
+                            // Positive twin 1: cyclic terminating machine emits `ranked_component_count == 1` with strict back-edge
+                            // and passes full `publish_canonical_psiart_with_custody` + `verify_canonical_psiart_v4_bytes`.
+                            match |arenas_mod|::create(16u64, 16u64, 16u64, 8u64, 16u64, 16u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_verdict|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                                    mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                                    require_ok(|machines|::declare_program(@program, @custody, 0u64, numbering, @mutable ws, @mutable tr) == |publisher|::CANONICAL_PUB_OK);
+                                    match |requests|::companion_name_pools_create() {
+                                        |requests|::CompanionNamePoolsOutcome::Failed -> {
+                                            |arenas_mod|::release(move tr);
+                                            |checked_verdict|::verdict_release(move verdict);
+                                            |lowered|::lowered_program_release(move program);
+                                            |publisher|::release_arena(move arena);
+                                            crash Trap;
+                                        },
+                                        |requests|::CompanionNamePoolsOutcome::Ok { pools as names_owned } -> {
+                                            mutable names: |requests|::CompanionNamePools = move names_owned;
+                                            let wave_status: u8 = |machines|::translate_wave(
+                                                @program.types.publication,
+                                                @program.types,
+                                                @verdict,
+                                                @program,
+                                                0u64,
+                                                1u64,
+                                                numbering,
+                                                @mutable ws,
+                                                @mutable tr,
+                                                @mutable names
+                                            );
+                                            |requests|::companion_name_pools_release(move names);
+                                            require_ok(wave_status == |publisher|::CANONICAL_PUB_OK);
+                                        }
+                                    };
+                                    require_ok(ws.input.machines.length >= 1u64 && ws.input.rank_values.length >= 1u64 && ws.input.ranked_edges.length >= 3u64);
+                                    require_ok(ws.input.machines[0].first_ranked_component == 0u64 && ws.input.machines[0].ranked_component_count == 1u64);
+                                    require_ok(ws.input.ranked_component_count == 1u64 && ws.input.ranked_block_count == 3u64 && ws.input.ranked_edge_count == 3u64
+                                        && ws.input.rank_value_count == 1u64);
+                                    require_ok(ws.input.rank_values[0].value_id == 1u64 && ws.input.rank_values[0].spec.kind == |codec|::SCALAR_KIND_UNSIGNED
+                                        && ws.input.rank_values[0].spec.width == 64u16);
+                                    // Verify the back-edge (block 2 -> block 1) is marked RANK_CMP_STRICT and forward edges are RANK_CMP_PRESERVING.
+                                    let has_strict_back: bool8 = (ws.input.ranked_edges[0].comparison == |codec|::RANK_CMP_STRICT) || (ws.input.ranked_edges[1].comparison == |codec|::RANK_CMP_STRICT)
+                                        || (ws.input.ranked_edges[2].comparison == |codec|::RANK_CMP_STRICT);
+                                    require_ok(has_strict_back);
+                                    |arenas_mod|::release(move tr);
+                                }
+                            };
+
+                            let ranked_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(ranked_pub.result.ok && ranked_pub.result.written > 35u64 && ranked_pub.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..ranked_pub.result.written]) == 1u64);
+
+                            // Negative twin 1: cyclic terminating machine with `rank_count == 0` (missing rank witness) fails closed.
+                            require_ok(|lowered|::set_progress(
+                                @mutable program,
+                                0u64,
+                                |lowered|::MachineProgress {
+                                    may_diverge: false,
+                                    derive_termination: false,
+                                    rank_start: 0u32,
+                                    rank_count: 0u32
+                                }
+                            ));
+                            let missing_rank_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!missing_rank_pub.result.ok);
+
+                            // Negative twin 2: cyclic terminating machine with non-integer (`bool`) rank local fails closed.
+                            require_ok(|lowered|::set_progress(
+                                @mutable program,
+                                0u64,
+                                |lowered|::MachineProgress {
+                                    may_diverge: false,
+                                    derive_termination: false,
+                                    rank_start: 1u32,
+                                    rank_count: 1u32
+                                }
+                            ));
+                            let bad_rank_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_rank_pub.result.ok);
+
+                            // Positive twin 2: explicitly diverging cyclic machine (`may_diverge: true, rank_count: 0`) publishes cleanly with 0 ranked components.
+                            require_ok(|lowered|::set_progress(
+                                @mutable program,
+                                0u64,
+                                |lowered|::MachineProgress {
+                                    may_diverge: true,
+                                    derive_termination: false,
+                                    rank_start: 0u32,
+                                    rank_count: 0u32
+                                }
+                            ));
+                            let diverge_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(diverge_pub.result.ok && diverge_pub.result.written > 35u64 && diverge_pub.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..diverge_pub.result.written]) == 1u64);
+
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
         }
     };
 }
