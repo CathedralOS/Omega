@@ -36,6 +36,11 @@ machine bump(counter: @mutable Counter) -> bool8 {
 and the `true` arm proves `advance`'s precondition so `count + 1` cannot
 overflow—all checked at compile time.
 
+A `transition` ends the executable part of a machine and comes before any
+nested machine declarations. In `bump`, it is the only executable statement.
+The declaration of `advance` follows the transition. Only the
+`true` arm calls `advance`. The `false` arm returns `false` immediately.
+
 ## If you know another language
 
 | You expect | In Omega |
