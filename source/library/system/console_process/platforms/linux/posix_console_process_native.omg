@@ -1,3 +1,4 @@
+use console_process/platforms/posix/packing/packing.omg;
 // Shared Linux native child-process provider over direct kernel syscalls
 // (`pipe2`, `clone`, `setpgid`, `chdir`, `openat`, `dup3`, `fcntl`, `execve`,
 // `wait4`, `kill`, `read`, `write`, `ioctl`, `close`, `exit_group`).
@@ -24,8 +25,6 @@ public LinuxPosixConsoleProcessTarget satisfies |raw_console_process|::PosixCons
     }
 }
 
-const MAX_ENVP: u64 = 64; // up to 64 explicit env entries
-const MAX_INHERITED_ENVP: u64 = 512; // up to 512 inherited env entries; slot 512 is NULL
 public const O_CLOEXEC: i32 = 524288;
 const AT_FDCWD: i32 = -100;
 const F_SETFD: i32 = 2;
@@ -33,7 +32,6 @@ const F_SETFD: i32 = 2;
 public const FIONREAD: u32 = 21531;
 const WNOHANG: i32 = 1;
 const SIGCHLD_FLAG: u64 = 17;
-const MAX_INHERITED_SLAB_BASE: u64 = 18446744073709486079; // u64::MAX - INHERITED_ENV_SLAB_CAP
 
 public trait LinuxPosixConsoleProcessIo {
     machine pipe2(
@@ -157,39 +155,30 @@ machine close_pair<const Io: LinuxPosixConsoleProcessIo>(
     close_if_open::<Io>(pair[1]);
 }
 
-// Reads `/proc/self/environ` into `inherited_slab` and indexes entries into
-// `envp_ptrs`. Returns `true` when EOF was reached before the slab saturated
-// (or on open failure); returns `false` if the slab filled and a larger tier
-// should be tried.
+// Never launch with a partial inherited environment. The read must reach
+// EOF and the pointer slice must have space for the final NULL.
 machine read_inherited_environ_block<const Io: LinuxPosixConsoleProcessIo>(
     inherited_slab: @mutable [u8],
-    envp_ptrs: @mutable [u64; 513],
+    envp_ptrs: @mutable [u64],
     inherited_base: u64
 ) -> bool8
-    requires inherited_slab.length >= 2 && inherited_slab.length <= 65536 && inherited_base <= MAX_INHERITED_SLAB_BASE
+    requires inherited_slab.length >= 2 && inherited_base <= 18446744073709551615u64 - inherited_slab.length
     reaches |authority|::ProgramLaunch
 {
     mutable process_environment_path: [u8; 4096];
     _ = |common|::copy_nul_path("/proc/self/environ", @mutable process_environment_path);
     let descriptor: i32 = Io::openat(AT_FDCWD, @process_environment_path, O_CLOEXEC, 0);
-    let read_limit: u64 = inherited_slab.length - 1;
     let outcome: bool8 = match descriptor >= 0 {
         true -> {
-            let total_bytes: u64 = read_all(descriptor, inherited_slab, 0, read_limit, 1024);
+            let limit: u64 = inherited_slab.length;
+            let total_bytes: u64 = read_all(descriptor, inherited_slab, 0, limit);
             _ = Io::close(descriptor);
-            inherited_slab[total_bytes] = 0;
-            match total_bytes >= read_limit && inherited_slab.length < 65536 {
-                true -> false,
-                false -> {
-                    index_entries(inherited_slab, inherited_base, total_bytes, envp_ptrs, 0, 0, false, total_bytes);
-                    true
-                }
+            match total_bytes < inherited_slab.length {
+                true -> |packing|::index_entries(@inherited_slab[..total_bytes], inherited_base, envp_ptrs, 0, 0, false),
+                false -> false
             }
         },
-        false -> {
-            envp_ptrs[0] = 0;
-            true
-        }
+        false -> false
     };
     outcome
 
@@ -197,14 +186,13 @@ machine read_inherited_environ_block<const Io: LinuxPosixConsoleProcessIo>(
         descriptor: i32,
         slab: @mutable [u8],
         filled: u64,
-        limit: u64,
-        remaining_reads: u64
+        limit: u64
     ) -> u64
-        requires limit < slab.length && slab.length <= 65536 && filled <= limit
+        requires limit <= slab.length && filled <= limit
         ensures result <= limit
-        terminates by remaining_reads
+        terminates by limit - filled
     {
-        let received: i64 = match filled < limit && remaining_reads > 0 {
+        let received: i64 = match filled < limit {
             true -> Io::read(descriptor, @mutable slab[filled..limit]),
             false -> 0
         };
@@ -213,49 +201,9 @@ machine read_inherited_environ_block<const Io: LinuxPosixConsoleProcessIo>(
             false -> 0
         };
         transition {
-            remaining_reads > 0 && received == -4 -> read_all(descriptor, slab, filled, limit, remaining_reads - 1),
-            remaining_reads > 0 && chunk > 0 && chunk <= limit - filled -> read_all(descriptor, slab, filled + chunk, limit, remaining_reads - 1),
-            _ -> filled
-        }
-    }
-
-    machine index_entries(
-        slab: @[u8],
-        slab_base: u64,
-        total_bytes: u64,
-        environment_pointers: @mutable [u64; 513],
-        byte_offset: u64,
-        entry_count: u64,
-        in_entry: bool8,
-        remaining_bytes: u64
-    )
-        requires slab.length <= 65536
-            && total_bytes < slab.length
-            && byte_offset <= total_bytes
-            && entry_count <= MAX_INHERITED_ENVP
-            && slab_base <= MAX_INHERITED_SLAB_BASE
-        terminates by remaining_bytes
-    {
-        let byte: u8 = match byte_offset < total_bytes && remaining_bytes > 0 {
-            true -> slab[byte_offset],
-            false -> {
-                environment_pointers[entry_count] = 0;
-                0
-            }
-        };
-        let started: bool8 = byte != 0 && !in_entry && entry_count < MAX_INHERITED_ENVP;
-        match started && entry_count < MAX_INHERITED_ENVP {
-            true -> {
-                environment_pointers[entry_count] = slab_base + byte_offset;
-            },
-            false -> {}
-        };
-        transition {
-            byte_offset < total_bytes && remaining_bytes > 0 && started && entry_count < MAX_INHERITED_ENVP ->
-                index_entries(slab, slab_base, total_bytes, environment_pointers, byte_offset + 1, entry_count + 1, true, remaining_bytes - 1),
-            byte_offset < total_bytes && remaining_bytes > 0 ->
-                index_entries(slab, slab_base, total_bytes, environment_pointers, byte_offset + 1, entry_count, byte != 0, remaining_bytes - 1),
-            _ -> {}
+            received == 0 -> filled,
+            chunk > 0 && chunk <= limit - filled -> read_all(descriptor, slab, filled + chunk, limit),
+            _ -> limit
         }
     }
 }
@@ -360,10 +308,10 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         true -> |common|::copy_nul_path(working_directory, @mutable cwd_path),
         false -> true
     };
-    let argument_bytes: u64 = |common|::measure_cstr_list(arguments, 0, 0, arguments.length);
-    let env_bytes: u64 = |common|::measure_cstr_list(environment, 0, 0, environment.length);
+    let argument_bytes: u64 = |packing|::measure_cstr_list(arguments, 0, 0, arguments.length);
+    let env_bytes: u64 = |packing|::measure_cstr_list(environment, 0, 0, environment.length);
     let need_small: bool8 = executable.length < 4096 && argument_bytes <= 4096 && env_bytes <= 4096 && (executable.length + 1 + argument_bytes + env_bytes) <= 4096;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match ok_exec && ok_cwd && arguments.length <= 127 && environment.length <= MAX_ENVP {
+    let outcome: |raw_console_process|::PosixSpawnRaw = match ok_exec && ok_cwd {
         true ->
             match need_small {
                 true -> linux_pack_and_fork_slab::<Io,
@@ -388,13 +336,13 @@ machine linux_pack_and_fork_slab<const Io: LinuxPosixConsoleProcessIo, const Sla
     stderr_mode: i32,
     cpu_seconds: u32
 ) -> |raw_console_process|::PosixSpawnRaw
-    requires SlabCap <= |common|::SLAB_CAP && arguments.length <= 127 && environment.length <= MAX_ENVP
+    requires SlabCap > 0
     reaches |authority|::ProgramLaunch
 {
     mutable slab: [u8; SlabCap];
     // Both pointer tables refer to this slab until execve copies them.
     let slab_base: u64 = address_of(@slab[0]) as u64;
-    transition slab_base > 0 && slab_base <= |common|::MAX_SLAB_BASE {
+    transition slab_base > 0 && slab_base <= 18446744073709551615u64 - SlabCap {
         true ->
             linux_do_pack::<Io>(
                 exec_path,
@@ -428,16 +376,15 @@ machine linux_do_pack<const Io: LinuxPosixConsoleProcessIo>(
     slab: @mutable [u8],
     slab_base: u64
 ) -> |raw_console_process|::PosixSpawnRaw
-    requires slab.length <= |common|::SLAB_CAP && arguments.length <= 127 && environment.length <= MAX_ENVP && slab_base <= |common|::MAX_SLAB_BASE
     reaches |authority|::ProgramLaunch
 {
     mutable argument_pointers: [u64; 129];
     mutable environment_pointers: [u64; 513];
-    mutable pack_state: |common|::PackState = |common|::PackState { ok: true, position: 0 };
-    |common|::pack_argv_pointers(slab, slab_base, executable, arguments, @mutable argument_pointers, @mutable pack_state);
+    mutable pack_state: |packing|::PackState = |packing|::PackState { ok: true, position: 0 };
+    |packing|::pack_argv_pointers(slab, slab_base, executable, arguments, @mutable argument_pointers[..], @mutable pack_state);
     let outcome: |raw_console_process|::PosixSpawnRaw = match environment.length > 0 {
         true -> {
-            |common|::pack_envp_pointers(slab, slab_base, environment, @mutable environment_pointers[..], @mutable pack_state);
+            |packing|::pack_strings(slab, slab_base, environment, @mutable environment_pointers[..], @mutable pack_state, 0);
             match pack_state.ok {
                 true ->
                     linux_open_pipes_and_fork::<Io>(
@@ -489,9 +436,9 @@ machine linux_pack_inherited_small<const Io: LinuxPosixConsoleProcessIo>(
 {
     mutable inherited_slab: [u8; 4096];
     let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= MAX_INHERITED_SLAB_BASE {
+    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
         true ->
-            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], environment_pointers, inherited_base) {
+            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
                 true ->
                     linux_open_pipes_and_fork::<Io>(
                         exec_path,
@@ -537,9 +484,9 @@ machine linux_pack_inherited_medium<const Io: LinuxPosixConsoleProcessIo>(
 {
     mutable inherited_slab: [u8; 16384];
     let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= MAX_INHERITED_SLAB_BASE {
+    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
         true ->
-            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], environment_pointers, inherited_base) {
+            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
                 true ->
                     linux_open_pipes_and_fork::<Io>(
                         exec_path,
@@ -585,20 +532,23 @@ machine linux_pack_inherited_large<const Io: LinuxPosixConsoleProcessIo>(
 {
     mutable inherited_slab: [u8; 65536];
     let inherited_base: u64 = address_of(@inherited_slab[0]) as u64;
-    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= MAX_INHERITED_SLAB_BASE {
+    let outcome: |raw_console_process|::PosixSpawnRaw = match inherited_base > 0 && inherited_base <= 18446744073709551615u64 - inherited_slab.length {
         true -> {
-            _ = read_inherited_environ_block::<Io>(@mutable inherited_slab[..], environment_pointers, inherited_base);
-            linux_open_pipes_and_fork::<Io>(
-                exec_path,
-                cwd_path,
-                has_cwd,
-                argument_pointers,
-                environment_pointers,
-                stdin_mode,
-                stdout_mode,
-                stderr_mode,
-                cpu_seconds
-            )
+            match read_inherited_environ_block::<Io>(@mutable inherited_slab[..], @mutable environment_pointers[..], inherited_base) {
+                false -> |common|::fail_spawn(-7),
+                true ->
+                    linux_open_pipes_and_fork::<Io>(
+                        exec_path,
+                        cwd_path,
+                        has_cwd,
+                        argument_pointers,
+                        environment_pointers,
+                        stdin_mode,
+                        stdout_mode,
+                        stderr_mode,
+                        cpu_seconds
+                    )
+            }
         },
         false -> |common|::fail_spawn(-22)
     };

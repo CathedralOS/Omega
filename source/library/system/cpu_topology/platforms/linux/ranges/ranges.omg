@@ -1,0 +1,116 @@
+data Range [copy] {
+    first: u64;
+    last: u64;
+    final_range: bool8;
+    valid: bool8;
+}
+
+data Decoder {
+    position: u64;
+    first: u64;
+    number: u64;
+    has_first: bool8;
+    digits: bool8;
+}
+
+machine decode(
+    decoder: @mutable Decoder,
+    byte: u8,
+    minimum: u64
+) -> Range
+    reaches none
+{
+    let valid: bool8 = decoder.digits && decoder.number <= 4294967295u64;
+    let first: u64 = match decoder.has_first {
+        true -> decoder.first,
+        false -> decoder.number
+    };
+    let result: Range = match {
+        byte >= 48u8 && byte <= 57u8 && decoder.number <= 4294967295u64 -> {
+            decoder.number = decoder.number * 10u64 + ((byte as u64) - 48u64);
+            decoder.digits = true;
+            Range { .. }
+        },
+        byte == 45u8 && !decoder.has_first && valid -> {
+            decoder.first = decoder.number;
+            decoder.has_first = true;
+            decoder.digits = false;
+            decoder.number = 0u64;
+            Range { .. }
+        },
+        (byte == 44u8 || byte == 10u8) && valid && first >= minimum && first <= decoder.number ->
+            Range {
+                first: first,
+                last: decoder.number,
+                final_range: byte == 10u8,
+                valid: true
+            },
+        _ -> Range { final_range: true, .. }
+    };
+    result
+}
+
+// Consume a caller's slice up to the first delimiter. A non-final,
+// invalid result means that the next chunk must continue this number.
+machine consume(
+    decoder: @mutable Decoder,
+    bytes: @[u8],
+    minimum: u64,
+    remaining: u64
+) -> Range
+    reaches none
+    terminates by remaining
+{
+    let offset: u64 = decoder.position;
+    let interval: Range = match offset < bytes.length {
+        true -> {
+            decoder.position = offset + 1u64;
+            decode(decoder, bytes[offset], minimum)
+        },
+        false -> Range { .. }
+    };
+    transition !interval.valid && !interval.final_range && offset < bytes.length && remaining > 0u64 {
+        true -> consume(decoder, bytes, minimum, remaining - 1u64),
+        false -> interval
+    }
+}
+
+trait CpuRangeTests {
+    machine parse()
+        reaches none
+        crashes? Trap;
+}
+
+machine split_range()
+    satisfies CpuRangeTests::parse
+    reaches none
+    crashes? Trap
+{
+    mutable decoder: Decoder = Decoder { .. };
+    let partial: Range = consume(@mutable decoder, "65536-70", 0u64, 8u64);
+    decoder.position = 0u64;
+    let complete: Range = consume(@mutable decoder, "000\n", 0u64, 4u64);
+    transition !partial.valid && !partial.final_range && complete.valid && complete.final_range && complete.first == 65536u64 && complete.last == 70000u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reversed_range()
+    satisfies CpuRangeTests::parse
+    reaches none
+    crashes? Trap
+{
+    mutable decoder: Decoder = Decoder { .. };
+    let partial: Range = consume(@mutable decoder, "65536-65", 0u64, 8u64);
+    decoder.position = 0u64;
+    let complete: Range = consume(@mutable decoder, "535\n", 0u64, 4u64);
+    transition !partial.valid && !partial.final_range && !complete.valid && complete.final_range {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

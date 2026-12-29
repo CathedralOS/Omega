@@ -1,0 +1,381 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
+data PackState [copy] {
+    ok: bool8;
+    position: u64;
+}
+
+machine measure_cstr_list(
+    items: @[@[u8]],
+    item_index: u64,
+    total_bytes: u64,
+    remaining: u64
+) -> u64
+    requires item_index <= items.length
+    reaches none
+    terminates by remaining
+{
+    let item_length: u64 = match item_index < items.length && remaining > 0 {
+        true -> items[item_index].length,
+        false -> 0
+    };
+    transition {
+        item_index == items.length -> total_bytes,
+        item_index < items.length && remaining > 0 && item_length < 18446744073709551615u64 - total_bytes ->
+            measure_cstr_list(items, item_index + 1, total_bytes + item_length + 1, remaining - 1),
+        _ -> 18446744073709551615u64
+    }
+}
+
+machine append_cstr_to_slab(
+    source: @[u8],
+    slab: @mutable [u8],
+    state: @mutable PackState,
+    slab_base: u64
+) -> u64
+    reaches none
+{
+    let start_offset: u64 = state.position;
+    let outcome: u64 = match state.ok && slab_base > 0 && start_offset <= 18446744073709551615u64 - slab_base && start_offset < slab.length && source.length < slab.length - start_offset {
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(source, slab, 0u64, start_offset, source.length);
+            slab[start_offset + source.length] = 0;
+            state.position = start_offset + source.length + 1;
+            slab_base + start_offset
+        },
+        false -> {
+            state.ok = false;
+            0
+        }
+    };
+    outcome
+}
+
+machine pack_argv_pointers(
+    slab: @mutable [u8],
+    slab_base: u64,
+    executable: @[u8],
+    arguments: @[@[u8]],
+    pointers: @mutable [u64],
+    state: @mutable PackState
+)
+    reaches none
+{
+    match pointers.length > 0 && arguments.length < pointers.length - 1 {
+        true -> {
+            pointers[0] = append_cstr_to_slab(executable, slab, state, slab_base);
+            pack_strings(slab, slab_base, arguments, @mutable pointers[1..], state, 0);
+        },
+        false -> {
+            state.ok = false;
+        }
+    };
+}
+
+// One trailing NULL is required even for an empty list.
+machine pack_strings(
+    slab: @mutable [u8],
+    slab_base: u64,
+    items: @[@[u8]],
+    pointers: @mutable [u64],
+    state: @mutable PackState,
+    index: u64
+)
+    requires index <= items.length
+    reaches none
+    terminates by items.length - index
+{
+    match {
+        items.length >= pointers.length -> {
+            state.ok = false;
+        },
+        index < items.length && index < pointers.length -> {
+            pointers[index] = append_cstr_to_slab(items[index], slab, state, slab_base);
+        },
+        index == items.length -> {
+            pointers[index] = 0;
+        }
+    };
+    transition state.ok && index < items.length {
+        true -> pack_strings(slab, slab_base, items, pointers, state, index + 1),
+        false -> {}
+    }
+}
+
+machine index_entries(
+    slab: @[u8],
+    slab_base: u64,
+    pointers: @mutable [u64],
+    offset: u64,
+    count: u64,
+    in_entry: bool8
+) -> bool8
+    requires offset <= slab.length
+    reaches none
+    terminates by slab.length - offset
+{
+    let result: bool8 = match {
+        count >= pointers.length || offset > 18446744073709551615u64 - slab_base -> false,
+        offset == slab.length && count < pointers.length -> {
+            pointers[count] = 0;
+            !in_entry
+        },
+        _ -> {
+            let nonzero: bool8 = slab[offset] != 0;
+            match nonzero && !in_entry {
+                true -> {
+                    pointers[count] = slab_base + offset;
+                    index_entries(slab, slab_base, pointers, offset + 1, count + 1, true)
+                },
+                false -> index_entries(slab, slab_base, pointers, offset + 1, count, nonzero)
+            }
+        }
+    };
+    result
+}
+
+trait PackingTests {
+    machine run()
+        reaches none
+        crashes? Trap;
+}
+
+machine check_packing(
+    pointers: @mutable [u64],
+    argv: bool8
+) -> PackState
+    reaches none
+{
+    let entries: [@[u8]; 128] = [
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B",
+        "A=B"
+    ];
+    mutable slab: [u8; 516];
+    mutable state: PackState = PackState { ok: true, position: 0 };
+    match argv {
+        true -> {
+            pack_argv_pointers(@mutable slab[..], 1000, "exe", @entries[..], pointers, @mutable state);
+        },
+        false -> {
+            pack_strings(@mutable slab[..260], 1000, @entries[..65], pointers, @mutable state, 0);
+        }
+    };
+    state
+}
+
+machine pack_past_old_limit()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 66];
+    let state: PackState = check_packing(@mutable pointers[..], false);
+    transition state.ok && state.position == 260 && pointers[64] == 1256 && pointers[65] == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reject_missing_terminator_slot()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 65];
+    let state: PackState = check_packing(@mutable pointers[..], false);
+    transition !state.ok && state.position == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine inherited_terminator()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 3];
+    let complete: bool8 = index_entries("A=B\0C=D\0", 1000, @mutable pointers[..], 0, 0, false);
+    transition complete && pointers[0] == 1000 && pointers[1] == 1004 && pointers[2] == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reject_truncated_environment()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 3];
+    let complete: bool8 = index_entries("A=B\0C=D", 1000, @mutable pointers[..], 0, 0, false);
+    let fits: bool8 = index_entries("A=B\0C=D\0", 1000, @mutable pointers[..2], 0, 0, false);
+    transition !complete && !fits {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine pack_many_arguments()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 130];
+    let state: PackState = check_packing(@mutable pointers[..], true);
+    transition state.ok && state.position == 516 && pointers[0] == 1000 && pointers[128] == 1512 && pointers[129] == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reject_missing_argv_slot()
+    satisfies PackingTests::run
+    reaches none
+    crashes? Trap
+{
+    mutable pointers: [u64; 129];
+    let state: PackState = check_packing(@mutable pointers[..], true);
+    transition !state.ok && state.position == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

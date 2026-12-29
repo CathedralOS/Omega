@@ -10,9 +10,6 @@
 
 use {omega}/language/core/process/program_launch.omg as authority;
 
-public const CONSOLE_MAX_ARGS: u64 = 127;
-public const CONSOLE_MAX_ENV: u64 = 64;
-
 public data ProcessErrorKind [copy] {
     case Other;
     case NotFound;

@@ -97,8 +97,7 @@ machine spawn_checked(
     reaches |authority|::ProgramLaunch
 {
     let valid: bool8 = executable.length > 0 && |console_process|::has_no_nul(executable) && |console_process|::has_no_nul(working_directory)
-        && arguments.length <= |console_process|::CONSOLE_MAX_ARGS && environment.length <= |console_process|::CONSOLE_MAX_ENV && |console_process|::all_slices_no_nul(arguments)
-        && |console_process|::all_slices_no_nul(environment);
+        && |console_process|::all_slices_no_nul(arguments) && |console_process|::all_slices_no_nul(environment);
     let outcome: |console_process|::SpawnOutcome = match valid {
         false -> |console_process|::SpawnOutcome::Error { kind: |console_process|::ProcessErrorKind::InvalidInput },
         true -> {

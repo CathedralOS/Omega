@@ -1,0 +1,8 @@
+use ranges.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "ranges" };
+    _ = builder.tests.group::<|ranges|::CpuRangeTests::parse>();
+}
