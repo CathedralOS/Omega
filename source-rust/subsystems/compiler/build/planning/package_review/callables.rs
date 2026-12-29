@@ -2855,7 +2855,7 @@ pub(super) fn declared_type(
         }
     }
     if let Some(owner) = public_owner
-        && let syntax_trees::types::TypeReferenceNode::Generic { .. } =
+        && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
             syntax.ast.type_references.type_reference(reference)
         && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
     {
@@ -2910,10 +2910,99 @@ pub(super) fn declared_type(
                 | Item::Use(_) => {}
             }
         }
+        for &arg_handle in syntax
+            .ast
+            .type_references
+            .type_reference_handles(*arguments)
+        {
+            check_variant_argument_visibility(declarations, files, arg_handle, owner, 0)?;
+        }
     }
     declarations
         .signature_type(files, reference)
         .map_err(unavailable)
+}
+
+fn check_variant_argument_visibility(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    public_owner: &str,
+    depth: usize,
+) -> Result<(), Vec<Diagnostic>> {
+    if depth > 32 {
+        return Err(unavailable("a bounded generic argument type"));
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    if let Some(arg_symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
+        && let Some((enum_owner, _)) = syntax.resolved.variant_owner(arg_symbol)
+    {
+        let mut enum_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(enum_owner)
+        });
+        if let (Some(enum_handle), None) = (enum_matches.next(), enum_matches.next())
+            && let syntax_trees::item::Item::Data(data) = ast.root_item(enum_handle)
+        {
+            let _ = signature_nominal(
+                declarations,
+                files,
+                &data.name,
+                data.is_public,
+                Some(public_owner),
+            )?;
+        }
+        return Ok(());
+    }
+    match ast.type_references.type_reference(reference) {
+        syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => {
+            for &child in ast.type_references.type_reference_handles(*arguments) {
+                check_variant_argument_visibility(
+                    declarations,
+                    files,
+                    child,
+                    public_owner,
+                    depth + 1,
+                )?;
+            }
+        }
+        syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+            check_variant_argument_visibility(
+                declarations,
+                files,
+                *referee,
+                public_owner,
+                depth + 1,
+            )?;
+        }
+        syntax_trees::types::TypeReferenceNode::Slice { element_type }
+        | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+            check_variant_argument_visibility(
+                declarations,
+                files,
+                *element_type,
+                public_owner,
+                depth + 1,
+            )?;
+        }
+        syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+            check_variant_argument_visibility(
+                declarations,
+                files,
+                *base_type,
+                public_owner,
+                depth + 1,
+            )?;
+        }
+        syntax_trees::types::TypeReferenceNode::Named(_)
+        | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+        | syntax_trees::types::TypeReferenceNode::Callable { .. }
+        | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+        | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+        | syntax_trees::types::TypeReferenceNode::Unit => {}
+    }
+    Ok(())
 }
 
 fn signature_nominal(

@@ -1150,3 +1150,79 @@ public machine leaks_private_predicate(raw_address: u64, flag: bool8) -> bool8
         "expected package review refusal, got:\n{diagnostic}"
     );
 }
+
+#[test]
+fn retains_unit_enum_case_const_generic_arguments_and_refuses_private_or_payload_cases() {
+    assert_retention_twin(
+        "pkgrev-unit-enum-const-arg",
+        UPDATE_LINUX,
+        r#"use {omega}/language/core/memory/region.omg;
+
+public data Mode [copy] {
+    case ReadOnly;
+    case ReadWrite;
+}
+
+public data Tagged<Value, const AccessMode: Mode> {
+    value: Value;
+}
+
+public data ClosedTagged = Tagged<u64, Mode::ReadWrite>;
+public data OpenTagged<Value> = Tagged<Value, Mode::ReadOnly>;
+
+public data Holder {
+    read_only: Tagged<u64, Mode::ReadOnly>;
+    read_write: ClosedTagged;
+}
+
+public data CoreModeCarrier<const AccessMode: |region|::Access> {
+    tag: u64;
+}
+
+public data ReadWriteCoreCarrier = CoreModeCarrier<|region|::Access::ReadWrite>;
+
+public machine combine(
+    holder: Holder,
+    open_value: OpenTagged<u64>,
+    core_carrier: ReadWriteCoreCarrier
+) -> u64 {
+    holder.read_only.value ^ holder.read_write.value ^ open_value.value ^ core_carrier.tag
+}
+"#,
+        r#"data HiddenMode [copy] {
+    case Secret;
+}
+
+data PrivateCarrier<const AccessMode: HiddenMode> {
+    value: u64;
+}
+
+public data LeakedCarrier = PrivateCarrier<HiddenMode::Secret>;
+"#,
+        "public type alias leaking private enum-case const generic argument must fail closed",
+        &["private declaration", "package review", "exposes private"],
+    );
+
+    assert_staged_update_refused(
+        "pkgrev-payload-enum-const-arg-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"public data PayloadMode [copy] {
+    case WithTag(tag: u64);
+}
+
+public data Carrier<const AccessMode: PayloadMode> {
+    value: u64;
+}
+
+public data BadCarrier = Carrier<PayloadMode::WithTag>;
+"#,
+            ),
+        ],
+        UPDATE_LINUX,
+        "payload-carrying enum variant used as const generic argument must fail closed",
+        &["package review", "const", "variant", "type", "error"],
+    );
+}
