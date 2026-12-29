@@ -55,6 +55,13 @@ public const PROV_ERR_BOUNDARY_DEMAND_BINDER_ORDER: u8 = 18u8;
 public const PROV_ERR_BOUNDARY_REALIZATION_PLAN: u8 = 19u8;
 public const PROV_ERR_BOUNDARY_REALIZATION_ROW: u8 = 20u8;
 public const PROV_ERR_BOUNDARY_REALIZATION_SHAPE: u8 = 21u8;
+public const PROV_ERR_BOUNDARY_GRANT_INVALID: u8 = 22u8;
+public const PROV_ERR_PROVIDER_APP_GRANT_UNACCEPTED: u8 = 23u8;
+
+// Executed boundary grant kinds matching `PackagePolicyBoundaryGrantKind` (schema v82).
+public const BOUNDARY_GRANT_KIND_PROVIDER: u8 = 0u8;
+public const BOUNDARY_GRANT_KIND_REQUIREMENT: u8 = 1u8;
+public const BOUNDARY_GRANT_KIND_ACCEPTED_MACHINE: u8 = 2u8;
 
 public data ForeignLocatorSummary [copy] {
     field1_start: u64;
@@ -169,6 +176,21 @@ public data BoundaryRealizationSummary [copy] {
     has_empty_application: bool8;
     kind: u8;
     callable_owner_matches: bool8;
+}
+
+public data BoundaryGrantSummary [copy] {
+    order_key: u64;
+    issuer_owner_kind: u8;
+    issuer_owner_pkg: u64;
+    issuer_path_nonempty: bool8;
+    grant_kind: u8;
+    subject_owner_kind: u8;
+    subject_owner_pkg: u64;
+    subject_path_nonempty: bool8;
+    subject_id: u64;
+    has_application: bool8;
+    application_nonempty: bool8;
+    application_id: u64;
 }
 
 machine bytes_valid_nonempty_no_nul(
@@ -1195,6 +1217,114 @@ public machine validate_boundary_applications(
                             }
                         }
                     }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors schema v82 `PackagePolicySelectedProviders::validate_canonical_structure`
+// checks over `boundary_grants`: strictly ordered, resolved issuer/subject, local
+// Build issuer package ownership, valid grant kind tag, and non-empty application
+// when present.
+public machine validate_boundary_grants(
+    package_id: u64,
+    grants: @[BoundaryGrantSummary]
+) -> u8
+    reaches none
+{
+    let ordered_ok: bool8 = match grants.length <= 1u64 {
+        true -> true,
+        false -> grants_ordered(grants, 1u64)
+    };
+    transition !ordered_ok {
+        true -> PROV_ERR_UNORDERED,
+        false -> check_grants(package_id, grants, 0u64)
+    }
+
+    machine grants_ordered(
+        grants: @[BoundaryGrantSummary],
+        index: u64
+    ) -> bool8
+        requires index >= 1u64 && index <= grants.length
+        terminates by grants.length - index
+    {
+        let outcome: bool8 = match index < grants.length {
+            false -> true,
+            true ->
+                match grants[index - 1u64].order_key < grants[index].order_key {
+                    false -> false,
+                    true -> grants_ordered(grants, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine check_grants(
+        package_id: u64,
+        grants: @[BoundaryGrantSummary],
+        index: u64
+    ) -> u8
+        requires index <= grants.length
+        terminates by grants.length - index
+    {
+        let outcome: u8 = match index < grants.length {
+            false -> PROV_OK,
+            true -> {
+                let grant: BoundaryGrantSummary = grants[index];
+                let kind_valid: bool8 = grant.grant_kind == BOUNDARY_GRANT_KIND_PROVIDER || grant.grant_kind == BOUNDARY_GRANT_KIND_REQUIREMENT
+                    || grant.grant_kind == BOUNDARY_GRANT_KIND_ACCEPTED_MACHINE;
+                let issuer_valid: bool8 = grant.issuer_owner_kind == |baseline_validation|::OWNER_KIND_PACKAGE && grant.issuer_owner_pkg == package_id
+                    && grant.issuer_path_nonempty;
+                let subject_resolved: bool8 = (grant.subject_owner_kind == |baseline_validation|::OWNER_KIND_PACKAGE || grant.subject_owner_kind == |baseline_validation|::OWNER_KIND_TOOLCHAIN)
+                    && grant.subject_path_nonempty;
+                let application_valid: bool8 = !grant.has_application || grant.application_nonempty;
+                match kind_valid && issuer_valid && subject_resolved && application_valid {
+                    false -> PROV_ERR_BOUNDARY_GRANT_INVALID,
+                    true -> check_grants(package_id, grants, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors schema v82 provider-application grant selector verification: every
+// `ProviderApplication(application)` grant on a selected provider plan must match
+// an exact executed `Provider` boundary grant for that plan's provider declaration.
+public machine validate_provider_application_grant_accepted(
+    has_provider_decl: bool8,
+    provider_decl_id: u64,
+    has_application: bool8,
+    application_id: u64,
+    grants: @[BoundaryGrantSummary]
+) -> u8
+    reaches none
+{
+    transition !has_provider_decl {
+        true -> PROV_ERR_PROVIDER_APP_GRANT_UNACCEPTED,
+        false -> scan_grants(provider_decl_id, has_application, application_id, grants, 0u64)
+    }
+
+    machine scan_grants(
+        provider_decl_id: u64,
+        has_application: bool8,
+        application_id: u64,
+        grants: @[BoundaryGrantSummary],
+        index: u64
+    ) -> u8
+        requires index <= grants.length
+        terminates by grants.length - index
+    {
+        let outcome: u8 = match index < grants.length {
+            false -> PROV_ERR_PROVIDER_APP_GRANT_UNACCEPTED,
+            true -> {
+                let accepted: BoundaryGrantSummary = grants[index];
+                let application_matches: bool8 = accepted.has_application == has_application && (!has_application || accepted.application_id == application_id);
+                match accepted.grant_kind == BOUNDARY_GRANT_KIND_PROVIDER && accepted.subject_id == provider_decl_id && application_matches {
+                    true -> PROV_OK,
+                    false -> scan_grants(provider_decl_id, has_application, application_id, grants, index + 1u64)
                 }
             }
         };

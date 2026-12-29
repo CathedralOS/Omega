@@ -11,6 +11,10 @@ use encoding/policy/record_policy_records_and_signatures.omg as record_signature
 use encoding/policy/framing_and_operator_policy.omg as framing;
 use encoding/callables/calling_and_representation.omg as calling;
 use encoding/policy/policy_rows.omg;
+use encoding/policy/policy_rows_encoding.omg;
+use validation/baseline_validation.omg;
+use validation/flat_declaration_uniqueness.omg;
+use validation/provider_and_boundary_validation.omg;
 use validation/permission_acceptance.omg as acceptance;
 use validation/public_and_callable_validation.omg as public_validation;
 use evidence.omg;
@@ -477,18 +481,27 @@ public machine test_component_envelopes_and_version_checks()
     mutable wire_buffer: [u8; 64];
     let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
 
-    // Round-trip every component envelope magic + version 81.
+    assert_true(|policy_rows|::PACKAGE_POLICY_BASELINE_VERSION == 82u16 && |policy_rows|::PACKAGE_POLICY_ROW_VERSION == 82u16);
+    assert_true(|encode_calling|::POLICY_ENVELOPE_VERSION == 82u16 && |baseline_validation|::PACKAGE_POLICY_BASELINE_VERSION == 82u16);
+    assert_true(|evidence|::PACKAGE_POLICY_BASELINE_VERSION == 82u16 && |evidence|::PACKAGE_POLICY_ROW_VERSION == 82u16);
     check_envelopes(0u8, @mutable wire_buffer[..], default_limits);
 
-    // Reject wrong version 80.
     let bad_version: EnvelopeHeaderOutcome = roundtrip_envelope_header(
         @mutable wire_buffer[..],
         |encode_calling|::callable_policy_magic(),
-        80u16,
+        81u16,
         |recovery_components|::COMPONENT_CALLABLE,
         default_limits
     );
     assert_true(bad_version.recover_status == |recovery_reader|::REC_ERR_UNSUPPORTED_VERSION);
+    let future_version: EnvelopeHeaderOutcome = roundtrip_envelope_header(
+        @mutable wire_buffer[..],
+        |encode_calling|::callable_policy_magic(),
+        83u16,
+        |recovery_components|::COMPONENT_CALLABLE,
+        default_limits
+    );
+    assert_true(future_version.recover_status == |recovery_reader|::REC_ERR_UNSUPPORTED_VERSION);
 
     // Reject mismatched envelope magic: longer representation envelope decoded as calling returns UNSUPPORTED_VERSION.
     let mismatched_magic: EnvelopeHeaderOutcome = roundtrip_envelope_header(
@@ -1078,9 +1091,10 @@ public machine test_wired_review_evidence_subpackages()
     assert_true(|evidence|::ev_rec_text_hex_nibble(97u8) == 10u8);
     assert_true(|evidence|::ev_rec_text_hex_nibble(122u8) > 15u8);
 
-    assert_true(|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 81u16));
-    assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 11u64, 81u16));
-    assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 80u16));
+    assert_true(|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, |evidence|::PACKAGE_POLICY_BASELINE_VERSION));
+    assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 11u64, |evidence|::PACKAGE_POLICY_BASELINE_VERSION));
+    assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 81u16));
+    assert_true(!|evidence|::ev_val_baseline_headers_ok(10u64, 10u64, 83u16));
 
     let callback_ordinals: [u32; 2] = [0u32, 2u32];
     let empty_ordinals: [u32; 0] = [];
@@ -1487,4 +1501,139 @@ public machine test_validate_structural_path_segments_unknown_kind_fails_closed(
 
     let unknown_segments: [|record_contracts|::StructuralPathSegmentRecord; 1] = [make_structural_path_segment(99u8, 0u64, 0u8)];
     assert_true(|record_contracts|::validate_structural_path_segments(@unknown_segments[..], 0u64, 1u64, 0u64, 0u64) == |record_contracts|::STRUCT_ERR_NODE_OUT_OF_BOUNDS);
+}
+
+public machine test_schema_82_boundary_grants_wire_and_validation()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 256];
+    mutable wire: [u8; 512];
+    let issuer_end: u64 = copy_into_pool("build.omg::build", @mutable pool[..], 0u64);
+    assert_true(issuer_end == 16u64);
+    let subject_end: u64 = copy_into_pool("main.omg::Bytes::allocate", @mutable pool[..], issuer_end);
+    assert_true(subject_end == 41u64);
+    let app_end: u64 = copy_into_pool("static-application(u64)", @mutable pool[..], subject_end);
+    assert_true(app_end == 64u64);
+
+    let issuer_id: |encode_calling|::NominalIdentityRecord = make_nominal_identity(|encode_calling|::NOMINAL_OWNER_PACKAGE, 0x41u8, 0u64, issuer_end);
+    let subject_id: |encode_calling|::NominalIdentityRecord = make_nominal_identity(
+        |encode_calling|::NOMINAL_OWNER_PACKAGE,
+        0x41u8,
+        issuer_end,
+        subject_end - issuer_end
+    );
+    let grants: [|encode_providers|::BoundaryGrantRecord; 2] = [
+        |encode_providers|::BoundaryGrantRecord {
+            issuer: issuer_id,
+            grant_kind: |encode_providers|::BOUNDARY_GRANT_PROVIDER,
+            subject: subject_id,
+            has_application: true,
+            application_start: subject_end,
+            application_length: app_end - subject_end
+        },
+        |encode_providers|::BoundaryGrantRecord {
+            issuer: issuer_id,
+            grant_kind: |encode_providers|::BOUNDARY_GRANT_BOUNDARY_REQUIREMENT,
+            subject: subject_id,
+            has_application: false,
+            application_start: 0u64,
+            application_length: 0u64
+        }
+    ];
+
+    mutable writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    assert_true(|encode_providers|::encode_boundary_grants(@mutable writer, @mutable wire[..], @pool[..], @grants[..]) == |encode_calling|::ENCODE_STATUS_OK);
+    let written: u64 = writer.byte_offset;
+    assert_true(written <= 512u64);
+
+    let default_limits: |recovery_reader|::PackagePolicyRecoveryLimits = |recovery_reader|::recovery_limits_default();
+    mutable recovery: |recovery_reader|::PolicyRecoveryReader = init_recovery_reader(written, default_limits);
+    let count_read: |recovery_reader|::ReadU64Result = |recovery_reader|::reader_u64(@mutable recovery, @wire[..]);
+    assert_true(count_read.status == |recovery_reader|::REC_OK && count_read.value == 2u64);
+
+    let decoded_first: |recovery_components|::DecodedBoundaryGrant = |recovery_components|::recover_boundary_grant(@mutable recovery, @wire[..]);
+    assert_true(decoded_first.status == |recovery_reader|::REC_OK && decoded_first.grant.grant_kind == |encode_providers|::BOUNDARY_GRANT_PROVIDER
+        && decoded_first.grant.has_application && decoded_first.grant.application_length == app_end - subject_end);
+    let decoded_second: |recovery_components|::DecodedBoundaryGrant = |recovery_components|::recover_boundary_grant(@mutable recovery, @wire[..]);
+    assert_true(decoded_second.status == |recovery_reader|::REC_OK && decoded_second.grant.grant_kind == |encode_providers|::BOUNDARY_GRANT_BOUNDARY_REQUIREMENT
+        && !decoded_second.grant.has_application);
+    assert_true(|recovery_reader|::reader_finish(@recovery) == |recovery_reader|::REC_OK);
+
+    // Negative twin: unknown boundary grant kind tag (3) fails closed in encoder.
+    mutable bad_grant: |encode_providers|::BoundaryGrantRecord = grants[0u64];
+    bad_grant.grant_kind = 3u8;
+    mutable bad_writer: |encode_calling|::PolicyBinaryWriter = |encode_calling|::writer_new(512u64, 16u64);
+    assert_true(|encode_providers|::encode_boundary_grant(@mutable bad_writer, @mutable wire[..], @pool[..], bad_grant) == |encode_calling|::ENCODE_STATUS_INVALID_TAG);
+
+    // Structural validation: strictly ordered local Build grants pass; duplicate, foreign issuer,
+    // empty Some("") application, and unaccepted provider application grant all fail closed.
+    let summary_first: |provider_and_boundary_validation|::BoundaryGrantSummary = |provider_and_boundary_validation|::BoundaryGrantSummary {
+        order_key: 10u64,
+        issuer_owner_kind: |baseline_validation|::OWNER_KIND_PACKAGE,
+        issuer_owner_pkg: 7u64,
+        issuer_path_nonempty: true,
+        grant_kind: |provider_and_boundary_validation|::BOUNDARY_GRANT_KIND_PROVIDER,
+        subject_owner_kind: |baseline_validation|::OWNER_KIND_PACKAGE,
+        subject_owner_pkg: 7u64,
+        subject_path_nonempty: true,
+        subject_id: 500u64,
+        has_application: true,
+        application_nonempty: true,
+        application_id: 900u64
+    };
+    let summary_second: |provider_and_boundary_validation|::BoundaryGrantSummary = |provider_and_boundary_validation|::BoundaryGrantSummary {
+        order_key: 20u64,
+        issuer_owner_kind: |baseline_validation|::OWNER_KIND_PACKAGE,
+        issuer_owner_pkg: 7u64,
+        issuer_path_nonempty: true,
+        grant_kind: |provider_and_boundary_validation|::BOUNDARY_GRANT_KIND_REQUIREMENT,
+        subject_owner_kind: |baseline_validation|::OWNER_KIND_PACKAGE,
+        subject_owner_pkg: 7u64,
+        subject_path_nonempty: true,
+        subject_id: 501u64,
+        has_application: false,
+        application_nonempty: false,
+        application_id: 0u64
+    };
+    let valid_summaries: [|provider_and_boundary_validation|::BoundaryGrantSummary; 2] = [summary_first, summary_second];
+    assert_true(|evidence|::ev_validate_boundary_grants(7u64, @valid_summaries[..]) == |provider_and_boundary_validation|::PROV_OK);
+    assert_true(|provider_and_boundary_validation|::validate_provider_application_grant_accepted(true, 500u64, true, 900u64, @valid_summaries[..]) == |provider_and_boundary_validation|::PROV_OK);
+    assert_true(|provider_and_boundary_validation|::validate_provider_application_grant_accepted(true, 500u64, true, 901u64, @valid_summaries[..]) == |provider_and_boundary_validation|::PROV_ERR_PROVIDER_APP_GRANT_UNACCEPTED);
+    assert_true(|provider_and_boundary_validation|::validate_provider_application_grant_accepted(false, 500u64, true, 900u64, @valid_summaries[..]) == |provider_and_boundary_validation|::PROV_ERR_PROVIDER_APP_GRANT_UNACCEPTED);
+
+    let duplicate_summaries: [|provider_and_boundary_validation|::BoundaryGrantSummary; 2] = [summary_first, summary_first];
+    assert_true(|evidence|::ev_validate_boundary_grants(7u64, @duplicate_summaries[..]) == |provider_and_boundary_validation|::PROV_ERR_UNORDERED);
+
+    mutable foreign_issuer: |provider_and_boundary_validation|::BoundaryGrantSummary = summary_first;
+    foreign_issuer.issuer_owner_pkg = 8u64;
+    let foreign_list: [|provider_and_boundary_validation|::BoundaryGrantSummary; 1] = [foreign_issuer];
+    assert_true(|evidence|::ev_validate_boundary_grants(7u64, @foreign_list[..]) == |provider_and_boundary_validation|::PROV_ERR_BOUNDARY_GRANT_INVALID);
+
+    mutable empty_app: |provider_and_boundary_validation|::BoundaryGrantSummary = summary_first;
+    empty_app.application_nonempty = false;
+    let empty_app_list: [|provider_and_boundary_validation|::BoundaryGrantSummary; 1] = [empty_app];
+    assert_true(|evidence|::ev_validate_boundary_grants(7u64, @empty_app_list[..]) == |provider_and_boundary_validation|::PROV_ERR_BOUNDARY_GRANT_INVALID);
+}
+
+public machine test_policy_row_versions_and_requirement_uniqueness()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    assert_true(|policy_rows_encoding|::is_current_schema_version(82u16));
+    assert_true(!|policy_rows_encoding|::is_current_schema_version(81u16));
+    assert_true(!|policy_rows_encoding|::is_current_schema_version(83u16));
+    let requirement_ids: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable requirement_scratch: [u64; 3];
+    let unique_result: |flat_declaration_uniqueness|::UniquenessResult = |evidence|::ev_check_unique_requirement_ids(
+        @requirement_ids[..],
+        @mutable requirement_scratch[..]
+    );
+    assert_true(unique_result.status == |flat_declaration_uniqueness|::DECL_OK && unique_result.fast_path);
+    let duplicate_ids: [u64; 3] = [30u64, 10u64, 30u64];
+    let duplicate_result: |flat_declaration_uniqueness|::UniquenessResult = |evidence|::ev_check_unique_requirement_ids(
+        @duplicate_ids[..],
+        @mutable requirement_scratch[..]
+    );
+    assert_true(duplicate_result.status == |flat_declaration_uniqueness|::DECL_ERR_DUPLICATE && !duplicate_result.fast_path);
 }

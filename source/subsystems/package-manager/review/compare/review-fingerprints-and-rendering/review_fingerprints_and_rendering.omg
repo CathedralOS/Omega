@@ -1,76 +1,11 @@
 // Package entry point for `package-manager/review/compare/review-fingerprints-and-rendering`.
 //
 // Directory map:
-// - `comparison_fingerprints.omg` — review comparison commitment fingerprints
-// - `review_rendering.omg`        — review diff and summary rendering
+// - `review_rendering.omg` — review diff and summary rendering
+//
+// Canonical BLAKE3 comparison fingerprinting lives in ../diff/fingerprints.omg.
 
-use comparison_fingerprints.omg;
 use review_rendering.omg as rend;
-
-public machine review_fingerprints_derive_commitment(
-    domain: u64,
-    seed: u64
-) -> u64 {
-    |comparison_fingerprints|::derive_commitment(domain, seed)
-}
-
-public machine review_fingerprints_package_context_slice(
-    state: @mutable |comparison_fingerprints|::HashState,
-    key_id: u64,
-    baseline_context: |comparison_fingerprints|::CheckedContextInput,
-    baseline_rows: @[|comparison_fingerprints|::AcceptanceRowInput],
-    baseline_count: u64,
-    candidate: |comparison_fingerprints|::CandidateReviewInput,
-    candidate_rows: @[|comparison_fingerprints|::AcceptanceRowInput],
-    candidate_count: u64,
-    timings_enabled: bool8
-) -> |comparison_fingerprints|::PackageContextMetrics {
-    |comparison_fingerprints|::package_context_slice(
-        state,
-        key_id,
-        baseline_context,
-        baseline_rows,
-        baseline_count,
-        candidate,
-        candidate_rows,
-        candidate_count,
-        timings_enabled
-    )
-}
-
-public machine review_fingerprints_finish_package_with_scratch(
-    context_fp: u64,
-    key_id: u64,
-    has_base_path: bool8,
-    base_path_fp: u64,
-    has_cand_path: bool8,
-    cand_path_fp: u64,
-    base_context_digest: u64,
-    cand_context_digest: u64,
-    source_changed: bool8,
-    assoc_changed: bool8,
-    audit_recommended: bool8,
-    rows: @[|comparison_fingerprints|::RowDeltaInput],
-    row_count: u64,
-    row_fingerprints_out: @mutable [u64]
-) -> |comparison_fingerprints|::FinishPackageSummary {
-    |comparison_fingerprints|::finish_package_with_scratch(
-        context_fp,
-        key_id,
-        has_base_path,
-        base_path_fp,
-        has_cand_path,
-        cand_path_fp,
-        base_context_digest,
-        cand_context_digest,
-        source_changed,
-        assoc_changed,
-        audit_recommended,
-        rows,
-        row_count,
-        row_fingerprints_out
-    )
-}
 
 public machine review_rendering_buf_new(
 ) -> |rend|::RenderBuf {

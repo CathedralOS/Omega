@@ -35,6 +35,10 @@ public const GRANT_SELECTOR_PLAN_NAME: u8 = 0u8;
 public const GRANT_SELECTOR_PROVIDER_SLOT: u8 = 1u8;
 public const GRANT_SELECTOR_PROVIDER_APPLICATION: u8 = 2u8;
 
+public const BOUNDARY_GRANT_PROVIDER: u8 = 0u8;
+public const BOUNDARY_GRANT_BOUNDARY_REQUIREMENT: u8 = 1u8;
+public const BOUNDARY_GRANT_ACCEPTED_MACHINE: u8 = 2u8;
+
 public const PROVIDER_AUTHORITY_BUILD_OVERRIDE: u8 = 0u8;
 public const PROVIDER_AUTHORITY_TARGET_DEFAULT: u8 = 1u8;
 public const PROVIDER_COVERAGE_COMPLETE_FAMILY: u8 = 0u8;
@@ -224,6 +228,15 @@ public data CallableContractHeader [copy] {
     has_binding: bool8;
     binding_start: u64;
     binding_length: u64;
+}
+
+public data BoundaryGrantRecord [copy] {
+    issuer: |encode_callable_and_calling|::NominalIdentityRecord;
+    grant_kind: u8;
+    subject: |encode_callable_and_calling|::NominalIdentityRecord;
+    has_application: bool8;
+    application_start: u64;
+    application_length: u64;
 }
 
 public machine selected_provider_policy_magic(
@@ -1047,4 +1060,98 @@ public machine encode_conformance_const_argument(
         }
     };
     outcome
+}
+
+// Version 82 `selected_providers.boundary_grants` item encoder.
+// Mirrors `encoding/encode/selected_providers/selected_providers.rs`.
+public machine encode_boundary_grant(
+    writer: @mutable |encode_callable_and_calling|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    grant: BoundaryGrantRecord
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match grant.grant_kind > BOUNDARY_GRANT_ACCEPTED_MACHINE {
+        true -> {
+            writer.status = |encode_callable_and_calling|::ENCODE_STATUS_INVALID_TAG;
+            |encode_callable_and_calling|::ENCODE_STATUS_INVALID_TAG
+        },
+        false -> {
+            let issuer_status: u8 = |encode_callable_and_calling|::encode_nominal_identity(writer, output_buffer, text_pool, grant.issuer);
+            match issuer_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+                true -> issuer_status,
+                false -> {
+                    let kind_status: u8 = |encode_callable_and_calling|::writer_push_u8(writer, output_buffer, grant.grant_kind);
+                    match kind_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+                        true -> kind_status,
+                        false -> {
+                            let subject_status: u8 = |encode_callable_and_calling|::encode_nominal_identity(writer, output_buffer, text_pool, grant.subject);
+                            match subject_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+                                true -> subject_status,
+                                false ->
+                                    match grant.has_application {
+                                        false -> |encode_callable_and_calling|::writer_push_u8(writer, output_buffer, 0u8),
+                                        true -> {
+                                            let present_status: u8 = |encode_callable_and_calling|::writer_push_u8(writer, output_buffer, 1u8);
+                                            match present_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+                                                true -> present_status,
+                                                false ->
+                                                    |encode_callable_and_calling|::writer_push_framed_pool_span(
+                                                        writer,
+                                                        output_buffer,
+                                                        text_pool,
+                                                        grant.application_start,
+                                                        grant.application_length
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine encode_boundary_grants(
+    writer: @mutable |encode_callable_and_calling|::PolicyBinaryWriter,
+    output_buffer: @mutable [u8],
+    text_pool: @[u8],
+    grants: @[BoundaryGrantRecord]
+) -> u8
+    reaches none
+{
+    let count_status: u8 = |encode_callable_and_calling|::writer_push_u64_le(writer, output_buffer, grants.length);
+    transition count_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+        true -> count_status,
+        false -> encode_grants_loop(writer, output_buffer, text_pool, grants, 0u64)
+    }
+
+    machine encode_grants_loop(
+        inner_writer: @mutable |encode_callable_and_calling|::PolicyBinaryWriter,
+        inner_output: @mutable [u8],
+        inner_pool: @[u8],
+        inner_grants: @[BoundaryGrantRecord],
+        grant_index: u64
+    ) -> u8
+        requires grant_index <= inner_grants.length
+        terminates by inner_grants.length - grant_index
+        reaches none
+    {
+        let outcome: u8 = match grant_index == inner_grants.length {
+            true -> |encode_callable_and_calling|::ENCODE_STATUS_OK,
+            false -> {
+                let item_status: u8 = encode_boundary_grant(inner_writer, inner_output, inner_pool, inner_grants[grant_index]);
+                match item_status != |encode_callable_and_calling|::ENCODE_STATUS_OK {
+                    true -> item_status,
+                    false -> encode_grants_loop(inner_writer, inner_output, inner_pool, inner_grants, grant_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }

@@ -15,6 +15,7 @@ use {package_manager_review_compare}/diff/merge.omg as compare_merge;
 use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/reports/package_change.omg as package_change_gate;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
+use {review_evidence}/evidence.omg as review_evidence;
 use {wire}/hashes/digest_encoder.omg;
 
 public const COMPARISON_STATUS_OK: u8 = 0u8;
@@ -141,7 +142,7 @@ public machine compare_lockfile_summaries(
                     let targets_added_mask: u64 = candidate_target_mask & (baseline_target_mask ^ all_bits);
                     let targets_removed_mask: u64 = baseline_target_mask & (candidate_target_mask ^ all_bits);
                     let context_fingerprint: [u8; 32] = compute_comparison_context_fingerprint(
-                        |compare_fingerprints|::ROW_CHANGE_VERSION,
+                        |review_evidence|::PACKAGE_POLICY_ROW_VERSION,
                         true,
                         baseline_text,
                         candidate_text
@@ -297,7 +298,7 @@ public machine evaluate_upgrade_review_diff_with_scratch(
                                     mutable encoder: |digest_encoder|::DomainDigestEncoder;
                                     |compare_fingerprints|::init_comparison_context(
                                         @mutable encoder,
-                                        |compare_fingerprints|::ROW_CHANGE_VERSION,
+                                        |review_evidence|::PACKAGE_POLICY_ROW_VERSION,
                                         has_baseline,
                                         baseline_source_bytes,
                                         candidate_source_bytes

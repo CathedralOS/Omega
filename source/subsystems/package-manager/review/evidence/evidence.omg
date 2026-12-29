@@ -8,23 +8,19 @@
 // - `validation/`: baseline and permission-acceptance validation.
 // - `evidence.omg`: unified package entrypoints wiring direct modules and child subpackages.
 //
-// Parent facade wiring all 18 `package-manager/review/evidence` child subpackages
-// (4 direct + 14 nested `encoding/*`, `recovery/*`, `validation/*`) and all 15
-// direct modules (`encoding/*` (8), `recovery/*` (3), `validation/*` (4)) into
+// Parent facade wiring all 14 `package-manager/review/evidence` child subpackages
+// (2 direct + 12 nested `encoding/*`, `recovery/*`, `validation/*`) and all 17
+// direct modules (`encoding/*` (9), `recovery/*` (3), `validation/*` (5)) into
 // `review_evidence`.
 
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
-use {pm_review_evidence_membership_and_acceptance}/review_evidence_membership_and_acceptance.omg;
 use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg;
-use {pm_review_evidence_rows_and_text}/review_evidence_rows_and_text.omg as ev_rows;
 use {review_evidence_baseline_and_domain_encoding}/baseline_and_domain_encoding.omg as enc_base;
 use {encoder_and_declarations}/encoder_and_declarations.omg as enc_decl;
 use {framing_and_permission_acceptance}/bounded_reader_and_escaped_atoms.omg as enc_frame;
-use {policy_rows_encoding}/policy_rows_encoding.omg as enc_rows;
 use {recovery_clauses_and_external}/recovery_clauses_and_external.omg;
 use {review_evidence_recovery_terminal_and_physical_calling}/recovery_terminal_and_physical_calling.omg as rec_term;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg;
-use {review_evidence_baseline_and_external_checks}/baseline_and_external_checks.omg as val_base;
 use {baseline_inventory_and_data_validation}/baseline_inventory_and_data_validation.omg;
 use {review_evidence_provider_and_calling_checks}/provider_and_calling_checks.omg as val_prov;
 use {review_evidence_public_and_signature_checks}/public_and_signature_checks.omg;
@@ -36,6 +32,7 @@ use encoding/callables/encode_callable_and_calling.omg;
 use encoding/callables/encode_public_providers_and_values.omg;
 use encoding/policy/framing_and_operator_policy.omg;
 use encoding/policy/policy_rows.omg;
+use encoding/policy/policy_rows_encoding.omg as enc_rows;
 use encoding/policy/record_contracts_and_expressions.omg;
 use encoding/policy/record_policy_records_and_signatures.omg;
 use encoding/policy/text_encoder_and_membership.omg;
@@ -43,9 +40,13 @@ use recovery/recovery_calling_and_clauses.omg;
 use recovery/recovery_policy_components.omg;
 use recovery/recovery_reader_and_intrinsics.omg;
 use validation/baseline_validation.omg;
+use validation/flat_declaration_uniqueness.omg;
 use validation/permission_acceptance.omg;
 use validation/provider_and_boundary_validation.omg;
 use validation/public_and_callable_validation.omg;
+
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_BASELINE_VERSION;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_ROW_VERSION;
 
 public machine ev_keys_unique_u64(
     keys: @[u64]
@@ -57,7 +58,16 @@ public machine ev_keys_unique_u64(
 public machine ev_parse_canonical_u32_ordinal(
     buffer: @[u8]
 ) -> bool8 {
-    |review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(buffer)
+    |text_encoder_and_membership|::parse_ordinal(buffer)
+}
+
+public machine ev_check_unique_requirement_ids(
+    ids: @[u64],
+    scratch: @mutable [u64]
+) -> |flat_declaration_uniqueness|::UniquenessResult
+    requires ids.length <= scratch.length
+{
+    |flat_declaration_uniqueness|::check_unique_requirement_ids(ids, scratch)
 }
 
 public machine ev_bound_max_depth(
@@ -72,7 +82,7 @@ public machine ev_bound_max_depth(
 public machine ev_is_valid_row_kind_tag(
     tag: u8
 ) -> bool8 {
-    |ev_rows|::is_valid_row_kind_tag(tag)
+    |policy_rows|::is_valid_row_kind_tag(tag)
 }
 
 public machine ev_enc_baseline_slice_push_u8_ok(
@@ -152,7 +162,7 @@ public machine ev_val_baseline_headers_ok(
     callables_package: u64,
     schema_version: u16
 ) -> bool8 {
-    let header: |val_base|::BaselineHeaderSummary = |val_base|::BaselineHeaderSummary {
+    let header: |baseline_validation|::BaselineHeaderSummary = |baseline_validation|::BaselineHeaderSummary {
         package_identity: package_identity,
         callables_package: callables_package,
         providers_package: package_identity,
@@ -165,7 +175,14 @@ public machine ev_val_baseline_headers_ok(
         terminal_target: 2u8,
         representation_target: 2u8
     };
-    |val_base|::validate_baseline_headers(header) == |val_base|::BASELINE_OK
+    |baseline_validation|::validate_baseline_headers(header) == |baseline_validation|::BASELINE_OK
+}
+
+public machine ev_validate_boundary_grants(
+    package_id: u64,
+    grants: @[|provider_and_boundary_validation|::BoundaryGrantSummary]
+) -> u8 {
+    |provider_and_boundary_validation|::validate_boundary_grants(package_id, grants)
 }
 
 public machine ev_val_inventory_omitted_callback_count(

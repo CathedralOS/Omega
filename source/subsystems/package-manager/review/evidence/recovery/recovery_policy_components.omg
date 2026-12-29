@@ -71,6 +71,11 @@ public data DecodedProviderGrantSelector [copy] {
     application_length: u64;
 }
 
+public data DecodedBoundaryGrant [copy] {
+    status: u8;
+    grant: |encode_public_providers_and_values|::BoundaryGrantRecord;
+}
+
 public machine component_envelope_magic(
     component_kind: u8
 ) -> @[u8]
@@ -756,6 +761,94 @@ public machine recover_provider_grant_selector(
                         application_length: 0u64
                     }
             }
+    };
+    outcome
+}
+
+// Version 82 `selected_providers.boundary_grants` item recovery.
+// Mirrors `encoding/recovery/policy/components/selected_providers.rs`.
+public machine recover_boundary_grant(
+    recovery_reader: @mutable |reader|::PolicyRecoveryReader,
+    input_bytes: @[u8]
+) -> DecodedBoundaryGrant
+    reaches none
+{
+    mutable empty_digest: [u8; 32];
+    let empty_nominal: |encode_callable_and_calling|::NominalIdentityRecord = |encode_callable_and_calling|::NominalIdentityRecord {
+        owner_kind: |encode_callable_and_calling|::NOMINAL_OWNER_UNRESOLVED,
+        owner_digest: empty_digest,
+        path_start: 0u64,
+        path_length: 0u64
+    };
+    let empty_grant: |encode_public_providers_and_values|::BoundaryGrantRecord = |encode_public_providers_and_values|::BoundaryGrantRecord {
+        issuer: empty_nominal,
+        grant_kind: 0u8,
+        subject: empty_nominal,
+        has_application: false,
+        application_start: 0u64,
+        application_length: 0u64
+    };
+    let issuer_decoded: |recovery_calling_and_clauses|::DecodedNominalIdentity = |recovery_calling_and_clauses|::recover_nominal_identity(
+        recovery_reader,
+        input_bytes
+    );
+    let outcome: DecodedBoundaryGrant = match issuer_decoded.status != |reader|::REC_OK {
+        true -> DecodedBoundaryGrant { status: issuer_decoded.status, grant: empty_grant },
+        false -> {
+            let kind_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+            match kind_result.status != |reader|::REC_OK {
+                true -> DecodedBoundaryGrant { status: kind_result.status, grant: empty_grant },
+                false ->
+                    match kind_result.value > |encode_public_providers_and_values|::BOUNDARY_GRANT_ACCEPTED_MACHINE {
+                        true -> DecodedBoundaryGrant { status: |reader|::REC_ERR_INVALID_TAG, grant: empty_grant },
+                        false -> {
+                            let subject_decoded: |recovery_calling_and_clauses|::DecodedNominalIdentity = |recovery_calling_and_clauses|::recover_nominal_identity(
+                                recovery_reader,
+                                input_bytes
+                            );
+                            match subject_decoded.status != |reader|::REC_OK {
+                                true -> DecodedBoundaryGrant { status: subject_decoded.status, grant: empty_grant },
+                                false -> {
+                                    let opt_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
+                                    match opt_result.status != |reader|::REC_OK {
+                                        true -> DecodedBoundaryGrant { status: opt_result.status, grant: empty_grant },
+                                        false ->
+                                            match opt_result.value {
+                                                0u8 ->
+                                                    DecodedBoundaryGrant {
+                                                        status: |reader|::REC_OK,
+                                                        grant: |encode_public_providers_and_values|::BoundaryGrantRecord {
+                                                            issuer: issuer_decoded.identity,
+                                                            grant_kind: kind_result.value,
+                                                            subject: subject_decoded.identity,
+                                                            has_application: false,
+                                                            application_start: 0u64,
+                                                            application_length: 0u64
+                                                        }
+                                                    },
+                                                1u8 -> {
+                                                    let app_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
+                                                    DecodedBoundaryGrant {
+                                                        status: app_span.status,
+                                                        grant: |encode_public_providers_and_values|::BoundaryGrantRecord {
+                                                            issuer: issuer_decoded.identity,
+                                                            grant_kind: kind_result.value,
+                                                            subject: subject_decoded.identity,
+                                                            has_application: true,
+                                                            application_start: app_span.start,
+                                                            application_length: app_span.len
+                                                        }
+                                                    }
+                                                },
+                                                _ -> DecodedBoundaryGrant { status: |reader|::REC_ERR_INVALID_TAG, grant: empty_grant }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     };
     outcome
 }
