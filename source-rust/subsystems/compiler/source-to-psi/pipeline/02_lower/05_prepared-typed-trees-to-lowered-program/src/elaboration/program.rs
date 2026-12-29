@@ -1438,8 +1438,17 @@ pub(crate) fn finish_side_table_storage(
         worker_budget::purge_phase_memory();
     }
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
-    let carried =
-        references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
+    let analyses =
+        terminal_semantics::ModuleAnalyses::new_for_storage(&program.module, parallel)
+            .map_err(|error| references::results::graph_unavailable(&program.module, error))?;
+    let carried = references::results::publish(
+        program,
+        &[],
+        finished_slots,
+        Some(analyses.into_reusable()),
+        seeded_semantics,
+        parallel,
+    )?;
     let mut retained_analyses = finish_storage(
         diagnostic,
         program,

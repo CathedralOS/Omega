@@ -291,7 +291,10 @@ fn shared_claim_catalogue_matches_standalone_across_reusable_and_rejects_duplica
 fn assert_tile_parity(module: &TerminalModule, eligible: bool) {
     let mut analyses = ModuleAnalyses::new(module).unwrap();
     analyses.prepare_tiles(true);
-    assert_eq!(analyses.tile_summary(0).is_some(), eligible);
+    assert_eq!(
+        analyses.tile_summary(0).unwrap().block_masks_valid(),
+        eligible
+    );
     for kind in super::KINDS {
         let expected =
             crate::descriptor_results::terminal_graph_closure(module, [id(ROOT)], kind, &[])
@@ -363,6 +366,10 @@ fn recursive_and_dynamic_calls_use_general_machine_plan() {
     let mut module = affine_module();
     module.machines[1] = machine(SELECTING, vec![call(1, ROOT)]);
     assert_tile_parity(&module, false);
+    let analyses = ModuleAnalyses::new_for_storage(&module, true).unwrap();
+    assert_eq!(analyses.tiles().callees(1), &[0]);
+    assert!(analyses.tile_summary(0).unwrap().has_end_work());
+    assert!(!analyses.tile_summary(0).unwrap().initial_live_valid());
     let dynamic = terminal_psi::Operation::unsuspended(
         semantic_vocabulary::OperationId::new(1).unwrap(),
         terminal_psi::OperationResult::Unit,
@@ -379,22 +386,110 @@ fn recursive_and_dynamic_calls_use_general_machine_plan() {
         },
     );
     module.machines[0] = machine(ROOT, vec![dynamic]);
+    let analyses = ModuleAnalyses::new_for_storage(&module, true).unwrap();
+    assert!(analyses.tile_summary(0).unwrap().has_dynamic_call());
+    assert!(
+        analyses
+            .reference_end_affected_machines(&[], &[id(ROOT)])
+            .is_none()
+    );
     assert_tile_parity(&module, false);
 }
 
 #[test]
-fn local_edits_discard_only_the_edited_tile() {
+fn local_edits_refresh_the_edited_tile_and_reset_providers() {
     let mut module = affine_module();
     let mut analyses = ModuleAnalyses::new(&module).unwrap();
     analyses.prepare_tiles(false);
     assert!(analyses.tile_summary(0).is_some());
+    assert_eq!(analyses.tiles().callees(0), &[1]);
+    let _ = analyses.boundary_providers();
+    assert!(analyses.boundary_providers.get().is_some());
     let reusable = analyses.into_reusable();
     module.machines[0] = machine(ROOT, Vec::new());
     let rebound = ModuleAnalyses::from_reusable_split(&module, reusable, &[0], &[]).unwrap();
-    assert!(rebound.tile_summary(0).is_none());
+    assert!(rebound.tile_summary(0).is_some());
+    assert!(rebound.tiles().callees(0).is_empty());
+    assert!(rebound.boundary_providers.get().is_none());
     assert!(rebound.tile_summary(1).is_some());
     assert_eq!(
         answers(&rebound.affine(id(ROOT)).unwrap()),
         alone(&module, ROOT)
     );
+}
+
+#[test]
+fn large_body_keeps_callees_and_conditional_reference_premises() {
+    use semantic_vocabulary::{BlockId, EdgeId, ScalarType, ValueId};
+    let mut module = affine_module();
+    let root = &mut module.machines[0];
+    root.contract
+        .parameters
+        .push(terminal_psi::ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        });
+    root.contract.result = terminal_psi::TerminalMachineResult::Structural(
+        terminal_psi::StructuralResultDeclaration {
+            place: PlaceId::new(2).unwrap(),
+            structural_type: StructuralTypeId::new(REFERENCE).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Default::default(),
+            projected_qualifications: Default::default(),
+            reference_sources: Default::default(),
+        },
+    );
+    let edge = |raw| terminal_psi::SuccessorEdge {
+        edge: EdgeId::new(raw).unwrap(),
+        target: BlockId::new(1).unwrap(),
+        arguments: Default::default(),
+        erased_arguments: Default::default(),
+        erased_proof_arguments: Default::default(),
+        structural_arguments: Default::default(),
+        cleanup_actions: Default::default(),
+    };
+    let mut blocks = vec![root.blocks[0].clone(); 65];
+    for (slot, block) in blocks.iter_mut().enumerate() {
+        block.id = BlockId::new(slot as u64 + 1).unwrap();
+    }
+    blocks[64].terminator = terminal_psi::Terminator::Conditional {
+        condition: ValueId::new(1).unwrap(),
+        when_true: edge(2).into(),
+        when_false: edge(3).into(),
+    };
+    root.blocks = blocks.into();
+    let analyses = ModuleAnalyses::new_for_storage(&module, true).unwrap();
+    let summary = analyses.tile_summary(0).unwrap();
+    assert!(summary.scalar_premises_needed() && summary.result_ref_work());
+    assert!(!summary.block_masks_valid() && !summary.initial_live_valid());
+    assert_eq!(analyses.tiles().callees(0), &[1]);
+}
+
+#[test]
+fn default_obligations_follow_the_referent_of_a_borrowed_parameter() {
+    let mut module = affine_module();
+    module.types.structural_types[0].shape =
+        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Boolean);
+    let read = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
+            id: semantic_vocabulary::ValueId::new(1).unwrap(),
+            scalar_type: semantic_vocabulary::ScalarType::Boolean,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        }),
+        terminal_psi::OperationKind::PrimitiveScalarRead {
+            source: PlaceId::new(1).unwrap(),
+            path: vec![terminal_psi::StructuralPathSegment::Referent],
+        },
+    );
+    module.machines[0].blocks[0].operations = vec![read].into();
+    let analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+    assert!(!analyses.tile_summary(0).unwrap().default_work());
+    module.types.structural_types[0]
+        .requires
+        .push(semantic_vocabulary::Proposition::Truth);
+    let analyses = ModuleAnalyses::new_for_storage(&module, true).unwrap();
+    assert!(analyses.tile_summary(0).unwrap().default_work());
+    assert!(!analyses.tile_summary(1).unwrap().default_work());
 }

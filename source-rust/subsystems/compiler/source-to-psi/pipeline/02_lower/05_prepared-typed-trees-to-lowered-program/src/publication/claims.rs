@@ -3,50 +3,13 @@
 // checks them independently.
 
 use crate::{MachineNames, MachineSources};
-use semantic_vocabulary::{ClaimId, MachineId, StructuralTypeId};
+use semantic_vocabulary::{ClaimId, MachineId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{
-    EntryClaim, MachineContract, OperationKind, StructuralAccess, StructuralDomainDeclaration,
-    StructuralFieldType, StructuralTypeDeclaration, StructuralTypeShape,
-    TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
+    EntryClaim, MachineContract, StructuralAccess, StructuralDomainDeclaration,
+    StructuralTypeDeclaration, TerminalModule,
 };
 use terminal_semantics::plain_affine::{ClaimsPlan, Error as ClaimError};
-
-// In publication order, one-based machine IDs usually name their slots
-// directly. Only sparse or reordered modules need an owned lookup table.
-enum MachineOrdinals {
-    Dense(usize), // Machine IDs are 1..=len in publication order, so slot = id - 1.
-    Sparse(arena::FlatFnvMap<u64, usize>), // O(1) lookup by MachineId when IDs are sparse or reordered.
-}
-
-impl MachineOrdinals {
-    fn new(module: &TerminalModule) -> Option<Self> {
-        if module
-            .machines
-            .iter()
-            .enumerate()
-            .all(|(ordinal, machine)| machine.id.get() == ordinal as u64 + 1)
-        {
-            return Some(Self::Dense(module.machines.len()));
-        }
-        let mut map = arena::FlatFnvMap::with_capacity(module.machines.len());
-        for (ordinal, machine) in module.machines.iter().enumerate() {
-            if map.insert(machine.id.get(), ordinal).is_some() {
-                return None;
-            }
-        }
-        Some(Self::Sparse(map))
-    }
-
-    fn get(&self, machine: MachineId) -> Option<usize> {
-        match self {
-            Self::Dense(count) => usize::try_from(machine.get() - 1)
-                .ok()
-                .filter(|ordinal| ordinal < count),
-            Self::Sparse(map) => map.get(machine.get()).copied(),
-        }
-    }
-}
 
 pub(crate) struct ClaimOrigins<'a> {
     pub(crate) sources: &'a terminal_check_tables::CheckingRows<MachineId, MachineSources>,
@@ -73,351 +36,11 @@ pub(crate) fn preparation_error(
     }
 }
 
-/// Compute, for each densely-indexed structural type, whether it or any
-/// reachable child/referent/element type can carry a linear claim or is an
-/// unmonomorphized type parameter. Returns `None` when structural types are
-/// not densely indexed so callers fall back conservatively.
-fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Option<Vec<bool>> {
-    if types
-        .iter()
-        .enumerate()
-        .any(|(slot, decl)| decl.id.get() as usize != slot + 1)
-    {
-        return None;
-    }
-    let mut needs: Vec<bool> = types
-        .iter()
-        .map(|decl| {
-            decl.owns_linear_claim || matches!(decl.shape, StructuralTypeShape::TypeParameter)
-        })
-        .collect();
-    if !needs.iter().any(|&flag| flag) {
-        return Some(needs);
-    }
-    let type_count = types.len();
-    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
-    for (parent_slot, decl) in types.iter().enumerate() {
-        if needs[parent_slot] {
-            continue;
-        }
-        let mut hit_missing_child = false;
-        let edge_start = reverse_edges.len();
-        for (_, field) in decl.shape.fields_with_case() {
-            if !field.relevance.is_erased()
-                && let StructuralFieldType::Structural(child) = field.field_type
-            {
-                let child_slot = (child.get() as usize).wrapping_sub(1);
-                if child_slot < type_count {
-                    reverse_edges.push((child_slot as u32, parent_slot as u32));
-                } else {
-                    hit_missing_child = true;
-                    break;
-                }
-            }
-        }
-        if !hit_missing_child {
-            let direct_child = match decl.shape {
-                StructuralTypeShape::FixedArray { element, .. }
-                | StructuralTypeShape::ElementView { element, .. } => Some(element),
-                StructuralTypeShape::Reference { referent, .. } => Some(referent),
-                _ => None,
-            };
-            if let Some(child) = direct_child {
-                let child_slot = (child.get() as usize).wrapping_sub(1);
-                if child_slot < type_count {
-                    reverse_edges.push((child_slot as u32, parent_slot as u32));
-                } else {
-                    hit_missing_child = true;
-                }
-            }
-        }
-        if hit_missing_child {
-            reverse_edges.truncate(edge_start);
-            needs[parent_slot] = true;
-        }
-    }
-    terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut needs).ok()?;
-    Some(needs)
-}
-
-fn type_flag(flags: &[bool], type_id: StructuralTypeId) -> bool {
-    // Conservatively assume claims may be produced when the type index is absent.
-    flags.get((type_id.get() as usize).wrapping_sub(1)).copied() != Some(false)
-}
-
-/// Conservative static check for whether `machine` can produce any non-empty
-/// `ClaimsPlan` row or trigger any claim-specific refusal after `storage_plan`
-/// has already succeeded on `module`.
-fn machine_needs_claim_walk(
-    machine: &TerminalMachine,
-    type_flags: &[bool],
-    stable_accessor_boundaries: &[semantic_vocabulary::BoundaryMachineId],
-    ordinals: &MachineOrdinals,
-    callee_has_claims: &[bool],
-) -> bool {
-    if !machine.contract.entry_claims.is_empty()
-        || !machine.block_entry_claims.is_empty()
-        || !machine.content_entry_claims.is_empty()
-        || !machine.loan_completions.is_empty()
-    {
-        return true;
-    }
-    if machine
-        .contract
-        .structural_parameters
-        .iter()
-        .any(|param| type_flag(type_flags, param.structural_type))
-    {
-        return true;
-    }
-    if let terminal_psi::TerminalMachineResult::Structural(result) = &machine.contract.result
-        && type_flag(type_flags, result.structural_type)
-    {
-        return true;
-    }
-    for place in &machine.structural_places {
-        let Some(ty) = machine.structural_place_type(place.id) else {
-            return true;
-        };
-        if type_flag(type_flags, ty) {
-            return true;
-        }
-    }
-    let mut result_ops = Vec::new();
-    let mut return_edges = Vec::new();
-    for block in &machine.blocks {
-        if block
-            .structural_parameters
-            .iter()
-            .any(|param| type_flag(type_flags, param.structural_type))
-        {
-            return true;
-        }
-        for operation in &block.operations {
-            if let terminal_psi::OperationResult::Structural(result) = &operation.result {
-                if !result.claims.is_empty() || type_flag(type_flags, result.structural_type) {
-                    return true;
-                }
-                result_ops.push(operation.id);
-            }
-            match &operation.kind {
-                OperationKind::BoundaryCall {
-                    boundary,
-                    completion_receipts,
-                    ..
-                } => {
-                    if !completion_receipts.is_empty()
-                        || stable_accessor_boundaries.binary_search(boundary).is_ok()
-                    {
-                        return true;
-                    }
-                }
-                OperationKind::ReleaseActivationClaim { .. }
-                | OperationKind::EstablishActivationClaim { .. }
-                | OperationKind::SplitActivationClaim { .. }
-                | OperationKind::MergeActivationClaim { .. }
-                | OperationKind::DecomposeStructuralValue { .. }
-                | OperationKind::TransformContent { .. }
-                | OperationKind::CallMachine { .. } => {
-                    return true;
-                }
-                OperationKind::CpuSupports { .. }
-                | OperationKind::ActivateTaskRegister { .. }
-                | OperationKind::PackedIntegerUnary { .. }
-                | OperationKind::PackedIntegerBinary { .. }
-                | OperationKind::PackedIntegerTernary { .. }
-                | OperationKind::PackedFloatUnary { .. }
-                | OperationKind::PackedFloatBinary { .. }
-                | OperationKind::PackedFloatTernary { .. }
-                | OperationKind::ReadTaskRegister { .. }
-                | OperationKind::ReloadSegmentDescriptors { .. }
-                | OperationKind::ReadSegmentSelector { .. }
-                | OperationKind::ReadScalarApplication { .. }
-                | OperationKind::EstablishNativeCodeLayout { .. }
-                | OperationKind::MachineAddress { .. }
-                | OperationKind::BorrowAt { .. }
-                | OperationKind::UpgradeMutability { .. }
-                | OperationKind::StorageAddress { .. }
-                | OperationKind::StorageAlignment { .. }
-                | OperationKind::FixedArrayLength { .. }
-                | OperationKind::GlobalDescriptorTable { .. }
-                | OperationKind::FxState { .. }
-                | OperationKind::EstablishAccessReference { .. }
-                | OperationKind::EstablishReference { .. }
-                | OperationKind::ReleaseReference { .. }
-                | OperationKind::EstablishScalarArray { .. }
-                | OperationKind::EstablishStructuralArray { .. }
-                | OperationKind::EstablishZeroedStructural { .. }
-                | OperationKind::EstablishStructuralLocal { .. }
-                | OperationKind::EstablishPrimitiveLocal { .. }
-                | OperationKind::PrimitiveScalarRead { .. }
-                | OperationKind::StructuralByteSequenceFieldLength { .. }
-                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-                | OperationKind::WriteOnlyPrimitiveStore { .. }
-                | OperationKind::ByteSequenceStore { .. }
-                | OperationKind::StructuralByteSequenceFieldStore { .. }
-                | OperationKind::StructuralByteViewFieldStore { .. }
-                | OperationKind::StructuralByteSequenceFieldRead { .. }
-                | OperationKind::StructuralScalarFieldStore { .. }
-                | OperationKind::MoveStructuralField { .. }
-                | OperationKind::StoreStructuralField { .. }
-                | OperationKind::EstablishScalarCase { .. }
-                | OperationKind::EstablishStructuralCase { .. }
-                | OperationKind::StructuralCaseMembership { .. }
-                | OperationKind::MoveStructuralValue { .. }
-                | OperationKind::StructuralLeafCopy { .. }
-                | OperationKind::StructuralCaseLeafCopy { .. }
-                | OperationKind::EstablishByteSequenceConcatenation { .. }
-                | OperationKind::EstablishByteSequenceLiteral { .. }
-                | OperationKind::ByteSequenceLength { .. }
-                | OperationKind::ByteSequenceRead { .. }
-                | OperationKind::ByteSequenceWrite { .. }
-                | OperationKind::ByteSequenceSubslice { .. }
-                | OperationKind::ByteSequencePredicate { .. }
-                | OperationKind::ByteSequenceEqual { .. }
-                | OperationKind::EstablishElementView { .. }
-                | OperationKind::EstablishMutableElementView { .. }
-                | OperationKind::ElementViewLength { .. }
-                | OperationKind::ElementViewRead { .. }
-                | OperationKind::ElementViewSubslice { .. }
-                | OperationKind::ElementViewFixedArray { .. }
-                | OperationKind::ElementViewWrite { .. }
-                | OperationKind::EstablishTrivialAffineLocal { .. }
-                | OperationKind::EstablishRecord { .. }
-                | OperationKind::SelectMachine { .. }
-                | OperationKind::Call { .. }
-                | OperationKind::CallUnit { .. }
-                | OperationKind::CallStructuralScalar { .. }
-                | OperationKind::CallStructural { .. }
-                | OperationKind::CallStructuralWithScalarArguments { .. }
-                | OperationKind::PortWrite { .. }
-                | OperationKind::RegisterAccess { .. }
-                | OperationKind::IntegerConstant { .. }
-                | OperationKind::BooleanConstant { .. }
-                | OperationKind::IeeeFloatConstant { .. }
-                | OperationKind::FloatResultPolicy { .. }
-                | OperationKind::IeeeFloatCompare { .. }
-                | OperationKind::ScalarRepresentationView { .. }
-                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
-                | OperationKind::ScalarStructuralField { .. }
-                | OperationKind::BooleanNot { .. }
-                | OperationKind::BooleanEqual { .. }
-                | OperationKind::IntegerEqual { .. }
-                | OperationKind::IntegerLessThan { .. }
-                | OperationKind::IntegerLessOrEqual { .. }
-                | OperationKind::IntegerBitwiseNot { .. }
-                | OperationKind::IntegerBitOp { .. }
-                | OperationKind::IntegerWiden { .. }
-                | OperationKind::IntegerExactCast { .. }
-                | OperationKind::IntegerBitwiseAnd { .. }
-                | OperationKind::IntegerBitwiseOr { .. }
-                | OperationKind::IntegerBitwiseXor { .. }
-                | OperationKind::WrappingIntegerShiftLeft { .. }
-                | OperationKind::WrappingIntegerShiftRight { .. }
-                | OperationKind::ExactIntegerShiftLeft { .. }
-                | OperationKind::ExactIntegerShiftRight { .. }
-                | OperationKind::ExactIntegerAdd { .. }
-                | OperationKind::ExactIntegerSubtract { .. }
-                | OperationKind::ExactIntegerMultiply { .. }
-                | OperationKind::ExactIntegerDivide { .. }
-                | OperationKind::ExactIntegerRemainder { .. }
-                | OperationKind::WrappingIntegerDivide { .. }
-                | OperationKind::WrappingIntegerRemainder { .. }
-                | OperationKind::SaturatingIntegerDivide { .. }
-                | OperationKind::SaturatingIntegerRemainder { .. }
-                | OperationKind::WrappingIntegerAdd { .. }
-                | OperationKind::SaturatingIntegerAdd { .. }
-                | OperationKind::WrappingIntegerSubtract { .. }
-                | OperationKind::SaturatingIntegerSubtract { .. }
-                | OperationKind::WrappingIntegerMultiply { .. }
-                | OperationKind::SaturatingIntegerMultiply { .. }
-                | OperationKind::TrappingInteger { .. }
-                | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => {}
-            }
-            if !operation.kind.claim_transfers().is_empty() {
-                return true;
-            }
-            if let Some(callee) = operation.kind.direct_callee() {
-                let Some(slot) = ordinals.get(callee) else {
-                    return true;
-                };
-                if callee_has_claims[slot] {
-                    return true;
-                }
-            }
-        }
-        match &block.terminator {
-            Terminator::ReturnStructural {
-                edge,
-                returned_claims,
-                ..
-            } => {
-                if !returned_claims.is_empty() {
-                    return true;
-                }
-                return_edges.push(*edge);
-            }
-            Terminator::InvokeNoNormal {
-                callee,
-                claim_transfers,
-                ..
-            } => {
-                if !claim_transfers.is_empty() {
-                    return true;
-                }
-                let Some(slot) = ordinals.get(*callee) else {
-                    return true;
-                };
-                if callee_has_claims[slot] {
-                    return true;
-                }
-            }
-            Terminator::EliminateEmpty { .. }
-            | Terminator::ExternalCompletion { .. }
-            | Terminator::Jump { .. }
-            | Terminator::Conditional { .. }
-            | Terminator::StructuralCase { .. }
-            | Terminator::Return { .. }
-            | Terminator::ReturnUnit { .. }
-            | Terminator::Crash { .. }
-            | Terminator::PrivilegeExit { .. } => {}
-        }
-        for (_, actions) in block.terminator.cleanup_rosters() {
-            if actions
-                .iter()
-                .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
-            {
-                return true;
-            }
-        }
-    }
-    if result_ops.len() >= 2 {
-        result_ops.sort_unstable();
-        if result_ops.windows(2).any(|pair| pair[0] == pair[1]) {
-            return true;
-        }
-    }
-    if return_edges.len() >= 2 {
-        return_edges.sort_unstable();
-        if return_edges.windows(2).any(|pair| pair[0] == pair[1]) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Publish every machine and callable header claim contract before storage
-/// planning, then return the conservative per-machine claim-walk roster so
-/// `expand_displaced_stores` and `storage_plan` can fuse `claims::Mode::Publish`
-/// into their ownership walks against the exact final headers.
 pub(crate) fn publish_headers(
     diagnostic: MachineId,
     module: &mut TerminalModule,
     finished_slots: &[bool],
-) -> Checked<(Option<Vec<bool>>, Vec<bool>)> {
-    let type_flags = type_needs_claims(&module.types.structural_types);
+) -> Checked<()> {
     let mut headers: Vec<(MachineId, &mut MachineContract)> = module
         .execution
         .declaration_contracts
@@ -443,11 +66,8 @@ pub(crate) fn publish_headers(
         &module.types.structural_types,
     )
     .map_err(|error| preparation_error(diagnostic, error, None))?;
-    let needs_walk =
-        compute_needs_walk_with_flags(module, type_flags.as_deref(), finished_slots, &[]);
-    Ok((type_flags, needs_walk))
+    Ok(())
 }
-
 /// Prepare the same guarded paths as plain_affine::publish_contract_claims
 /// once per owned type. Each contract numbers its claims in parameter order.
 /// Keep lookup failures with their type until the first header that needs it.
@@ -538,66 +158,6 @@ fn publish_header_claims(
     outcomes.into_iter().collect()
 }
 
-fn compute_needs_walk_with_flags(
-    module: &TerminalModule,
-    type_flags: Option<&[bool]>,
-    finished_slots: &[bool],
-    claims_installed: &[bool],
-) -> Vec<bool> {
-    let machine_ordinals = MachineOrdinals::new(module);
-    match (type_flags, &machine_ordinals) {
-        (Some(flags), Some(ordinals)) => {
-            let mut stable_accessor_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
-                module
-                    .access
-                    .access_view_plans
-                    .iter()
-                    .flat_map(|plan| {
-                        plan.fields.iter().flat_map(|field| {
-                            field.operations.iter().map(|operation| operation.boundary)
-                        })
-                    })
-                    .collect();
-            if stable_accessor_boundaries.len() > 1 {
-                stable_accessor_boundaries.sort_unstable();
-                stable_accessor_boundaries.dedup();
-            }
-            let callee_has_claims: Vec<bool> = module
-                .machines
-                .iter()
-                .map(|machine| {
-                    !machine.contract.entry_claims.is_empty()
-                        || matches!(
-                            &machine.contract.result,
-                            terminal_psi::TerminalMachineResult::Structural(result)
-                                if type_flag(flags, result.structural_type)
-                        )
-                })
-                .collect();
-            module
-                .machines
-                .iter()
-                .enumerate()
-                .map(|(slot, machine)| {
-                    if finished_slots.get(slot).copied().unwrap_or(false)
-                        || claims_installed.get(slot).copied().unwrap_or(false)
-                    {
-                        return false;
-                    }
-                    machine_needs_claim_walk(
-                        machine,
-                        flags,
-                        &stable_accessor_boundaries,
-                        ordinals,
-                        &callee_has_claims,
-                    )
-                })
-                .collect()
-        }
-        _ => vec![true; module.machines.len()],
-    }
-}
-
 pub(crate) struct ClaimPublishInputs<'a> {
     pub origins: ClaimOrigins<'a>,
     pub nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -650,7 +210,7 @@ pub(crate) fn publish(
     module: &mut TerminalModule,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     mut dirty: crate::lower::machine_order::DirtySlots,
-    prepublished_headers: Option<Option<Vec<bool>>>,
+    prepublished_headers: bool,
     claims_installed: &[bool],
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -661,25 +221,17 @@ pub(crate) fn publish(
         nominal_calls,
         finished_slots,
     } = inputs;
-    let type_flags = match prepublished_headers {
-        Some(flags) => flags,
-        None => publish_headers(diagnostic, module, finished_slots)?.0,
-    };
-    let needs_walk = compute_needs_walk_with_flags(
-        module,
-        type_flags.as_deref(),
-        finished_slots,
-        claims_installed,
-    );
-    // Every caller sees the published contract above. The claim bindings and
-    // transfers are local, but completion receipts can affect later walks.
-    let missing_slots: Vec<usize> = needs_walk
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &needed)| {
-            let already_finished = finished_slots.get(slot).copied().unwrap_or(false);
-            let already_installed = claims_installed.get(slot).copied().unwrap_or(false);
-            (needed && !already_finished && !already_installed).then_some(slot)
+    if !prepublished_headers {
+        publish_headers(diagnostic, module, finished_slots)?;
+    }
+    let missing_slots: Vec<_> = (0..module.machines.len())
+        .filter(|&slot| {
+            !finished_slots.get(slot).copied().unwrap_or(false)
+                && !claims_installed.get(slot).copied().unwrap_or(false)
+                && carried
+                    .as_ref()
+                    .and_then(|bundle| bundle.tiles().get(slot))
+                    .is_none_or(|row| row.claims_work())
         })
         .collect();
     let mut carried_out = carried;
@@ -765,9 +317,10 @@ mod tests {
     use arena::NumericId;
     use semantic_vocabulary::{BlockId, EdgeId, OperationId};
     use terminal_psi::{
-        Block, MachineContract, Operation, OperationResult, StructuralFieldDeclaration,
-        StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
-        TerminalMachine,
+        Block, MachineContract, Operation, OperationKind, OperationResult,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape, TerminalMachine,
+        Terminator,
     };
 
     fn id<T: NumericId>(raw: u64) -> T {
@@ -925,7 +478,7 @@ mod tests {
                 module,
                 None,
                 crate::lower::machine_order::DirtySlots::default(),
-                None,
+                false,
                 &[],
             )
             .unwrap();
@@ -1087,9 +640,8 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let flags = type_needs_claims(&[plain_type, claimed_leaf, wrapper]).expect("dense types");
-        assert_eq!(flags, vec![false, true, true]);
-
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types = vec![plain_type, claimed_leaf, wrapper];
         let plain = unit_machine(1, Vec::new());
         let mut claiming = unit_machine(2, Vec::new());
         claiming
@@ -1113,30 +665,11 @@ mod tests {
             },
         );
         let caller = unit_machine(3, vec![call_claiming]);
-        let ordinals = MachineOrdinals::Dense(3);
-        let callee_has_claims = vec![false, true, false];
-
-        assert!(!machine_needs_claim_walk(
-            &plain,
-            &flags,
-            &[],
-            &ordinals,
-            &callee_has_claims
-        ));
-        assert!(machine_needs_claim_walk(
-            &claiming,
-            &flags,
-            &[],
-            &ordinals,
-            &callee_has_claims
-        ));
-        assert!(machine_needs_claim_walk(
-            &caller,
-            &flags,
-            &[],
-            &ordinals,
-            &callee_has_claims
-        ));
+        module.machines = vec![plain, claiming, caller];
+        let analyses = terminal_semantics::ModuleAnalyses::new_for_storage(&module, false).unwrap();
+        assert!(!analyses.tiles().get(0).unwrap().claims_work());
+        assert!(analyses.tiles().get(1).unwrap().claims_work());
+        assert!(analyses.tiles().get(2).unwrap().claims_work());
     }
 
     fn boundary_call(structural_arguments: Vec<terminal_psi::StructuralArgument>) -> Operation {
@@ -1191,48 +724,12 @@ mod tests {
     }
 
     #[test]
-    fn boundary_call_skips_claim_walk_only_without_claim_types_or_stable_accessors() {
-        let machine = unit_machine(1, vec![boundary_call(Vec::new())]);
-        let flags = vec![false];
-        let ordinals = MachineOrdinals::Dense(1);
-        let callee_has_claims = vec![false];
-
-        assert!(!machine_needs_claim_walk(
-            &machine,
-            &flags,
-            &[],
-            &ordinals,
-            &callee_has_claims
-        ));
-        assert!(!machine_needs_claim_walk(
-            &machine,
-            &flags,
-            &[id(2)],
-            &ordinals,
-            &callee_has_claims
-        ));
-        assert!(machine_needs_claim_walk(
-            &machine,
-            &flags,
-            &[id(1)],
-            &ordinals,
-            &callee_has_claims
-        ));
-    }
-
-    #[test]
-    fn dense_claim_ids_need_no_table_and_duplicates_disable_filtering() {
+    fn plain_boundary_without_receipts_skips_claims_and_duplicate_owners_fail() {
         let mut module = TerminalModule::declarations();
-        module.machines = vec![unit_machine(1, Vec::new()), unit_machine(2, Vec::new())];
-        let ordinals = MachineOrdinals::new(&module).unwrap();
-        assert!(matches!(ordinals, MachineOrdinals::Dense(2)));
-        assert_eq!(ordinals.get(id(1)), Some(0));
-        assert_eq!(ordinals.get(id(2)), Some(1));
-        assert_eq!(ordinals.get(id(3)), None);
-        assert_eq!(ordinals.get(id(u64::MAX)), None);
-
+        module.machines = vec![unit_machine(1, vec![boundary_call(Vec::new())])];
+        let analyses = terminal_semantics::ModuleAnalyses::new_for_storage(&module, false).unwrap();
+        assert!(!analyses.tiles().get(0).unwrap().claims_work());
         module.machines.push(unit_machine(1, Vec::new()));
-        let ordinals = MachineOrdinals::new(&module);
-        assert!(ordinals.is_none());
+        assert!(terminal_semantics::ModuleAnalyses::new_for_storage(&module, false).is_err());
     }
 }

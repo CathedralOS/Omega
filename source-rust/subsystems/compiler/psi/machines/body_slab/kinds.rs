@@ -43,6 +43,37 @@ macro_rules! operation_rows {
         })*
 
         impl OpRow {
+            pub fn op_tag(&self) -> Option<OpTag> {
+                const TAGS: &[OpTag] = &[
+                    $(OpTag::$inline,)* $(OpTag::$path,)*
+                    OpTag::BooleanConstant, OpTag::IntegerConstant, OpTag::IeeeFloatConstant,
+                    $($(OpTag::$variant,)*)*
+                ];
+                TAGS.get(self.tag as usize).copied()
+            }
+
+            fn visit_inputs(
+                &self,
+                slab: &MachineBodySlab,
+                mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
+            ) {
+                match self.op_tag().expect("invalid operation tag") {
+                    $(OpTag::$inline |)* OpTag::BooleanConstant | OpTag::IntegerConstant
+                    | OpTag::IeeeFloatConstant => {}
+                    $(OpTag::$path)|* => visit(
+                        PlaceId::new(slab.expand(self.operand_a, self.flags, WIDE_A))
+                            .expect("path root"),
+                        Span32 { start: self.operand_b, len: self.aux as u32 }
+                            .slice(&slab.path_segments),
+                    ),
+                    $($(OpTag::$variant => {
+                        let payload = &slab.$table[self.operand_a as usize];
+                        assert!(matches!(payload, $payload::$variant { .. }), "invalid operation payload");
+                        payload.visit_inputs(slab, visit);
+                    })*)*
+                }
+            }
+
             pub(super) fn pack_kind(&mut self, slab: &mut MachineBodySlab, kind: &OperationKind) {
                 self.tag = match kind {
                     $(OperationKind::$inline { $($first $(, $second $(, $third)?)?)? } => {
@@ -543,5 +574,366 @@ operation_rows! {
             resident_obligation: Option<ObligationId>
         }
         AtomicFence { ordering: language_core::atomic::FenceOrdering }
+    }
+}
+
+impl OpRow {
+    pub fn direct_callee(&self, slab: &MachineBodySlab) -> Option<MachineId> {
+        if !matches!(
+            self.op_tag().expect("invalid operation tag"),
+            OpTag::Call
+                | OpTag::CallUnit
+                | OpTag::CallStructuralScalar
+                | OpTag::CallStructural
+                | OpTag::CallStructuralWithScalarArguments
+        ) {
+            return None;
+        }
+        match &slab.call_payloads[self.operand_a as usize] {
+            CallPayload::Call { callee, .. }
+            | CallPayload::CallUnit { callee, .. }
+            | CallPayload::CallStructuralScalar { callee, .. }
+            | CallPayload::CallStructural { callee, .. }
+            | CallPayload::CallStructuralWithScalarArguments { callee, .. } => Some(*callee),
+            CallPayload::BoundaryCall { .. } | CallPayload::CallMachine { .. } => {
+                panic!("invalid direct call")
+            }
+        }
+    }
+    pub fn boundary_callee(&self, slab: &MachineBodySlab) -> Option<BoundaryMachineId> {
+        if self.op_tag().expect("invalid operation tag") != OpTag::BoundaryCall {
+            return None;
+        }
+        let CallPayload::BoundaryCall { boundary, .. } =
+            &slab.call_payloads[self.operand_a as usize]
+        else {
+            panic!("invalid boundary call")
+        };
+        Some(*boundary)
+    }
+    pub fn structural_result<'body>(
+        &self,
+        slab: &'body MachineBodySlab,
+    ) -> Option<&'body crate::StructuralOperationResult> {
+        match self.result_kind {
+            0 | 1 => None,
+            2 => Some(&slab.structural_results[self.result_meta as usize]),
+            invalid => panic!("invalid result {invalid}"),
+        }
+    }
+    pub fn has_static_reach_binding(&self, slab: &MachineBodySlab) -> bool {
+        self.flags & super::COLD != 0
+            && slab.cold_op_meta[self.id as usize]
+                .static_reach_binding
+                .is_some()
+    }
+    pub fn visit_storage_root_uses(&self, slab: &MachineBodySlab, mut visit: impl FnMut(PlaceId)) {
+        self.visit_inputs(slab, |root, _| visit(root))
+    }
+    pub fn has_representation_view(&self, slab: &MachineBodySlab) -> bool {
+        let mut found = false;
+        self.visit_inputs(slab, |_, path| {
+            found |= path.iter().any(|segment| {
+                matches!(
+                    segment,
+                    crate::StructuralPathSegment::RepresentationView { .. }
+                )
+            })
+        });
+        found
+    }
+}
+
+impl CallPayload {
+    fn visit_inputs(
+        &self,
+        slab: &MachineBodySlab,
+        mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
+    ) {
+        for argument in self.arguments(slab) {
+            visit(argument.place, &argument.path)
+        }
+    }
+    fn arguments<'body>(&self, slab: &'body MachineBodySlab) -> &'body [StructuralArgument] {
+        let arguments = match self {
+            Self::Call { .. } => return &[],
+            Self::CallUnit {
+                structural_arguments,
+                ..
+            }
+            | Self::CallStructuralScalar {
+                structural_arguments,
+                ..
+            }
+            | Self::CallStructural {
+                structural_arguments,
+                ..
+            }
+            | Self::CallStructuralWithScalarArguments {
+                structural_arguments,
+                ..
+            }
+            | Self::CallMachine {
+                structural_arguments,
+                ..
+            }
+            | Self::BoundaryCall {
+                structural_arguments,
+                ..
+            } => structural_arguments,
+        };
+        arguments.slice(&slab.structural_args)
+    }
+}
+impl RareOp {
+    fn visit_inputs(
+        &self,
+        slab: &MachineBodySlab,
+        mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
+    ) {
+        let mut argument = |value: &StructuralArgument| visit(value.place, &value.path);
+        match self {
+            Self::ActivateTaskRegister {
+                gdt,
+                task_state,
+                scratch,
+                ..
+            } => [gdt, task_state, scratch].into_iter().for_each(argument),
+            Self::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+                [gdt, scratch].into_iter().for_each(argument)
+            }
+            Self::PackedIntegerBinary { left, right, .. }
+            | Self::PackedFloatBinary { left, right, .. }
+            | Self::MergeActivationClaim {
+                lower: left,
+                upper: right,
+                ..
+            } => [left, right].into_iter().for_each(argument),
+            Self::PackedIntegerTernary {
+                a: first,
+                b: second,
+                c: third,
+                ..
+            }
+            | Self::PackedFloatTernary {
+                a: first,
+                b: second,
+                c: third,
+                ..
+            } => [first, second, third].into_iter().for_each(argument),
+            Self::PackedIntegerUnary { source, .. }
+            | Self::PackedFloatUnary { source, .. }
+            | Self::UpgradeMutability { source }
+            | Self::StorageAddress { source }
+            | Self::StorageAlignment { source }
+            | Self::FixedArrayLength { source }
+            | Self::GlobalDescriptorTable { source, .. }
+            | Self::FxState { source, .. }
+            | Self::EstablishAccessReference { source, .. }
+            | Self::EstablishReference { source, .. }
+            | Self::ReleaseActivationClaim { source, .. }
+            | Self::SplitActivationClaim { source, .. }
+            | Self::MoveStructuralValue { source }
+            | Self::DecomposeStructuralValue { subject: source }
+            | Self::ByteSequenceLength { source }
+            | Self::ByteSequenceRead { source, .. }
+            | Self::ByteSequenceWrite {
+                destination: source,
+                ..
+            }
+            | Self::ByteSequenceSubslice { source, .. }
+            | Self::EstablishElementView { source, .. }
+            | Self::EstablishMutableElementView { source, .. }
+            | Self::ElementViewLength { source }
+            | Self::ElementViewSubslice { source, .. }
+            | Self::ElementViewFixedArray { source, .. } => argument(source),
+            Self::ElementViewRead { source, path, .. }
+            | Self::ElementViewWrite {
+                destination: source,
+                path,
+                ..
+            } => {
+                let segments = path.slice(&slab.path_segments);
+                let path = if segments.iter().any(|segment| {
+                    matches!(
+                        segment,
+                        crate::StructuralPathSegment::RepresentationView { .. }
+                    )
+                }) {
+                    segments
+                } else {
+                    &source.path
+                };
+                visit(source.place, path);
+            }
+            Self::EstablishStructuralArray { elements } => elements
+                .slice(&slab.structural_args)
+                .iter()
+                .for_each(argument),
+            Self::TransformContent {
+                source, parents, ..
+            } => {
+                argument(source);
+                parents
+                    .slice(&slab.structural_args)
+                    .iter()
+                    .for_each(argument)
+            }
+            Self::EstablishRecord { fields } | Self::EstablishStructuralCase { fields, .. } => {
+                for field in fields.slice(&slab.record_fields) {
+                    if let crate::RecordFieldValue::Structural(value) = &field.value {
+                        argument(value)
+                    }
+                }
+            }
+            Self::StructuralByteSequenceFieldLength { source, path, .. }
+            | Self::StructuralByteSequenceFieldRead { source, path, .. }
+            | Self::MoveStructuralField { source, path, .. }
+            | Self::StructuralCaseMembership { source, path, .. }
+            | Self::AtomicAccess {
+                place: source,
+                path,
+                ..
+            }
+            | Self::StructuralByteSequenceFieldByteStore {
+                destination: source,
+                path,
+                ..
+            }
+            | Self::StructuralScalarFieldStore {
+                destination: source,
+                path,
+                ..
+            }
+            | Self::WriteOnlyPrimitiveStore {
+                destination: source,
+                path,
+                ..
+            } => visit(*source, path.slice(&slab.path_segments)),
+            Self::StoreStructuralField {
+                destination,
+                path,
+                value,
+                ..
+            } => {
+                visit(*destination, path.slice(&slab.path_segments));
+                visit(value.place, &value.path)
+            }
+            Self::StructuralByteSequenceFieldStore {
+                destination,
+                path,
+                source,
+                ..
+            }
+            | Self::StructuralByteViewFieldStore {
+                destination,
+                path,
+                source,
+                ..
+            } => {
+                visit(*destination, path.slice(&slab.path_segments));
+                visit(*source, &[])
+            }
+            Self::ByteSequenceStore {
+                destination,
+                source,
+                ..
+            } => {
+                visit(*destination, &[]);
+                visit(*source, &[])
+            }
+            Self::StructuralCaseLeafCopy { source, .. }
+            | Self::BooleanStructuralField { source, .. }
+            | Self::ScalarStructuralField { source, .. } => visit(*source, &[]),
+            Self::EstablishByteSequenceConcatenation { left, right, .. }
+            | Self::ByteSequenceEqual { left, right } => {
+                for operand in [left, right] {
+                    let projection = operand.storage_projection();
+                    visit(projection.root, projection.path)
+                }
+            }
+            Self::ByteSequencePredicate { operand, .. } => {
+                let projection = operand.storage_projection();
+                visit(projection.root, projection.path)
+            }
+            Self::RegisterAccess { event, .. } => {
+                if let RegisterAccessEvent::PrefetchRead { source, .. } = event {
+                    visit(*source, &[])
+                }
+            }
+            Self::CpuSupports { .. }
+            | Self::ReadSegmentSelector { .. }
+            | Self::BorrowAt { .. }
+            | Self::EstablishScalarArray { .. }
+            | Self::EstablishActivationClaim { .. }
+            | Self::EstablishPrimitiveLocal { .. }
+            | Self::EstablishScalarCase { .. }
+            | Self::EstablishByteSequenceLiteral { .. }
+            | Self::PortWrite { .. }
+            | Self::FloatResultPolicy { .. }
+            | Self::IeeeFloatCompare { .. }
+            | Self::ScalarRepresentationView { .. }
+            | Self::IntegerBitOp { .. }
+            | Self::TrappingInteger { .. }
+            | Self::AtomicFence { .. } => {}
+        }
+    }
+}
+
+impl OpRow {
+    pub fn call_arguments<'body>(
+        &self,
+        slab: &'body MachineBodySlab,
+    ) -> &'body [StructuralArgument] {
+        if matches!(
+            self.op_tag().expect("packed tag"),
+            OpTag::Call
+                | OpTag::CallUnit
+                | OpTag::CallStructural
+                | OpTag::CallStructuralWithScalarArguments
+                | OpTag::CallStructuralScalar
+                | OpTag::CallMachine
+                | OpTag::BoundaryCall
+        ) {
+            slab.call_payloads[self.operand_a as usize].arguments(slab)
+        } else {
+            &[]
+        }
+    }
+    pub fn has_call_claims(&self, slab: &MachineBodySlab) -> bool {
+        if !matches!(
+            self.op_tag().expect("packed tag"),
+            OpTag::Call
+                | OpTag::CallUnit
+                | OpTag::CallStructural
+                | OpTag::CallStructuralWithScalarArguments
+                | OpTag::CallStructuralScalar
+                | OpTag::CallMachine
+                | OpTag::BoundaryCall
+        ) {
+            return false;
+        }
+        match &slab.call_payloads[self.operand_a as usize] {
+            CallPayload::Call { .. } => false,
+            CallPayload::BoundaryCall {
+                completion_receipts,
+                ..
+            } => completion_receipts.len != 0,
+            CallPayload::CallMachine {
+                claim_transfers, ..
+            }
+            | CallPayload::CallStructural {
+                claim_transfers, ..
+            }
+            | CallPayload::CallUnit {
+                claim_transfers, ..
+            }
+            | CallPayload::CallStructuralScalar {
+                claim_transfers, ..
+            }
+            | CallPayload::CallStructuralWithScalarArguments {
+                claim_transfers, ..
+            } => claim_transfers.len != 0,
+        }
     }
 }

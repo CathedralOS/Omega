@@ -454,7 +454,9 @@ fn adapt_flow(
         failure_detail,
     };
     for (block_slot, block) in machine.blocks.iter().enumerate() {
-        let scalar = summary.is_some_and(|row| row.scalar_blocks & (1 << block_slot) != 0);
+        let scalar = summary.is_some_and(|row| {
+            row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
+        });
         if adapter.scalar_premises && !block.parameters.is_empty() {
             adapter.graph.payload_scalar_parameters.insert(
                 block.id,

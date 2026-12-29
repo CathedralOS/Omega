@@ -86,7 +86,7 @@ pub(crate) fn install(
     // bundle serves every analysis.
     let mut analyses = match carried {
         Some(reusable) => ModuleAnalyses::from_reusable(module, reusable, dirty),
-        None => ModuleAnalyses::new(module),
+        None => ModuleAnalyses::new_for_storage(module, parallel),
     }
     .map_err(no_graph)?
     .with_nominal_calls(nominal_calls);
@@ -314,28 +314,23 @@ pub(crate) fn install(
     // vs borrowed (scheduled in bottom-up call-graph waves so callees summarize
     // before callers).
     let machine_count = module.machines.len();
-    let flags: Vec<Option<(bool, bool)>> =
-        crate::lower::machine_order::map_ordered(parallel, 0..machine_count, |slot| {
-            if finished_slots.get(slot).copied().unwrap_or(false) {
-                return Ok(None);
-            }
-            let machine = &module.machines[slot];
-            let required = build_defaults(module, machine, analyses.type_index())?;
-            let has_borrowed_read = required.has_borrowed_read_source();
-            let needs_graph = has_borrowed_read || required.needs_borrowed_storage();
-            Ok(Some((has_borrowed_read, needs_graph)))
-        })
-        .into_iter()
-        .collect::<Checked<Vec<_>>>()?;
     let mut plain_slots = Vec::new();
     let mut borrowed_slots = Vec::new();
-    for (slot, flag) in flags.iter().enumerate() {
-        if let Some(&(_, needs_graph)) = flag.as_ref() {
-            if needs_graph {
-                borrowed_slots.push(slot);
-            } else {
-                plain_slots.push(slot);
-            }
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            continue;
+        }
+        let row = analyses.tiles().get(slot);
+        if row.is_some_and(|row| !row.default_work())
+            && tables.machines.get(machine.id).is_some()
+            && sources.get(machine.id).is_some()
+        {
+            continue;
+        }
+        if row.is_some_and(|row| !row.has_reference_parameters && !row.has_borrowed_storage()) {
+            plain_slots.push(slot);
+        } else {
+            borrowed_slots.push(slot);
         }
     }
     let mut per_slot_origins: Vec<Vec<(semantic_vocabulary::OperationId, u32, u32)>> =
@@ -392,7 +387,7 @@ pub(crate) fn install(
                             identity(machine.id, "default restoration lost its source owner")
                         })?;
                         let required = build_defaults(module, machine, analyses.type_index())?;
-                        let has_borrowed_read = flags[slot].is_some_and(|(has_read, _)| has_read);
+                        let has_borrowed_read = required.has_borrowed_read_source();
                         compute_machine(
                             module,
                             data_type_requires_origins,
@@ -466,7 +461,7 @@ pub(crate) fn install(
             vec![borrowed_slots.clone()]
         }
     } else {
-        terminal_semantics::borrowed_storage::bottom_up_slot_waves(
+        analyses.tiles().bottom_up_slot_waves_from_tiles(
             module,
             &borrowed_slots,
             crate::ANALYSIS_WAVE,

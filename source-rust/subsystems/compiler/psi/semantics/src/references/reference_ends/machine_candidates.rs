@@ -28,7 +28,7 @@ pub(super) fn machine_candidates(
             .slot(machine.id)
             .and_then(|slot| analyses.tile_summary(slot))
     {
-        if !summary.has_end_work {
+        if !summary.has_end_work() {
             return Ok(Candidates::default());
         }
     } else if prepared.calls.is_empty() {

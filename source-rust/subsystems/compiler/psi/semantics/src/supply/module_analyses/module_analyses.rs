@@ -1909,6 +1909,25 @@ impl<'m> ModuleAnalyses<'m> {
     }
 
     /// Refuses a module that declares one machine identity twice.
+    pub fn new_for_storage(
+        module: &'m TerminalModule,
+        parallel: bool,
+    ) -> Result<Self, DescriptorGraphError> {
+        let mut analyses = Self::new(module)?;
+        analyses.prepare_tiles(parallel);
+        analyses.ingress_scalar_premises = Some(
+            (0..module.machines.len())
+                .map(|slot| {
+                    analyses
+                        .tiles
+                        .get(slot)
+                        .expect("storage tile")
+                        .scalar_premises_needed()
+                })
+                .collect(),
+        );
+        Ok(analyses)
+    }
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
         let machine_slots = MachineSlots::new(module)?;
         Ok(Self {
@@ -2307,12 +2326,29 @@ impl<'m> ModuleAnalyses<'m> {
         if !carried.matches(module) {
             return Self::new(module);
         }
-        for &slot in local_only_slots.iter().chain(summary_changed_slots) {
-            carried.tiles.invalidate(slot);
-        }
         let any_mutated = !local_only_slots.is_empty() || !summary_changed_slots.is_empty();
         let zeroed_cases =
             ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
+        if carried.tiles.get(0).is_some() {
+            let dirty: Vec<_> = local_only_slots
+                .iter()
+                .chain(summary_changed_slots)
+                .copied()
+                .collect();
+            carried
+                .tiles
+                .refresh_slots(module, zeroed_cases.types(), &dirty, dirty.len() > 1);
+            if let Some(flags) = &mut carried.ingress_scalar_premises {
+                let flags = Arc::make_mut(flags);
+                for slot in dirty {
+                    flags[slot] = carried
+                        .tiles
+                        .get(slot)
+                        .expect("storage tile")
+                        .scalar_premises_needed();
+                }
+            }
+        }
         for family in &mut carried.rows {
             if let Some(family) = family.get_mut() {
                 if !summary_changed_slots.is_empty() {
@@ -2373,6 +2409,7 @@ impl<'m> ModuleAnalyses<'m> {
             combined.extend_from_slice(summary_changed_slots);
             crate::plain_affine::CallFences::from_reusable(module, carried.fences, &combined)
         };
+        let storage_tiles = carried.tiles.get(0).is_some();
         Ok(Self {
             tracks_native_addresses: carried.tracks_native_addresses,
             module,
@@ -2399,7 +2436,7 @@ impl<'m> ModuleAnalyses<'m> {
             unsafe_write_services: carried.unsafe_write_services,
             domain_index: carried.domain_index,
             boundary_providers: OnceLock::new(),
-            ingress_scalar_premises: if summary_changed_slots.is_empty() {
+            ingress_scalar_premises: if summary_changed_slots.is_empty() || storage_tiles {
                 carried.ingress_scalar_premises
             } else {
                 None
@@ -3663,7 +3700,12 @@ impl<'m> ModuleAnalyses<'m> {
                 .machines
                 .iter()
                 .enumerate()
-                .filter(|(_, body)| body_calls_dynamically(body))
+                .filter(|(slot, body)| {
+                    self.tiles.get(*slot).map_or_else(
+                        || body_calls_dynamically(body),
+                        |row| row.has_dynamic_call(),
+                    )
+                })
                 .map(|(slot, _)| slot)
                 .collect()
         })

@@ -100,15 +100,6 @@ fn finish_storage_inner(
     }
     // Edits below change bodies and contracts but never the type catalogue.
     let case_cleanup = sum_disposal::CaseCleanup::new(&module.types.structural_types)?;
-    let mut walks = lower::machine_order::ModuleWalks::from_reusable_split(
-        module,
-        &elaboration.nominal_calls,
-        carried,
-        &[],
-        &[],
-    );
-    walks.prepare_tiles(parallel);
-    let carried = walks.into_reusable();
     // Run `default_obligations::install` before `ends::install` while
     // `ModuleAnalyses` is still warm from `results::publish`; it edits no
     // machine body and `ObligationKind::DataDomain::precedes_execution()` is
@@ -151,8 +142,7 @@ fn finish_storage_inner(
     // Publish header claim contracts and compute conservative claim-walk flags
     // before storage planning so `storage_plan` fuses `claims::Mode::Publish`,
     // unmatched-sum detection, and displaced-store detection into one walk.
-    let (claim_type_flags, claim_needs_walk) =
-        publication::claims::publish_headers(diagnostic, module, finished_slots)?;
+    publication::claims::publish_headers(diagnostic, module, finished_slots)?;
     let type_id_is_disposable_param: Vec<bool> = module
         .types
         .structural_types
@@ -163,20 +153,29 @@ fn finish_storage_inner(
         })
         .collect();
     let module_has_disposable_type_parameter = type_id_is_disposable_param.iter().any(|&flag| flag);
-    let mut carried = carried;
-    let empty = terminal_semantics::module_analyses::ModuleSummaryTable::default();
-    let tiles = carried.as_ref().map_or(&empty, |bundle| bundle.tiles());
-    let (type_has_borrowed_storage, displaced_candidates) =
-        collect_displaced_store_candidates(module, finished_slots, tiles);
+    let analyses = match carried {
+        Some(bundle) => terminal_semantics::ModuleAnalyses::from_reusable_split(
+            module,
+            bundle,
+            &ends_dirty,
+            &ends_sum_dirty,
+        ),
+        None => terminal_semantics::ModuleAnalyses::new_for_storage(module, parallel),
+    }
+    .map_err(|error| references::results::graph_unavailable(module, error))?;
+    let tiles = analyses.tiles();
+    let claim_needs_walk: Vec<_> = (0..module.machines.len())
+        .map(|slot| tiles.get(slot).expect("storage tile").claims_work())
+        .collect();
+    let (type_has_borrowed_storage, displaced_candidates) = collect_displaced_store_candidates(
+        module,
+        finished_slots,
+        tiles,
+        analyses.types(),
+        parallel,
+    );
     let mut summary_changed_machines: Vec<MachineId> = Vec::new();
-    // `ends::install` only inserts `ReleaseReference` on already-dead owned
-    // descriptors and never changes caller-visible summaries, so pass
-    // `ends_dirty` as `local_only` to avoid cascading invalidation across all
-    // callers in `ModuleSummaries`.
-    let mut dirty = lower::machine_order::DirtySlots {
-        local_only: ends_dirty.into(),
-        summary_changed: ends_sum_dirty.into(),
-    };
+    let mut dirty = lower::machine_order::DirtySlots::default();
     // Installing edge cleanup actions (`DiscardRoot`, `RetireHome`,
     // `InvokeOwned`) kills the discarded carriers in `descriptor_results`
     // (`attach_successor_cleanup_definitions`), which can expose parent
@@ -189,14 +188,8 @@ fn finish_storage_inner(
     // non-invoking `DiscardRoot`/`RetireHome` rosters are installed, and when
     // the module also has no native-address tracking its descriptor rows and
     // summaries are empty and invariant across those local roster edits.
-    let module_tracks_native_addresses = module.machines.iter().enumerate().any(|(slot, body)| {
-        if let Some(row) = tiles.get(slot) {
-            return row.has_native_address;
-        }
-        body.operations()
-            .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
-    });
-
+    let module_tracks_native_addresses = (0..module.machines.len())
+        .any(|slot| tiles.get(slot).expect("storage tile").has_native_address());
     let structural_types_dense = module
         .types
         .structural_types
@@ -226,29 +219,14 @@ fn finish_storage_inner(
     };
     let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
         let mut table = IdTable::default();
-        for (slot, machine) in module.machines.iter().enumerate() {
-            if structural_types_dense && let Some(row) = tiles.get(slot) {
-                table.push(row.has_borrowed_storage);
-                continue;
-            }
-            let has_borrowed = machine
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.structural_type)
-                .chain(machine.blocks.iter().flat_map(|block| {
-                    block
-                        .structural_parameters
-                        .iter()
-                        .map(|parameter| parameter.structural_type)
-                        .chain(block.operations.iter().filter_map(|operation| {
-                            operation
-                                .result
-                                .structural()
-                                .map(|result| result.structural_type)
-                        }))
-                }))
-                .any(type_id_has_borrowed);
-            table.push(has_borrowed);
+        for slot in 0..module.machines.len() {
+            table.push(
+                !structural_types_dense
+                    || tiles
+                        .get(slot)
+                        .expect("storage tile")
+                        .has_borrowed_storage(),
+            );
         }
         table
     };
@@ -262,7 +240,9 @@ fn finish_storage_inner(
     // transitively only calling other pure machines). Used to prove when a
     // discarded local on a successor edge carries zero local/parameter lender
     // references and therefore cannot expose a new parent reference end.
-    let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module, tiles);
+    let pure_literal_or_input_machines =
+        compute_pure_literal_or_input_machines(module, tiles, parallel);
+    let mut carried = Some(analyses.into_reusable());
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
         for (slot, _) in module.machines.iter().enumerate() {
@@ -799,7 +779,7 @@ fn finish_storage_inner(
         module,
         carried,
         dirty,
-        Some(claim_type_flags),
+        true,
         &claims_installed,
     )?;
     // Reuse the module analyses for write-frame inference.
@@ -1031,66 +1011,27 @@ fn install_storage_plan_outcome(
 fn compute_pure_literal_or_input_machines(
     module: &terminal_psi::TerminalModule,
     tiles: &terminal_semantics::module_analyses::ModuleSummaryTable,
+    parallel: bool,
 ) -> arena::IdSet<MachineId> {
     let count = module.machines.len();
-    let mut ineligible = vec![false; count];
-    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
-    for (slot, machine) in module.machines.iter().enumerate() {
-        if machine.blocks.is_empty() {
-            ineligible[slot] = true;
-            continue;
-        }
-        let mut local_ok = true;
-        let edge_start = reverse_edges.len();
-        let summary = tiles.get(slot);
-        if summary
-            .is_some_and(|row| row.has_native_address || row.has_terminal_call || row.has_boundary)
-        {
-            ineligible[slot] = true;
-            continue;
-        }
-        for (block_slot, block) in machine.blocks.iter().enumerate() {
-            if summary.is_some_and(|row| row.invocation_blocks & (1 << block_slot) == 0) {
-                continue;
-            }
-            if matches!(
-                block.terminator,
-                terminal_psi::Terminator::InvokeNoNormal { .. }
-            ) {
-                local_ok = false;
-                break;
-            }
-            for operation in &block.operations {
-                if operation.kind.callable_invocation().is_some()
-                    || matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. })
-                {
-                    local_ok = false;
-                    break;
-                }
-                if let Some(call) = operation.declared_invocation() {
-                    match call.callee {
-                        terminal_psi::TargetMachineCallable::Machine(callee) => {
-                            if let Some(callee_slot) = module.machine_position(callee) {
-                                reverse_edges.push((callee_slot as u32, slot as u32));
-                            } else {
-                                local_ok = false;
-                                break;
-                            }
-                        }
-                        terminal_psi::TargetMachineCallable::Boundary(_) => {
-                            local_ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !local_ok {
-                break;
-            }
-        }
-        if !local_ok {
-            reverse_edges.truncate(edge_start);
-            ineligible[slot] = true;
+    let mut ineligible = lower::machine_order::map_ordered(parallel, 0..count, |slot| {
+        let row = tiles.get(slot).expect("storage tile");
+        module.machines[slot].blocks.is_empty()
+            || row.has_native_address()
+            || row.has_terminal_call()
+            || row.has_boundary()
+            || row.has_dynamic_call()
+            || row.unresolved_call
+    });
+    let mut reverse_edges = Vec::new();
+    for (slot, &excluded) in ineligible.iter().enumerate() {
+        if !excluded && tiles.get(slot).expect("storage tile").invocation_blocks != 0 {
+            reverse_edges.extend(
+                tiles
+                    .callees(slot)
+                    .iter()
+                    .map(|&callee| (callee, slot as u32)),
+            );
         }
     }
     if terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut ineligible).is_err() {
@@ -1677,6 +1618,8 @@ fn collect_displaced_store_candidates(
     module: &terminal_psi::TerminalModule,
     finished_slots: &[bool],
     tiles: &terminal_semantics::module_analyses::ModuleSummaryTable,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    parallel: bool,
 ) -> (Vec<bool>, Vec<Vec<Displacement>>) {
     use terminal_psi::{
         OperationKind, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
@@ -1688,120 +1631,106 @@ fn collect_displaced_store_candidates(
         .structural_types
         .iter()
         .any(|ty| !ty.no_code_affine_cleanup && !ty.descriptor_cleanup);
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
     let type_has_borrowed_storage: Vec<bool> = module
         .types
         .structural_types
         .iter()
         .map(|decl| type_index.has_borrowed_storage(decl.id))
         .collect();
-    let mut candidates_by_slot: Vec<Vec<Displacement>> =
-        (0..module.machines.len()).map(|_| Vec::new()).collect();
-    if !has_non_discardable_type {
-        return (type_has_borrowed_storage, candidates_by_slot);
-    }
-    let mut place_info: Vec<
-        Option<(
-            semantic_vocabulary::StructuralTypeId,
-            StructuralMultiplicity,
-        )>,
-    > = Vec::new();
-    let mut mutable_borrow_parameters = arena::EpochMarks::new(0);
-    for (machine_index, machine) in module.machines.iter().enumerate() {
-        if finished_slots.get(machine_index).copied().unwrap_or(false) {
-            continue;
-        }
-        let has_store = tiles.get(machine_index).map_or_else(
-            || {
-                machine.operations().any(|operation| {
-                    matches!(operation.kind, OperationKind::StoreStructuralField { .. })
-                })
-            },
-            |row| row.store_blocks != 0,
-        );
-        if !has_store {
-            continue;
-        }
-        let place_count = machine.structural_places.len();
-        place_info.clear();
-        place_info.resize(place_count, None);
-        mutable_borrow_parameters.clear_and_resize(place_count);
-        for parameter in machine
-            .structural_parameters
-            .iter()
-            .chain(machine.block_structural_parameters())
-        {
-            if let Some(slot) = usize::try_from(parameter.place.get() - 1)
-                .ok()
-                .filter(|&slot| slot < place_count)
+    let candidates_by_slot =
+        lower::machine_order::map_ordered(parallel, 0..module.machines.len(), |machine_index| {
+            let row = tiles.get(machine_index).expect("storage tile");
+            if !has_non_discardable_type
+                || finished_slots.get(machine_index).copied().unwrap_or(false)
+                || !row.sum_or_displaced()
+                || row.store_blocks == 0
             {
-                place_info[slot] = Some((parameter.structural_type, parameter.multiplicity));
-                if parameter.access == StructuralAccess::MutableBorrow {
-                    mutable_borrow_parameters.mark(slot as u32);
-                }
+                return Vec::new();
             }
-        }
-        for operation in machine.operations() {
-            if let Some(result) = operation.result.structural()
-                && let Some(slot) = usize::try_from(result.place.get() - 1)
+            let machine = &module.machines[machine_index];
+            let mut place_info: Vec<
+                Option<(
+                    semantic_vocabulary::StructuralTypeId,
+                    StructuralMultiplicity,
+                )>,
+            > = Vec::new();
+            let mut mutable_borrow_parameters = arena::EpochMarks::new(0);
+            let place_count = machine.structural_places.len();
+            place_info.clear();
+            place_info.resize(place_count, None);
+            mutable_borrow_parameters.clear_and_resize(place_count);
+            for parameter in machine
+                .structural_parameters
+                .iter()
+                .chain(machine.block_structural_parameters())
+            {
+                if let Some(slot) = usize::try_from(parameter.place.get() - 1)
                     .ok()
                     .filter(|&slot| slot < place_count)
-            {
-                place_info[slot] = Some((result.structural_type, result.multiplicity));
+                {
+                    place_info[slot] = Some((parameter.structural_type, parameter.multiplicity));
+                    if parameter.access == StructuralAccess::MutableBorrow {
+                        mutable_borrow_parameters.mark(slot as u32);
+                    }
+                }
             }
-        }
-        let mut candidates = Vec::new();
-        for operation in machine.operations() {
-            let OperationKind::StoreStructuralField {
-                destination,
-                path,
-                value,
-                ..
-            } = &operation.kind
-            else {
-                continue;
-            };
-            let crosses_referent = path.contains(&StructuralPathSegment::Referent);
-            let is_mutable_borrow_parameter = !crosses_referent
-                && usize::try_from(destination.get() - 1)
+            for operation in machine.operations() {
+                if let Some(result) = operation.result.structural()
+                    && let Some(slot) = usize::try_from(result.place.get() - 1)
+                        .ok()
+                        .filter(|&slot| slot < place_count)
+                {
+                    place_info[slot] = Some((result.structural_type, result.multiplicity));
+                }
+            }
+            let mut candidates = Vec::new();
+            for operation in machine.operations() {
+                let OperationKind::StoreStructuralField {
+                    destination,
+                    path,
+                    value,
+                    ..
+                } = &operation.kind
+                else {
+                    continue;
+                };
+                let crosses_referent = path.contains(&StructuralPathSegment::Referent);
+                let is_mutable_borrow_parameter = !crosses_referent
+                    && usize::try_from(destination.get() - 1)
+                        .ok()
+                        .is_some_and(|slot| mutable_borrow_parameters.is_marked(slot as u32));
+                let borrowed_window = is_mutable_borrow_parameter || crosses_referent;
+                if terminal_semantics::structural_store_value_admitted(
+                    machine,
+                    type_index,
+                    StructuralStoreDisposition::ReplaceDiscardable,
+                    value.place,
+                ) {
+                    continue;
+                }
+                let Some((structural_type, multiplicity)) = usize::try_from(value.place.get() - 1)
                     .ok()
-                    .is_some_and(|slot| mutable_borrow_parameters.is_marked(slot as u32));
-            let borrowed_window = is_mutable_borrow_parameter || crosses_referent;
-            if terminal_semantics::structural_store_value_admitted(
-                machine,
-                &type_index,
-                StructuralStoreDisposition::ReplaceDiscardable,
-                value.place,
-            ) {
-                continue;
+                    .and_then(|slot| place_info.get(slot).copied().flatten())
+                else {
+                    continue;
+                };
+                let Some(declaration) = module
+                    .types
+                    .structural_types
+                    .get(structural_type.get().saturating_sub(1) as usize)
+                    .filter(|decl| decl.id == structural_type)
+                else {
+                    continue;
+                };
+                if multiplicity == StructuralMultiplicity::Linear
+                    && declaration.nominal_cleanup.is_none()
+                {
+                    continue;
+                }
+                candidates.push((operation.id, structural_type, multiplicity, borrowed_window));
             }
-            let Some((structural_type, multiplicity)) = usize::try_from(value.place.get() - 1)
-                .ok()
-                .and_then(|slot| place_info.get(slot).copied().flatten())
-            else {
-                continue;
-            };
-            let Some(declaration) = module
-                .types
-                .structural_types
-                .get(structural_type.get().saturating_sub(1) as usize)
-                .filter(|decl| decl.id == structural_type)
-            else {
-                continue;
-            };
-            if multiplicity == StructuralMultiplicity::Linear
-                && declaration.nominal_cleanup.is_none()
-            {
-                continue;
-            }
-            candidates.push((operation.id, structural_type, multiplicity, borrowed_window));
-        }
-        if !candidates.is_empty() {
-            candidates_by_slot[machine_index] = candidates;
-        }
-    }
+            candidates
+        });
     (type_has_borrowed_storage, candidates_by_slot)
 }
 

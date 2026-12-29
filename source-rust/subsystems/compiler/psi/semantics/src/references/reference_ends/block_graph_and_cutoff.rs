@@ -83,7 +83,7 @@ fn active_slots(
                     .and_then(|bundle| bundle.tile_summary(slot))
                     .map_or_else(
                         || has_borrowed_storage(machine),
-                        |row| row.has_borrowed_storage,
+                        |row| row.has_borrowed_storage(),
                     ))
             .then_some(slot)
         })
@@ -119,7 +119,7 @@ impl<'a> CandidateWave<'a> {
                                 machine,
                             )
                         },
-                        |row| row.has_borrowed_storage,
+                        |row| row.has_borrowed_storage(),
                     )
             })
             .collect();

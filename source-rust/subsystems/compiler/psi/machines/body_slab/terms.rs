@@ -60,6 +60,22 @@ macro_rules! term_rows {
         }
 
         impl TermRow {
+            pub fn term_tag(&self) -> Option<TermTag> {
+                const TAGS: &[TermTag] = &[TermTag::Return, TermTag::ReturnUnit, $(TermTag::$variant,)*];
+                TAGS.get(self.tag as usize).copied()
+            }
+
+            fn payload<'body>(&self, slab: &'body MachineBodySlab) -> Option<&'body TermPayload> {
+                match self.term_tag().expect("invalid terminator tag") {
+                    TermTag::Return | TermTag::ReturnUnit => None,
+                    $(TermTag::$variant => {
+                        let payload = &slab.term_payloads[self.aux_a as usize];
+                        assert!(matches!(payload, TermPayload::$variant { .. }), "invalid terminator payload");
+                        Some(payload)
+                    })*
+                }
+            }
+
             pub fn decode_terminator(&self, slab: &MachineBodySlab) -> Terminator {
                 let primary = slab.expand(self.primary_id, self.flags.into(), 1);
                 let cleanup = || Span32 { start: self.aux_a, len: self.aux_b }
@@ -148,5 +164,163 @@ term_rows! {
         kind: language_core::inline_assembly::AsmPrivilegeExitKind,
         operands: Span32 => value_ids,
         restored_registers: Option<StructuralArgument>
+    }
+}
+
+impl TermRow {
+    pub fn direct_callee(&self, slab: &MachineBodySlab) -> Option<MachineId> {
+        if let Some(TermPayload::InvokeNoNormal { callee, .. }) = self.payload(slab) {
+            Some(*callee)
+        } else {
+            None
+        }
+    }
+    pub fn has_static_reach_binding(&self, slab: &MachineBodySlab) -> bool {
+        matches!(
+            self.payload(slab),
+            Some(TermPayload::InvokeNoNormal {
+                static_reach_binding: Some(_),
+                ..
+            })
+        )
+    }
+    fn visit_edges(
+        &self,
+        slab: &MachineBodySlab,
+        mut visit: impl FnMut(BlockId, &[StructuralArgument]),
+    ) {
+        match self.payload(slab) {
+            Some(TermPayload::Jump {
+                target,
+                structural_arguments,
+                ..
+            }) => visit(*target, structural_arguments.slice(&slab.structural_args)),
+            Some(TermPayload::Conditional {
+                when_true,
+                when_false,
+            }) => {
+                for edge in [when_true, when_false] {
+                    visit(edge.target, &edge.structural_arguments)
+                }
+            }
+            Some(TermPayload::StructuralCase { cases, .. }) => {
+                for edge in cases.slice(&slab.cases) {
+                    visit(edge.target, &edge.structural_arguments)
+                }
+            }
+            None
+            | Some(
+                TermPayload::EliminateEmpty { .. }
+                | TermPayload::InvokeNoNormal { .. }
+                | TermPayload::ExternalCompletion { .. }
+                | TermPayload::ReturnStructural { .. }
+                | TermPayload::Crash { .. }
+                | TermPayload::PrivilegeExit { .. },
+            ) => {}
+        }
+    }
+    pub fn visit_successor_targets(&self, slab: &MachineBodySlab, mut visit: impl FnMut(BlockId)) {
+        self.visit_edges(slab, |target, _| visit(target))
+    }
+    pub fn visit_execution_storage_roots(
+        &self,
+        slab: &MachineBodySlab,
+        mut visit: impl FnMut(PlaceId),
+    ) {
+        match self.payload(slab) {
+            Some(
+                TermPayload::InvokeNoNormal {
+                    structural_arguments,
+                    ..
+                }
+                | TermPayload::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                },
+            ) => {
+                for argument in structural_arguments.slice(&slab.structural_args) {
+                    visit(argument.place)
+                }
+            }
+            Some(
+                TermPayload::EliminateEmpty { source, .. }
+                | TermPayload::ReturnStructural { source, .. },
+            ) => visit(*source),
+            Some(TermPayload::StructuralCase { .. }) => visit(
+                PlaceId::new(slab.expand(self.primary_id, self.flags.into(), 1))
+                    .expect("case root"),
+            ),
+            Some(TermPayload::PrivilegeExit {
+                restored_registers, ..
+            }) => {
+                if let Some(argument) = restored_registers {
+                    visit(argument.place)
+                }
+            }
+            None
+            | Some(
+                TermPayload::Jump { .. }
+                | TermPayload::Conditional { .. }
+                | TermPayload::Crash { .. },
+            ) => {}
+        }
+        self.visit_edges(slab, |_, arguments| {
+            for argument in arguments {
+                visit(argument.place)
+            }
+        })
+    }
+}
+
+impl TermRow {
+    pub fn visit_cleanup_callees(
+        &self,
+        slab: &MachineBodySlab,
+        mut visit: impl FnMut(MachineId),
+    ) -> bool {
+        let mut invokes = |actions: &[crate::TerminalAffineCleanupAction]| {
+            let mut found = false;
+            for action in actions {
+                if let Some(callee) = action.invoked_machine() {
+                    visit(callee);
+                    found = true;
+                }
+            }
+            found
+        };
+        match self.payload(slab) {
+            None => invokes(
+                Span32 {
+                    start: self.aux_a,
+                    len: self.aux_b,
+                }
+                .slice(&slab.cleanup),
+            ),
+            Some(TermPayload::Jump {
+                cleanup_actions, ..
+            }) => invokes(cleanup_actions.slice(&slab.cleanup)),
+            Some(TermPayload::ReturnStructural {
+                returned_claims,
+                cleanup_actions,
+                ..
+            }) => (returned_claims.len != 0) | invokes(cleanup_actions.slice(&slab.cleanup)),
+            Some(TermPayload::Conditional {
+                when_true,
+                when_false,
+            }) => invokes(&when_true.cleanup_actions) | invokes(&when_false.cleanup_actions),
+            Some(TermPayload::StructuralCase { cases, .. }) => cases
+                .slice(&slab.cases)
+                .iter()
+                .fold(false, |found, edge| found | invokes(&edge.cleanup_actions)),
+            Some(TermPayload::InvokeNoNormal {
+                claim_transfers, ..
+            }) => claim_transfers.len != 0,
+            Some(
+                TermPayload::EliminateEmpty { .. }
+                | TermPayload::ExternalCompletion { .. }
+                | TermPayload::Crash { .. }
+                | TermPayload::PrivilegeExit { .. },
+            ) => false,
+        }
     }
 }

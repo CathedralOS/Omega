@@ -845,7 +845,7 @@ pub(super) fn populate_live_entries(
     live.live_words.resize(total_words, 0);
     if reference_candidates.is_none()
         && reference_backing.is_empty()
-        && let Some(row) = summary.filter(|row| row.initial_live_valid)
+        && let Some(row) = summary.filter(|row| row.initial_live_valid())
     {
         for (slot, word) in live.live_words.iter_mut().enumerate() {
             *word = row.initial_live(slot, place_count);
@@ -976,8 +976,9 @@ pub(super) fn populate_live_entries(
         }
         // A scalar step can still carry an indexed backing demand or a
         // reference-end candidate. Only skip the payload when both are absent.
-        let skip = summary.is_some_and(|row| row.scalar_blocks & (1 << block_slot) != 0)
-            && reference_backing.is_empty()
+        let skip = summary.is_some_and(|row| {
+            row.block_masks_valid() && row.scalar_blocks & (1 << block_slot) != 0
+        }) && reference_backing.is_empty()
             && reference_candidates.is_none();
         let operations = if skip {
             &[][..]
