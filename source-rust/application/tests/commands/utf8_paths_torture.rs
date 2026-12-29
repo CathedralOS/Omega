@@ -552,9 +552,10 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
         ],
     );
 
-    let verbatim_app_build =
+    let verbatim_application_build =
         std::fs::canonicalize(application_directory.join("build.omg")).unwrap();
-    let verbatim_app_main = std::fs::canonicalize(application_directory.join("main.omg")).unwrap();
+    let verbatim_application_main =
+        std::fs::canonicalize(application_directory.join("main.omg")).unwrap();
     let verbatim_base = std::fs::canonicalize(&base_directory).unwrap();
     let verbatim_output_directory = verbatim_base.join("verbatim_out");
     let verbatim_package_directory = std::fs::canonicalize(&package_directory).unwrap();
@@ -577,7 +578,10 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
     );
     let ran = assert_omega_os_clean_success(
         scratch_directory.path(),
-        &["run".into(), verbatim_app_build.as_os_str().to_os_string()],
+        &[
+            "run".into(),
+            verbatim_application_build.as_os_str().to_os_string(),
+        ],
         "windows verbatim omega run",
     );
     assert_eq!(ran.stdout, "ok:café:日本語:😀".as_bytes());
@@ -587,7 +591,7 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
             "build".into(),
             "--build-dir".into(),
             verbatim_output_directory.as_os_str().to_os_string(),
-            verbatim_app_build.as_os_str().to_os_string(),
+            verbatim_application_build.as_os_str().to_os_string(),
         ],
         "windows verbatim omega build",
     );
@@ -634,7 +638,7 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
     );
     assert_eq!(executable_output.stdout, "ok:café:日本語:😀".as_bytes());
 
-    let forward_app_build = project::omega_path_literal(&verbatim_app_build);
+    let forward_app_build = project::omega_path_literal(&verbatim_application_build);
     let forward_output_directory = project::omega_path_literal(&verbatim_base.join("forward_out"));
     let forward_run = assert_omega_clean_success(
         scratch_directory.path(),

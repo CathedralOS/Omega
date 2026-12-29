@@ -136,10 +136,8 @@ impl SemanticSchemaGraph {
                         "schema application parameter lost its owner or type identity".into(),
                     );
                 }
-                let current_position = (
-                    binder.declaring_owner.as_ref(),
-                    binder.declaration_position,
-                );
+                let current_position =
+                    (binder.declaring_owner.as_ref(), binder.declaration_position);
                 if let Some(prior_position) = prev_position {
                     match prior_position.cmp(&current_position) {
                         std::cmp::Ordering::Less => {}
@@ -162,10 +160,8 @@ impl SemanticSchemaGraph {
                 positions.reserve(declaration.parameter_references.len());
                 for &parameter in &declaration.parameter_references {
                     if let SchemaNode::ParameterReference(binder) = &nodes[parameter.index()] {
-                        positions.push((
-                            binder.declaring_owner.as_ref(),
-                            binder.declaration_position,
-                        ));
+                        positions
+                            .push((binder.declaring_owner.as_ref(), binder.declaration_position));
                     }
                 }
                 positions.sort_unstable();
