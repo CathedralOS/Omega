@@ -2,32 +2,33 @@
 // 125 (`TransformContent`), 145 (`BorrowAt`), and 158 (`BorrowAt` bounded slice).
 //
 // Opcode 125 mirrors `source-rust/subsystems/interpreter/instructions/structural/field_mutations.rs`
-// (`execute_move_structural_value` / `TransformContent`) and `encoding.md:1417`:
-// parses `source_count == 1` + owned `source`, counted owned `parents`, and
-// counted `ContentTransformationDerivation` entries strictly to
-// `site.payload_end`. When both `parents` and `derivations` are empty, moves
-// the owned payload identically to `MoveStructuralValue`; when exactly one is
-// empty, fails closed as `Malformed`; when both are non-empty, validates every
-// owned parent and derivation wire row to `site.payload_end` and fails closed
-// as `Unavailable` because `omega_interpreter` does not yet track
-// `structural_domains` or per-value content-transformation claim conservation.
+// (`execute_move_structural_value` / `TransformContent`),
+// `source-rust/subsystems/interpreter/instructions/execution/content_transformations.rs`,
+// `source-rust/subsystems/compiler/psi/semantics/src/structural/content_transformations/content_transformations.rs`,
+// and `encoding.md:1417`: parses `source_count == 1` + owned `source`, counted
+// owned `parents`, and counted `ContentTransformationDerivation` entries
+// strictly to `site.payload_end`. When both `parents` and `derivations` are
+// empty, moves the owned payload identically to `MoveStructuralValue`; when
+// exactly one is empty, fails closed as `Malformed`; when both are non-empty,
+// validates pairwise disjointness, conservation term bijections, content-domain
+// projection owners, parent coverage, result claim/qualification contracts, and
+// atomically retires consumed owned parents before moving `source` to `site.place`.
 //
 // Opcode 120 mirrors `source-rust/subsystems/interpreter/memory/references/placed/placed.rs`
 // (`establish_access_reference`) and `encoding.md:1412`: parses `source` +
 // `u8` resident flag (`0` or `1`; `1` carries four nonzero identity fields)
 // strictly to `site.payload_end`, validates result contract, borrow access
-// admittance (`StructuralAccess::admits`), and unique `access_view_plans`
-// carrier/schema correspondence. Rejects `resident_flag == 1` as `Malformed`
-// (no live original resident claim, matching Rust) and fails closed as
-// `Unavailable` on valid `resident_flag == 0` because `omega_interpreter` does
-// not yet track `AccessReference` carriers for downstream access-boundary calls.
+// admittance (`StructuralAccess::admits`), non-carrier `TAG_RECORD` backing,
+// and unique `access_view_plans` carrier/schema correspondence. Rejects
+// `resident_flag == 1` as `Malformed` (no live original resident claim,
+// matching Rust) and establishes a live affine reference binding at `site.place`
+// on valid `resident_flag == 0`.
 //
-// Opcode 145 (`BorrowAt`) mirrors `validate_native_borrow` and
-// `native_address_borrow_error` (`capabilities.rs:32-82`, `encoding.md:1437`):
-// validates affine unqualified claimless reference result (`SharedBorrow` or
-// `MutableBorrow`), parses `address: ValueId` strictly to `site.payload_end`,
-// checks the frame holds an address-signed integer scalar, and fails closed as
-// `Unavailable` because raw hardware addresses are not backed in Psi.
+// Opcode 145 (`BorrowAt`) and Opcode 158 (`BorrowAt` bounded slice) mirror
+// `validate_native_borrow` and `native_address_borrow_error` (`capabilities.rs:32-82`,
+// `encoding.md:1437`): validate result contract and scalar operand types strictly
+// to `site.payload_end`, and fail closed as `Unavailable` because raw hardware
+// addresses are not backed in Psi.
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -42,9 +43,11 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/content_and_cleanup.omg as content_wire;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domain_cat;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
@@ -54,10 +57,75 @@ data AccessPlanMatch [copy] {
     matched_schema: u64;
 }
 
+data ContentTermSpan [copy] {
+    ok: bool8;
+    tag: u8;
+    member_count: u64;
+    body_start: u64;
+    end_offset: u64;
+}
+
+data ContentProjectionSpan [copy] {
+    ok: bool8;
+    content_domain_id: u64;
+    fingerprint: u64;
+    version: u8;
+    root_place: u64;
+    segment_count: u64;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+data ContentClaimRow [copy] {
+    ok: bool8;
+    claim_id: u64;
+    body: ContentProjectionSpan;
+}
+
+data DerivationHeader [copy] {
+    ok: bool8;
+    algebra_kind: u8;
+    algebra_name_start: u64;
+    algebra_name_end: u64;
+    left_term: ContentTermSpan;
+    right_term: ContentTermSpan;
+    inputs_start: u64;
+    input_count: u64;
+    outputs_start: u64;
+    output_count: u64;
+    custody_tag: u8;
+    next_derivation_offset: u64;
+}
+
+data ParentLookupMatch [copy] {
+    found: bool8;
+    carrier_type: u64;
+}
+
+data DomainOwnerMatch [copy] {
+    found: bool8;
+    domain_id: u64;
+    semantic_domain: u64;
+}
+
+data DerivedOwnerState [copy] {
+    has_owner: bool8;
+    domain_id: u64;
+    semantic_domain: u64;
+    content_domain_id: u64;
+    fingerprint: u64;
+}
+
 machine is_borrow_access(
     access: u8
 ) -> bool8 {
     access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_MUTABLE_BORROW
+}
+
+machine is_backing_record_shape_tag(
+    shape_tag: u8
+) -> bool8 {
+    shape_tag == |stype|::TAG_RECORD_PACKED || shape_tag == |stype|::TAG_RECORD_AUTHORED || shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || shape_tag == |stype|::TAG_RECORD_WITH_REQUIRES
 }
 
 machine access_admits(
@@ -67,11 +135,1646 @@ machine access_admits(
     is_borrow_access(result_access) && is_borrow_access(source_access) && (result_access == |tags|::ACCESS_SHARED_BORROW || source_access == |tags|::ACCESS_MUTABLE_BORROW)
 }
 
-machine validate_owned_parents_loop(
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length && index <= right.length
+    terminates by left.length - index
+{
+    transition {
+        index == left.length || index == right.length -> index == left.length && index == right.length,
+        left[index] != right[index] -> false,
+        _ -> bytes_equal_loop(left, right, index + 1u64)
+    }
+}
+
+machine bytes_equal_range(
+    bytes: @[u8],
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool8 {
+    transition left_start <= left_end && left_end <= bytes.length && right_start <= right_end && right_end <= bytes.length {
+        false -> false,
+        true -> bytes_equal_loop(@bytes[left_start..left_end], @bytes[right_start..right_end], 0u64)
+    }
+}
+
+machine paths_overlap_loop(
+    left: @|st|::PathKey,
+    right: @|st|::PathKey,
+    shared_length: u64,
+    segment_index: u64
+) -> bool8
+    requires shared_length <= 16u64 && segment_index <= shared_length
+    terminates by shared_length - segment_index
+{
+    let outcome: bool8 = match segment_index == shared_length {
+        true -> true,
+        false -> {
+            let bit_shift: u64 = segment_index * 4u64;
+            let left_tag: u64 = (left.tags >> bit_shift) & 15u64;
+            let right_tag: u64 = (right.tags >> bit_shift) & 15u64;
+            match left_tag != right_tag || left.ids[segment_index] != right.ids[segment_index] {
+                true -> false,
+                false -> paths_overlap_loop(left, right, shared_length, segment_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine paths_may_overlap(
+    left: @|st|::PathKey,
+    right: @|st|::PathKey
+) -> bool8 {
+    let outcome: bool8 = match left.len > 16u8 || right.len > 16u8 {
+        true -> true,
+        false -> {
+            let shared_length: u64 = match left.len < right.len {
+                true -> left.len as u64,
+                false -> right.len as u64
+            };
+            paths_overlap_loop(left, right, shared_length, 0u64)
+        }
+    };
+    outcome
+}
+
+machine bindings_may_overlap(
+    left_place: u64,
+    left_binding: @|st|::PlaceBinding,
+    right_place: u64,
+    right_binding: @|st|::PlaceBinding
+) -> bool8 {
+    let same_root: bool8 = left_binding.kind == |st|::PLACE_HOME && right_binding.kind == |st|::PLACE_HOME && left_binding.root_id != 0u64 && left_binding.root_id == right_binding.root_id;
+    transition left_place == right_place || same_root {
+        true -> paths_may_overlap(@left_binding.path, @right_binding.path),
+        false -> false
+    }
+}
+
+machine check_prior_parents_disjoint_loop(
+    bounded: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    prior_reader: @mutable |wire|::WireReader,
+    candidate_place: u64,
+    candidate_binding: @|st|::PlaceBinding,
+    remaining_priors: u64
+) -> bool8
+    terminates by remaining_priors
+{
+    let outcome: bool8 = match remaining_priors == 0u64 {
+        true -> true,
+        false -> {
+            mutable prior_source: |paths|::ArgumentSource;
+            mutable prior_binding: |st|::PlaceBinding = |st|::empty_place();
+            let prior_status: u8 = |paths|::read_argument_into(
+                prior_reader,
+                bounded,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                @mutable prior_source,
+                @mutable prior_binding
+            );
+            match prior_status != |codec|::CODEC_OK || bindings_may_overlap(prior_source.place, @prior_binding, candidate_place, candidate_binding) {
+                true -> false,
+                false -> check_prior_parents_disjoint_loop(bounded, stypes, vm, prior_reader, candidate_place, candidate_binding, remaining_priors - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_owned_parents_disjoint_loop(
     reader: @mutable |wire|::WireReader,
     bounded: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
+    result_place: u64,
+    source_place: u64,
+    source_binding: @|st|::PlaceBinding,
+    parents_start: u64,
+    parent_index: u64,
+    parent_count: u64
+) -> bool8
+    requires parent_index <= parent_count
+    terminates by parent_count - parent_index
+{
+    let outcome: bool8 = match parent_index == parent_count {
+        true -> true,
+        false -> {
+            mutable parent_source: |paths|::ArgumentSource;
+            mutable parent_binding: |st|::PlaceBinding = |st|::empty_place();
+            let parent_status: u8 = |paths|::read_argument_into(
+                reader,
+                bounded,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                @mutable parent_source,
+                @mutable parent_binding
+            );
+            let home_valid: bool8 = parent_binding.kind != |st|::PLACE_HOME || (parent_binding.root_id != 0u64 && parent_binding.root_id <= vm.next_root_id
+                && !|st|::is_decomposed(vm, parent_binding.root_id, parent_binding.path) && !|st|::is_projected_released(
+                vm,
+                parent_binding.root_id,
+                parent_binding.path
+            ));
+            let non_overlapping_source: bool8 = parent_source.place != result_place && !bindings_may_overlap(
+                source_place,
+                source_binding,
+                parent_source.place,
+                @parent_binding
+            );
+            match parent_status == |codec|::CODEC_OK && home_valid && non_overlapping_source {
+                false -> false,
+                true -> {
+                    mutable prior_reader: |wire|::WireReader = |wire|::WireReader { offset: parents_start };
+                    let disjoint_priors: bool8 = check_prior_parents_disjoint_loop(
+                        bounded,
+                        stypes,
+                        vm,
+                        @mutable prior_reader,
+                        parent_source.place,
+                        @parent_binding,
+                        parent_index
+                    );
+                    match disjoint_priors {
+                        false -> false,
+                        true ->
+                            validate_owned_parents_disjoint_loop(
+                                reader,
+                                bounded,
+                                stypes,
+                                vm,
+                                result_place,
+                                source_place,
+                                source_binding,
+                                parents_start,
+                                parent_index + 1u64,
+                                parent_count
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_parent_by_place_loop(
+    bounded: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    reader: @mutable |wire|::WireReader,
+    target_place: u64,
+    remaining_parents: u64
+) -> ParentLookupMatch
+    terminates by remaining_parents
+{
+    let outcome: ParentLookupMatch = match remaining_parents == 0u64 {
+        true -> ParentLookupMatch { found: false, carrier_type: 0u64 },
+        false -> {
+            mutable parent_source: |paths|::ArgumentSource;
+            mutable parent_binding: |st|::PlaceBinding = |st|::empty_place();
+            let parent_status: u8 = |paths|::read_argument_into(
+                reader,
+                bounded,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                @mutable parent_source,
+                @mutable parent_binding
+            );
+            match {
+                parent_status != |codec|::CODEC_OK -> ParentLookupMatch { found: false, carrier_type: 0u64 },
+                parent_source.place == target_place -> ParentLookupMatch { found: true, carrier_type: parent_binding.type_id },
+                _ -> find_parent_by_place_loop(bounded, stypes, vm, reader, target_place, remaining_parents - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_counted_ids_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_ids: u64
+) -> u8
+    terminates by remaining_ids
+{
+    let outcome: u8 = match remaining_ids == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let next_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match next_id.status == |codec|::CODEC_OK {
+                false -> next_id.status,
+                true -> skip_counted_ids_loop(reader, bytes, remaining_ids - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_counted_ids(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    transition count_result.status == |codec|::CODEC_OK {
+        false -> count_result.status,
+        true -> skip_counted_ids_loop(reader, bytes, count_result.value)
+    }
+}
+
+machine skip_content_place_segments_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_segments: u64
+) -> u8
+    terminates by remaining_segments
+{
+    let outcome: u8 = match remaining_segments == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let segment_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let segment_status: u8 = match {
+                segment_tag.status != |codec|::CODEC_OK -> segment_tag.status,
+                segment_tag.value == 1u8 || segment_tag.value == 3u8 -> |wire|::read_string_span(reader, bytes).status,
+                segment_tag.value == 2u8 -> |wire|::read_u64(reader, bytes).status,
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            };
+            match segment_status == |codec|::CODEC_OK {
+                false -> segment_status,
+                true -> skip_content_place_segments_loop(reader, bytes, remaining_segments - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_content_projection_body(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ContentProjectionSpan {
+    let invalid: ContentProjectionSpan = ContentProjectionSpan { .. };
+    let start_offset: u64 = reader.offset;
+    let domain_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let fingerprint_read: |wire|::ReadU64Result = match domain_read.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u64(reader, bytes),
+        false -> |wire|::ReadU64Result { status: domain_read.status, value: 0u64 }
+    };
+    let version_read: |wire|::ReadU8Result = match fingerprint_read.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, bytes),
+        false -> |wire|::ReadU8Result { status: fingerprint_read.status, value: 0u8 }
+    };
+    let root_read: |wire|::ReadU64Result = match version_read.status == |codec|::CODEC_OK && (version_read.value == 1u8 || version_read.value == 2u8) {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+    };
+    let segment_count: |wire|::ReadU64Result = match root_read.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 5u64),
+        false -> |wire|::ReadU64Result { status: root_read.status, value: 0u64 }
+    };
+    let segments_status: u8 = match segment_count.status == |codec|::CODEC_OK {
+        true -> skip_content_place_segments_loop(reader, bytes, segment_count.value),
+        false -> segment_count.status
+    };
+    transition segments_status == |codec|::CODEC_OK {
+        false -> invalid,
+        true ->
+            ContentProjectionSpan {
+                ok: true,
+                content_domain_id: domain_read.value,
+                fingerprint: fingerprint_read.value,
+                version: version_read.value,
+                root_place: root_read.value,
+                segment_count: segment_count.value,
+                start_offset: start_offset,
+                end_offset: reader.offset
+            }
+    }
+}
+
+machine read_content_claim_row(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ContentClaimRow {
+    let claim_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let outcome: ContentClaimRow = match claim_read.status == |codec|::CODEC_OK {
+        false -> ContentClaimRow { .. },
+        true -> {
+            let body: ContentProjectionSpan = read_content_projection_body(reader, bytes);
+            match body.ok {
+                false -> ContentClaimRow { .. },
+                true -> ContentClaimRow { ok: true, claim_id: claim_read.value, body: body }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_prior_term_members_unique_loop(
+    bytes: @[u8],
+    prior_reader: @mutable |wire|::WireReader,
+    target_start: u64,
+    target_end: u64,
+    remaining_priors: u64
+) -> bool8
+    terminates by remaining_priors
+{
+    let outcome: bool8 = match remaining_priors == 0u64 {
+        true -> true,
+        false -> {
+            let member_tag: |wire|::ReadU8Result = |wire|::read_u8(prior_reader, bytes);
+            let prior_body: ContentProjectionSpan = match member_tag.status == |codec|::CODEC_OK && member_tag.value == 1u8 {
+                true -> read_content_projection_body(prior_reader, bytes),
+                false -> ContentProjectionSpan { .. }
+            };
+            match !prior_body.ok || bytes_equal_range(bytes, prior_body.start_offset, prior_body.end_offset, target_start, target_end) {
+                true -> false,
+                false -> check_prior_term_members_unique_loop(bytes, prior_reader, target_start, target_end, remaining_priors - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_separated_term_members_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    members_start: u64,
+    member_index: u64,
+    member_count: u64
+) -> bool8
+    requires member_index <= member_count
+    terminates by member_count - member_index
+{
+    let outcome: bool8 = match member_index == member_count {
+        true -> true,
+        false -> {
+            let member_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let body: ContentProjectionSpan = match member_tag.status == |codec|::CODEC_OK && member_tag.value == 1u8 {
+                true -> read_content_projection_body(reader, bytes),
+                false -> ContentProjectionSpan { .. }
+            };
+            match body.ok {
+                false -> false,
+                true -> {
+                    mutable prior_reader: |wire|::WireReader = |wire|::WireReader { offset: members_start };
+                    let unique: bool8 = check_prior_term_members_unique_loop(bytes, @mutable prior_reader, body.start_offset, body.end_offset, member_index);
+                    match unique {
+                        false -> false,
+                        true -> read_separated_term_members_loop(reader, bytes, members_start, member_index + 1u64, member_count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_content_term_span(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> ContentTermSpan {
+    let invalid: ContentTermSpan = ContentTermSpan { .. };
+    let term_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let outcome: ContentTermSpan = match {
+        term_tag.status != |codec|::CODEC_OK -> invalid,
+        term_tag.value == 1u8 -> {
+            let body: ContentProjectionSpan = read_content_projection_body(reader, bytes);
+            match body.ok {
+                false -> invalid,
+                true -> ContentTermSpan {
+                        ok: true,
+                        tag: 1u8,
+                        member_count: 1u64,
+                        body_start: body.start_offset,
+                        end_offset: body.end_offset
+                    }
+            }
+        },
+        term_tag.value == 2u8 -> {
+            let member_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 30u64);
+            let members_start: u64 = reader.offset;
+            match member_count.status == |codec|::CODEC_OK && member_count.value >= 2u64 {
+                false -> invalid,
+                true ->
+                    match read_separated_term_members_loop(reader, bytes, members_start, 0u64, member_count.value) {
+                        false -> invalid,
+                        true -> ContentTermSpan {
+                                ok: true,
+                                tag: 2u8,
+                                member_count: member_count.value,
+                                body_start: members_start,
+                                end_offset: reader.offset
+                            }
+                    }
+            }
+        },
+        _ -> invalid
+    };
+    outcome
+}
+
+machine term_contains_separated_body_loop(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_start: u64,
+    target_end: u64,
+    remaining_members: u64
+) -> bool8
+    terminates by remaining_members
+{
+    let outcome: bool8 = match remaining_members == 0u64 {
+        true -> false,
+        false -> {
+            let member_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let member_body: ContentProjectionSpan = match member_tag.status == |codec|::CODEC_OK && member_tag.value == 1u8 {
+                true -> read_content_projection_body(reader, bytes),
+                false -> ContentProjectionSpan { .. }
+            };
+            match {
+                !member_body.ok -> false,
+                bytes_equal_range(bytes, member_body.start_offset, member_body.end_offset, target_start, target_end) -> true,
+                _ -> term_contains_separated_body_loop(bytes, reader, target_start, target_end, remaining_members - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine term_contains_projection_body(
+    bytes: @[u8],
+    term: ContentTermSpan,
+    target_start: u64,
+    target_end: u64
+) -> bool8 {
+    let outcome: bool8 = match term.tag {
+        1u8 -> bytes_equal_range(bytes, term.body_start, term.end_offset, target_start, target_end),
+        2u8 -> {
+            mutable scan_reader: |wire|::WireReader = |wire|::WireReader { offset: term.body_start };
+            term_contains_separated_body_loop(bytes, @mutable scan_reader, target_start, target_end, term.member_count)
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine check_prior_subject_bodies_unique_loop(
+    bytes: @[u8],
+    prior_reader: @mutable |wire|::WireReader,
+    target_start: u64,
+    target_end: u64,
+    remaining_priors: u64
+) -> bool8
+    terminates by remaining_priors
+{
+    let outcome: bool8 = match remaining_priors == 0u64 {
+        true -> true,
+        false -> {
+            let prior_row: ContentClaimRow = read_content_claim_row(prior_reader, bytes);
+            match !prior_row.ok || bytes_equal_range(bytes, prior_row.body.start_offset, prior_row.body.end_offset, target_start, target_end) {
+                true -> false,
+                false -> check_prior_subject_bodies_unique_loop(bytes, prior_reader, target_start, target_end, remaining_priors - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine subjects_have_unique_bodies_loop(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    subjects_start: u64,
+    subject_index: u64,
+    subject_count: u64
+) -> bool8
+    requires subject_index <= subject_count
+    terminates by subject_count - subject_index
+{
+    let outcome: bool8 = match subject_index == subject_count {
+        true -> true,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(reader, bytes);
+            match row.ok {
+                false -> false,
+                true -> {
+                    mutable prior_reader: |wire|::WireReader = |wire|::WireReader { offset: subjects_start };
+                    let unique: bool8 = check_prior_subject_bodies_unique_loop(
+                        bytes,
+                        @mutable prior_reader,
+                        row.body.start_offset,
+                        row.body.end_offset,
+                        subject_index
+                    );
+                    match unique {
+                        false -> false,
+                        true -> subjects_have_unique_bodies_loop(bytes, reader, subjects_start, subject_index + 1u64, subject_count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_lineage_step_rows_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+{
+    let outcome: u8 = match remaining_steps == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let producer_status: u8 = |wire|::read_id(reader, bytes).status;
+            let inputs_status: u8 = match producer_status == |codec|::CODEC_OK {
+                true -> skip_counted_ids(reader, bytes),
+                false -> producer_status
+            };
+            let outputs_status: u8 = match inputs_status == |codec|::CODEC_OK {
+                true -> skip_counted_ids(reader, bytes),
+                false -> inputs_status
+            };
+            match outputs_status == |codec|::CODEC_OK {
+                false -> outputs_status,
+                true -> skip_lineage_step_rows_loop(reader, bytes, remaining_steps - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_claim_subject_rows_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_subjects: u64
+) -> u8
+    terminates by remaining_subjects
+{
+    let outcome: u8 = match remaining_subjects == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(reader, bytes);
+            match row.ok {
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> skip_claim_subject_rows_loop(reader, bytes, remaining_subjects - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_body_substitutions_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_substitutions: u64
+) -> u8
+    terminates by remaining_substitutions
+{
+    let outcome: u8 = match remaining_substitutions == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let left_term: ContentTermSpan = read_content_term_span(reader, bytes);
+            let right_term: ContentTermSpan = match left_term.ok {
+                true -> read_content_term_span(reader, bytes),
+                false -> ContentTermSpan { .. }
+            };
+            match right_term.ok {
+                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> skip_body_substitutions_loop(reader, bytes, remaining_substitutions - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_body_requirements_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_requirements: u64
+) -> u8
+    terminates by remaining_requirements
+{
+    let outcome: u8 = match remaining_requirements == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let boundary_status: u8 = |wire|::read_id(reader, bytes).status;
+            let fingerprint_status: u8 = match boundary_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> boundary_status
+            };
+            let places_status: u8 = match fingerprint_status == |codec|::CODEC_OK {
+                true -> |content_wire|::skip_content_place_declarations(reader, bytes),
+                false -> fingerprint_status
+            };
+            let conservation_status: u8 = match places_status == |codec|::CODEC_OK {
+                true -> |content_wire|::skip_content_conservation(reader, bytes),
+                false -> places_status
+            };
+            let sub_count: |wire|::ReadU64Result = match conservation_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, bytes, 10u64),
+                false -> |wire|::ReadU64Result { status: conservation_status, value: 0u64 }
+            };
+            let subs_status: u8 = match sub_count.status == |codec|::CODEC_OK {
+                true -> skip_body_substitutions_loop(reader, bytes, sub_count.value),
+                false -> sub_count.status
+            };
+            match subs_status == |codec|::CODEC_OK {
+                false -> subs_status,
+                true -> skip_body_requirements_loop(reader, bytes, remaining_requirements - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_address_transports_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_transports: u64
+) -> u8
+    terminates by remaining_transports
+{
+    let outcome: u8 = match remaining_transports == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let input_claim_status: u8 = |wire|::read_id(reader, bytes).status;
+            let input_place_status: u8 = match input_claim_status == |codec|::CODEC_OK {
+                true -> |content_wire|::skip_content_place(reader, bytes),
+                false -> input_claim_status
+            };
+            let output_claim_status: u8 = match input_place_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, bytes).status,
+                false -> input_place_status
+            };
+            let output_place_status: u8 = match output_claim_status == |codec|::CODEC_OK {
+                true -> |content_wire|::skip_content_place(reader, bytes),
+                false -> output_claim_status
+            };
+            match output_place_status == |codec|::CODEC_OK {
+                false -> output_place_status,
+                true -> skip_address_transports_loop(reader, bytes, remaining_transports - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_derivation_header(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> DerivationHeader {
+    let invalid: DerivationHeader = DerivationHeader { .. };
+    let algebra_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let algebra_valid: bool8 = algebra_kind.status == |codec|::CODEC_OK && (algebra_kind.value == |domain_cat|::CONTENT_ALGEBRA_INTERVAL_SET || algebra_kind.value == |domain_cat|::CONTENT_ALGEBRA_COUNTED_QUANTITY);
+    let algebra_name: |wire|::ReadSpanResult = match algebra_valid {
+        true -> |wire|::read_string_span(reader, bytes),
+        false -> |wire|::ReadSpanResult {
+                status: |codec|::CODEC_ERR_INVALID_TAG,
+                start: 0u64,
+                len: 0u64
+            }
+    };
+    let left_term: ContentTermSpan = match algebra_name.status == |codec|::CODEC_OK {
+        true -> read_content_term_span(reader, bytes),
+        false -> ContentTermSpan { .. }
+    };
+    let right_term: ContentTermSpan = match left_term.ok {
+        true -> read_content_term_span(reader, bytes),
+        false -> ContentTermSpan { .. }
+    };
+    let roots_status: u8 = match right_term.ok {
+        true -> skip_counted_ids(reader, bytes),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    let lineage_count: |wire|::ReadU64Result = match roots_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 16u64),
+        false -> |wire|::ReadU64Result { status: roots_status, value: 0u64 }
+    };
+    let lineage_status: u8 = match lineage_count.status == |codec|::CODEC_OK {
+        true -> skip_lineage_step_rows_loop(reader, bytes, lineage_count.value),
+        false -> lineage_count.status
+    };
+    let input_count: |wire|::ReadU64Result = match lineage_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 37u64),
+        false -> |wire|::ReadU64Result { status: lineage_status, value: 0u64 }
+    };
+    let inputs_start: u64 = reader.offset;
+    let inputs_status: u8 = match input_count.status == |codec|::CODEC_OK {
+        true -> skip_claim_subject_rows_loop(reader, bytes, input_count.value),
+        false -> input_count.status
+    };
+    let output_count: |wire|::ReadU64Result = match inputs_status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 37u64),
+        false -> |wire|::ReadU64Result { status: inputs_status, value: 0u64 }
+    };
+    let outputs_start: u64 = reader.offset;
+    let outputs_status: u8 = match output_count.status == |codec|::CODEC_OK {
+        true -> skip_claim_subject_rows_loop(reader, bytes, output_count.value),
+        false -> output_count.status
+    };
+    let custody_tag: |wire|::ReadU8Result = match outputs_status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, bytes),
+        false -> |wire|::ReadU8Result { status: outputs_status, value: 255u8 }
+    };
+    let custody_status: u8 = match {
+        custody_tag.status != |codec|::CODEC_OK -> custody_tag.status,
+        custody_tag.value == 0u8 -> |codec|::CODEC_OK,
+        custody_tag.value == 1u8 -> {
+            let requirement_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 24u64);
+            let requirements_status: u8 = match requirement_count.status == |codec|::CODEC_OK {
+                true -> skip_body_requirements_loop(reader, bytes, requirement_count.value),
+                false -> requirement_count.status
+            };
+            let transport_count: |wire|::ReadU64Result = match requirements_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, bytes, 42u64),
+                false -> |wire|::ReadU64Result { status: requirements_status, value: 0u64 }
+            };
+            match transport_count.status == |codec|::CODEC_OK {
+                true -> skip_address_transports_loop(reader, bytes, transport_count.value),
+                false -> transport_count.status
+            }
+        },
+        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    };
+    let algebra_span_ok: bool8 = algebra_name.status == |codec|::CODEC_OK && algebra_name.start <= bytes.length && algebra_name.len <= bytes.length - algebra_name.start;
+    transition custody_status == |codec|::CODEC_OK && algebra_span_ok {
+        false -> invalid,
+        true ->
+            DerivationHeader {
+                ok: true,
+                algebra_kind: algebra_kind.value,
+                algebra_name_start: algebra_name.start,
+                algebra_name_end: algebra_name.start + algebra_name.len,
+                left_term: left_term,
+                right_term: right_term,
+                inputs_start: inputs_start,
+                input_count: input_count.value,
+                outputs_start: outputs_start,
+                output_count: output_count.value,
+                custody_tag: custody_tag.value,
+                next_derivation_offset: reader.offset
+            }
+    }
+}
+
+machine domain_row_matches_projection(
+    semantic: @[u8],
+    row: |domain_cat|::StructuralDomainRow,
+    check_carrier: bool8,
+    expected_carrier: u64,
+    target_content_domain: u64,
+    target_fingerprint: u64,
+    target_algebra_kind: u8,
+    target_algebra_start: u64,
+    target_algebra_end: u64
+) -> bool8 {
+    let header_eligible: bool8 = row.has_content_projection && row.id != 0u64 && row.semantic_domain != 0u64 && row.start < row.end && row.end <= semantic.length
+        && match check_carrier {
+        true -> row.carrier == expected_carrier,
+        false -> row.carrier != 0u64
+    };
+    let outcome: bool8 = match header_eligible {
+        false -> false,
+        true -> {
+            let domain_slice: @[u8] = @semantic[..row.end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start };
+            let id_status: u8 = |wire|::read_id(@mutable reader, domain_slice).status;
+            let semantic_status: u8 = match id_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, domain_slice).status,
+                false -> id_status
+            };
+            let has_memberships: |wire|::ReadBoolResult = match semantic_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, domain_slice),
+                false -> |wire|::ReadBoolResult { status: semantic_status, value: false }
+            };
+            let memberships_status: u8 = match has_memberships.status == |codec|::CODEC_OK {
+                false -> has_memberships.status,
+                true ->
+                    match has_memberships.value {
+                        true -> skip_counted_ids(@mutable reader, domain_slice),
+                        false -> |codec|::CODEC_OK
+                    }
+            };
+            let theory_status: u8 = match memberships_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, domain_slice).status,
+                false -> memberships_status
+            };
+            let identity_status: u8 = match theory_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, domain_slice).status,
+                false -> theory_status
+            };
+            let carrier_status: u8 = match identity_status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(@mutable reader, domain_slice).status,
+                false -> identity_status
+            };
+            let subject_status: u8 = match carrier_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u32(@mutable reader, domain_slice).status,
+                false -> carrier_status
+            };
+            let has_predicate: |wire|::ReadBoolResult = match subject_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, domain_slice),
+                false -> |wire|::ReadBoolResult { status: subject_status, value: false }
+            };
+            let predicate_status: u8 = match {
+                has_predicate.status != |codec|::CODEC_OK -> has_predicate.status,
+                !has_predicate.value -> |codec|::CODEC_OK,
+                _ -> {
+                    let pred_subject: u8 = |wire|::read_id(@mutable reader, domain_slice).status;
+                    match pred_subject == |codec|::CODEC_OK {
+                        false -> pred_subject,
+                        true -> |prop_reader|::read(@mutable reader, domain_slice, |prop_reader|::Mode::Framed).status
+                    }
+                }
+            };
+            let byte_predicate_status: u8 = match predicate_status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable reader, domain_slice).status,
+                false -> predicate_status
+            };
+            let has_projection: |wire|::ReadBoolResult = match byte_predicate_status == |codec|::CODEC_OK {
+                true -> |wire|::read_bool(@mutable reader, domain_slice),
+                false -> |wire|::ReadBoolResult { status: byte_predicate_status, value: false }
+            };
+            let content_domain: |wire|::ReadU64Result = match has_projection.status == |codec|::CODEC_OK && has_projection.value {
+                true -> |wire|::read_id(@mutable reader, domain_slice),
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+            };
+            let fingerprint: |wire|::ReadU64Result = match content_domain.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(@mutable reader, domain_slice),
+                false -> |wire|::ReadU64Result { status: content_domain.status, value: 0u64 }
+            };
+            let algebra_kind: |wire|::ReadU8Result = match fingerprint.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable reader, domain_slice),
+                false -> |wire|::ReadU8Result { status: fingerprint.status, value: 0u8 }
+            };
+            let algebra_name: |wire|::ReadSpanResult = match algebra_kind.status == |codec|::CODEC_OK {
+                true -> |wire|::read_string_span(@mutable reader, domain_slice),
+                false -> |wire|::ReadSpanResult { status: algebra_kind.status, start: 0u64, len: 0u64 }
+            };
+            let algebra_span_ok: bool8 = algebra_name.status == |codec|::CODEC_OK && algebra_name.start <= semantic.length && algebra_name.len <= semantic.length - algebra_name.start;
+            algebra_span_ok && content_domain.value == target_content_domain && fingerprint.value == target_fingerprint && algebra_kind.value == target_algebra_kind
+                && bytes_equal_range(semantic, algebra_name.start, algebra_name.start + algebra_name.len, target_algebra_start, target_algebra_end)
+        }
+    };
+    outcome
+}
+
+machine find_projection_owner_loop(
+    semantic: @[u8],
+    domains: @[|domain_cat|::StructuralDomainRow],
+    domain_count: u64,
+    domain_index: u64,
+    check_carrier: bool8,
+    expected_carrier: u64,
+    target_content_domain: u64,
+    target_fingerprint: u64,
+    target_algebra_kind: u8,
+    target_algebra_start: u64,
+    target_algebra_end: u64
+) -> DomainOwnerMatch
+    requires domain_count <= domains.length && domain_index <= domain_count
+    terminates by domain_count - domain_index
+{
+    let outcome: DomainOwnerMatch = match domain_index == domain_count {
+        true -> DomainOwnerMatch { found: false, domain_id: 0u64, semantic_domain: 0u64 },
+        false -> {
+            let row: |domain_cat|::StructuralDomainRow = domains[domain_index];
+            match domain_row_matches_projection(
+                    semantic,
+                    row,
+                    check_carrier,
+                    expected_carrier,
+                    target_content_domain,
+                    target_fingerprint,
+                    target_algebra_kind,
+                    target_algebra_start,
+                    target_algebra_end
+                ) {
+                true -> DomainOwnerMatch {
+                        found: true,
+                        domain_id: row.id,
+                        semantic_domain: row.semantic_domain
+                    },
+                false ->
+                    find_projection_owner_loop(
+                        semantic,
+                        domains,
+                        domain_count,
+                        domain_index + 1u64,
+                        check_carrier,
+                        expected_carrier,
+                        target_content_domain,
+                        target_fingerprint,
+                        target_algebra_kind,
+                        target_algebra_start,
+                        target_algebra_end
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_claim_path_segments_loop(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_segments: u64
+) -> u8
+    terminates by remaining_segments
+{
+    let outcome: u8 = match remaining_segments == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let segment_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let segment_status: u8 = match segment_tag.status == |codec|::CODEC_OK {
+                true -> |places|::decode_path_segment_with_tag(reader, bytes, segment_tag.value).status,
+                false -> segment_tag.status
+            };
+            match segment_status == |codec|::CODEC_OK {
+                false -> segment_status,
+                true -> skip_claim_path_segments_loop(reader, bytes, remaining_segments - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine site_claims_contains_loop(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_claim_id: u64,
+    require_empty_path: bool8,
+    remaining_claims: u64
+) -> bool8
+    terminates by remaining_claims
+{
+    let outcome: bool8 = match remaining_claims == 0u64 {
+        true -> false,
+        false -> {
+            let claim_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let segment_count: |wire|::ReadU64Result = match claim_read.status == |codec|::CODEC_OK {
+                true -> |wire|::read_bounded_count(reader, bytes, 1u64),
+                false -> |wire|::ReadU64Result { status: claim_read.status, value: 0u64 }
+            };
+            let path_status: u8 = match segment_count.status == |codec|::CODEC_OK {
+                true -> skip_claim_path_segments_loop(reader, bytes, segment_count.value),
+                false -> segment_count.status
+            };
+            match {
+                path_status != |codec|::CODEC_OK -> false,
+                claim_read.value == target_claim_id && (!require_empty_path || segment_count.value == 0u64) -> true,
+                _ -> site_claims_contains_loop(bytes, reader, target_claim_id, require_empty_path, remaining_claims - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine site_claims_contains(
+    semantic: @[u8],
+    claims_start: u64,
+    claims_end: u64,
+    claims_count: u64,
+    target_claim_id: u64,
+    require_empty_path: bool8
+) -> bool8 {
+    let outcome: bool8 = match claims_count == 0u64 || claims_start > claims_end || claims_end > semantic.length {
+        true -> false,
+        false -> {
+            mutable claim_reader: |wire|::WireReader = |wire|::WireReader { offset: claims_start };
+            site_claims_contains_loop(@semantic[..claims_end], @mutable claim_reader, target_claim_id, require_empty_path, claims_count)
+        }
+    };
+    outcome
+}
+
+machine direct_qualifications_contains_loop(
+    semantic: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_domain_id: u64,
+    remaining_ids: u64
+) -> bool8
+    terminates by remaining_ids
+{
+    let outcome: bool8 = match remaining_ids == 0u64 {
+        true -> false,
+        false -> {
+            let domain_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            match {
+                domain_read.status != |codec|::CODEC_OK -> false,
+                domain_read.value == target_domain_id -> true,
+                _ -> direct_qualifications_contains_loop(semantic, reader, target_domain_id, remaining_ids - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine direct_qualifications_contains(
+    semantic: @[u8],
+    qualification_start: u64,
+    target_domain_id: u64
+) -> bool8 {
+    let outcome: bool8 = match qualification_start == 0u64 || qualification_start >= semantic.length {
+        true -> false,
+        false -> {
+            mutable qual_reader: |wire|::WireReader = |wire|::WireReader { offset: qualification_start };
+            let qual_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable qual_reader, semantic, 8u64);
+            match qual_count.status == |codec|::CODEC_OK {
+                false -> false,
+                true -> direct_qualifications_contains_loop(semantic, @mutable qual_reader, target_domain_id, qual_count.value)
+            }
+        }
+    };
+    outcome
+}
+
+machine subject_list_contains_claim_projection_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_claim_id: u64,
+    target_content_domain: u64,
+    target_fingerprint: u64,
+    remaining_rows: u64
+) -> bool8
+    terminates by remaining_rows
+{
+    let outcome: bool8 = match remaining_rows == 0u64 {
+        true -> false,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(reader, bounded);
+            match {
+                !row.ok -> false,
+                row.claim_id == target_claim_id && row.body.content_domain_id == target_content_domain && row.body.fingerprint == target_fingerprint -> true,
+                _ ->
+                    subject_list_contains_claim_projection_loop(
+                        bounded,
+                        reader,
+                        target_claim_id,
+                        target_content_domain,
+                        target_fingerprint,
+                        remaining_rows - 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine prior_derivations_repeat_claim_projection_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    check_inputs: bool8,
+    target_claim_id: u64,
+    target_content_domain: u64,
+    target_fingerprint: u64,
+    remaining_derivations: u64
+) -> bool8
+    terminates by remaining_derivations
+{
+    let outcome: bool8 = match remaining_derivations == 0u64 {
+        true -> false,
+        false -> {
+            let header: DerivationHeader = read_derivation_header(reader, bounded);
+            match header.ok {
+                false -> true,
+                true -> {
+                    let list_start: u64 = match check_inputs {
+                        true -> header.inputs_start,
+                        false -> header.outputs_start
+                    };
+                    let list_count: u64 = match check_inputs {
+                        true -> header.input_count,
+                        false -> header.output_count
+                    };
+                    mutable list_reader: |wire|::WireReader = |wire|::WireReader { offset: list_start };
+                    let found: bool8 = subject_list_contains_claim_projection_loop(
+                        bounded,
+                        @mutable list_reader,
+                        target_claim_id,
+                        target_content_domain,
+                        target_fingerprint,
+                        list_count
+                    );
+                    match found {
+                        true -> true,
+                        false ->
+                            prior_derivations_repeat_claim_projection_loop(
+                                bounded,
+                                reader,
+                                check_inputs,
+                                target_claim_id,
+                                target_content_domain,
+                                target_fingerprint,
+                                remaining_derivations - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine subject_list_contains_claim_id_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_claim_id: u64,
+    remaining_rows: u64
+) -> bool8
+    terminates by remaining_rows
+{
+    let outcome: bool8 = match remaining_rows == 0u64 {
+        true -> false,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(reader, bounded);
+            match {
+                !row.ok -> false,
+                row.claim_id == target_claim_id -> true,
+                _ -> subject_list_contains_claim_id_loop(bounded, reader, target_claim_id, remaining_rows - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine any_derivation_has_input_claim_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_claim_id: u64,
+    remaining_derivations: u64
+) -> bool8
+    terminates by remaining_derivations
+{
+    let outcome: bool8 = match remaining_derivations == 0u64 {
+        true -> false,
+        false -> {
+            let header: DerivationHeader = read_derivation_header(reader, bounded);
+            match header.ok {
+                false -> true,
+                true -> {
+                    mutable inputs_reader: |wire|::WireReader = |wire|::WireReader { offset: header.inputs_start };
+                    match subject_list_contains_claim_id_loop(bounded, @mutable inputs_reader, target_claim_id, header.input_count) {
+                        true -> true,
+                        false -> any_derivation_has_input_claim_loop(bounded, reader, target_claim_id, remaining_derivations - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine subject_list_references_root_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_place: u64,
+    remaining_rows: u64
+) -> bool8
+    terminates by remaining_rows
+{
+    let outcome: bool8 = match remaining_rows == 0u64 {
+        true -> false,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(reader, bounded);
+            match {
+                !row.ok -> false,
+                row.body.root_place == target_place -> true,
+                _ -> subject_list_references_root_loop(bounded, reader, target_place, remaining_rows - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine any_derivation_covers_parent_loop(
+    bounded: @[u8],
+    reader: @mutable |wire|::WireReader,
+    target_place: u64,
+    remaining_derivations: u64
+) -> bool8
+    terminates by remaining_derivations
+{
+    let outcome: bool8 = match remaining_derivations == 0u64 {
+        true -> false,
+        false -> {
+            let header: DerivationHeader = read_derivation_header(reader, bounded);
+            match header.ok {
+                false -> false,
+                true -> {
+                    mutable inputs_reader: |wire|::WireReader = |wire|::WireReader { offset: header.inputs_start };
+                    match subject_list_references_root_loop(bounded, @mutable inputs_reader, target_place, header.input_count) {
+                        true -> true,
+                        false -> any_derivation_covers_parent_loop(bounded, reader, target_place, remaining_derivations - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine all_parents_covered_loop(
+    bounded: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    parents_reader: @mutable |wire|::WireReader,
+    derivations_rows_start: u64,
+    derivation_count: u64,
+    remaining_parents: u64
+) -> bool8
+    terminates by remaining_parents
+{
+    let outcome: bool8 = match remaining_parents == 0u64 {
+        true -> true,
+        false -> {
+            mutable parent_source: |paths|::ArgumentSource;
+            mutable parent_binding: |st|::PlaceBinding = |st|::empty_place();
+            let parent_status: u8 = |paths|::read_argument_into(
+                parents_reader,
+                bounded,
+                stypes,
+                vm,
+                |paths|::ArgumentPolicy { required_access: |tags|::ACCESS_OWNED, .. },
+                @mutable parent_source,
+                @mutable parent_binding
+            );
+            match parent_status == |codec|::CODEC_OK {
+                false -> false,
+                true -> {
+                    mutable derivations_reader: |wire|::WireReader = |wire|::WireReader { offset: derivations_rows_start };
+                    let covered: bool8 = any_derivation_covers_parent_loop(bounded, @mutable derivations_reader, parent_source.place, derivation_count);
+                    match covered {
+                        false -> false,
+                        true ->
+                            all_parents_covered_loop(bounded, stypes, vm, parents_reader, derivations_rows_start, derivation_count, remaining_parents - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_derivation_inputs_loop(
+    semantic: @[u8],
+    bounded: @[u8],
+    domains: @[|domain_cat|::StructuralDomainRow],
+    domain_count: u64,
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    parents_start: u64,
+    parent_count: u64,
+    derivations_rows_start: u64,
+    derivation_index: u64,
+    header: @DerivationHeader,
+    inputs_reader: @mutable |wire|::WireReader,
+    input_index: u64,
+    input_count: u64,
+    owner: @mutable DerivedOwnerState
+) -> bool8
+    requires domain_count <= domains.length && input_index <= input_count
+    terminates by input_count - input_index
+{
+    let outcome: bool8 = match input_index == input_count {
+        true -> true,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(inputs_reader, bounded);
+            let basic_ok: bool8 = row.ok && row.body.version == 1u8 && term_contains_projection_body(
+                bounded,
+                header.left_term,
+                row.body.start_offset,
+                row.body.end_offset
+            );
+            match basic_ok {
+                false -> false,
+                true -> {
+                    mutable parent_reader: |wire|::WireReader = |wire|::WireReader { offset: parents_start };
+                    let parent_match: ParentLookupMatch = find_parent_by_place_loop(
+                        bounded,
+                        stypes,
+                        vm,
+                        @mutable parent_reader,
+                        row.body.root_place,
+                        parent_count
+                    );
+                    let domain_match: DomainOwnerMatch = match parent_match.found {
+                        false -> DomainOwnerMatch { found: false, domain_id: 0u64, semantic_domain: 0u64 },
+                        true ->
+                            find_projection_owner_loop(
+                                semantic,
+                                domains,
+                                domain_count,
+                                0u64,
+                                row.body.segment_count == 0u64,
+                                parent_match.carrier_type,
+                                row.body.content_domain_id,
+                                row.body.fingerprint,
+                                header.algebra_kind,
+                                header.algebra_name_start,
+                                header.algebra_name_end
+                            )
+                    };
+                    mutable same_prior_reader: |wire|::WireReader = |wire|::WireReader { offset: header.inputs_start };
+                    let repeats_same: bool8 = subject_list_contains_claim_projection_loop(
+                        bounded,
+                        @mutable same_prior_reader,
+                        row.claim_id,
+                        row.body.content_domain_id,
+                        row.body.fingerprint,
+                        input_index
+                    );
+                    mutable prior_deriv_reader: |wire|::WireReader = |wire|::WireReader { offset: derivations_rows_start };
+                    let repeats_earlier: bool8 = prior_derivations_repeat_claim_projection_loop(
+                        bounded,
+                        @mutable prior_deriv_reader,
+                        true,
+                        row.claim_id,
+                        row.body.content_domain_id,
+                        row.body.fingerprint,
+                        derivation_index
+                    );
+                    let owner_ok: bool8 = match header.custody_tag == 0u8 {
+                        false -> true,
+                        true ->
+                            match owner.has_owner {
+                                false -> {
+                                    owner.has_owner = true;
+                                    owner.domain_id = domain_match.domain_id;
+                                    owner.semantic_domain = domain_match.semantic_domain;
+                                    owner.content_domain_id = row.body.content_domain_id;
+                                    owner.fingerprint = row.body.fingerprint;
+                                    true
+                                },
+                                true ->
+                                    owner.domain_id == domain_match.domain_id && owner.semantic_domain == domain_match.semantic_domain && owner.content_domain_id == row.body.content_domain_id
+                                        && owner.fingerprint == row.body.fingerprint
+                            }
+                    };
+                    match parent_match.found && domain_match.found && !repeats_same && !repeats_earlier && owner_ok {
+                        false -> false,
+                        true ->
+                            validate_derivation_inputs_loop(
+                                semantic,
+                                bounded,
+                                domains,
+                                domain_count,
+                                stypes,
+                                vm,
+                                parents_start,
+                                parent_count,
+                                derivations_rows_start,
+                                derivation_index,
+                                header,
+                                inputs_reader,
+                                input_index + 1u64,
+                                input_count,
+                                owner
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_derivation_outputs_loop(
+    semantic: @[u8],
+    bounded: @[u8],
+    domains: @[|domain_cat|::StructuralDomainRow],
+    domain_count: u64,
+    site: @|operations|::Operation,
+    derivations_rows_start: u64,
+    derivation_count: u64,
+    derivation_index: u64,
+    header: @DerivationHeader,
+    outputs_reader: @mutable |wire|::WireReader,
+    output_index: u64,
+    output_count: u64,
+    owner: @mutable DerivedOwnerState
+) -> bool8
+    requires domain_count <= domains.length && output_index <= output_count
+    terminates by output_count - output_index
+{
+    let outcome: bool8 = match output_index == output_count {
+        true -> true,
+        false -> {
+            let row: ContentClaimRow = read_content_claim_row(outputs_reader, bounded);
+            let basic_ok: bool8 = row.ok && row.body.version == 1u8 && row.body.root_place == site.place && term_contains_projection_body(
+                bounded,
+                header.right_term,
+                row.body.start_offset,
+                row.body.end_offset
+            );
+            match basic_ok {
+                false -> false,
+                true -> {
+                    let domain_match: DomainOwnerMatch = find_projection_owner_loop(
+                        semantic,
+                        domains,
+                        domain_count,
+                        0u64,
+                        row.body.segment_count == 0u64,
+                        site.structural_type,
+                        row.body.content_domain_id,
+                        row.body.fingerprint,
+                        header.algebra_kind,
+                        header.algebra_name_start,
+                        header.algebra_name_end
+                    );
+                    mutable same_prior_reader: |wire|::WireReader = |wire|::WireReader { offset: header.outputs_start };
+                    let repeats_same: bool8 = subject_list_contains_claim_projection_loop(
+                        bounded,
+                        @mutable same_prior_reader,
+                        row.claim_id,
+                        row.body.content_domain_id,
+                        row.body.fingerprint,
+                        output_index
+                    );
+                    mutable prior_deriv_reader: |wire|::WireReader = |wire|::WireReader { offset: derivations_rows_start };
+                    let repeats_earlier: bool8 = prior_derivations_repeat_claim_projection_loop(
+                        bounded,
+                        @mutable prior_deriv_reader,
+                        false,
+                        row.claim_id,
+                        row.body.content_domain_id,
+                        row.body.fingerprint,
+                        derivation_index
+                    );
+                    mutable all_inputs_reader: |wire|::WireReader = |wire|::WireReader { offset: derivations_rows_start };
+                    let collides_input_claim: bool8 = any_derivation_has_input_claim_loop(bounded, @mutable all_inputs_reader, row.claim_id, derivation_count);
+                    let claim_in_result: bool8 = site_claims_contains(
+                        semantic,
+                        site.claims.start,
+                        site.claims.end,
+                        site.claims.count,
+                        row.claim_id,
+                        row.body.segment_count == 0u64
+                    );
+                    let owner_and_qual_ok: bool8 = match header.custody_tag == 0u8 {
+                        false -> true,
+                        true -> {
+                            let same_owner: bool8 = owner.has_owner && owner.domain_id == domain_match.domain_id && owner.semantic_domain == domain_match.semantic_domain
+                                && owner.content_domain_id == row.body.content_domain_id && owner.fingerprint == row.body.fingerprint;
+                            let qual_present: bool8 = row.body.segment_count != 0u64 || direct_qualifications_contains(
+                                semantic,
+                                site.qualification_start,
+                                domain_match.domain_id
+                            );
+                            same_owner && qual_present
+                        }
+                    };
+                    match domain_match.found && !repeats_same && !repeats_earlier && !collides_input_claim && claim_in_result && owner_and_qual_ok {
+                        false -> false,
+                        true ->
+                            validate_derivation_outputs_loop(
+                                semantic,
+                                bounded,
+                                domains,
+                                domain_count,
+                                site,
+                                derivations_rows_start,
+                                derivation_count,
+                                derivation_index,
+                                header,
+                                outputs_reader,
+                                output_index + 1u64,
+                                output_count,
+                                owner
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_derivations_loop(
+    semantic: @[u8],
+    bounded: @[u8],
+    domains: @[|domain_cat|::StructuralDomainRow],
+    domain_count: u64,
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    site: @|operations|::Operation,
+    parents_start: u64,
+    parent_count: u64,
+    derivations_rows_start: u64,
+    derivation_count: u64,
+    derivation_index: u64,
+    reader: @mutable |wire|::WireReader
+) -> bool8
+    requires domain_count <= domains.length && derivation_index <= derivation_count
+    terminates by derivation_count - derivation_index
+{
+    let outcome: bool8 = match derivation_index == derivation_count {
+        true -> true,
+        false -> {
+            let header: DerivationHeader = read_derivation_header(reader, bounded);
+            let counts_ok: bool8 = header.ok && header.input_count > 0u64 && header.output_count > 0u64 && header.input_count == header.left_term.member_count
+                && header.output_count == header.right_term.member_count;
+            match counts_ok {
+                false -> false,
+                true -> {
+                    mutable unique_in_reader: |wire|::WireReader = |wire|::WireReader { offset: header.inputs_start };
+                    let unique_inputs: bool8 = subjects_have_unique_bodies_loop(
+                        bounded,
+                        @mutable unique_in_reader,
+                        header.inputs_start,
+                        0u64,
+                        header.input_count
+                    );
+                    mutable unique_out_reader: |wire|::WireReader = |wire|::WireReader { offset: header.outputs_start };
+                    let unique_outputs: bool8 = match unique_inputs {
+                        true -> subjects_have_unique_bodies_loop(bounded, @mutable unique_out_reader, header.outputs_start, 0u64, header.output_count),
+                        false -> false
+                    };
+                    mutable owner: DerivedOwnerState = DerivedOwnerState { .. };
+                    mutable inputs_reader: |wire|::WireReader = |wire|::WireReader { offset: header.inputs_start };
+                    let inputs_ok: bool8 = match unique_outputs {
+                        true ->
+                            validate_derivation_inputs_loop(
+                                semantic,
+                                bounded,
+                                domains,
+                                domain_count,
+                                stypes,
+                                vm,
+                                parents_start,
+                                parent_count,
+                                derivations_rows_start,
+                                derivation_index,
+                                @header,
+                                @mutable inputs_reader,
+                                0u64,
+                                header.input_count,
+                                @mutable owner
+                            ),
+                        false -> false
+                    };
+                    mutable outputs_reader: |wire|::WireReader = |wire|::WireReader { offset: header.outputs_start };
+                    let outputs_ok: bool8 = match inputs_ok {
+                        true ->
+                            validate_derivation_outputs_loop(
+                                semantic,
+                                bounded,
+                                domains,
+                                domain_count,
+                                site,
+                                derivations_rows_start,
+                                derivation_count,
+                                derivation_index,
+                                @header,
+                                @mutable outputs_reader,
+                                0u64,
+                                header.output_count,
+                                @mutable owner
+                            ),
+                        false -> false
+                    };
+                    match outputs_ok {
+                        false -> false,
+                        true ->
+                            validate_derivations_loop(
+                                semantic,
+                                bounded,
+                                domains,
+                                domain_count,
+                                stypes,
+                                vm,
+                                site,
+                                parents_start,
+                                parent_count,
+                                derivations_rows_start,
+                                derivation_count,
+                                derivation_index + 1u64,
+                                reader
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine retire_owned_parents_loop(
+    bounded: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    reader: @mutable |wire|::WireReader,
     remaining_parents: u64
 ) -> bool8
     terminates by remaining_parents
@@ -92,7 +1795,16 @@ machine validate_owned_parents_loop(
             );
             match parent_status == |codec|::CODEC_OK {
                 false -> false,
-                true -> validate_owned_parents_loop(reader, bounded, stypes, vm, remaining_parents - 1u64)
+                true -> {
+                    let retired: bool8 = match parent_source.path_length == 0u64 {
+                        true -> |st|::frame_release_place(vm, parent_source.place),
+                        false -> |st|::mark_decomposed(vm, parent_binding.root_id, parent_binding.path)
+                    };
+                    match retired {
+                        false -> false,
+                        true -> retire_owned_parents_loop(bounded, stypes, vm, reader, remaining_parents - 1u64)
+                    }
+                }
             }
         }
     };
@@ -137,6 +1849,8 @@ machine move_transform_source(
 machine exec_transform_content(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     site: @|operations|::Operation
@@ -164,20 +1878,44 @@ machine exec_transform_content(
                         @mutable source_arg,
                         @mutable source_binding
                     );
-                    let source_ok: bool8 = source_status == |codec|::CODEC_OK && (source_binding.kind != |st|::PLACE_HOME || source_binding.type_id == site.structural_type);
+                    let source_owner_ok: bool8 = match source_arg.path_length == 0u64 {
+                        true -> source_binding.owned_multiplicity == 0u8 || source_binding.owned_multiplicity == site.multiplicity,
+                        false -> {
+                            let owner: |st|::PlaceLookupResult = |st|::frame_get_place(vm, source_arg.place);
+                            owner.found && owner.binding.kind == |st|::PLACE_HOME && source_binding.kind == |st|::PLACE_HOME && owner.binding.root_id == source_binding.root_id
+                                && source_binding.path.len > owner.binding.path.len
+                        }
+                    };
+                    let source_live_ok: bool8 = source_binding.kind != |st|::PLACE_HOME || (source_binding.type_id == site.structural_type && source_binding.root_id != 0u64
+                        && source_binding.root_id <= vm.next_root_id && !|st|::is_decomposed(vm, source_binding.root_id, source_binding.path));
+                    let source_ok: bool8 = source_status == |codec|::CODEC_OK && source_arg.place != site.place && source_binding.owned_multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED
+                        && source_live_ok && source_owner_ok;
                     match source_ok {
                         false -> invalid,
                         true -> {
                             let parent_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bounded);
+                            let parents_start: u64 = reader.offset;
                             match parent_count.status != |codec|::CODEC_OK {
                                 true -> invalid,
                                 false -> {
-                                    let parents_ok: bool8 = validate_owned_parents_loop(reader, bounded, stypes, vm, parent_count.value as u64);
+                                    let parents_ok: bool8 = validate_owned_parents_disjoint_loop(
+                                        reader,
+                                        bounded,
+                                        stypes,
+                                        vm,
+                                        site.place,
+                                        source_arg.place,
+                                        @source_binding,
+                                        parents_start,
+                                        0u64,
+                                        parent_count.value as u64
+                                    );
                                     match parents_ok {
                                         false -> invalid,
                                         true -> {
                                             let derivations_offset: u64 = reader.offset;
                                             let derivation_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bounded);
+                                            let derivations_rows_start: u64 = reader.offset;
                                             reader.offset = derivations_offset;
                                             let derivations_status: u8 = match derivation_count.status == |codec|::CODEC_OK {
                                                 true -> |content_wire|::skip_content_derivations(reader, bounded),
@@ -188,7 +1926,71 @@ machine exec_transform_content(
                                                 parent_count.value == 0u32 && derivation_count.value == 0u32 ->
                                                     move_transform_source(vm, @source_arg, source_binding, site.place, site.structural_type, site.multiplicity),
                                                 parent_count.value == 0u32 || derivation_count.value == 0u32 -> invalid,
-                                                _ -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                                                _ -> {
+                                                    let domain_count: u64 = summary.counts.structural_domain_count;
+                                                    match domain_count > tables.structural_domains.length {
+                                                        true -> invalid,
+                                                        false -> {
+                                                            mutable derivations_reader: |wire|::WireReader = |wire|::WireReader {
+                                                                offset: derivations_rows_start
+                                                            };
+                                                            let derivations_valid: bool8 = validate_derivations_loop(
+                                                                semantic,
+                                                                bounded,
+                                                                @tables.structural_domains[..],
+                                                                domain_count,
+                                                                stypes,
+                                                                vm,
+                                                                site,
+                                                                parents_start,
+                                                                parent_count.value as u64,
+                                                                derivations_rows_start,
+                                                                derivation_count.value as u64,
+                                                                0u64,
+                                                                @mutable derivations_reader
+                                                            );
+                                                            mutable coverage_reader: |wire|::WireReader = |wire|::WireReader { offset: parents_start };
+                                                            let parents_covered: bool8 = match derivations_valid {
+                                                                true ->
+                                                                    all_parents_covered_loop(
+                                                                        bounded,
+                                                                        stypes,
+                                                                        vm,
+                                                                        @mutable coverage_reader,
+                                                                        derivations_rows_start,
+                                                                        derivation_count.value as u64,
+                                                                        parent_count.value as u64
+                                                                    ),
+                                                                false -> false
+                                                            };
+                                                            match parents_covered {
+                                                                false -> invalid,
+                                                                true -> {
+                                                                    mutable retire_reader: |wire|::WireReader = |wire|::WireReader { offset: parents_start };
+                                                                    let parents_retired: bool8 = retire_owned_parents_loop(
+                                                                        bounded,
+                                                                        stypes,
+                                                                        vm,
+                                                                        @mutable retire_reader,
+                                                                        parent_count.value as u64
+                                                                    );
+                                                                    match parents_retired {
+                                                                        false -> invalid,
+                                                                        true ->
+                                                                            move_transform_source(
+                                                                                vm,
+                                                                                @source_arg,
+                                                                                source_binding,
+                                                                                site.place,
+                                                                                site.structural_type,
+                                                                                site.multiplicity
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -317,8 +2119,19 @@ machine exec_establish_access_reference(
                         true -> |wire|::read_u8(reader, bounded),
                         false -> |wire|::ReadU8Result { status: source_status, value: 255u8 }
                     };
+                    let backing_row: |st|::IndexLookupResult = match source_status == |codec|::CODEC_OK && backing.type_id != 0u64 {
+                        true -> |idx|::find_structural_row_loop(stypes, backing.type_id, 0u64),
+                        false -> |st|::IndexLookupResult { found: false, index: 0u64 }
+                    };
+                    let backing_record_ok: bool8 = backing_row.found && backing_row.index < stypes.length && is_backing_record_shape_tag(stypes[backing_row.index].header.shape.shape_tag);
+                    let backing_live_ok: bool8 = backing.kind == |st|::PLACE_HOME && backing.root_id != 0u64 && backing.root_id <= vm.next_root_id
+                        && backing.type_id != 0u64 && !|st|::is_decomposed(vm, backing.root_id, backing.path) && !|st|::is_projected_released(
+                        vm,
+                        backing.root_id,
+                        backing.path
+                    );
                     match {
-                        source_status != |codec|::CODEC_OK || backing.kind != |st|::PLACE_HOME || backing.root_id == 0u64 || backing.type_id == 0u64 -> invalid,
+                        source_status != |codec|::CODEC_OK || !backing_live_ok || !backing_record_ok -> invalid,
                         resident_flag.status != |codec|::CODEC_OK -> invalid,
                         resident_flag.value == 1u8 -> {
                             // Rust `placed.rs:575`: resident reference has no live original resident claim.
@@ -339,9 +2152,26 @@ machine exec_establish_access_reference(
                                         referent_type,
                                         AccessPlanMatch { match_count: 0u64, matched_schema: 0u64 }
                                     );
-                                    match found_plan.match_count != 1u64 || found_plan.matched_schema != backing.type_id {
+                                    let backing_carrier: AccessPlanMatch = find_access_plan_loop(
+                                        @tables.access_view_plans[..],
+                                        plan_count,
+                                        0u64,
+                                        backing.type_id,
+                                        AccessPlanMatch { match_count: 0u64, matched_schema: 0u64 }
+                                    );
+                                    match found_plan.match_count != 1u64 || found_plan.matched_schema != backing.type_id || backing_carrier.match_count != 0u64 {
                                         true -> invalid,
-                                        false -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
+                                        false -> {
+                                            mutable established: |st|::PlaceBinding = backing;
+                                            established.type_id = site.structural_type;
+                                            established.access = result_access;
+                                            established.owned_multiplicity = site.multiplicity;
+                                            established.layout.writable = established.layout.writable && result_access != |tags|::ACCESS_SHARED_BORROW;
+                                            match |st|::frame_set_place_ref(vm, site.place, @established) {
+                                                true -> |eng|::cont_op(),
+                                                false -> invalid
+                                            }
+                                        }
                                     }
                                 }
                             }
