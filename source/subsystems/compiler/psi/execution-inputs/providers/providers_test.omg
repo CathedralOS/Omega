@@ -31,6 +31,20 @@ const UNRELATED_TEXT: [u8; 21] = "unrelated declaration";
 const ROUTE_OWNER_TEXT: [u8; 12] = "test::Issuer";
 const ROUTE_ISSUE_TEXT: [u8; 19] = "test::Issuer::issue";
 
+data TestIdentityBuf [copy] {
+    bytes: [u8; 1024];
+    byte_len: u64;
+    spans: [|prov|::TextSpan; 64];
+    count: u64;
+}
+
+machine test_intern_identity(
+    table: @mutable TestIdentityBuf,
+    text: @[u8]
+) -> u32 {
+    |prov|::intern_identity_slice(@mutable table.bytes[..], @mutable table.byte_len, @mutable table.spans[..], @mutable table.count, text)
+}
+
 public data TestModule {
     parameters: [|cons|::ParamSlot; 2];
     positions: [|contracts|::ProviderParameterRefinement; 1];
@@ -38,7 +52,7 @@ public data TestModule {
     claims: [|content_forwarding|::EntryClaimRow; 1];
     operations: [|content_forwarding|::ForwardingOp; 1];
     returns: [|content_forwarding|::ForwardingBlockTerm; 2];
-    identities: |prov|::IdentityTable;
+    identities: TestIdentityBuf;
     boundaries: [|prov|::BoundaryMachineDecl; 2];
     boundary_count: u64;
     machines: [|prov|::MachineDecl; 2];
@@ -55,9 +69,11 @@ public data TestInstallation {
 }
 
 data TestDomainModuleView [copy] {
-    identities: |prov|::IdentityTable;
+    identities: TestIdentityBuf;
     domain_count: u64;
     domains: [|memberships|::StructuralDomainEntry; 16];
+    required_pool: [u32; 32];
+    route_pool: [|memberships|::EstablishmentRouteEntry; 16];
 }
 
 data TestMembershipScratch {
@@ -133,10 +149,10 @@ machine setup_fixture(
 ) -> |prov|::ProviderInstallationSelection {
     module_entry.identities.byte_len = 0u64;
     module_entry.identities.count = 0u64;
-    let requirement_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @REQ_WORK_RUN[..]);
-    let prov_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_RUN[..]);
-    let prov_declaration: u32 = |prov|::intern_identity(@mutable module_entry.identities, @PROV_IMPL_DECL[..]);
-    let owner_id: u32 = |prov|::intern_identity(@mutable module_entry.identities, @OWNER_WORK[..]);
+    let requirement_id: u32 = test_intern_identity(@mutable module_entry.identities, @REQ_WORK_RUN[..]);
+    let prov_id: u32 = test_intern_identity(@mutable module_entry.identities, @PROV_IMPL_RUN[..]);
+    let prov_declaration: u32 = test_intern_identity(@mutable module_entry.identities, @PROV_IMPL_DECL[..]);
+    let owner_id: u32 = test_intern_identity(@mutable module_entry.identities, @OWNER_WORK[..]);
 
     module_entry.boundary_count = 1u64;
     module_entry.boundaries[0u64] = |prov|::BoundaryMachineDecl {
@@ -277,8 +293,8 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     let provider_installation_selection: |prov|::ProviderInstallationSelection = setup_fixture(@mutable buffers.prov_mod, true, true);
 
     // Add a second boundary (id 5) and candidate (machine 5) so we can test sorted install & subset.
-    let other_prov: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_RUN[..]);
-    let other_declaration: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_DECL[..]);
+    let other_prov: u32 = test_intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_RUN[..]);
+    let other_declaration: u32 = test_intern_identity(@mutable buffers.prov_mod.identities, @OTHER_IMPL_DECL[..]);
     buffers.prov_mod.boundary_count = 2u64;
     buffers.prov_mod.boundaries[1u64] = |prov|::BoundaryMachineDecl {
         id: 5u32,
@@ -379,7 +395,7 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
 
     // Empty provider identity is rejected.
     single[0u64] = provider_installation_selection;
-    single[0u64].provider_identity = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @EMPTY_TEXT[..]);
+    single[0u64].provider_identity = test_intern_identity(@mutable buffers.prov_mod.identities, @EMPTY_TEXT[..]);
     let result_empty: |prov|::AdmitProvidersResult = install_fixture(@buffers.prov_mod, @single[..], @mutable buffers.admitted_a);
     require_true(result_empty.error == |prov|::PROV_ERR_UNKNOWN_OR_DUPLICATE);
 }
@@ -394,9 +410,9 @@ public machine test_complete_provider_names(
     let other: [u8; 65] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxB";
     mutable selected: [|prov|::ProviderInstallationSelection; 1];
     selected[0] = setup_fixture(@mutable buffers.prov_mod, true, true);
-    let provider: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
-    let different: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @other[..]);
-    let equivalent: u32 = |prov|::intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
+    let provider: u32 = test_intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
+    let different: u32 = test_intern_identity(@mutable buffers.prov_mod.identities, @other[..]);
+    let equivalent: u32 = test_intern_identity(@mutable buffers.prov_mod.identities, @first[..]);
     buffers.prov_mod.candidates[0].provider_identity = provider;
     selected[0].provider_identity = equivalent;
     require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_OK);
@@ -809,19 +825,17 @@ machine setup_domain_fixture(
     view.identities.count = 0u64;
     match pad_identity {
         true -> {
-            _ = |prov|::intern_identity(@mutable view.identities, @UNRELATED_TEXT[..]);
+            _ = test_intern_identity(@mutable view.identities, @UNRELATED_TEXT[..]);
         },
         _ -> {}
     };
-    let carrier_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CARRIER_TEXT[..]);
-    let ctrl_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_CTRL_TEXT[..]);
-    let base_ident: u32 = |prov|::intern_identity(@mutable view.identities, @CELL_BASE_TEXT[..]);
-    let owner_ident: u32 = |prov|::intern_identity(@mutable view.identities, @ROUTE_OWNER_TEXT[..]);
-    let route_ident: u32 = |prov|::intern_identity(@mutable view.identities, @ROUTE_ISSUE_TEXT[..]);
+    let carrier_ident: u32 = test_intern_identity(@mutable view.identities, @CELL_CARRIER_TEXT[..]);
+    let ctrl_ident: u32 = test_intern_identity(@mutable view.identities, @CELL_CTRL_TEXT[..]);
+    let base_ident: u32 = test_intern_identity(@mutable view.identities, @CELL_BASE_TEXT[..]);
+    let owner_ident: u32 = test_intern_identity(@mutable view.identities, @ROUTE_OWNER_TEXT[..]);
+    let route_ident: u32 = test_intern_identity(@mutable view.identities, @ROUTE_ISSUE_TEXT[..]);
 
-    mutable req_parents: [u32; 4];
-    mutable routes_arr: [|memberships|::EstablishmentRouteEntry; 4];
-    routes_arr[0u64] = |memberships|::EstablishmentRouteEntry {
+    view.route_pool[0u64] = |memberships|::EstablishmentRouteEntry {
         kind: |memberships|::ROUTE_EXACT_MACHINE,
         declaration_identity: owner_ident,
         route_identity: route_ident,
@@ -830,7 +844,7 @@ machine setup_domain_fixture(
     };
 
     let parent_sem: u32 = domain_id + 100u32;
-    req_parents[0u64] = parent_sem;
+    view.required_pool[0u64] = parent_sem;
 
     view.domains[0u64] = |memberships|::StructuralDomainEntry {
         id: domain_id,
@@ -849,19 +863,18 @@ machine setup_domain_fixture(
         has_access_policy: true,
         access_policy_hash: 901u64,
         has_required_memberships: true,
+        required_start: 0u64,
         required_count: match with_parent {
             true -> 1u64,
             _ -> 0u64
         },
-        required_semantic_domains: req_parents,
         has_establishment_routes: deny_issuance,
-        route_count: 0u64,
-        routes: routes_arr
+        route_start: 0u64,
+        route_count: 0u64
     };
 
     match with_parent {
         true -> {
-            mutable no_parents: [u32; 4];
             view.domains[1u64] = |memberships|::StructuralDomainEntry {
                 id: parent_sem,
                 semantic_domain: parent_sem,
@@ -879,11 +892,11 @@ machine setup_domain_fixture(
                 has_access_policy: false,
                 access_policy_hash: 0u64,
                 has_required_memberships: true,
+                required_start: 1u64,
                 required_count: 0u64,
-                required_semantic_domains: no_parents,
                 has_establishment_routes: true,
-                route_count: 1u64,
-                routes: routes_arr
+                route_start: 0u64,
+                route_count: 1u64
             };
             view.domain_count = 2u64;
         },
@@ -905,14 +918,22 @@ machine test_admit_memberships(
     sc: @mutable TestMembershipScratch
 ) -> |memberships|::AdmitMembershipsResult {
     |memberships|::admit_memberships_slice(
-        @source.identities,
+        @source.identities.bytes[..],
+        @source.identities.spans[..],
+        source.identities.count,
         @source.domains[..],
         source.domain_count,
+        @source.required_pool[..],
+        @source.route_pool[..],
         source_type,
         source_requirements,
-        @destination.identities,
+        @destination.identities.bytes[..],
+        @destination.identities.spans[..],
+        destination.identities.count,
         @destination.domains[..],
         destination.domain_count,
+        @destination.required_pool[..],
+        @destination.route_pool[..],
         destination_type,
         destination_requirements,
         input_index,
@@ -995,14 +1016,22 @@ public machine test_component_memberships_admission_and_denial_distinction(
     let r_params: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 1u64 }];
     let p_params: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 11u32, qualification_start: 0u64, qualification_len: 1u64 }];
     let ok_in: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         @r_params[..],
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         @p_params[..],
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1017,16 +1046,24 @@ public machine test_component_memberships_admission_and_denial_distinction(
     require_true(ok_in.status == |memberships|::MEM_OK && ok_in.binding_count == 2u64);
 
     // Negative twin: invocation-local establishment route on parent rejects the parent theory.
-    buffers.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = true;
+    buffers.prov_dom.route_pool[0u64].route_is_invocation_local = true;
     let bad_route: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         @r_params[..],
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         @p_params[..],
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1039,7 +1076,7 @@ public machine test_component_memberships_admission_and_denial_distinction(
         128u64
     );
     require_true(bad_route.status == |memberships|::MEM_ERR_THEORIES_DIFFER);
-    buffers.prov_dom.domains[1u64].routes[0u64].route_is_invocation_local = false;
+    buffers.prov_dom.route_pool[0u64].route_is_invocation_local = false;
 
     // 3. Result memberships: projected rejection, scalar mismatch, and structural provider->receiver mapping.
     let projection_result: |memberships|::BoundaryResultSlice = |memberships|::BoundaryResultSlice {
@@ -1067,14 +1104,22 @@ public machine test_component_memberships_admission_and_denial_distinction(
         qualification_len: 1u64
     };
     let r_proj: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         projection_result,
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         clean_provider_result,
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1089,14 +1134,22 @@ public machine test_component_memberships_admission_and_denial_distinction(
     require_true(r_proj.status == |memberships|::MEM_ERR_PROJECTED_RESULT_TRANSFER);
 
     let r_struct_ok: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         clean_receiver_result,
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         clean_provider_result,
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1114,14 +1167,22 @@ public machine test_component_memberships_admission_and_denial_distinction(
     // 4. Out-of-bounds qualification spans and domain_count fail closed with MEM_ERR_CAPACITY_EXCEEDED.
     let bad_r_parameters: [|memberships|::StructuralParamSlice; 1] = [|memberships|::StructuralParamSlice { structural_type: 3u32, qualification_start: 0u64, qualification_len: 2u64 }];
     let r_over_in: |memberships|::AdmitMembershipsResult = |memberships|::admit_input_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         @bad_r_parameters[..],
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         @p_params[..],
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1143,14 +1204,22 @@ public machine test_component_memberships_admission_and_denial_distinction(
         qualification_len: 2u64
     };
     let r_over_result: |memberships|::AdmitMembershipsResult = |memberships|::admit_result_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @buffers.recv_dom.domains[..],
         buffers.recv_dom.domain_count,
+        @buffers.recv_dom.required_pool[..],
+        @buffers.recv_dom.route_pool[..],
         bad_receiver_result,
         @r_quals[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @buffers.prov_dom.domains[..],
         buffers.prov_dom.domain_count,
+        @buffers.prov_dom.required_pool[..],
+        @buffers.prov_dom.route_pool[..],
         clean_provider_result,
         @p_quals[..],
         @mutable buffers.mem_out[..],
@@ -1181,11 +1250,13 @@ public machine test_component_memberships_admission_and_denial_distinction(
 
     // 5. Cyclic required-membership closure is rejected.
     require_true(buffers.recv_dom.domain_count == 2u64);
+    buffers.recv_dom.domains[1u64].required_start = 1u64;
     buffers.recv_dom.domains[1u64].required_count = 1u64;
-    buffers.recv_dom.domains[1u64].required_semantic_domains[0u64] = 2u32;
+    buffers.recv_dom.required_pool[1u64] = 2u32;
     require_true(!|memberships|::has_valid_required_closure_slice(
         @buffers.recv_dom.domains[..],
         2u64,
+        @buffers.recv_dom.required_pool[..],
         0u64,
         @mutable buffers.mem_scratch.visited[..],
         @mutable buffers.mem_scratch.stack_idx[..],
@@ -1939,6 +2010,7 @@ public machine test_unbounded_dependency_gate_slice(
 
 machine fill_unbounded_domains(
     domains: @mutable [|memberships|::StructuralDomainEntry],
+    required_pool: @mutable [u32],
     base_id: u32,
     carrier_id: u32,
     dom_ident: u32,
@@ -1946,7 +2018,7 @@ machine fill_unbounded_domains(
     reverse_order: bool8,
     index: u64
 )
-    requires index <= 20u64 && domains.length >= 20u64 && base_id < 1000u32
+    requires index <= 20u64 && domains.length >= 20u64 && required_pool.length >= 20u64 && base_id < 1000u32
     terminates by 20u64 - index
 {
     match index < 20u64 {
@@ -1956,15 +2028,13 @@ machine fill_unbounded_domains(
                 _ -> index
             };
             let local_id: u32 = base_id + (index as u32);
-            mutable req_parents: [u32; 4];
             let required_domain_count: u64 = match index > 0u64 {
                 true -> {
-                    req_parents[0u64] = base_id + ((index - 1u64) as u32);
+                    required_pool[slot] = base_id + ((index - 1u64) as u32);
                     1u64
                 },
                 _ -> 0u64
             };
-            mutable routes_arr: [|memberships|::EstablishmentRouteEntry; 4];
             domains[slot] = |memberships|::StructuralDomainEntry {
                 id: local_id,
                 semantic_domain: local_id,
@@ -1982,13 +2052,13 @@ machine fill_unbounded_domains(
                 has_access_policy: false,
                 access_policy_hash: 0u64,
                 has_required_memberships: true,
+                required_start: slot,
                 required_count: required_domain_count,
-                required_semantic_domains: req_parents,
                 has_establishment_routes: false,
-                route_count: 0u64,
-                routes: routes_arr
+                route_start: 0u64,
+                route_count: 0u64
             };
-            fill_unbounded_domains(domains, base_id, carrier_id, dom_ident, carrier_ident, reverse_order, index + 1u64)
+            fill_unbounded_domains(domains, required_pool, base_id, carrier_id, dom_ident, carrier_ident, reverse_order, index + 1u64)
         },
         _ -> {}
     };
@@ -2002,20 +2072,32 @@ public machine test_unbounded_memberships_slice(
 {
     buffers.recv_dom.identities.byte_len = 0u64;
     buffers.recv_dom.identities.count = 0u64;
-    let source_carrier_identifier: u32 = |prov|::intern_identity(@mutable buffers.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
-    let source_dom_identifier: u32 = |prov|::intern_identity(@mutable buffers.recv_dom.identities, @CELL_CTRL_TEXT[..]);
+    let source_carrier_identifier: u32 = test_intern_identity(@mutable buffers.recv_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let source_dom_identifier: u32 = test_intern_identity(@mutable buffers.recv_dom.identities, @CELL_CTRL_TEXT[..]);
 
     buffers.prov_dom.identities.byte_len = 0u64;
     buffers.prov_dom.identities.count = 0u64;
-    _ = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @UNRELATED_TEXT[..]);
-    let destination_carrier_identifier: u32 = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @CELL_CARRIER_TEXT[..]);
-    let destination_dom_identifier: u32 = |prov|::intern_identity(@mutable buffers.prov_dom.identities, @CELL_CTRL_TEXT[..]);
+    _ = test_intern_identity(@mutable buffers.prov_dom.identities, @UNRELATED_TEXT[..]);
+    let destination_carrier_identifier: u32 = test_intern_identity(@mutable buffers.prov_dom.identities, @CELL_CARRIER_TEXT[..]);
+    let destination_dom_identifier: u32 = test_intern_identity(@mutable buffers.prov_dom.identities, @CELL_CTRL_TEXT[..]);
 
     // 20-domain transitive parent chain (> MAX_DOMAINS = 16), reversed in target module.
     mutable src_domains: [|memberships|::StructuralDomainEntry; 20];
     mutable dst_domains: [|memberships|::StructuralDomainEntry; 20];
-    fill_unbounded_domains(@mutable src_domains[..], 1u32, 10u32, source_dom_identifier, source_carrier_identifier, false, 0u64);
-    fill_unbounded_domains(@mutable dst_domains[..], 101u32, 20u32, destination_dom_identifier, destination_carrier_identifier, true, 0u64);
+    mutable src_req_pool: [u32; 20];
+    mutable dst_req_pool: [u32; 20];
+    mutable empty_routes: [|memberships|::EstablishmentRouteEntry; 1];
+    fill_unbounded_domains(@mutable src_domains[..], @mutable src_req_pool[..], 1u32, 10u32, source_dom_identifier, source_carrier_identifier, false, 0u64);
+    fill_unbounded_domains(
+        @mutable dst_domains[..],
+        @mutable dst_req_pool[..],
+        101u32,
+        20u32,
+        destination_dom_identifier,
+        destination_carrier_identifier,
+        true,
+        0u64
+    );
 
     mutable visited: [u8; 20];
     mutable stack_idx: [u64; 20];
@@ -2029,21 +2111,41 @@ public machine test_unbounded_memberships_slice(
     require_true(|memberships|::has_valid_required_closure_slice(
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
         19u64,
         @mutable visited[..],
         @mutable stack_idx[..],
         @mutable stack_child[..],
         256u64
     ));
-    require_true(|memberships|::same_domain_definition_slice(@buffers.recv_dom.identities, src_domains[0u64], @buffers.recv_dom.identities, src_domains[0u64]));
+    require_true(|memberships|::same_domain_definition_slice(
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
+        @empty_routes[..],
+        src_domains[0u64],
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
+        @empty_routes[..],
+        src_domains[0u64]
+    ));
     require_true(|memberships|::same_domain_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         19u64,
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         19u64,
         @mutable visited[..],
         @mutable stack_idx[..],
@@ -2053,11 +2155,14 @@ public machine test_unbounded_memberships_slice(
         256u64
     ));
     mutable cyclic_domains: [|memberships|::StructuralDomainEntry; 20] = src_domains;
+    mutable cyclic_req_pool: [u32; 20] = src_req_pool;
+    cyclic_domains[0u64].required_start = 0u64;
     cyclic_domains[0u64].required_count = 1u64;
-    cyclic_domains[0u64].required_semantic_domains[0u64] = 20u32;
+    cyclic_req_pool[0u64] = 20u32;
     require_true(!|memberships|::has_valid_required_closure_slice(
         @cyclic_domains[..],
         20u64,
+        @cyclic_req_pool[..],
         19u64,
         @mutable visited[..],
         @mutable stack_idx[..],
@@ -2074,14 +2179,22 @@ public machine test_unbounded_memberships_slice(
     ];
 
     let r_ok: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         10u32,
         @source_requirements[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @dst_domains[..],
         20u64,
+        @dst_req_pool[..],
+        @empty_routes[..],
         20u32,
         @destination_requirements[..],
         0u32,
@@ -2102,14 +2215,22 @@ public machine test_unbounded_memberships_slice(
     // 3. Fail-closed negative twins beyond 16/8.
     mutable small_mapped: [u32; 9];
     let r_small_map: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         10u32,
         @source_requirements[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @dst_domains[..],
         20u64,
+        @dst_req_pool[..],
+        @empty_routes[..],
         20u32,
         @destination_requirements[..],
         0u32,
@@ -2127,14 +2248,22 @@ public machine test_unbounded_memberships_slice(
 
     mutable small_visited: [u8; 19];
     let r_small_vis: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         10u32,
         @source_requirements[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @dst_domains[..],
         20u64,
+        @dst_req_pool[..],
+        @empty_routes[..],
         20u32,
         @destination_requirements[..],
         0u32,
@@ -2153,14 +2282,22 @@ public machine test_unbounded_memberships_slice(
     mutable invalid_destination_requirements: [u32; 10] = destination_requirements;
     invalid_destination_requirements[9u64] = 999u32;
     let r_mismatch: |memberships|::AdmitMembershipsResult = |memberships|::admit_memberships_slice(
-        @buffers.recv_dom.identities,
+        @buffers.recv_dom.identities.bytes[..],
+        @buffers.recv_dom.identities.spans[..],
+        buffers.recv_dom.identities.count,
         @src_domains[..],
         20u64,
+        @src_req_pool[..],
+        @empty_routes[..],
         10u32,
         @source_requirements[..],
-        @buffers.prov_dom.identities,
+        @buffers.prov_dom.identities.bytes[..],
+        @buffers.prov_dom.identities.spans[..],
+        buffers.prov_dom.identities.count,
         @dst_domains[..],
         20u64,
+        @dst_req_pool[..],
+        @empty_routes[..],
         20u32,
         @invalid_destination_requirements[..],
         0u32,
@@ -2689,4 +2826,350 @@ public machine test_installation_checks_every_return(
     require_true(install_fixture(@buffers.prov_mod, @selected[..], @mutable buffers.admitted_a).error == |prov|::PROV_ERR_CONSERVATION);
     require_true(buffers.admitted_a.installation.provider_count == 0 && buffers.admitted_a.installation.region_arg_count == 0);
     require_true(install_component(buffers, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
+}
+
+public machine test_unbounded_identities_parents_and_routes_past_legacy_caps(
+    _buffers: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    // 1. 80 identities (> legacy MAX_IDENTS = 64) occupying 1,600 bytes (> legacy 1024-byte IdentityTable).
+    mutable left_bytes: [u8; 2048];
+    mutable left_byte_len: u64 = 0u64;
+    mutable left_spans: [|prov|::TextSpan; 96];
+    mutable left_count: u64 = 0u64;
+    mutable right_bytes: [u8; 2048];
+    mutable right_byte_len: u64 = 0u64;
+    mutable right_spans: [|prov|::TextSpan; 96];
+    mutable right_count: u64 = 0u64;
+
+    fill_identities(@mutable left_bytes[..], @mutable left_byte_len, @mutable left_spans[..], @mutable left_count, 0u64, 80u64);
+    fill_identities(@mutable right_bytes[..], @mutable right_byte_len, @mutable right_spans[..], @mutable right_count, 0u64, 80u64);
+    require_true(left_count == 80u64 && left_byte_len == 1600u64 && right_count == 80u64 && right_byte_len == 1600u64);
+    require_true(|prov|::identity_tables_same_nonempty_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        79u32,
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        79u32
+    ));
+    require_true(!|prov|::identity_tables_same_nonempty_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        79u32,
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        78u32
+    ));
+    require_true(!|prov|::identity_tables_same_nonempty_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        80u32,
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        80u32
+    ));
+
+    // 2. 8 required parents (> legacy MAX_REQUIRED_PARENTS = 4) and 8 routes (> legacy MAX_ROUTES = 4)
+    //    with permuted order and duplicate multiplicities.
+    mutable left_domains: [|memberships|::StructuralDomainEntry; 9];
+    mutable right_domains: [|memberships|::StructuralDomainEntry; 9];
+    mutable left_req: [u32; 8];
+    mutable right_req: [u32; 8];
+    mutable left_routes: [|memberships|::EstablishmentRouteEntry; 8];
+    mutable right_routes: [|memberships|::EstablishmentRouteEntry; 8];
+
+    fill_parent_domains(@mutable left_domains[..], @mutable left_req[..], 10u32, 0u64, false);
+    fill_parent_domains(@mutable right_domains[..], @mutable right_req[..], 110u32, 0u64, true);
+    fill_routes(@mutable left_routes[..], 0u64, false);
+    fill_routes(@mutable right_routes[..], 0u64, true);
+
+    left_domains[8u64] = |memberships|::StructuralDomainEntry {
+        id: 90u32,
+        semantic_domain: 90u32,
+        identity: 70u32,
+        carrier: 1u32,
+        carrier_identity: 71u32,
+        complete_predicate_theory: true,
+        has_predicate: true,
+        predicate_observes_no_storage: true,
+        predicate_hash: 9001u64,
+        has_byte_predicate: false,
+        byte_predicate_hash: 0u64,
+        has_content_projection: false,
+        content_projection_hash: 0u64,
+        has_access_policy: false,
+        access_policy_hash: 0u64,
+        has_required_memberships: true,
+        required_start: 0u64,
+        required_count: 8u64,
+        has_establishment_routes: true,
+        route_start: 0u64,
+        route_count: 8u64
+    };
+    right_domains[8u64] = |memberships|::StructuralDomainEntry {
+        id: 190u32,
+        semantic_domain: 190u32,
+        identity: 70u32,
+        carrier: 2u32,
+        carrier_identity: 71u32,
+        complete_predicate_theory: true,
+        has_predicate: true,
+        predicate_observes_no_storage: true,
+        predicate_hash: 9001u64,
+        has_byte_predicate: false,
+        byte_predicate_hash: 0u64,
+        has_content_projection: false,
+        content_projection_hash: 0u64,
+        has_access_policy: false,
+        access_policy_hash: 0u64,
+        has_required_memberships: true,
+        required_start: 0u64,
+        required_count: 8u64,
+        has_establishment_routes: true,
+        route_start: 0u64,
+        route_count: 8u64
+    };
+
+    mutable visited: [u8; 9];
+    mutable stack_idx: [u64; 9];
+    mutable stack_child: [u64; 9];
+    mutable pending: [|memberships|::IndexPair; 16];
+    mutable paired: [|memberships|::DomainPair; 9];
+
+    // Positive twins: 8 parents + 8 permuted routes with duplicates succeed cleanly.
+    require_true(|memberships|::has_valid_required_closure_slice(
+        @left_domains[..],
+        9u64,
+        @left_req[..],
+        8u64,
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        128u64
+    ));
+    require_true(|memberships|::same_domain_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        @left_domains[..],
+        9u64,
+        @left_req[..],
+        @left_routes[..],
+        8u64,
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        @right_domains[..],
+        9u64,
+        @right_req[..],
+        @right_routes[..],
+        8u64,
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        @mutable pending[..],
+        @mutable paired[..],
+        128u64
+    ));
+
+    // Negative twin A: differing route multiplicity on 8th route fails closed.
+    let saved_route: |memberships|::EstablishmentRouteEntry = right_routes[7u64];
+    right_routes[7u64] = right_routes[0u64];
+    require_true(!|memberships|::same_domain_definition_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        @left_routes[..],
+        left_domains[8u64],
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        @right_routes[..],
+        right_domains[8u64]
+    ));
+    right_routes[7u64] = saved_route;
+
+    // Negative twin B: 8th route marked invocation-local fails closed.
+    right_routes[7u64].route_is_invocation_local = true;
+    require_true(!|memberships|::same_domain_definition_slice(
+        @left_bytes[..],
+        @left_spans[..],
+        left_count,
+        @left_routes[..],
+        left_domains[8u64],
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        @right_routes[..],
+        right_domains[8u64]
+    ));
+    right_routes[7u64].route_is_invocation_local = false;
+
+    // Negative twin C: out-of-bounds required_start or route_start fails closed.
+    mutable bad_required_domain: |memberships|::StructuralDomainEntry = left_domains[8u64];
+    bad_required_domain.required_start = 5u64;
+    left_domains[8u64] = bad_required_domain;
+    require_true(!|memberships|::has_valid_required_closure_slice(
+        @left_domains[..],
+        9u64,
+        @left_req[..],
+        8u64,
+        @mutable visited[..],
+        @mutable stack_idx[..],
+        @mutable stack_child[..],
+        128u64
+    ));
+    mutable bad_route_domain: |memberships|::StructuralDomainEntry = right_domains[8u64];
+    bad_route_domain.route_start = 5u64;
+    require_true(!|memberships|::same_domain_definition_slice(
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        @right_routes[..],
+        right_domains[8u64],
+        @right_bytes[..],
+        @right_spans[..],
+        right_count,
+        @right_routes[..],
+        bad_route_domain
+    ));
+
+    machine fill_identities(
+        bytes: @mutable [u8],
+        byte_len: @mutable u64,
+        spans: @mutable [|prov|::TextSpan],
+        count: @mutable u64,
+        index: u64,
+        total: u64
+    )
+        requires index <= total && total <= 80u64
+        terminates by total - index
+    {
+        match index < total {
+            true -> {
+                mutable label: [u8; 20];
+                fill_label(@mutable label[..], index, 0u64);
+                _ = |prov|::intern_identity_slice(bytes, byte_len, spans, count, @label[..]);
+                fill_identities(bytes, byte_len, spans, count, index + 1u64, total)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_label(
+        buffer: @mutable [u8],
+        index: u64,
+        position: u64
+    )
+        requires buffer.length == 20u64 && position <= 20u64
+        terminates by 20u64 - position
+    {
+        match position < 20u64 {
+            true -> {
+                let byte_value: u8 = match position == 19u64 {
+                    true -> (48u64 + (index % 10u64)) as u8,
+                    false ->
+                        match position == 18u64 {
+                            true -> (65u64 + ((index / 10u64) % 26u64)) as u8,
+                            false -> 105u8
+                        }
+                };
+                buffer[position] = byte_value;
+                fill_label(buffer, index, position + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_parent_domains(
+        domains: @mutable [|memberships|::StructuralDomainEntry],
+        required_pool: @mutable [u32],
+        base_id: u32,
+        index: u64,
+        reverse: bool8
+    )
+        requires domains.length >= 9u64 && required_pool.length >= 8u64 && index <= 8u64 && base_id < 1000u32
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
+            true -> {
+                let slot: u64 = match reverse {
+                    true -> 7u64 - index,
+                    false -> index
+                };
+                let local_id: u32 = base_id + (index as u32);
+                let carrier_id: u32 = match reverse {
+                    true -> 2u32,
+                    false -> 1u32
+                };
+                required_pool[slot] = local_id;
+                domains[slot] = |memberships|::StructuralDomainEntry {
+                    id: local_id,
+                    semantic_domain: local_id,
+                    identity: index as u32,
+                    carrier: carrier_id,
+                    carrier_identity: 71u32,
+                    complete_predicate_theory: true,
+                    has_predicate: true,
+                    predicate_observes_no_storage: true,
+                    predicate_hash: 2000u64 + index,
+                    has_byte_predicate: false,
+                    byte_predicate_hash: 0u64,
+                    has_content_projection: false,
+                    content_projection_hash: 0u64,
+                    has_access_policy: false,
+                    access_policy_hash: 0u64,
+                    has_required_memberships: true,
+                    required_start: 0u64,
+                    required_count: 0u64,
+                    has_establishment_routes: false,
+                    route_start: 0u64,
+                    route_count: 0u64
+                };
+                fill_parent_domains(domains, required_pool, base_id, index + 1u64, reverse)
+            },
+            false -> {}
+        };
+    }
+
+    machine fill_routes(
+        routes: @mutable [|memberships|::EstablishmentRouteEntry],
+        index: u64,
+        reverse: bool8
+    )
+        requires routes.length >= 8u64 && index <= 8u64
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
+            true -> {
+                let slot: u64 = match reverse {
+                    true -> 7u64 - index,
+                    false -> index
+                };
+                // Intentional duplicate pair (indices 6 and 7 reuse route 0 and 1) to test multiset multiplicity.
+                let canonical_index: u64 = match index >= 6u64 {
+                    true -> index - 6u64,
+                    false -> index
+                };
+                routes[slot] = |memberships|::EstablishmentRouteEntry {
+                    kind: |memberships|::ROUTE_EXACT_MACHINE,
+                    declaration_identity: (20u64 + canonical_index) as u32,
+                    route_identity: (40u64 + canonical_index) as u32,
+                    declaration_is_invocation_local: false,
+                    route_is_invocation_local: false
+                };
+                fill_routes(routes, index + 1u64, reverse)
+            },
+            false -> {}
+        };
+    }
 }

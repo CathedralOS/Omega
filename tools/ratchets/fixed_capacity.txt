@@ -307,13 +307,7 @@
 1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/compact_terms.omg::MAX_FIXED_INTEGER_WIDTH
 1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/term_rewrites.omg::MAX_REWRITE_DEPTH
 1 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg::MAX_SEALS_PER_CHUNK
-1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg::MAX_REQUIRED_PARENTS
-1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg::MAX_ROUTES
-1 source/subsystems/compiler/psi/execution-inputs/providers/providers.omg::MAX_IDENTS
 1 source/subsystems/compiler/psi/identities/applications/type_identity_grammar/type_identity_grammar.omg::MAX_DEPTH
-1 source/subsystems/compiler/psi/identities/applications/type_identity_grammar/type_identity_grammar.omg::MAX_RANK_LENGTH
-1 source/subsystems/compiler/psi/interfaces/service-contracts/non_observation.omg::MAX_NON_OBS_PENDING
-1 source/subsystems/compiler/psi/interfaces/service-contracts/non_observation.omg::MAX_NON_OBS_VISITED
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_IDENTITIES
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_POOL_BYTES
 1 source/subsystems/compiler/psi/machines/effect-contracts/write_frames.omg::MAX_PATH_FIELDS
@@ -346,8 +340,6 @@
 1 source/subsystems/compiler/psi/semantics/structural/shared-mutation/shared_mutation.omg::MAX_UNBOUNDED_MUT_PUSHES
 1 source/subsystems/compiler/psi/semantics/supply/contracts/external_completions.omg::MAX_EXT_TRACE_DIM
 1 source/subsystems/compiler/psi/semantics/supply/packages/field-paths/package_field_paths.omg::MAX_EXPANSION
-1 source/subsystems/compiler/psi/types/qualifications/requirements.omg::MAX_CLOSURE_NODES
-1 source/subsystems/compiler/psi/types/qualifications/requirements.omg::MAX_CLOSURE_PENDING
 1 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/fixed_layouts.omg::MAX_REFLECTION_DEPTH_CAP
 1 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/source_targets.omg::MAX_ALTERNATE_SLOTS
 1 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/source_targets.omg::MAX_VISIBLE_PARAMETERS
