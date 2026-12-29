@@ -2,25 +2,12 @@
 
 use float_integer.omg;
 use float_meaning.omg;
-use floats.omg as entrypoints;
+use floats.omg;
 use ieee_float_order.omg;
 
 public trait Stage06FloatsTests {
     machine run()
         crashes? Trap;
-}
-
-machine expect(
-    cond: bool8
-)
-    crashes? Trap
-{
-    match cond {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
 }
 
 // IEEE-754 binary64 bit constants.
@@ -32,27 +19,232 @@ const F64_NEG_ONE: u64 = 13830554455654793216u64;
 const F64_NEG_TWO: u64 = 13835058055282163712u64;
 const F64_QNAN: u64 = 9221120237041090560u64;
 
-machine zero_edge(
-) -> |ieee_float_order|::OrderEdge {
-    |ieee_float_order|::OrderEdge {
-        from_term: 0u64,
-        to_term: 0u64,
-        strict: false,
-        step_kind: 0u8,
-        fact_index: 0u64
+data FloatOrderScratch {
+    order_edges: [|ieee_float_order|::OrderEdge; 32];
+    eq_edges: [|ieee_float_order|::OrderEdge; 32];
+    csr_edges: [|ieee_float_order|::OrderEdge; 16];
+    edge_offsets: [u64; 6];
+    write_cursors: [u64; 5];
+    seen: [bool8; 16];
+    reached: [|ieee_float_order|::BfsNode; 16];
+}
+
+data MeaningBfsScratch {
+    visited: [bool8; 5];
+    selected: [bool8; 4];
+    queue: [u64; 8];
+    out_equations: [u64; 4];
+}
+
+machine expect(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine var_term(
+) -> |ieee_float_order|::FloatTermInfo {
+    |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 }
+}
+
+machine f64_term(
+    bits: u64
+) -> |ieee_float_order|::FloatTermInfo {
+    |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_F64_LIT, f64_bits: bits }
+}
+
+machine f64_fact(
+    kind: u8,
+    left_term: u64,
+    right_term: u64
+) -> |ieee_float_order|::FloatFactRow {
+    |ieee_float_order|::FloatFactRow {
+        kind: kind,
+        format: 1u8,
+        left_term: left_term,
+        right_term: right_term,
+        is_axiom: false
     }
 }
 
-machine zero_bfs(
-) -> |ieee_float_order|::BfsNode {
-    |ieee_float_order|::BfsNode {
-        term: 0u64,
-        strict: false,
-        has_prev: false,
-        prev_slot: 0u64,
-        step_kind: 0u8,
-        fact_index: 0u64
-    }
+machine clear_cycle_slots_loop(
+    slots: @mutable [|ieee_float_order|::AttemptedCycleSlot],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        false -> {},
+        true -> {
+            slots[index] = |ieee_float_order|::AttemptedCycleSlot {
+                occupied: false,
+                key: |ieee_float_order|::AttemptedCycleKey { format_tag: 0u8, raw_bits: 0u64 }
+            };
+            clear_cycle_slots_loop(slots, index + 1u64)
+        }
+    };
+}
+
+machine prove_graph_order(
+    left_term: u64,
+    right_term: u64,
+    want_strict: bool8,
+    term_count: u64,
+    edge_count: u64,
+    scratch: @mutable FloatOrderScratch
+) -> |ieee_float_order|::ChainResult
+    requires edge_count <= 32u64
+{
+    |ieee_float_order|::prove_order_from_graph(
+        left_term,
+        right_term,
+        want_strict,
+        term_count,
+        edge_count,
+        @scratch.order_edges[..],
+        @mutable scratch.seen[..],
+        @mutable scratch.reached[..]
+    )
+}
+
+machine prove_csr_order(
+    start_term: u64,
+    target_term: u64,
+    want_strict: bool8,
+    term_count: u64,
+    scratch: @mutable FloatOrderScratch
+) -> |ieee_float_order|::ChainResult
+    requires term_count < 6u64
+{
+    |floats|::prove_order_from_csr(
+        start_term,
+        target_term,
+        want_strict,
+        term_count,
+        @scratch.edge_offsets[..],
+        @scratch.csr_edges[..],
+        @mutable scratch.seen[..],
+        @mutable scratch.reached[..]
+    )
+}
+
+machine prove_f64_equality(
+    left_term: u64,
+    right_term: u64,
+    term_count: u64,
+    fact_count: u64,
+    terms: @[|ieee_float_order|::FloatTermInfo],
+    facts: @[|ieee_float_order|::FloatFactRow],
+    scratch: @mutable FloatOrderScratch
+) -> |ieee_float_order|::ChainResult
+    requires term_count <= terms.length
+    requires fact_count <= facts.length
+{
+    |ieee_float_order|::prove_ieee_equality(
+        1u8,
+        left_term,
+        right_term,
+        term_count,
+        fact_count,
+        terms,
+        facts,
+        @mutable scratch.eq_edges[..],
+        @mutable scratch.seen[..],
+        @mutable scratch.reached[..]
+    )
+}
+
+machine refute_f64_relations(
+    term_count: u64,
+    fact_count: u64,
+    terms: @[|ieee_float_order|::FloatTermInfo],
+    facts: @[|ieee_float_order|::FloatFactRow],
+    scratch: @mutable FloatOrderScratch
+) -> |ieee_float_order|::RefuteResult
+    requires term_count <= terms.length
+    requires fact_count <= facts.length
+{
+    |ieee_float_order|::refute_ieee_relations(
+        1u8,
+        term_count,
+        fact_count,
+        terms,
+        facts,
+        @mutable scratch.order_edges[..],
+        @mutable scratch.eq_edges[..],
+        @mutable scratch.seen[..],
+        @mutable scratch.reached[..]
+    )
+}
+
+machine run_meaning_bfs_via_facade(
+    subject_count: u64,
+    equation_count: u64,
+    root_count: u64,
+    roots: @[u64],
+    is_literal: @[bool8],
+    subject_equation_offsets: @[u64],
+    subject_equations: @[u64],
+    equation_subject_offsets: @[u64],
+    equation_subjects: @[u64],
+    scratch: @mutable MeaningBfsScratch
+) -> u64
+    requires root_count <= roots.length
+    requires subject_count <= is_literal.length && subject_count <= 5u64
+    requires subject_count < subject_equation_offsets.length
+    requires equation_count <= 4u64 && equation_count < equation_subject_offsets.length
+{
+    |floats|::collect_connected_meaning_equations(
+        subject_count,
+        equation_count,
+        root_count,
+        roots,
+        is_literal,
+        subject_equation_offsets,
+        subject_equations,
+        equation_subject_offsets,
+        equation_subjects,
+        @mutable scratch.visited[..],
+        @mutable scratch.selected[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.out_equations[..]
+    )
+}
+
+machine plan_conversion_goal(
+    kind: u8,
+    goal_key: u64,
+    left_subject: u64,
+    right_subject: u64,
+    precondition_rows: @[|float_integer|::FloatIntKeyRow],
+    precondition_count: u64,
+    subject_rows: @[|float_integer|::FloatIntKeyRow],
+    subject_count: u64
+) -> |float_integer|::FloatIntCandidatePlan
+    requires precondition_count <= precondition_rows.length
+    requires subject_count <= subject_rows.length
+{
+    |float_integer|::plan_float_integer_conversion(
+        |float_integer|::FloatIntGoal {
+            kind: kind,
+            goal_key: goal_key,
+            left_subject: left_subject,
+            right_subject: right_subject
+        },
+        precondition_rows,
+        precondition_count,
+        subject_rows,
+        subject_count
+    )
 }
 
 public machine test_ieee_f64_bit_level_literal_ordering()
@@ -80,117 +272,30 @@ public machine test_ieee_order_chain_and_literal_bridges()
     // Terms: 0 = x, 1 = y, 2 = 1.0, 3 = 2.0, 4 = NaN
     // Facts: x <= 1.0, 2.0 <= y -> literal bridge 1.0 < 2.0 proves x < y in 3 steps!
     let terms: [|ieee_float_order|::FloatTermInfo; 5] = [
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_ONE
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_TWO
-        },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_F64_LIT, f64_bits: F64_QNAN }
+        var_term(),
+        var_term(),
+        f64_term(F64_POS_ONE),
+        f64_term(F64_POS_TWO),
+        f64_term(F64_QNAN)
     ];
     let facts: [|ieee_float_order|::FloatFactRow; 2] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 2u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 3u64,
-            right_term: 1u64,
-            is_axiom: false
-        }
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 2u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 3u64, 1u64)
     ];
-    let order_edge: |ieee_float_order|::OrderEdge = zero_edge();
-    let bfs_node: |ieee_float_order|::BfsNode = zero_bfs();
-    mutable edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable seen: [bool8; 16] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable reached: [|ieee_float_order|::BfsNode; 16] = [
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node
-    ];
+    mutable scratch: FloatOrderScratch;
 
-    let ec: u64 = |ieee_float_order|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable edges[..]);
-    expect(ec == 3u64);
+    let edge_count: u64 = |ieee_float_order|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable scratch.order_edges[..]);
+    expect(edge_count == 3u64);
 
     // x < y proved in 3 steps (x <= 1.0, 1.0 < 2.0, 2.0 <= y).
-    let r_lt: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_order_from_graph(
-        0u64,
-        1u64,
-        true,
-        5u64,
-        3u64,
-        @edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(r_lt.proved && r_lt.step_count == 3u64);
+    let strict_chain: |ieee_float_order|::ChainResult = prove_graph_order(0u64, 1u64, true, 5u64, 3u64, @mutable scratch);
+    expect(strict_chain.proved && strict_chain.step_count == 3u64);
 
     // x < 1.0 is NOT proved (only x <= 1.0).
-    let r_not_strict: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_order_from_graph(
-        0u64,
-        2u64,
-        true,
-        5u64,
-        3u64,
-        @edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(!r_not_strict.proved);
+    expect(!prove_graph_order(0u64, 2u64, true, 5u64, 3u64, @mutable scratch).proved);
 
     // NaN has no bridge to 1.0 or itself.
-    let r_nan: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_order_from_graph(
-        4u64,
-        4u64,
-        false,
-        5u64,
-        3u64,
-        @edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(!r_nan.proved);
+    expect(!prove_graph_order(4u64, 4u64, false, 5u64, 3u64, @mutable scratch).proved);
 }
 
 public machine test_ieee_equality_chain_and_refutations()
@@ -199,245 +304,46 @@ public machine test_ieee_equality_chain_and_refutations()
 {
     // Terms: 0 = x, 1 = y, 2 = -0.0, 3 = +0.0, 4 = 1.0, 5 = 2.0
     let terms: [|ieee_float_order|::FloatTermInfo; 6] = [
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_NEG_ZERO
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_ZERO
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_ONE
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_TWO
-        }
+        var_term(),
+        var_term(),
+        f64_term(F64_NEG_ZERO),
+        f64_term(F64_POS_ZERO),
+        f64_term(F64_POS_ONE),
+        f64_term(F64_POS_TWO)
     ];
-    // Facts: x == -0.0, +0.0 == y -> literal bridge -0.0 == +0.0 proves x == y!
-    let eq_facts: [|ieee_float_order|::FloatFactRow; 2] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_EQ,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 2u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_EQ,
-            format: 1u8,
-            left_term: 3u64,
-            right_term: 1u64,
-            is_axiom: false
-        }
-    ];
-    let order_edge: |ieee_float_order|::OrderEdge = zero_edge();
-    let bfs_node: |ieee_float_order|::BfsNode = zero_bfs();
-    mutable o_edges: [|ieee_float_order|::OrderEdge; 32] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable e_edges: [|ieee_float_order|::OrderEdge; 32] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable seen: [bool8; 16] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable reached: [|ieee_float_order|::BfsNode; 16] = [
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node
-    ];
+    mutable scratch: FloatOrderScratch;
 
-    let r_eq: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_ieee_equality(
-        1u8,
-        0u64,
-        1u64,
-        6u64,
-        2u64,
-        @terms[..],
-        @eq_facts[..],
-        @mutable e_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(r_eq.proved && r_eq.step_count == 3u64);
+    // Facts: x == -0.0, +0.0 == y -> literal bridge -0.0 == +0.0 proves x == y!
+    let equality_facts: [|ieee_float_order|::FloatFactRow; 2] = [
+        f64_fact(|ieee_float_order|::CMP_EQ, 0u64, 2u64),
+        f64_fact(|ieee_float_order|::CMP_EQ, 3u64, 1u64)
+    ];
+    let equality_chain: |ieee_float_order|::ChainResult = prove_f64_equality(0u64, 1u64, 6u64, 2u64, @terms[..], @equality_facts[..], @mutable scratch);
+    expect(equality_chain.proved && equality_chain.step_count == 3u64);
 
     // Order premises `x <= y` and `y <= x` do NOT prove `x == y` via equality chain!
-    let le_facts: [|ieee_float_order|::FloatFactRow; 2] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 1u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 1u64,
-            right_term: 0u64,
-            is_axiom: false
-        }
+    let order_facts: [|ieee_float_order|::FloatFactRow; 2] = [
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 1u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 1u64, 0u64)
     ];
-    let r_no_eq: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_ieee_equality(
-        1u8,
-        0u64,
-        1u64,
-        6u64,
-        2u64,
-        @terms[..],
-        @le_facts[..],
-        @mutable e_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(!r_no_eq.proved);
+    expect(!prove_f64_equality(0u64, 1u64, 6u64, 2u64, @terms[..], @order_facts[..], @mutable scratch).proved);
 
     // Strict literal cycle refutation: x <= 1.0 and 2.0 <= x creates 1.0 < 2.0 <= x <= 1.0!
     let cycle_facts: [|ieee_float_order|::FloatFactRow; 2] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 4u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 5u64,
-            right_term: 0u64,
-            is_axiom: false
-        }
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 4u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 5u64, 0u64)
     ];
-    let reference_cycle: |ieee_float_order|::RefuteResult = |ieee_float_order|::refute_ieee_relations(
-        1u8,
-        6u64,
-        2u64,
-        @terms[..],
-        @cycle_facts[..],
-        @mutable o_edges[..],
-        @mutable e_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(reference_cycle.kind == |ieee_float_order|::REFUTE_STRICT_CYCLE && reference_cycle.cycle_term == 4u64);
+    let cycle_refutation: |ieee_float_order|::RefuteResult = refute_f64_relations(6u64, 2u64, @terms[..], @cycle_facts[..], @mutable scratch);
+    expect(cycle_refutation.kind == |ieee_float_order|::REFUTE_STRICT_CYCLE && cycle_refutation.cycle_term == 4u64);
 
-    // Complement refutation: x < 1.0, 2.0 <= y, and !(x < y).
-    let comp_facts: [|ieee_float_order|::FloatFactRow; 3] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 4u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 5u64,
-            right_term: 1u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_NOT_LT,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 1u64,
-            is_axiom: false
-        }
+    // Complement refutation: x <= 1.0, 2.0 <= y, and !(x < y).
+    let complement_facts: [|ieee_float_order|::FloatFactRow; 3] = [
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 4u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 5u64, 1u64),
+        f64_fact(|ieee_float_order|::CMP_NOT_LT, 0u64, 1u64)
     ];
-    let reference_comp: |ieee_float_order|::RefuteResult = |ieee_float_order|::refute_ieee_relations(
-        1u8,
-        6u64,
-        3u64,
-        @terms[..],
-        @comp_facts[..],
-        @mutable o_edges[..],
-        @mutable e_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(reference_comp.kind == |ieee_float_order|::REFUTE_COMPLEMENT && reference_comp.witness_fact == 2u64);
+    let complement_refutation: |ieee_float_order|::RefuteResult = refute_f64_relations(6u64, 3u64, @terms[..], @complement_facts[..], @mutable scratch);
+    expect(complement_refutation.kind == |ieee_float_order|::REFUTE_COMPLEMENT && complement_refutation.witness_fact == 2u64);
 }
 
 public machine test_float_meaning_connected_component_bfs()
@@ -445,23 +351,14 @@ public machine test_float_meaning_connected_component_bfs()
     crashes? Trap
 {
     // 5 subjects: 0=a, 1=b, 2=c, 3=d (disconnected), 4=literal (ignored).
-    // 4 equations:
-    //  eq 0: {d} (disconnected)
-    //  eq 1: {b, c, lit}
-    //  eq 2: {a, b}
-    //  eq 3: {c, lit}
     // Starting from root [0 (a), 4 (lit)], reachable component is {a, b, c} -> equations [1, 2, 3] sorted!
     let is_literal: [bool8; 5] = [false, false, false, false, true];
-    let subj_eq_offsets: [u64; 6] = [0u64, 1u64, 3u64, 5u64, 6u64, 8u64];
-    let subj_eqs: [u64; 8] = [2u64, 1u64, 2u64, 1u64, 3u64, 0u64, 1u64, 3u64];
-    let eq_subj_offsets: [u64; 5] = [0u64, 1u64, 4u64, 6u64, 8u64];
-    let eq_subjects: [u64; 8] = [3u64, 1u64, 2u64, 4u64, 0u64, 1u64, 2u64, 4u64];
+    let subject_equation_offsets: [u64; 6] = [0u64, 1u64, 3u64, 5u64, 6u64, 8u64];
+    let subject_equations: [u64; 8] = [2u64, 1u64, 2u64, 1u64, 3u64, 0u64, 1u64, 3u64];
+    let equation_subject_offsets: [u64; 5] = [0u64, 1u64, 4u64, 6u64, 8u64];
+    let equation_subjects: [u64; 8] = [3u64, 1u64, 2u64, 4u64, 0u64, 1u64, 2u64, 4u64];
     let roots: [u64; 2] = [0u64, 4u64];
-
-    mutable visited: [bool8; 5] = [false, false, false, false, false];
-    mutable selected: [bool8; 4] = [false, false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch: MeaningBfsScratch;
 
     let count: u64 = |float_meaning|::collect_connected_meaning_equations(
         5u64,
@@ -469,17 +366,17 @@ public machine test_float_meaning_connected_component_bfs()
         2u64,
         @roots[..],
         @is_literal[..],
-        @subj_eq_offsets[..],
-        @subj_eqs[..],
-        @eq_subj_offsets[..],
-        @eq_subjects[..],
-        @mutable visited[..],
-        @mutable selected[..],
-        @mutable queue[..],
-        @mutable out_eqs[..]
+        @subject_equation_offsets[..],
+        @subject_equations[..],
+        @equation_subject_offsets[..],
+        @equation_subjects[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.selected[..],
+        @mutable scratch.queue[..],
+        @mutable scratch.out_equations[..]
     );
     expect(count == 3u64);
-    expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
+    expect(scratch.out_equations[0u64] == 1u64 && scratch.out_equations[1u64] == 2u64 && scratch.out_equations[2u64] == 3u64);
 }
 
 public machine test_build_meaning_csr_from_incidence_and_bfs()
@@ -498,86 +395,75 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
         |float_meaning|::IncidencePair { subject_index: 2u64, equation_index: 3u64 },
         |float_meaning|::IncidencePair { subject_index: 4u64, equation_index: 3u64 }
     ];
-    mutable subj_eq_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable subj_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable subj_eqs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable eq_subj_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable eq_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable eq_subjects: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable subject_equation_offsets: [u64; 6];
+    mutable subject_cursors: [u64; 5];
+    mutable subject_equations: [u64; 8];
+    mutable equation_subject_offsets: [u64; 5];
+    mutable equation_cursors: [u64; 4];
+    mutable equation_subjects: [u64; 8];
 
-    let edge_count: u64 = |entrypoints|::build_meaning_csr_from_incidence(
+    let edge_count: u64 = |floats|::build_meaning_csr_from_incidence(
         5u64,
         4u64,
         8u64,
         @pairs[..],
         @is_literal[..],
-        @mutable subj_eq_offsets[..],
-        @mutable subj_cursors[..],
-        @mutable subj_eqs[..],
-        @mutable eq_subj_offsets[..],
-        @mutable eq_cursors[..],
-        @mutable eq_subjects[..]
+        @mutable subject_equation_offsets[..],
+        @mutable subject_cursors[..],
+        @mutable subject_equations[..],
+        @mutable equation_subject_offsets[..],
+        @mutable equation_cursors[..],
+        @mutable equation_subjects[..]
     );
     // 2 literal pairs skipped -> 6 non-literal CSR edges.
     expect(edge_count == 6u64);
 
     let roots: [u64; 2] = [0u64, 4u64];
-    mutable visited: [bool8; 5] = [false, false, false, false, false];
-    mutable selected: [bool8; 4] = [false, false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-
-    let count: u64 = |entrypoints|::collect_connected_meaning_equations(
+    mutable scratch: MeaningBfsScratch;
+    let count: u64 = run_meaning_bfs_via_facade(
         5u64,
         4u64,
         2u64,
         @roots[..],
         @is_literal[..],
-        @subj_eq_offsets[..],
-        @subj_eqs[..],
-        @eq_subj_offsets[..],
-        @eq_subjects[..],
-        @mutable visited[..],
-        @mutable selected[..],
-        @mutable queue[..],
-        @mutable out_eqs[..]
+        @subject_equation_offsets[..],
+        @subject_equations[..],
+        @equation_subject_offsets[..],
+        @equation_subjects[..],
+        @mutable scratch
     );
-    expect(count == 3u64);
-    expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
+    expect(count == 3u64 && scratch.out_equations[0u64] == 1u64 && scratch.out_equations[1u64] == 2u64 && scratch.out_equations[2u64] == 3u64);
 
-    let d_roots: [u64; 1] = [3u64];
-    let dn: u64 = |entrypoints|::collect_connected_meaning_equations(
+    let disconnected_roots: [u64; 1] = [3u64];
+    let disconnected_count: u64 = run_meaning_bfs_via_facade(
         5u64,
         4u64,
         1u64,
-        @d_roots[..],
+        @disconnected_roots[..],
         @is_literal[..],
-        @subj_eq_offsets[..],
-        @subj_eqs[..],
-        @eq_subj_offsets[..],
-        @eq_subjects[..],
-        @mutable visited[..],
-        @mutable selected[..],
-        @mutable queue[..],
-        @mutable out_eqs[..]
+        @subject_equation_offsets[..],
+        @subject_equations[..],
+        @equation_subject_offsets[..],
+        @equation_subjects[..],
+        @mutable scratch
     );
-    expect(dn == 1u64 && out_eqs[0u64] == 0u64);
+    expect(disconnected_count == 1u64 && scratch.out_equations[0u64] == 0u64);
 
     // Negative twin: zero-capacity CSR edge slices emit 0 edges without trapping.
-    mutable empty_subj_eqs: [u64; 0] = [];
-    mutable empty_eq_subjs: [u64; 0] = [];
-    expect(|entrypoints|::build_meaning_csr_from_incidence(
+    mutable empty_subject_equations: [u64; 0] = [];
+    mutable empty_equation_subjects: [u64; 0] = [];
+    expect(|floats|::build_meaning_csr_from_incidence(
         5u64,
         4u64,
         8u64,
         @pairs[..],
         @is_literal[..],
-        @mutable subj_eq_offsets[..],
-        @mutable subj_cursors[..],
-        @mutable empty_subj_eqs[..],
-        @mutable eq_subj_offsets[..],
-        @mutable eq_cursors[..],
-        @mutable empty_eq_subjs[..]
+        @mutable subject_equation_offsets[..],
+        @mutable subject_cursors[..],
+        @mutable empty_subject_equations[..],
+        @mutable equation_subject_offsets[..],
+        @mutable equation_cursors[..],
+        @mutable empty_equation_subjects[..]
     ) == 0u64);
 }
 
@@ -588,145 +474,35 @@ public machine test_ieee_order_csr_build_and_bfs()
     // Terms: 0 = x, 1 = y, 2 = 1.0, 3 = 2.0, 4 = NaN
     // Facts: x <= 1.0, 2.0 <= y -> literal bridge 1.0 < 2.0 proves x < y in 3 steps via CSR!
     let terms: [|ieee_float_order|::FloatTermInfo; 5] = [
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_ONE
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_TWO
-        },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_F64_LIT, f64_bits: F64_QNAN }
+        var_term(),
+        var_term(),
+        f64_term(F64_POS_ONE),
+        f64_term(F64_POS_TWO),
+        f64_term(F64_QNAN)
     ];
     let facts: [|ieee_float_order|::FloatFactRow; 2] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 2u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 3u64,
-            right_term: 1u64,
-            is_axiom: false
-        }
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 2u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 3u64, 1u64)
     ];
-    let order_edge: |ieee_float_order|::OrderEdge = zero_edge();
-    let bfs_node: |ieee_float_order|::BfsNode = zero_bfs();
-    mutable raw_edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable csr_edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable edge_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable seen: [bool8; 16] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable reached: [|ieee_float_order|::BfsNode; 16] = [
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node
-    ];
+    mutable scratch: FloatOrderScratch;
 
-    let ec: u64 = |ieee_float_order|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable raw_edges[..]);
-    expect(ec == 3u64);
+    let edge_count: u64 = |ieee_float_order|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable scratch.order_edges[..]);
+    expect(edge_count == 3u64);
 
-    let csr_written: u64 = |entrypoints|::build_order_csr_from_edges(
+    let csr_written: u64 = |floats|::build_order_csr_from_edges(
         5u64,
         3u64,
-        @raw_edges[..],
-        @mutable edge_offsets[..],
-        @mutable write_cursors[..],
-        @mutable csr_edges[..]
+        @scratch.order_edges[..],
+        @mutable scratch.edge_offsets[..],
+        @mutable scratch.write_cursors[..],
+        @mutable scratch.csr_edges[..]
     );
-    expect(csr_written == 3u64);
-    expect(edge_offsets[0u64] == 0u64 && edge_offsets[5u64] == 3u64);
+    expect(csr_written == 3u64 && scratch.edge_offsets[0u64] == 0u64 && scratch.edge_offsets[5u64] == 3u64);
 
-    let r_lt: |ieee_float_order|::ChainResult = |entrypoints|::prove_order_from_csr(
-        0u64,
-        1u64,
-        true,
-        5u64,
-        @edge_offsets[..],
-        @csr_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(r_lt.proved && r_lt.step_count == 3u64);
-
-    let r_not_strict: |ieee_float_order|::ChainResult = |entrypoints|::prove_order_from_csr(
-        0u64,
-        2u64,
-        true,
-        5u64,
-        @edge_offsets[..],
-        @csr_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(!r_not_strict.proved);
-
-    let r_nan: |ieee_float_order|::ChainResult = |entrypoints|::prove_order_from_csr(
-        4u64,
-        4u64,
-        false,
-        5u64,
-        @edge_offsets[..],
-        @csr_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(!r_nan.proved);
+    let strict_chain: |ieee_float_order|::ChainResult = prove_csr_order(0u64, 1u64, true, 5u64, @mutable scratch);
+    expect(strict_chain.proved && strict_chain.step_count == 3u64);
+    expect(!prove_csr_order(0u64, 2u64, true, 5u64, @mutable scratch).proved);
+    expect(!prove_csr_order(4u64, 4u64, false, 5u64, @mutable scratch).proved);
 }
 
 public machine test_float_integer_earliest_table_and_plan()
@@ -748,68 +524,60 @@ public machine test_float_integer_earliest_table_and_plan()
     expect(|float_integer|::find_earliest_fact_by_key(@subject_rows[..], subject_count, 99u64) == |float_integer|::NO_FACT_INDEX);
 
     // Precondition rows with duplicate goal key 500 (facts 7 and 2 -> earliest 2 wins).
-    mutable pre_rows: [|float_integer|::FloatIntKeyRow; 2] = [
+    mutable precondition_rows: [|float_integer|::FloatIntKeyRow; 2] = [
         |float_integer|::FloatIntKeyRow { key: 500u64, fact_index: 7u64 },
         |float_integer|::FloatIntKeyRow { key: 500u64, fact_index: 2u64 }
     ];
-    let pre_count: u64 = |float_integer|::compact_earliest_key_rows(@mutable pre_rows[..], 2u64);
-    expect(pre_count == 1u64);
+    let precondition_count: u64 = |float_integer|::compact_earliest_key_rows(@mutable precondition_rows[..], 2u64);
+    expect(precondition_count == 1u64);
 
     // Direct precondition match takes priority over subject substitution.
-    let plan_direct: |float_integer|::FloatIntCandidatePlan = |float_integer|::plan_float_integer_conversion(
-        |float_integer|::FloatIntGoal {
-            kind: |float_integer|::GOAL_COMPARISON,
-            goal_key: 500u64,
-            left_subject: 10u64,
-            right_subject: 20u64
-        },
-        @pre_rows[..],
-        pre_count,
+    let plan_direct: |float_integer|::FloatIntCandidatePlan = plan_conversion_goal(
+        |float_integer|::GOAL_COMPARISON,
+        500u64,
+        10u64,
+        20u64,
+        @precondition_rows[..],
+        precondition_count,
         @subject_rows[..],
         subject_count
     );
     expect(plan_direct.kind == |float_integer|::PLAN_DIRECT_PRECONDITION && plan_direct.primary_fact == 2u64);
 
     // Exact goal picks single subject candidate.
-    let plan_exact: |float_integer|::FloatIntCandidatePlan = |float_integer|::plan_float_integer_conversion(
-        |float_integer|::FloatIntGoal {
-            kind: |float_integer|::GOAL_EXACT,
-            goal_key: 999u64,
-            left_subject: 10u64,
-            right_subject: 0u64
-        },
-        @pre_rows[..],
-        pre_count,
+    let plan_exact: |float_integer|::FloatIntCandidatePlan = plan_conversion_goal(
+        |float_integer|::GOAL_EXACT,
+        999u64,
+        10u64,
+        0u64,
+        @precondition_rows[..],
+        precondition_count,
         @subject_rows[..],
         subject_count
     );
     expect(plan_exact.kind == |float_integer|::PLAN_SUBSTITUTE_ONE && plan_exact.primary_fact == 1u64);
 
     // Comparison goal with both subjects present returns both candidates in order.
-    let plan_both: |float_integer|::FloatIntCandidatePlan = |float_integer|::plan_float_integer_conversion(
-        |float_integer|::FloatIntGoal {
-            kind: |float_integer|::GOAL_COMPARISON,
-            goal_key: 999u64,
-            left_subject: 10u64,
-            right_subject: 30u64
-        },
-        @pre_rows[..],
-        pre_count,
+    let plan_both: |float_integer|::FloatIntCandidatePlan = plan_conversion_goal(
+        |float_integer|::GOAL_COMPARISON,
+        999u64,
+        10u64,
+        30u64,
+        @precondition_rows[..],
+        precondition_count,
         @subject_rows[..],
         subject_count
     );
     expect(plan_both.kind == |float_integer|::PLAN_SUBSTITUTE_TWO && plan_both.primary_fact == 1u64 && plan_both.secondary_fact == 9u64);
 
     // Comparison goal with only right subject present falls back to PLAN_SUBSTITUTE_ONE.
-    let plan_right_only: |float_integer|::FloatIntCandidatePlan = |float_integer|::plan_float_integer_conversion(
-        |float_integer|::FloatIntGoal {
-            kind: |float_integer|::GOAL_COMPARISON,
-            goal_key: 999u64,
-            left_subject: 99u64,
-            right_subject: 20u64
-        },
-        @pre_rows[..],
-        pre_count,
+    let plan_right_only: |float_integer|::FloatIntCandidatePlan = plan_conversion_goal(
+        |float_integer|::GOAL_COMPARISON,
+        999u64,
+        99u64,
+        20u64,
+        @precondition_rows[..],
+        precondition_count,
         @subject_rows[..],
         subject_count
     );
@@ -844,76 +612,8 @@ public machine test_attempted_cycle_set_inline_and_spill()
     crashes? Trap
 {
     mutable attempted: |ieee_float_order|::AttemptedCycleSet = |ieee_float_order|::attempted_cycle_set_new();
-    let empty_slot: |ieee_float_order|::AttemptedCycleSlot = |ieee_float_order|::AttemptedCycleSlot {
-        occupied: false,
-        key: |ieee_float_order|::AttemptedCycleKey { format_tag: 0u8, raw_bits: 0u64 }
-    };
-    mutable overflow_slots: [|ieee_float_order|::AttemptedCycleSlot; 64] = [
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot
-    ];
+    mutable overflow_slots: [|ieee_float_order|::AttemptedCycleSlot; 64];
+    clear_cycle_slots_loop(@mutable overflow_slots[..], 0u64);
 
     // First 16 f64 keys stay inline.
     insert_cycle_keys_batch_loop(@mutable attempted, @mutable overflow_slots[..], 3u8, F64_POS_ONE, 16u64);
@@ -921,16 +621,8 @@ public machine test_attempted_cycle_set_inline_and_spill()
 
     // Undersized overflow table (8 slots for 16 inline keys) must fail closed without flipping `spilled`.
     let spill_key: |ieee_float_order|::AttemptedCycleKey = |ieee_float_order|::AttemptedCycleKey { format_tag: 3u8, raw_bits: F64_POS_TWO };
-    mutable tiny_slots: [|ieee_float_order|::AttemptedCycleSlot; 8] = [
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot
-    ];
+    mutable tiny_slots: [|ieee_float_order|::AttemptedCycleSlot; 8];
+    clear_cycle_slots_loop(@mutable tiny_slots[..], 0u64);
     expect(|ieee_float_order|::attempted_cycle_set_insert(@mutable attempted, @mutable tiny_slots[..], spill_key) == |ieee_float_order|::CYCLE_SET_FULL);
     expect(!attempted.spilled && attempted.occupied_count == 16u64);
 
@@ -955,153 +647,40 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
 {
     // 1. Fact between two literals where left literal (0: 1.0) has no self-cycle
     //    while right literal (1: 2.0) has a strict self-cycle via x (2): 2.0 < x <= 2.0.
-    let terms: [|ieee_float_order|::FloatTermInfo; 3] = [
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_ONE
-        },
-        |ieee_float_order|::FloatTermInfo {
-            kind: |ieee_float_order|::TERM_F64_LIT,
-            f64_bits: F64_POS_TWO
-        },
-        |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 }
-    ];
+    let terms: [|ieee_float_order|::FloatTermInfo; 3] = [f64_term(F64_POS_ONE), f64_term(F64_POS_TWO), var_term()];
     let facts: [|ieee_float_order|::FloatFactRow; 3] = [
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 0u64,
-            right_term: 1u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LT,
-            format: 1u8,
-            left_term: 1u64,
-            right_term: 2u64,
-            is_axiom: false
-        },
-        |ieee_float_order|::FloatFactRow {
-            kind: |ieee_float_order|::CMP_LE,
-            format: 1u8,
-            left_term: 2u64,
-            right_term: 1u64,
-            is_axiom: false
-        }
+        f64_fact(|ieee_float_order|::CMP_LE, 0u64, 1u64),
+        f64_fact(|ieee_float_order|::CMP_LT, 1u64, 2u64),
+        f64_fact(|ieee_float_order|::CMP_LE, 2u64, 1u64)
     ];
-    let order_edge: |ieee_float_order|::OrderEdge = zero_edge();
-    let bfs_node: |ieee_float_order|::BfsNode = zero_bfs();
-    mutable order_edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable eq_edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable seen: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    mutable reached: [|ieee_float_order|::BfsNode; 16] = [
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node,
-        bfs_node
-    ];
+    mutable scratch: FloatOrderScratch;
 
-    let reference_result: |ieee_float_order|::RefuteResult = |ieee_float_order|::refute_ieee_relations(
-        1u8,
-        3u64,
-        3u64,
-        @terms[..],
-        @facts[..],
-        @mutable order_edges[..],
-        @mutable eq_edges[..],
-        @mutable seen[..],
-        @mutable reached[..]
-    );
-    expect(reference_result.kind == |ieee_float_order|::REFUTE_STRICT_CYCLE && reference_result.witness_fact == 0u64 && reference_result.cycle_term == 1u64);
+    let refutation: |ieee_float_order|::RefuteResult = refute_f64_relations(3u64, 3u64, @terms[..], @facts[..], @mutable scratch);
+    expect(refutation.kind == |ieee_float_order|::REFUTE_STRICT_CYCLE && refutation.witness_fact == 0u64 && refutation.cycle_term == 1u64);
 
     // 2. Undersized seen buffer (< 2 * term_count) in prove_order_from_csr must fail closed.
-    mutable csr_edges: [|ieee_float_order|::OrderEdge; 16] = [
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge,
-        order_edge
-    ];
-    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
-    let ec: u64 = |ieee_float_order|::build_order_graph(1u8, 3u64, 3u64, @terms[..], @facts[..], @mutable order_edges[..]);
-    match ec <= 16u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            _ = |entrypoints|::build_order_csr_from_edges(3u64, ec, @order_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
-            mutable tiny_seen: [bool8; 4] = [false, false, false, false];
-            let bad_csr: |ieee_float_order|::ChainResult = |entrypoints|::prove_order_from_csr(
-                0u64,
-                1u64,
-                false,
-                3u64,
-                @offsets[..],
-                @csr_edges[..],
-                @mutable tiny_seen[..],
-                @mutable reached[..]
-            );
-            expect(!bad_csr.proved);
-        }
-    };
+    let edge_count: u64 = |ieee_float_order|::build_order_graph(1u8, 3u64, 3u64, @terms[..], @facts[..], @mutable scratch.order_edges[..]);
+    expect(edge_count <= 16u64);
+    _ = |floats|::build_order_csr_from_edges(
+        3u64,
+        edge_count,
+        @scratch.order_edges[..],
+        @mutable scratch.edge_offsets[..],
+        @mutable scratch.write_cursors[..],
+        @mutable scratch.csr_edges[..]
+    );
+    mutable tiny_seen: [bool8; 4] = [false, false, false, false];
+    let undersized_csr: |ieee_float_order|::ChainResult = |floats|::prove_order_from_csr(
+        0u64,
+        1u64,
+        false,
+        3u64,
+        @scratch.edge_offsets[..],
+        @scratch.csr_edges[..],
+        @mutable tiny_seen[..],
+        @mutable scratch.reached[..]
+    );
+    expect(!undersized_csr.proved);
 }
 
 public machine test_wired_floats_entrypoints()
@@ -1112,55 +691,46 @@ public machine test_wired_floats_entrypoints()
         |float_integer|::FloatIntKeyRow { key: 10u64, fact_index: 3u64 },
         |float_integer|::FloatIntKeyRow { key: 20u64, fact_index: 7u64 }
     ];
-    expect(|entrypoints|::find_earliest_fact_by_key(@rows[..], 2u64, 20u64) == 7u64);
-    expect(|entrypoints|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |float_integer|::NO_FACT_INDEX);
+    expect(|floats|::find_earliest_fact_by_key(@rows[..], 2u64, 20u64) == 7u64);
+    expect(|floats|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |float_integer|::NO_FACT_INDEX);
 
     let roots: [u64; 1] = [0u64];
     let is_literal: [bool8; 2] = [false, false];
-    let subj_offs: [u64; 3] = [0u64, 1u64, 2u64];
-    let subj_eqs: [u64; 2] = [0u64, 0u64];
-    let eq_offs: [u64; 2] = [0u64, 2u64];
-    let eq_subjs: [u64; 2] = [0u64, 1u64];
-    mutable visited: [bool8; 2] = [false, false];
-    mutable selected: [bool8; 1] = [false];
-    mutable queue: [u64; 2] = [0u64, 0u64];
-    mutable out_eqs: [u64; 1] = [0u64];
-    let found_eqs: u64 = |entrypoints|::collect_connected_meaning_equations(
+    let subject_offsets: [u64; 3] = [0u64, 1u64, 2u64];
+    let subject_equations: [u64; 2] = [0u64, 0u64];
+    let equation_offsets: [u64; 2] = [0u64, 2u64];
+    let equation_subjects: [u64; 2] = [0u64, 1u64];
+    mutable scratch: MeaningBfsScratch;
+    let found_equations: u64 = run_meaning_bfs_via_facade(
         2u64,
         1u64,
         1u64,
         @roots[..],
         @is_literal[..],
-        @subj_offs[..],
-        @subj_eqs[..],
-        @eq_offs[..],
-        @eq_subjs[..],
-        @mutable visited[..],
-        @mutable selected[..],
-        @mutable queue[..],
-        @mutable out_eqs[..]
+        @subject_offsets[..],
+        @subject_equations[..],
+        @equation_offsets[..],
+        @equation_subjects[..],
+        @mutable scratch
     );
-    let zero_eqs: u64 = |entrypoints|::collect_connected_meaning_equations(
+    let zero_equations: u64 = run_meaning_bfs_via_facade(
         2u64,
         1u64,
         0u64,
         @roots[..],
         @is_literal[..],
-        @subj_offs[..],
-        @subj_eqs[..],
-        @eq_offs[..],
-        @eq_subjs[..],
-        @mutable visited[..],
-        @mutable selected[..],
-        @mutable queue[..],
-        @mutable out_eqs[..]
+        @subject_offsets[..],
+        @subject_equations[..],
+        @equation_offsets[..],
+        @equation_subjects[..],
+        @mutable scratch
     );
-    expect(found_eqs == 1u64 && zero_eqs == 0u64);
+    expect(found_equations == 1u64 && zero_equations == 0u64);
 
-    expect(|entrypoints|::is_f64_nan(9221120237041090560u64));
-    expect(!|entrypoints|::is_f64_nan(0u64));
-    expect(|entrypoints|::cmp_negated(|ieee_float_order|::CMP_NE) == |ieee_float_order|::CMP_EQ);
-    expect(|entrypoints|::cmp_negated(|ieee_float_order|::CMP_EQ) == 0u8);
+    expect(|floats|::is_f64_nan(F64_QNAN));
+    expect(!|floats|::is_f64_nan(F64_POS_ZERO));
+    expect(|floats|::cmp_negated(|ieee_float_order|::CMP_NE) == |ieee_float_order|::CMP_EQ);
+    expect(|floats|::cmp_negated(|ieee_float_order|::CMP_EQ) == 0u8);
 
     // O(1) float-order endpoint pre-filter twins (PR #21551).
     expect(|ieee_float_order|::float_endpoint_has_no_order_edges(|ieee_float_order|::TERM_VAR, 0u8, false));
