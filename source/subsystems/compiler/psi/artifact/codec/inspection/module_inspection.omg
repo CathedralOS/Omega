@@ -846,209 +846,6 @@ public machine resource_limit_refusal(
     ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit }
 }
 
-machine close_read_with_large(
-    artifact: @[u8],
-    layout: |records|::RecordLayout,
-    work: |loading|::LoadAccount,
-    identities: @mutable [|prefix|::IdentitySlot],
-    count: u64,
-    size: u64,
-    scratch_start: u64,
-    metadata: @|publication|::PublishedEntryMetadata,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    machines: @mutable [|catalog|::MachineEntryRow],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
-    large: @mutable CloseReadLargeScratch
-) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
-{
-    close_module_in_tables(
-        artifact,
-        layout,
-        work,
-        identities,
-        count,
-        size,
-        scratch_start,
-        metadata,
-        tables,
-        @mutable large.scalar_invariants[..],
-        structural_types,
-        boundary_machines,
-        calling_abi_signatures,
-        @mutable large.calling_policy_requests[..],
-        @mutable large.unoptimized_behavior[..],
-        @mutable large.callable_contracts[..],
-        callable_descriptors,
-        @mutable large.machine_envelopes[..],
-        boundary_envelopes,
-        @mutable large.declaration_contracts[..],
-        machines,
-        @mutable large.descriptor_edges[..],
-        native_layouts
-    )
-}
-
-machine close_read_tiered_with_large(
-    artifact: @[u8],
-    layout: |records|::RecordLayout,
-    work: |loading|::LoadAccount,
-    identities: @mutable [|prefix|::IdentitySlot],
-    count: u64,
-    size: u64,
-    scratch_start: u64,
-    metadata: @|publication|::PublishedEntryMetadata,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    structural_types: @mutable [|structural|::StructuralRow],
-    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
-    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
-    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
-    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
-    machines: @mutable [|catalog|::MachineEntryRow],
-    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
-    large: @mutable CloseReadLargeScratch
-) -> ModuleInspection
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
-{
-    let outcome: ModuleInspection = match {
-        tables.expanded.layout.length <= 1048576u64 -> {
-            let small: ModuleInspection = close_read_small(
-                artifact,
-                layout,
-                work,
-                identities,
-                count,
-                size,
-                scratch_start,
-                metadata,
-                tables,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                callable_descriptors,
-                boundary_envelopes,
-                machines,
-                native_layouts
-            );
-            match is_collection_capacity_refusal(@small) {
-                false -> small,
-                true -> {
-                    let medium: ModuleInspection = close_read_medium(
-                        artifact,
-                        layout,
-                        work,
-                        identities,
-                        count,
-                        size,
-                        scratch_start,
-                        metadata,
-                        tables,
-                        structural_types,
-                        boundary_machines,
-                        calling_abi_signatures,
-                        callable_descriptors,
-                        boundary_envelopes,
-                        machines,
-                        native_layouts
-                    );
-                    match is_collection_capacity_refusal(@medium) {
-                        false -> medium,
-                        true ->
-                            close_read_with_large(
-                                artifact,
-                                layout,
-                                work,
-                                identities,
-                                count,
-                                size,
-                                scratch_start,
-                                metadata,
-                                tables,
-                                structural_types,
-                                boundary_machines,
-                                calling_abi_signatures,
-                                callable_descriptors,
-                                boundary_envelopes,
-                                machines,
-                                native_layouts,
-                                large
-                            )
-                    }
-                }
-            }
-        },
-        tables.expanded.layout.length <= 4194304u64 -> {
-            let medium: ModuleInspection = close_read_medium(
-                artifact,
-                layout,
-                work,
-                identities,
-                count,
-                size,
-                scratch_start,
-                metadata,
-                tables,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                callable_descriptors,
-                boundary_envelopes,
-                machines,
-                native_layouts
-            );
-            match is_collection_capacity_refusal(@medium) {
-                false -> medium,
-                true ->
-                    close_read_with_large(
-                        artifact,
-                        layout,
-                        work,
-                        identities,
-                        count,
-                        size,
-                        scratch_start,
-                        metadata,
-                        tables,
-                        structural_types,
-                        boundary_machines,
-                        calling_abi_signatures,
-                        callable_descriptors,
-                        boundary_envelopes,
-                        machines,
-                        native_layouts,
-                        large
-                    )
-            }
-        },
-        _ ->
-            close_read_with_large(
-                artifact,
-                layout,
-                work,
-                identities,
-                count,
-                size,
-                scratch_start,
-                metadata,
-                tables,
-                structural_types,
-                boundary_machines,
-                calling_abi_signatures,
-                callable_descriptors,
-                boundary_envelopes,
-                machines,
-                native_layouts,
-                large
-            )
-    };
-    outcome
-}
-
 public machine read_with_large_scratch(
     bytes: @[u8],
     limits: |closed|::PsiLoadLimits,
@@ -1103,7 +900,7 @@ public machine read_with_large_scratch(
                                 (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
                                     ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                                 _ ->
-                                    close_read_tiered_with_large(
+                                    close_module_in_tables(
                                         bytes,
                                         layout,
                                         charged.account,
@@ -1113,14 +910,20 @@ public machine read_with_large_scratch(
                                         scratch_start,
                                         metadata,
                                         tables,
+                                        @mutable large.scalar_invariants[..],
                                         structural_types,
                                         boundary_machines,
                                         calling_abi_signatures,
+                                        @mutable large.calling_policy_requests[..],
+                                        @mutable large.unoptimized_behavior[..],
+                                        @mutable large.callable_contracts[..],
                                         callable_descriptors,
+                                        @mutable large.machine_envelopes[..],
                                         boundary_envelopes,
+                                        @mutable large.declaration_contracts[..],
                                         machines,
-                                        native_layouts,
-                                        large
+                                        @mutable large.descriptor_edges[..],
+                                        native_layouts
                                     )
                             }
                         }
