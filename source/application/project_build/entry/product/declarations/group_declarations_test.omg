@@ -199,7 +199,7 @@ machine insert(
 {
     let key: u32 = |symbols|::intern_name(@mutable page.product.names, spelling);
     let symbol: u32 = |symbols|::insert_symbol_raw(@mutable page.product, kind, parent, key, true, index, start, start +| spelling.length);
-    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && (symbol as u64) <= page.typed.sym_types.length);
+    check(symbol > 0 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && (symbol as u64) <= page.typed.sym_types.length);
     match kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_STATE {
         true -> {
             let at: u64 = (symbol - 1) as u64;
@@ -253,7 +253,7 @@ machine verify(
         }
     );
     check(owner > 0u32);
-    check((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    check((owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     let outer: u64 = (owner - 1) as u64;
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
     check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);

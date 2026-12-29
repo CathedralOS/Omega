@@ -1008,7 +1008,7 @@ public machine insert_unique_symbol(
     let slot: u64 = (duplicate as u64) -| 1;
     let outcome: u32 = match {
         duplicate == SYMBOL_NONE -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end),
-        parent_symbol == ROOT_SYMBOL && kind == |resolved_syntax_side_table|::KIND_DATA && slot < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) == |resolved_syntax_side_table|::NO_ROOT_DECLARATION ->
+        parent_symbol == ROOT_SYMBOL && kind == |resolved_syntax_side_table|::KIND_DATA && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) == |resolved_syntax_side_table|::NO_ROOT_DECLARATION ->
             redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, duplicate, 0),
         _ -> {
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
@@ -1032,9 +1032,9 @@ public machine init_side_table(
             quotient_members(resolved);
             let mc_name: u32 = lookup_name_id(@resolved.names, "MachineControl");
             let mc_symbol: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, mc_name, NS_TYPE);
-            let mc_slot: u32 = match mc_symbol > 0u32 && (mc_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+            let mc_slot: u32 = match mc_symbol > 0u32 && (mc_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 true -> mc_symbol - 1u32,
-                false -> |resolved_syntax_side_table|::MAX_SYMBOLS as u32
+                false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT as u32
             };
             |resolved_syntax_side_table|::record_builtin_seed(resolved, mc_slot);
         }
@@ -1142,7 +1142,7 @@ public machine init_side_table(
     ) {
         let atom: u32 = lookup_name_id(@resolved.names, "address");
         let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
-        match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+        match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                 resolved,
                 (owner - 1) as u64
             ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
@@ -1168,7 +1168,7 @@ public machine init_side_table(
     ) {
         let atom: u32 = lookup_name_id(@resolved.names, "Quotient");
         let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
-        match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+        match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                 resolved,
                 (owner - 1) as u64
             ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
@@ -1270,7 +1270,7 @@ public machine request_operator(
                 true -> {
                     let head: u32 = resolved.operator_heads[key];
                     resolved.operator_heads[key] = SYMBOL_NONE;
-                    visit(resolved, head, |resolved_syntax_side_table|::MAX_SYMBOLS)
+                    visit(resolved, head, |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT)
                 }
             };
         }
@@ -1314,7 +1314,7 @@ public machine request_body(
     demand: BodyDemand
 ) {
     let member: u64 = symbol as u64;
-    match !(demand in BodyDemand::Reference) && member > 0 && member <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+    match !(demand in BodyDemand::Reference) && member > 0 && member <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
             resolved,
             member - 1
         ) == |resolved_syntax_side_table|::KIND_STATE {
@@ -1325,7 +1325,7 @@ public machine request_body(
         false -> {}
     };
     match {
-        !|resolved_syntax_side_table|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> {},
+        !|resolved_syntax_side_table|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> {},
         |resolved_syntax_side_table|::overloaded(resolved, symbol) -> {
             let owner: u32 = |resolved_syntax_side_table|::machine_overloads_get(resolved, (symbol - 1) as u64).group;
             group(resolved, owner, public_only, demand, 0)
@@ -1338,7 +1338,7 @@ public machine request_body(
         slot: u64,
         demand: BodyDemand
     )
-        requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         // References and implicit selection helpers have no ordinary
         // call site. Keep them even if another use was a direct call.
@@ -1366,16 +1366,16 @@ public machine request_body(
         demand: BodyDemand,
         slot: u64
     )
-        requires slot <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let owner_u64: u64 = owner as u64;
-        match slot == 0 && owner_u64 > 0 && owner_u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::child_list_ready(resolved)
+        match slot == 0 && owner_u64 > 0 && owner_u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::child_list_ready(resolved)
                 && |resolved_syntax_side_table|::symbol_name_get(resolved, owner_u64 - 1) != 0u32 {
             true -> {
                 let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, owner_u64 - 1);
                 let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, owner_u64 - 1);
                 let first_symbol: u32 = |resolved_syntax_side_table|::first_parent_name_symbol(resolved, parent, name);
-                group_chain(resolved, owner, public_only, demand, first_symbol, |resolved_syntax_side_table|::MAX_SYMBOLS)
+                group_chain(resolved, owner, public_only, demand, first_symbol, |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT)
             },
             false -> group_scan(resolved, owner, public_only, demand, slot)
         };
@@ -1396,7 +1396,7 @@ public machine request_body(
             false -> {
                 let slot: u64 = (symbol - 1) as u64;
                 let next_symbol: u32 = |resolved_syntax_side_table|::next_parent_name_symbol(resolved, symbol);
-                match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                     true -> {
                         let header: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
                         let applicable: bool8 = match demand {
@@ -1423,10 +1423,10 @@ public machine request_body(
         demand: BodyDemand,
         slot: u64
     )
-        requires slot <= |resolved_syntax_side_table|::MAX_SYMBOLS
-        terminates by |resolved_syntax_side_table|::MAX_SYMBOLS - slot
+        requires slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        terminates by |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT - slot
     {
-        match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+        match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             false -> {},
             true -> {
                 let header: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -1456,7 +1456,7 @@ public machine request_implementation(
     match (!|resolved_syntax_side_table|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0) {
         true -> {},
         false -> {
-            match (slot >= |resolved_syntax_side_table|::MAX_SYMBOLS) {
+            match (slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT) {
                 true -> {},
                 false -> {
                     match (|resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_CONFORMANCE) {
@@ -1466,7 +1466,7 @@ public machine request_implementation(
                                     children_indexed(
                                         resolved,
                                         |resolved_syntax_side_table|::first_child_symbol(resolved, owner),
-                                        |resolved_syntax_side_table|::MAX_SYMBOLS
+                                        |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                                     ),
                                 false -> children_scan(resolved, owner, 0)
                             }
@@ -1490,7 +1490,7 @@ public machine request_implementation(
             false -> {
                 let next_child: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
                 let slot: u64 = (child - 1u32) as u64;
-                match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+                match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                         resolved,
                         slot
                     ) == |resolved_syntax_side_table|::KIND_MACHINE {
@@ -1507,10 +1507,10 @@ public machine request_implementation(
         owner: u32,
         slot: u64
     )
-        requires slot <= |resolved_syntax_side_table|::MAX_SYMBOLS
-        terminates by |resolved_syntax_side_table|::MAX_SYMBOLS - slot
+        requires slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        terminates by |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT - slot
     {
-        match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+        match slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             false -> {},
             true -> {
                 match |resolved_syntax_side_table|::symbol_parent_get(resolved, slot) == owner && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_MACHINE {

@@ -45,7 +45,7 @@ machine resolve(
             let owner: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 1);
             let attached: u64 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 2) as u64;
             |test_helpers|::require_true(ordinary > 0 && owner > 0 && (ordinary as u64) != attached);
-            match attached > 0 && attached <= |resolved_table|::MAX_SYMBOLS {
+            match attached > 0 && attached <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
                 true -> {
                     |test_helpers|::require_true(|resolved_table|::machine_attached_data_get(@symbols, attached - 1) == owner);
                     |test_helpers|::require_true(|resolved_table|::name_equals(

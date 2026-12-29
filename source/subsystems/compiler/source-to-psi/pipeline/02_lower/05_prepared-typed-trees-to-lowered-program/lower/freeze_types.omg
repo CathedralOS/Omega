@@ -22,7 +22,7 @@ public machine freeze(
     let length_count: u64 = input.pool.length_count as u64;
     let arguments_count: u64 = input.pool.args_count as u64;
     let outcome: bool8 = match {
-        symbols > |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT || symbols > |declarations|::MAX_SYMBOLS || type_count > input.pool.kind.length || type_count > input.pool.data_a.length || type_count > input.pool.data_b.length || type_count > input.pool.data_c.length || length_count > input.pool.lengths.length || arguments_count > input.pool.args.length || input.boundary_count > input.boundary_applications.length || input.field_application_count > input.field_applications.length || input.selection_count > input.selections.length || input.erased_data_count > input.erased_data.length ->
+        symbols > |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT || symbols > |declarations|::SYMBOL_HANDLE_LIMIT || type_count > input.pool.kind.length || type_count > input.pool.data_a.length || type_count > input.pool.data_b.length || type_count > input.pool.data_c.length || length_count > input.pool.lengths.length || arguments_count > input.pool.args.length || input.boundary_count > input.boundary_applications.length || input.field_application_count > input.field_applications.length || input.selection_count > input.selections.length || input.erased_data_count > input.erased_data.length ->
             false,
         _ -> {
             |frozen|::lowered_types_clear(output);
@@ -139,7 +139,7 @@ machine symbols_into(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires start_index <= count
-    requires count <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && count <= |declarations|::MAX_SYMBOLS
+    requires count <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && count <= |declarations|::SYMBOL_HANDLE_LIMIT
 {
     let result_kind: @[u8] = |declarations|::symbol_kind_slice(resolved);
     let result_name: @[u32] = |declarations|::symbol_name_slice(resolved);
@@ -212,7 +212,7 @@ machine symbols_sparse_into(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
     requires index <= count
-    requires count <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && count <= |declarations|::MAX_SYMBOLS
+    requires count <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT && count <= |declarations|::SYMBOL_HANDLE_LIMIT
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
@@ -818,7 +818,7 @@ machine build_role(
     name: u32
 ) -> u8 {
     let outcome: u8 = match {
-        name == 0 || slot >= |declarations|::MAX_SYMBOLS -> 0,
+        name == 0 || slot >= |declarations|::SYMBOL_HANDLE_LIMIT -> 0,
         |declarations|::symbol_kind_get(resolved, slot) == |declarations|::KIND_FIELD -> {
             match {
                 name == resolved.build_names.member_tests -> |frozen|::ROLE_TESTS,
@@ -859,7 +859,7 @@ machine protocol_id(
     name: u32
 ) -> u8 {
     let outcome: u8 = match {
-        name == 0 || slot >= |declarations|::MAX_SYMBOLS || resolved.selection_protocol == 0 -> 0,
+        name == 0 || slot >= |declarations|::SYMBOL_HANDLE_LIMIT || resolved.selection_protocol == 0 -> 0,
         |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_STATE || |declarations|::symbol_parent_get(resolved, slot) != resolved.selection_protocol ->
             0,
         name == resolved.build_names.member_prepare -> |build_operations|::SEL_PROTO_PREPARE + 1,
@@ -889,7 +889,7 @@ machine installed_core(
     slot: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        slot >= |declarations|::MAX_SYMBOLS || |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_DATA -> false,
+        slot >= |declarations|::SYMBOL_HANDLE_LIMIT || |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_DATA -> false,
         !|declarations|::core_vocabulary_get(resolved, slot).found -> false,
         _ -> {
             let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(|declarations|::core_vocabulary_get(resolved, slot).vocab);
@@ -1204,7 +1204,7 @@ machine freeze_prefixes(
 {
     let outcome: bool8 = match {
         remaining == 0u64 -> true,
-        remaining > |declarations|::MAX_SYMBOLS -> false,
+        remaining > |declarations|::SYMBOL_HANDLE_LIMIT -> false,
         _ -> {
             let prefix: @[u8] = |declarations|::isa_module_prefix(source, remaining as u32);
             match prefix.length == 0u64 {

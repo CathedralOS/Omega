@@ -1,6 +1,4 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 2
-1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPECS
-1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS
+# Total declarations: 0

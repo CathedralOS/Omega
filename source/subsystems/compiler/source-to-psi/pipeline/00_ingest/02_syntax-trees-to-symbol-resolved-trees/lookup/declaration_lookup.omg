@@ -381,7 +381,7 @@ public machine static_argument_symbol(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         symbol: u32
     ) -> u8 {
-        transition symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        transition symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64),
             false -> |resolved_syntax_side_table|::KIND_ROOT
         }
@@ -402,7 +402,7 @@ public machine resolve_ranking_view(
     let generation: u32 = tables.text.sources[0].generation;
     match {
         path.count == 0 || !|resolved_syntax_side_table|::is_ok(resolved) -> {},
-        owner == 0 || owner > resolved.symbol_count || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || generation == 0 || path.start.generation != generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length ->
+        owner == 0 || owner > resolved.symbol_count || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || generation == 0 || path.start.generation != generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length ->
             |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ -> {
             let members: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..end - 1];
@@ -476,7 +476,8 @@ machine lexical(
     terminates by fuel
 {
     let outcome: |lookup|::SymbolLookup = match {
-        scope == 0 || scope > resolved.symbol_count || (scope as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || fuel == 0 -> |lookup|::lookup_not_found(),
+        scope == 0 || scope > resolved.symbol_count || (scope as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || fuel == 0 ->
+            |lookup|::lookup_not_found(),
         _ -> {
             let slot: u64 = (scope - 1) as u64;
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
@@ -534,7 +535,7 @@ machine candidates(
                 start_slot,
                 limit,
                 found,
-                |resolved_syntax_side_table|::MAX_SYMBOLS
+                |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             )
         },
         _ -> {
@@ -564,7 +565,7 @@ machine candidates(
             false -> {
                 let slot_u32: u32 = cursor - 1u32;
                 let entry_position: u64 = slot_u32 as u64;
-                match slot_u32 >= limit || slot_u32 >= symbol_count || entry_position >= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                match slot_u32 >= limit || slot_u32 >= symbol_count || entry_position >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                     true -> found,
                     false -> {
                         let next_found: |lookup|::SymbolLookup = match slot_u32 >= start_slot {
@@ -614,7 +615,7 @@ machine candidates(
         terminates by 4294967295u32 - slot
     {
         let outcome: |lookup|::SymbolLookup = match {
-            slot >= limit || slot >= symbol_count || (slot as u64) >= |resolved_syntax_side_table|::MAX_SYMBOLS || found.tag == |lookup|::LOOKUP_AMBIGUOUS ->
+            slot >= limit || slot >= symbol_count || (slot as u64) >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || found.tag == |lookup|::LOOKUP_AMBIGUOUS ->
                 found,
             _ -> {
                 let entry_position: u64 = slot as u64;
@@ -849,7 +850,7 @@ public machine follow_type_alias(
     terminates by fuel
 {
     let outcome: u32 = match {
-        owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> owner,
         fuel == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
@@ -884,7 +885,7 @@ machine alias_argument(
     let selected: u32 = |resolved_syntax_side_table|::lookup_lexical(resolved, owner, name, |resolved_syntax_side_table|::NS_TYPE);
     let value: u64 = selected as u64;
     let outcome: u32 = match {
-        name == 0 || value == 0 || value > |resolved_syntax_side_table|::MAX_SYMBOLS -> 0,
+        name == 0 || value == 0 || value > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> 0,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, value - 1) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM -> selected,
         owner_id == 0 || owner_id > resolved.type_parameters.length || |resolved_syntax_side_table|::symbol_parent_get(resolved, value - 1) != owner -> 0,
         |resolved_syntax_side_table|::type_parameters_get(resolved, owner_id - 1).count == 1 && |resolved_syntax_side_table|::generic_binders_get(resolved, owner_id - 1).plain_types ->
@@ -905,7 +906,7 @@ machine membership_carrier(
     terminates by fuel
 {
     let outcome: u32 = match {
-        fuel == 0 || owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        fuel == 0 || owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> {
             let slot: u64 = (owner - 1) as u64;
@@ -1012,7 +1013,7 @@ public machine select_membership(
                         head.source_span.source_id as u64,
                         PathRole::ValuePattern
                     );
-                    match found > 0 && (found as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+                    match found > 0 && (found as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                             resolved,
                             (found - 1) as u64
                         ) == |resolved_syntax_side_table|::KIND_VARIANT {
@@ -1032,12 +1033,12 @@ public machine select_membership(
                             |resolved_syntax_side_table|::lookup_lexical(resolved, resolved.active_module, owner_name, |resolved_syntax_side_table|::NS_TYPE),
                         false -> |resolved_syntax_side_table|::SYMBOL_NONE
                     };
-                    let owner_is_alias: bool8 = raw_owner > 0u32 && (raw_owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+                    let owner_is_alias: bool8 = raw_owner > 0u32 && (raw_owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                         resolved,
                         (raw_owner - 1u32) as u64
                     ) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS;
                     let owner: u32 = unfold_type_alias(resolved, raw_owner);
-                    let kind: u8 = match owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                    let kind: u8 = match owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                         true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64),
                         false -> |resolved_syntax_side_table|::KIND_ROOT
                     };
@@ -1048,12 +1049,12 @@ public machine select_membership(
                         owner_name,
                         |resolved_syntax_side_table|::KIND_MACHINE
                     ) != |resolved_syntax_side_table|::SYMBOL_NONE);
-                    let alias_carrier_name: u32 = match owner_is_alias && owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                    let alias_carrier_name: u32 = match owner_is_alias && owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                             && (kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
                         true -> |resolved_syntax_side_table|::symbol_name_get(resolved, (owner - 1u32) as u64),
                         false -> 0u32
                     };
-                    let alias_carrier_scope: u32 = match alias_carrier_name != 0u32 && owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                    let alias_carrier_scope: u32 = match alias_carrier_name != 0u32 && owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                         true -> carrier_scope(resolved, resolved.active_module, (owner - 1u32) as u64),
                         false -> 0u32
                     };
@@ -1155,7 +1156,7 @@ machine domain_name_reaches(
     symbol: u32
 ) -> bool8 {
     let outcome: bool8 = match {
-        symbol == |resolved_syntax_side_table|::SYMBOL_NONE || symbol > resolved.symbol_count || (symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        symbol == |resolved_syntax_side_table|::SYMBOL_NONE || symbol > resolved.symbol_count || (symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             false,
         _ -> {
             let slot: u64 = (symbol - 1) as u64;
@@ -1669,7 +1670,7 @@ public machine constraint_carrier(
         carrier.file.name != 0 -> visible_symbol(resolved, carrier.file, carrier.name, |resolved_syntax_side_table|::NS_TYPE),
         _ -> |resolved_syntax_side_table|::lookup_lexical(resolved, scope, carrier.name, |resolved_syntax_side_table|::NS_TYPE)
     };
-    let outcome: u32 = match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: u32 = match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
@@ -1694,7 +1695,7 @@ machine carrier_scope(
     declaring_scope: u32,
     slot: u64
 ) -> u32
-    requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+    requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
 {
     let outcome: u32 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
         true -> declaring_scope,
@@ -1726,7 +1727,7 @@ machine attachment(
     remaining: u64
 ) -> u32 {
     let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
-    let outcome: u32 = match remaining > 0 && remaining <= domains.length && leaf != 0 && owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: u32 = match remaining > 0 && remaining <= domains.length && leaf != 0 && owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let slot: u64 = (owner - 1) as u64;
@@ -1756,7 +1757,8 @@ machine attachment(
             true -> {
                 let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
                 let domain: u64 = item.symbol as u64;
-                let dom_parent_ok: bool8 = domain > 0 && domain <= |resolved_syntax_side_table|::MAX_SYMBOLS && domain <= parents.length && parents[domain - 1] == file.scope;
+                let dom_parent_ok: bool8 = domain > 0 && domain <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && domain <= parents.length
+                    && parents[domain - 1] == file.scope;
                 let dom_pub_ok: bool8 = file.same_instance || (domain > 0 && domain <= publics.length && publics[domain - 1]);
                 match item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == owner_scope && dom_parent_ok && dom_pub_ok {
                     true -> item.symbol,
@@ -1780,7 +1782,7 @@ public machine attached_scoped_domain(
         false -> tables.type_references.names.length
     };
     let outcome: u32 = match {
-        name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || name.path.count != 2u32 || owner == 0u32 || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || name.path.count != 2u32 || owner == 0u32 || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         start_slot >= tables.type_references.names.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> {
@@ -1821,7 +1823,7 @@ public machine attached_scoped_domain(
         seg1: @[u8],
         remaining: u64
     ) -> u32
-        requires owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires owner > 0u32 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let domains: @[|resolved_syntax_side_table|::MembershipDomain] = |resolved_syntax_side_table|::domains_slice(resolved);
         let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
@@ -1983,7 +1985,7 @@ public machine invoked_trait(
 ) -> u32 {
     let member: ImportedMember = selected_member(source, tables, name, resolved);
     let symbol: u32 = imported_declaration(resolved, member.file, member.name, |resolved_syntax_side_table|::NS_TYPE);
-    let outcome: u32 = match member.file.scope != 0 && symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(
+    let outcome: u32 = match member.file.scope != 0 && symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(
             resolved,
             (symbol - 1) as u64
         ) {
@@ -2025,7 +2027,7 @@ machine type_members(
             let part: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, at);
             let name_id: u32 = identifier_name(source, @tables.type_references.generated_names, part, true, resolved);
             let parent: u32 = follow(resolved, owner, resolved.symbol_count as u64);
-            let found: u32 = match parent > 0 && (parent as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+            let found: u32 = match parent > 0 && (parent as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 false -> 0,
                 true -> {
                     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, (parent - 1) as u64);
@@ -2115,8 +2117,8 @@ machine imported_type(
         _ -> {
             let leaf: |identifiers|::Identifier = |types|::tref_names_get(@tables.type_references, path_index - 1);
             let name_id: u32 = identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
-            let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
-                    && namespace_mask == |resolved_syntax_side_table|::NS_TYPE && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                    && namespace_mask == |resolved_syntax_side_table|::NS_TYPE && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                     && owner > 0 && |resolved_syntax_side_table|::module_is_foundation_get(resolved, (owner - 1) as u64) {
                 true -> {
                     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, (scope - 1) as u64);
@@ -2187,7 +2189,7 @@ machine fixed_member(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         slot: u64
     ) -> u32 {
-        let outcome: u32 = match slot < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION {
+        let outcome: u32 = match slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION {
             true -> (slot + 1) as u32,
             false -> |resolved_syntax_side_table|::SYMBOL_NONE
         };
@@ -2221,7 +2223,7 @@ public machine visible_symbol(
     namespace_mask: u32
 ) -> u32 {
     let found: u32 = imported_declaration(resolved, file, id, namespace_mask);
-    let outcome: u32 = match found > 0 && (found as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && (file.same_instance || |resolved_syntax_side_table|::symbol_is_public_get(
+    let outcome: u32 = match found > 0 && (found as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (file.same_instance || |resolved_syntax_side_table|::symbol_is_public_get(
             resolved,
             (found - 1) as u64
         )) {
@@ -2245,11 +2247,11 @@ public machine domain_constraint(
     let path_index: u64 = name.path.start.arena_index as u64;
     let count: u64 = name.path.count as u64;
     let last: u64 = (path_index -| 1) +| (count -| 1);
-    let owner_is_alias: bool8 = owner != 0u32 && owner <= resolved.symbol_count && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+    let owner_is_alias: bool8 = owner != 0u32 && owner <= resolved.symbol_count && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         && |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1u32) as u64) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS;
     let target_owner: u32 = unfold_type_alias(resolved, owner);
     let broken_alias: bool8 = owner_is_alias && target_owner == |resolved_syntax_side_table|::SYMBOL_NONE;
-    let carrier: u32 = match target_owner != 0u32 && target_owner <= resolved.symbol_count && (target_owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let carrier: u32 = match target_owner != 0u32 && target_owner <= resolved.symbol_count && (target_owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             let slot: u64 = (target_owner - 1u32) as u64;
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
@@ -2500,12 +2502,12 @@ public machine lexical_static(
 ) -> u32 {
     // A preceding field of the authenticated universe type binds its
     // name for later field types in this record only.
-    let field: u32 = match namespace_mask == |resolved_syntax_side_table|::NS_TYPE && scope > 0 && (scope as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+    let field: u32 = match namespace_mask == |resolved_syntax_side_table|::NS_TYPE && scope > 0 && (scope as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && |resolved_syntax_side_table|::symbol_kind_get(resolved, (scope - 1) as u64) == |resolved_syntax_side_table|::KIND_DATA {
         true -> |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, scope, name, |resolved_syntax_side_table|::KIND_FIELD),
         false -> 0
     };
-    let local: u32 = match field > 0 && (field as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::type_field_get(
+    let local: u32 = match field > 0 && (field as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::type_field_get(
             resolved,
             (field - 1) as u64
         ) {
@@ -2538,7 +2540,7 @@ public machine lexical_static(
     {
         let outcome: u32 = match {
             remaining == 0 -> found,
-            remaining > |resolved_syntax_side_table|::MAX_SYMBOLS -> 0,
+            remaining > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> 0,
             _ -> {
                 let slot: u64 = remaining - 1;
                 let name_matches: bool8 = slot < names.length && names[slot] == name;
@@ -2704,7 +2706,7 @@ public machine public_service(
             _ -> {
                 let owner: u32 = aliases[remaining - 1].scope;
                 let candidate: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, leaf, |resolved_syntax_side_table|::KIND_TRAIT);
-                let is_pub: bool8 = candidate > 0 && (candidate as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && ((candidate - 1) as u64) < publics.length
+                let is_pub: bool8 = candidate > 0 && (candidate as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && ((candidate - 1) as u64) < publics.length
                     && publics[(candidate - 1) as u64];
                 match {
                     !is_pub -> scan(resolved, aliases, publics, leaf, remaining - 1, found),
@@ -2780,7 +2782,7 @@ public machine resolve_named_path(
         name: u32
     ) -> u32 {
         let symbol: u32 = visible_symbol(resolved, file, name, |resolved_syntax_side_table|::NS_TYPE);
-        let outcome: u32 = match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        let outcome: u32 = match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             false -> |resolved_syntax_side_table|::SYMBOL_NONE,
             true -> {
                 let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64);
@@ -2907,7 +2909,7 @@ public machine resolve_named_path(
         terminates by path.length - position
     {
         let outcome: u32 = match {
-            owner == 0 || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || path.length == 0 -> 0,
+            owner == 0 || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || path.length == 0 -> 0,
             position >= path.length || position + 1 >= path.length ->
                 membership_variant(resolved, owner, |resolved_syntax_side_table|::lookup_name_id(@resolved.names, path), resolved.symbol_count as u64),
             path[position] != 58u8 || path[position + 1] != 58u8 -> nested_case(resolved, owner, path, position + 1),
@@ -2930,7 +2932,7 @@ machine in_mathematical_definition_scope(
 {
     let scope_id: u64 = scope as u64;
     let outcome: bool8 = match {
-        remaining == 0u32 || scope_id == 0u64 || scope_id > |resolved_syntax_side_table|::MAX_SYMBOLS || scope > resolved.symbol_count -> false,
+        remaining == 0u32 || scope_id == 0u64 || scope_id > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || scope > resolved.symbol_count -> false,
         _ -> {
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, scope_id - 1u64);
             match {

@@ -110,7 +110,7 @@ machine record_local(
         !|typed_syntax_side_table|::is_ok(typed) || key == 0 -> {},
         declaration && index < count ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, symbol, 0),
-        index >= |resolved_syntax_side_table|::MAX_SYMBOLS || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.local_positions, key) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|typed_syntax_side_table|::LocalBinding>(@mutable typed.local_bindings, index + 1) ->
+        index >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.local_positions, key) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|typed_syntax_side_table|::LocalBinding>(@mutable typed.local_bindings, index + 1) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, symbol, 0),
         _ -> {
             let positions: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable typed.local_positions);

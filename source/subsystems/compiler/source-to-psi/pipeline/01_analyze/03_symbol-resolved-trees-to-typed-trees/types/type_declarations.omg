@@ -423,7 +423,7 @@ public machine extend_typed_side_table(
     let limit: u64 = resolved.symbol_count as u64;
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let names: @[u32] = |resolved_syntax_side_table|::symbol_name_slice(resolved);
-    match first <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
+    match first <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && limit <= kinds.length && limit <= names.length && |typed_syntax_side_table|::ensure_symbol_len(typed, limit) {
         true -> {
             // A dependency can introduce installed operations after initial typing.
@@ -451,7 +451,7 @@ public machine extend_typed_side_table(
         builtin_fn_ty: u32
     )
         requires slot <= limit
-            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && limit <= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT
             && limit <= kinds.length
             && limit <= names.length
@@ -3348,7 +3348,7 @@ public machine type_type_alias(
         |implementation_values|::deferred(resolved, alias_sym) -> {
             let alias_symbol_id: u64 = alias_sym as u64;
             let expansion_index: u64 = definition.expansion.arena_index as u64;
-            match |implementation_values|::valid_alias(resolved, alias_sym) && alias_symbol_id > 0 && alias_symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            match |implementation_values|::valid_alias(resolved, alias_sym) && alias_symbol_id > 0 && alias_symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                     && |resolved_syntax_side_table|::symbol_parent_get(resolved, alias_symbol_id - 1) == resolved.active_module && expansion_index > 0
                     && expansion_index <= resolved.type_syms.length && |resolved_syntax_side_table|::type_syms_get(resolved, expansion_index - 1) == |resolved_syntax_side_table|::provider_aliases_get(
                     resolved,
@@ -3974,7 +3974,7 @@ machine retain_access_policy(
         symbol: u32
     ) -> u32 {
         let outcome: u32 = match {
-            symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS -> 0,
+            symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> 0,
             |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE || |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64) == |resolved_syntax_side_table|::KIND_MACHINE ->
                 |resolved_syntax_side_table|::generic_binders_get(resolved, (symbol - 1) as u64).lifetimes,
             _ -> 0
@@ -4625,7 +4625,7 @@ machine check_overload(
     signature: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 )
-    requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+    requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
 {
     let identity: u32 = parameter_identity(signature, typed);
     scan(resolved, parameters, slot, identity, typed, 0)
@@ -4653,7 +4653,7 @@ machine check_overload(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         index: u64
     )
-        requires index <= slot && slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires index <= slot && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let span: |relocation|::SyntaxSpan = |resolved_syntax_side_table|::machine_name_spans_get(resolved, slot).span;
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -4661,7 +4661,7 @@ machine check_overload(
         match {
             identity == |typed_syntax_side_table|::TYPE_NONE ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
-            index == 0 && group_u64 > 0 && group_u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::child_list_ready(resolved) && |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1) != 0u32 -> {
+            index == 0 && group_u64 > 0 && group_u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::child_list_ready(resolved) && |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1) != 0u32 -> {
                 let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, group_u64 - 1);
                 let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1);
                 scan_chain(resolved, parameters, slot, identity, typed, |resolved_syntax_side_table|::first_parent_name_symbol(resolved, parent, name), slot)
@@ -4678,7 +4678,7 @@ machine check_overload(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         index: u64
     ) -> bool8
-        requires index < slot && slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires index < slot && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let span: |relocation|::SyntaxSpan = |resolved_syntax_side_table|::machine_name_spans_get(resolved, slot).span;
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -4736,7 +4736,7 @@ machine check_overload(
         symbol: u32,
         remaining: u64
     )
-        requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -4771,7 +4771,7 @@ machine check_overload(
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         index: u64
     )
-        requires index <= slot && slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires index <= slot && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by slot - index
     {
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -4820,7 +4820,7 @@ public machine binder_of(
     owner: u32
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1) == owner
+    symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1) == owner
         && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
 }
 
@@ -5548,7 +5548,7 @@ public machine type_machine_header(
                                 },
                                 false -> {}
                             };
-                            match |resolved_syntax_side_table|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                            match |resolved_syntax_side_table|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                                 true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, type_id, typed),
                                 false -> {}
                             };

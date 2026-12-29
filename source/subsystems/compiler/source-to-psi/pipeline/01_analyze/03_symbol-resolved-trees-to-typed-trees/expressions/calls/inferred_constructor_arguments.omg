@@ -238,7 +238,7 @@ machine bind(
     let first: u64 = arguments.parameters.start.arena_index as u64;
     let symbol_id: u64 = symbol as u64;
     match {
-        first == 0 || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
+        first == 0 || symbol_id == 0 || symbol_id > |symbols|::SYMBOL_HANDLE_LIMIT || argument == |types|::TYPE_NONE -> {},
         |symbols|::symbol_parent_get(resolved, symbol_id - 1) != arguments.owner || |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_GENERIC_PARAM -> {},
         _ -> {
             let parameter_carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);

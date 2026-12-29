@@ -2643,7 +2643,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
     |support|::set_symbol_type(@mutable typed, apply_symbol, function_type);
     |support|::set_symbol_type(@mutable typed, witness_symbol, function_type);
 
-    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> |support|::require_ok(false),
         true -> {
             let apply_slot: u64 = (apply_symbol - 1u32) as u64;
@@ -2741,7 +2741,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
             let outer: u32 = |prepared_syntax_side_table|::register_parameterized_spec(@mutable prepared, apply_symbol, 0, false, 3, @applied[..]);
             |support|::require_ok(pair_spec != 0);
             |support|::require_ok(outer > 0);
-            |support|::require_ok((outer as u64) <= |prepared_syntax_side_table|::MAX_SPECS);
+            |support|::require_ok((outer as u64) <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT);
             let outer_slot: u64 = (outer - 1) as u64;
             |support|::require_ok(!|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, apply_symbol as u64, outer_slot));
             |resolved_syntax_side_table|::generic_binders_set(
@@ -2756,7 +2756,7 @@ public machine test_const_generic_callback_instance_and_plain_type_refusal()
             let arguments: [u32; 2] = [applied[0], witness_symbol];
             let both: u32 = |prepared_syntax_side_table|::register_parameterized_spec(@mutable prepared, apply_symbol, 0, false, 4, @arguments[..]);
             |support|::require_ok(both > 0);
-            |support|::require_ok((both as u64) <= |prepared_syntax_side_table|::MAX_SPECS);
+            |support|::require_ok((both as u64) <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT);
             let both_slot: u64 = (both - 1) as u64;
             |support|::require_ok(|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, apply_symbol as u64, both_slot));
             let last: u64 = (|prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, both_slot) as u64) + 1;
@@ -6479,7 +6479,7 @@ public machine test_const_value_and_conformance_spec_instances_and_plain_type_re
     |support|::set_symbol_type(@mutable typed, read_gate_symbol, function_type);
     |support|::set_symbol_type(@mutable typed, apply_symbol, function_type);
 
-    match read_gate_symbol > 0u32 && (read_gate_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match read_gate_symbol > 0u32 && (read_gate_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> |support|::require_ok(false),
         true -> {
             let rg_slot: u64 = (read_gate_symbol - 1u32) as u64;
@@ -6797,7 +6797,7 @@ public machine test_const_generic_param_value_lowering_twins()
     |support|::set_symbol_type(@mutable typed, capacity_function_symbol, function_type);
     |support|::set_symbol_type(@mutable typed, capacity_parameter_symbol, |typed_syntax_side_table|::TYPE_U64);
 
-    match capacity_function_symbol > 0u32 && (capacity_function_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && capacity_parameter_symbol > 0u32
+    match capacity_function_symbol > 0u32 && (capacity_function_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && capacity_parameter_symbol > 0u32
             && (capacity_parameter_symbol as u64) <= prepared.runtime_value_binder.length {
         false -> |support|::require_ok(false),
         true -> {
@@ -7413,12 +7413,12 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     let build_function_symbol: u32 = |support|::declare_machine(@mutable resolved, "build", 0u32, 0u64, 0u64);
     let builder_parameter_symbol: u32 = |support|::declare_parameter(@mutable resolved, build_function_symbol, "builder", 0u32, 0u64, 0u64);
 
-    |support|::require_ok(build_plan_symbol > 0u32 && (build_plan_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && product_field_symbol > 0u32
-        && (product_field_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && target_field_symbol > 0u32 && (target_field_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
-        && build_product_symbol > 0u32 && (build_product_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && application_variant_symbol > 0u32
-        && (application_variant_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && source_data_symbol > 0u32 && (source_data_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
-        && git_variant_symbol > 0u32 && (git_variant_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && target_data_symbol > 0u32
-        && (target_data_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(build_plan_symbol > 0u32 && (build_plan_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && product_field_symbol > 0u32
+        && (product_field_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && target_field_symbol > 0u32 && (target_field_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        && build_product_symbol > 0u32 && (build_product_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && application_variant_symbol > 0u32
+        && (application_variant_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && source_data_symbol > 0u32 && (source_data_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        && git_variant_symbol > 0u32 && (git_variant_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && target_data_symbol > 0u32
+        && (target_data_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     resolved.build_plan = build_plan_symbol;
     resolved.build_target = target_data_symbol;
     let target_case: u32 = |support|::declare_variant(
@@ -8704,7 +8704,7 @@ public machine test_applied_results_match_a_complete_binding()
     let item: u32 = |support|::declare_field(@mutable resolved, box, "item", 0, 0u64, 0u64);
     let binder: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Item", 0, 0, 0);
     |support|::require_ok(owner > 0);
-    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(box > 0);
     |support|::require_ok(item > 0);
     |support|::require_ok(binder > 0);
@@ -8807,7 +8807,7 @@ public machine test_boolean_application_uses_its_specialized_width()
     let owner: u32 = |support|::declare_machine(@mutable resolved, "keep", 0, 0, 4);
     let binder: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Width", 0, 5, 10);
     |support|::require_ok(owner > 0);
-    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(binder > 0);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |support|::make_span(0, 1));
 
@@ -8941,14 +8941,14 @@ public machine test_provider_index_needs_the_owning_constant()
         20
     );
     |support|::require_ok(owner > 0);
-    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(provider > 0);
-    |support|::require_ok(provider as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(provider as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |support|::make_span(0, 1));
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (provider - 1) as u64, |support|::make_span(1, 1));
     mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
     |support|::require_ok(binder > 0);
-    |support|::require_ok(binder as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(binder as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (binder - 1) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
     |typed_syntax_side_table|::sym_types_set(@mutable typed, (binder - 1) as u64, |typed_syntax_side_table|::TYPE_U64);
     let parameter: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
@@ -8994,10 +8994,10 @@ public machine test_provider_index_needs_the_owning_constant()
         33
     );
     |support|::require_ok(caller > 0);
-    |support|::require_ok(caller as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(caller as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (caller - 1) as u64, |support|::make_span(2, 1));
     |support|::require_ok(other > 0);
-    |support|::require_ok(other as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(other as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (other - 1) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
     |typed_syntax_side_table|::sym_types_set(@mutable typed, (other - 1) as u64, |typed_syntax_side_table|::TYPE_U64);
     let caller_parameter: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, other, 0, 0);
@@ -9069,11 +9069,11 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     let subject: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "T", 0, 22, 23);
     let count: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "N", 1, 24, 25);
     |support|::require_ok(owner > 0);
-    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(provider > 0);
-    |support|::require_ok(provider as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(provider as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(count > 0);
-    |support|::require_ok(count as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(count as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |support|::make_span(0, 2));
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (provider - 1) as u64, |support|::make_span(2, 2));
     |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (count - 1) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
@@ -9609,7 +9609,7 @@ public machine test_closed_array_equation_requires_both_operands()
     let collection: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Collection", 0, 9, 19);
     let extent: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Count", 1, 20, 25);
     |support|::require_ok(owner > 0);
-    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok(owner as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |support|::make_span(0, 2));
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, collection);
     mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_raw_tables();
@@ -11054,7 +11054,7 @@ public machine test_generic_field_write_substitutes_rhs_type()
     let box_symbol: u32 = |support|::declare_data(@mutable resolved, "Box", 0u32, 0u64, 3u64);
     let field_symbol: u32 = |support|::declare_field(@mutable resolved, box_symbol, "value", 0u32, 12u64, 17u64);
     |support|::require_ok(machine_symbol > 0u32);
-    |support|::require_ok((machine_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok((machine_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (machine_symbol -| 1u32) as u64, |support|::make_span(0u64, 1u64));
     |resolved_syntax_side_table|::generic_binders_set(
         @mutable resolved,
@@ -11646,7 +11646,7 @@ public machine test_generic_slice_length_param_comparison_twins()
     let destination_symbol: u32 = |support|::declare_parameter(@mutable resolved, machine_symbol, "dst", 1u32, 15u64, 18u64);
     let index_symbol: u32 = |support|::declare_parameter(@mutable resolved, machine_symbol, "idx", 2u32, 19u64, 22u64);
     |support|::require_ok(machine_symbol > 0u32);
-    |support|::require_ok((machine_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    |support|::require_ok((machine_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |support|::require_ok(binder_symbol > 0u32);
     |support|::require_ok(source_symbol > 0u32);
     |support|::require_ok(destination_symbol > 0u32);
@@ -15166,7 +15166,7 @@ public machine test_zero_generic_boundary_contract_and_closed_instance_callables
     );
     |support|::require_ok(good_spec != |prepared_syntax_side_table|::SPEC_NONE);
     let good_slot: u64 = (good_spec -| 1u32) as u64;
-    |support|::require_ok(good_slot < |prepared_syntax_side_table|::MAX_SPECS);
+    |support|::require_ok(good_slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT);
     |support|::require_ok(|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, consumer as u64, good_slot));
 
     // Negative twin A: CONST_NONE stays refused.
@@ -15184,7 +15184,7 @@ public machine test_zero_generic_boundary_contract_and_closed_instance_callables
     );
     |support|::require_ok(bad_const_spec != |prepared_syntax_side_table|::SPEC_NONE);
     let bad_const_slot: u64 = (bad_const_spec -| 1u32) as u64;
-    |support|::require_ok(bad_const_slot < |prepared_syntax_side_table|::MAX_SPECS);
+    |support|::require_ok(bad_const_slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT);
     |support|::require_ok(!|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, consumer as u64, bad_const_slot));
 
     // Negative twin B: generic KIND_MACHINE passed to a non-callable formal fails closed.

@@ -34,7 +34,7 @@ public machine root(
 ) -> u64 {
     let symbol_id: u64 = symbol as u64;
     let outcome: u64 = match {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || symbol_id > |symbols|::MAX_SYMBOLS || |symbols|::body_deferred(resolved, symbol) ->
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || symbol_id > |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::body_deferred(resolved, symbol) ->
             roots.count,
         entry.module_scope == |symbols|::SYMBOL_NONE || |symbols|::symbol_parent_get(resolved, symbol_id - 1) != entry.module_scope || |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_MACHINE ->
             roots.count,

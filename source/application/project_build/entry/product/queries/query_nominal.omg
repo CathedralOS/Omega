@@ -55,7 +55,8 @@ public machine builtin_type(
             mutable spelling: [u8; 32];
             let total_count: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
             match {
-                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
+                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::SYMBOL_HANDLE_LIMIT || at >= typed.sym_types.length ->
+                    empty,
                 |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_BUILTIN_TYPE || |symbols|::symbol_parent_get(product, at) != |symbols|::ROOT_SYMBOL ->
                     empty,
                 |symbols|::symbol_decl_index_get(product, at) != |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, at) != expected -> empty,
@@ -108,13 +109,13 @@ machine filename(
 ) -> u32 {
     let active: u32 = product.active_module;
     let active_slot: u64 = (active as u64) -| 1;
-    let active_ok: bool8 = active != 0 && active <= product.symbol_count && active_slot < |symbols|::MAX_SYMBOLS && (active == |symbols|::ROOT_SYMBOL
+    let active_ok: bool8 = active != 0 && active <= product.symbol_count && active_slot < |symbols|::SYMBOL_HANDLE_LIMIT && (active == |symbols|::ROOT_SYMBOL
         || |symbols|::symbol_kind_get(product, active_slot) == |symbols|::KIND_MODULE);
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = product.file_alias_count;
     let outcome: u32 = match {
         !product.has_file_selection || !active_ok -> 0,
-        scope == 0 || scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        scope == 0 || scope > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         |symbols|::module_contract_get(product, slot) || |symbols|::module_is_foundation_get(product, slot) || |symbols|::module_in_build_scope_get(product, slot) ->
             0,
         scope == active -> |symbols|::module_filename_get(product, slot),
@@ -202,7 +203,7 @@ machine non_array_parameter(
             let symbol: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (symbol as u64) -| 1;
             match {
-                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
+                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
                     ParamResult { span: empty, err: 5u8 },
                 |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION ->
                     ParamResult { span: empty, err: 6u8 },
@@ -536,7 +537,7 @@ public machine unit_variant_const_argument(
             let variant_symbol: u32 = |symbols|::type_syms_get(product, index);
             let variant_slot: u64 = (variant_symbol as u64) -| 1u64;
             match {
-                variant_symbol <= |symbols|::ROOT_SYMBOL || variant_symbol > product.symbol_count || variant_slot >= |symbols|::MAX_SYMBOLS || variant_slot >= typed.sym_types.length || variant_slot >= typed.variant_owner.length || variant_slot >= typed.variant_arity.length ->
+                variant_symbol <= |symbols|::ROOT_SYMBOL || variant_symbol > product.symbol_count || variant_slot >= |symbols|::SYMBOL_HANDLE_LIMIT || variant_slot >= typed.sym_types.length || variant_slot >= typed.variant_owner.length || variant_slot >= typed.variant_arity.length ->
                     ParamResult { span: empty, err: 5u8 },
                 |symbols|::symbol_kind_get(product, variant_slot) != |symbols|::KIND_VARIANT -> ParamResult { span: empty, err: 6u8 },
                 |typing|::variant_arity_get(typed, variant_slot) != 0u32 -> ParamResult { span: empty, err: 11u8 },
@@ -545,7 +546,7 @@ public machine unit_variant_const_argument(
                     let owner_symbol: u32 = |typing|::variant_owner_get(typed, variant_slot);
                     let owner_slot: u64 = (owner_symbol as u64) -| 1u64;
                     match {
-                        owner_symbol <= |symbols|::ROOT_SYMBOL || owner_symbol > product.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= typed.sym_types.length || owner_slot >= typed.data_parameters.length || owner_slot >= product.symbol_is_public.length ->
+                        owner_symbol <= |symbols|::ROOT_SYMBOL || owner_symbol > product.symbol_count || owner_slot >= |symbols|::SYMBOL_HANDLE_LIMIT || owner_slot >= typed.sym_types.length || owner_slot >= typed.data_parameters.length || owner_slot >= product.symbol_is_public.length ->
                             ParamResult { span: empty, err: 5u8 },
                         |symbols|::symbol_parent_get(product, variant_slot) != owner_symbol || |symbols|::symbol_kind_get(product, owner_slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, owner_slot) == |symbols|::NO_ROOT_DECLARATION ->
                             ParamResult { span: empty, err: 6u8 },

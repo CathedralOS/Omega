@@ -28,7 +28,7 @@ public machine enqueue_application(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let target_id: u64 = target as u64;
-    match target_id > 0 && target_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && arguments.count <= |resolved_syntax_side_table|::type_parameters_get(
+    match target_id > 0 && target_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && arguments.count <= |resolved_syntax_side_table|::type_parameters_get(
             resolved,
             target_id - 1
         ).count && !|resolved_syntax_side_table|::generic_binders_get(resolved, target_id - 1).plain_types {
@@ -858,7 +858,7 @@ public machine build_record_owner(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) -> bool8 {
     let selected: u32 = |primitives|::lookup_lexical(resolved, scope, name, |primitives|::NS_TYPE | |resolved_syntax_side_table|::NS_CONFORMANCE);
-    let outcome: bool8 = match selected > 0 && (selected as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: bool8 = match selected > 0 && (selected as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let slot: u64 = (selected - 1) as u64;
@@ -896,7 +896,7 @@ public machine build_record_owner(
         terminates by fuel
     {
         let outcome: bool8 = match {
-            symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || fuel == 0 -> false,
+            symbol == 0 || (symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || fuel == 0 -> false,
             |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol - 1) as u64) == |primitives|::KIND_TYPE_ALIAS -> {
                 is_trait(resolved, |declarations|::alias_declaration(resolved, symbol), fuel - 1)
             },
@@ -950,7 +950,7 @@ machine enqueue_trait_arguments(
                         _ -> |primitives|::WORK_TYPE
                     };
                     match {
-                        schema == 0 || (schema as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::symbol_kind_get(resolved, (schema - 1) as u64) != |resolved_syntax_side_table|::KIND_TRAIT ->
+                        schema == 0 || (schema as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || |resolved_syntax_side_table|::symbol_kind_get(resolved, (schema - 1) as u64) != |resolved_syntax_side_table|::KIND_TRAIT ->
                             |primitives|::push_work(stack, non_trait_work, handle, owner, resolved),
                         slot == 0 || slot > tables.type_references.count || slot > tables.type_references.nodes.length || slot > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT ->
                             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
@@ -1041,7 +1041,7 @@ public machine bind_trait_reference(
             match {
                 !|primitives|::is_ok(resolved) -> {},
                 index == 0 && !resolved.has_file_selection -> {},
-                index == 0 || index > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::symbol_kind_get(resolved, index - 1) != |resolved_syntax_side_table|::KIND_TRAIT ->
+                index == 0 || index > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || |resolved_syntax_side_table|::symbol_kind_get(resolved, index - 1) != |resolved_syntax_side_table|::KIND_TRAIT ->
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, target, owner),
                 |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1).count != argument_values.count ->
                     |primitives|::record_refusal(
@@ -1058,7 +1058,7 @@ public machine bind_trait_reference(
             };
             // Only local declarations can index formals on the current page.
             match {
-                |primitives|::is_ok(resolved) && index > 0 && index <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_parent_get(resolved, index - 1) == module_scope && owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1).start.generation == tables.text.sources[0].generation && |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE -> {
+                |primitives|::is_ok(resolved) && index > 0 && index <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_parent_get(resolved, index - 1) == module_scope && owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1).start.generation == tables.text.sources[0].generation && |resolved_syntax_side_table|::symbol_kind_get(resolved, (owner - 1) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE -> {
                     let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1);
                     enqueue_trait_arguments(source, tables, formals, argument_values, owner, argument_values.count, stack, resolved)
                 },
@@ -1375,7 +1375,7 @@ machine bind_invocations(
                     let parameter: u32 = |primitives|::find_direct_child_in_namespace(resolved, owner, name, |primitives|::NS_VALUE);
                     let parameter_id: u64 = parameter as u64;
                     match {
-                        parameter_id == 0 || parameter_id > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::symbol_kind_get(resolved, parameter_id - 1) != |primitives|::KIND_PARAMETER ->
+                        parameter_id == 0 || parameter_id > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || |resolved_syntax_side_table|::symbol_kind_get(resolved, parameter_id - 1) != |primitives|::KIND_PARAMETER ->
                             bind_service_reaches(source, TraitUse::Invocation, tables, index + 1, 1, span, owner, stack, resolved),
                         |types|::tref_nodes_get(@tables.type_references, reference_index - 1) in |types|::TypeReferenceNode::Generic ->
                             |primitives|::record_refusal(

@@ -60,7 +60,7 @@ machine selected(
                 1
             ) == |resolved_table|::find_direct_child_in_namespace(@symbols, first.module_scope, name, |resolved_table|::NS_TYPE));
             |test_helpers|::require_true(|resolve_batch|::symbol_at(@symbols, first.root_syms, 1) != owner && target != 0);
-            match owner > 0 && (owner as u64) <= |resolved_table|::MAX_SYMBOLS {
+            match owner > 0 && (owner as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
                 false -> {
                     crash Trap;
                 },

@@ -181,13 +181,13 @@ machine owns_call(
     let end: u64 = author.span.end as u64;
     let outcome: bool8 = match {
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
-        parent >= |symbols|::MAX_SYMBOLS || !|symbols|::module_in_build_scope_get(resolved, parent) || start >= end || end > source.length -> false,
+        parent >= |symbols|::SYMBOL_HANDLE_LIMIT || !|symbols|::module_in_build_scope_get(resolved, parent) || start >= end || end > source.length -> false,
         _ -> {
             let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
             let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
             let slot: u64 = (id as u64) -| 1;
             match {
-                id == 0 || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE -> false,
+                id == 0 || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE -> false,
                 _ -> {
                     let declaration: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(resolved, slot);
                     declaration.source_id == author.source_id && declaration.span.start == start && declaration.span.end == end

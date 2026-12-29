@@ -112,7 +112,7 @@ machine data_owner(
 ) -> u32 {
     let slot: u64 = (parent as u64) -| 1;
     let outcome: u32 = match {
-        parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         |symbols|::symbol_kind_get(product, slot) == |symbols|::KIND_VARIANT -> |symbols|::symbol_parent_get(product, slot),
         _ -> parent
     };

@@ -159,7 +159,7 @@ machine check_field_coverage(
     limit: u64,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 )
-    requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+    requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
 {
     match slot == 0u64 && |resolved_syntax_side_table|::child_list_ready(resolved) {
         true -> walk_children(resolved, |resolved_syntax_side_table|::first_child_symbol(resolved, owner), zero_omitted, start, end, limit, limit, typed),
@@ -176,7 +176,7 @@ machine check_field_coverage(
         fuel: u64,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     )
-        requires limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         match cursor == |resolved_syntax_side_table|::SYMBOL_NONE || fuel == 0u64 {
@@ -220,7 +220,7 @@ machine check_field_coverage(
         limit: u64,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -300,7 +300,7 @@ machine check_struct_literal_fields_plain_small(
     let limit: u64 = resolved.symbol_count as u64;
     match {
         !|typed_syntax_side_table|::is_ok(typed) || |typed_syntax_side_table|::is_variant(typed, owner) -> {},
-        limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
         _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
     };
@@ -441,7 +441,7 @@ machine run_struct_literal_fields_full(
             let limit: u64 = resolved.symbol_count as u64;
             match {
                 !|typed_syntax_side_table|::is_ok(typed) || |typed_syntax_side_table|::is_variant(typed, owner) -> {},
-                limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+                limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
                     |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                 _ -> check_field_coverage(resolved, owner, zero_omitted, start, end, 0, limit, typed)
             };
@@ -612,7 +612,7 @@ machine record_destination(
     let arity: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, expected);
     let outcome: u32 = match {
         arity == 0 || !|typed_syntax_side_table|::valid_data_application(typed, expected) -> declared,
-        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_DATA ->
+        owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_DATA ->
             declared,
         owner != (symbol as u64) && !|typed_syntax_side_table|::case_matches_subject(typed, symbol, expected) -> declared,
         |resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types -> expected,

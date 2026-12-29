@@ -3197,7 +3197,8 @@ machine dormant_local(
         let table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable = @workspace.resolved;
         let scope_id: u64 = scope as u64;
         let outcome: bool8 = match {
-            scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || scope > table.symbol_count || scope_id > |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+            scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || scope > table.symbol_count || scope_id > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+                false,
             |resolved_syntax_side_table|::symbol_kind_get(table, scope_id - 1) == |resolved_syntax_side_table|::KIND_BLOCK_SCOPE -> {
                 let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(table, scope_id - 1);
                 match parent < scope {
@@ -4265,7 +4266,7 @@ public machine has_free_machine(
 ) -> bool8 {
     let name_id: u32 = |stage02_resolve|::lookup_name_id(@workspace.resolved.names, name);
     let symbol: u32 = |stage02_resolve|::lookup_lexical(@workspace.resolved, STAGE02_ROOT_SYMBOL, name_id, STAGE02_NS_VALUE);
-    let outcome: bool8 = match symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol != STAGE02_SYMBOL_NONE && symbol > 0 && symbol as u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> |resolved_syntax_side_table|::symbol_kind_get(@workspace.resolved, (symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE,
         false -> false
     };
@@ -4637,7 +4638,7 @@ machine publish_checked_test_into(
     let slot: u64 = (symbol as u64) -| 1;
     let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
     let outcome: ApplicationPublication = match {
-        requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             refused,
         !|tests|::discover(source, @workspace.parsed.roots, binding, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, @workspace.verdict, entries) ->
             refused,
@@ -4727,7 +4728,7 @@ machine publish_checked_imported_test_into(
 {
     let refused: ApplicationPublication = ApplicationPublication { .. };
     let outcome: ApplicationPublication = match {
-        target == 0 || requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        target == 0 || requirement == 0 || symbol <= |resolved_syntax_side_table|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || symbol as u64 > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             refused,
         _ ->
             match |tests|::discover_imported(source, roots, binding, page, facts, workspace, entries) {

@@ -59,7 +59,7 @@ machine matches(
 {
     let slot: u64 = (symbol as u64) -| 1;
     let outcome: bool8 = match {
-        depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         _ -> {
             let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
             let parent: u32 = |symbols|::symbol_parent_get(product, slot);
@@ -100,7 +100,7 @@ machine candidate_in_scope(
 {
     let outcome: u32 = match {
         end == 0 -> found,
-        end > |symbols|::MAX_SYMBOLS -> 0,
+        end > |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         |symbols|::symbol_kind_get(product, end - 1) != kind || !matches(product, end as u32, path, 3, module_scope) ->
             candidate_in_scope(product, path, kind, module_scope, end - 1, found),
         found != 0 -> 0,
@@ -138,7 +138,7 @@ machine checked(
     let start: u64 = entry.name.span.start as u64;
     let end: u64 = entry.name.span.end as u64;
     let outcome: Declaration = match {
-        entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Declaration { .. },
+        entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::SYMBOL_HANDLE_LIMIT -> Declaration { .. },
         entry.name.source_id != file.source_id.index || start >= end || end > source.length -> Declaration { .. },
         !|symbols|::name_equals(@product.names, |symbols|::symbol_name_get(product, index), @source[start..end]) -> Declaration { .. },
         _ -> entry
@@ -162,18 +162,18 @@ machine resolve(
     let index: u64 = (id as u64) -| 1;
     let absent: Member = Member { .. };
     let outcome: Member = match {
-        id == 0 || index >= |symbols|::MAX_SYMBOLS -> absent,
+        id == 0 || index >= |symbols|::SYMBOL_HANDLE_LIMIT -> absent,
         _ -> {
             let selected: Declaration = checked(product, rows, id, file, source);
             let parent: u32 = |symbols|::symbol_parent_get(product, index);
             let slot: u64 = (parent as u64) -| 1;
             match {
-                selected.symbol == 0 || parent == 0 || slot >= |symbols|::MAX_SYMBOLS -> absent,
+                selected.symbol == 0 || parent == 0 || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> absent,
                 |symbols|::symbol_kind_get(product, index) == |symbols|::KIND_PARAMETER -> {
                     let boundary: u32 = |symbols|::symbol_parent_get(product, slot);
                     let outer: u64 = (boundary as u64) -| 1;
                     match {
-                        selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS ->
+                        selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::SYMBOL_HANDLE_LIMIT ->
                             absent,
                         |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) ->
                             absent,
@@ -200,7 +200,7 @@ machine resolve(
                     };
                     match {
                         nested && (variant.symbol == 0 || |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_FIELD) -> absent,
-                        data == 0 || at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_DATA -> absent,
+                        data == 0 || at >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_DATA -> absent,
                         |symbols|::data_lifetime_count_get(product, at) != 0 || |symbols|::type_parameters_get(product, at).count != 0 -> absent,
                         _ -> Member {
                                 selected: selected,
@@ -429,7 +429,7 @@ public machine describe_in_scope(
         target.span.start >= target.span.end || target.span.end >= written.start || written.start >= written.end || written.end > source.length ->
             Answer::Refused,
         !|bytes|::bytes_equal(path, @source[written.start..written.end]) -> Answer::Refused,
-        declarations.length > |symbols|::MAX_SYMBOLS -> Answer::Refused,
+        declarations.length > |symbols|::SYMBOL_HANDLE_LIMIT -> Answer::Refused,
         _ -> {
             let id: u32 = selected_in_scope(query, names, alias, product, module_scope);
             let selection: Member = resolve(product, declarations, id, member, text(source_pool, member.source));

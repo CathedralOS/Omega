@@ -742,7 +742,7 @@ machine predicate_callee(
         false -> 0,
         true -> {
             let instance: u64 = |prepared_syntax_side_table|::machine_spec(|prepared_syntax_side_table|::calls_get(prepared, slot)) as u64;
-            match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |prepared_syntax_side_table|::MAX_SPECS && |prepared_syntax_side_table|::spec_arg_count_get(
+            match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && |prepared_syntax_side_table|::spec_arg_count_get(
                     @prepared.specs,
                     instance - 1
                 ) == 0 {

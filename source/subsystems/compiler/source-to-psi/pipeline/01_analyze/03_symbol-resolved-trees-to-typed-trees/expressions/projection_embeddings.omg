@@ -420,7 +420,7 @@ machine generic_value_parameter(
     symbol: u32,
     owner: u32
 ) -> bool8 {
-    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
@@ -435,7 +435,7 @@ machine parameter(
     symbol: u32,
     owner: u32
 ) -> bool8 {
-    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;

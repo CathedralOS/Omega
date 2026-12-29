@@ -1459,7 +1459,7 @@ machine deferred_body_was_demanded(
     is_boundary: bool8
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    let still_requested: bool8 = symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::machine_bodies_get(
+    let still_requested: bool8 = symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::machine_bodies_get(
         resolved,
         symbol_id - 1
     ) in |resolved_syntax_side_table|::MachineBody::Requested;

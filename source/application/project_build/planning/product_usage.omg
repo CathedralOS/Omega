@@ -133,7 +133,7 @@ machine collect(
                     let start: u64 = declaration.span.span.start as u64;
                     let end: u64 = declaration.span.span.end as u64;
                     match {
-                        id == 0 || id > |symbols|::MAX_SYMBOLS || id > checked.resolved.symbol_count as u64 -> false,
+                        id == 0 || id > |symbols|::SYMBOL_HANDLE_LIMIT || id > checked.resolved.symbol_count as u64 -> false,
                         declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
                         declaration.span.source_id != 0 || start < previous || start >= end || end > source.length -> false,
                         _ -> {
@@ -185,7 +185,7 @@ machine reference(
     let id: u64 = symbol as u64;
     let outcome: bool8 = match {
         id == 0 -> true,
-        id > |symbols|::MAX_SYMBOLS || symbol > resolved.symbol_count -> false,
+        id > |symbols|::SYMBOL_HANDLE_LIMIT || symbol > resolved.symbol_count -> false,
         |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MACHINE -> true,
         _ -> {
             let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;

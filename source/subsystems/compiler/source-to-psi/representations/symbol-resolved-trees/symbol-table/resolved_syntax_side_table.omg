@@ -23,7 +23,7 @@ use {syntax_trees_text}/expressions/values.omg;
 
 // Representation bounds only. Zero denotes absence and the final symbol
 // handle is reserved. Spelling lengths use the publication format's u16.
-public const MAX_SYMBOLS: u64 = 4294967294u64;
+public const SYMBOL_HANDLE_LIMIT: u64 = 4294967294u64;
 // Name IDs, byte offsets and file aliases are encoded as u32.
 public const MAX_U32_AS_U64: u64 = 4294967295u64;
 // Resolution follows the handle domain even when parsing grows the page.
@@ -456,7 +456,7 @@ public machine body_deferred(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && !(machine_bodies_get(resolved, (symbol - 1) as u64) in MachineBody::Complete)
+    symbol > 0 && (symbol as u64) <= SYMBOL_HANDLE_LIMIT && !(machine_bodies_get(resolved, (symbol - 1) as u64) in MachineBody::Complete)
 }
 
 public machine name_path(
@@ -6559,7 +6559,7 @@ machine file_scope(
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
     let outcome: bool8 = match {
-        slot >= MAX_SYMBOLS || module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count -> false,
+        slot >= SYMBOL_HANDLE_LIMIT || module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count -> false,
         _ -> symbol_kind_get(resolved, slot) == KIND_MODULE && symbol_name_get(resolved, slot) == 0 && symbol_parent_get(resolved, slot) == SYMBOL_NONE
     };
     outcome
@@ -6570,7 +6570,7 @@ public machine contract_module(
     module_symbol: u32
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
-    let outcome: bool8 = match slot < MAX_SYMBOLS {
+    let outcome: bool8 = match slot < SYMBOL_HANDLE_LIMIT {
         true -> module_contract_get(resolved, slot) && file_scope(resolved, module_symbol),
         false -> false
     };
@@ -6583,7 +6583,7 @@ public machine retain_contract_module(
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
     let outcome: bool8 = match {
-        slot >= MAX_SYMBOLS -> false,
+        slot >= SYMBOL_HANDLE_LIMIT -> false,
         !file_scope(resolved, module_symbol) || isa_module_prefix(resolved, module_symbol).length != 0 -> false,
         _ -> {
             mark_cold(resolved, COLD_MODULE_CONTRACT, slot);
@@ -6625,7 +6625,7 @@ public machine installed_intrinsic(
     let missing: |sealed|::SealedIntrinsicResult = |sealed|::SealedIntrinsicResult { .. };
     let index: u64 = (symbol as u64) -| 1;
     let outcome: |sealed|::SealedIntrinsicResult = match {
-        symbol == 0 || symbol > resolved.symbol_count || index >= MAX_SYMBOLS -> missing,
+        symbol == 0 || symbol > resolved.symbol_count || index >= SYMBOL_HANDLE_LIMIT -> missing,
         !installed_machine_header_get(resolved, index) || symbol_kind_get(resolved, index) != KIND_MACHINE -> missing,
         _ -> classify(resolved, symbol_parent_get(resolved, index), symbol_name_get(resolved, index), missing)
     };
@@ -6640,7 +6640,7 @@ public machine installed_intrinsic(
         let module: u64 = (owner as u64) -| 1;
         let slot: u64 = (name as u64) -| 1;
         let outcome: |sealed|::SealedIntrinsicResult = match {
-            module >= MAX_SYMBOLS || !file_scope(resolved, owner) || module_intrinsic_file_get(resolved, module) == 0 -> missing,
+            module >= SYMBOL_HANDLE_LIMIT || !file_scope(resolved, owner) || module_intrinsic_file_get(resolved, module) == 0 -> missing,
             name == 0 || name > resolved.names.count || slot >= MAX_U32_AS_U64 -> missing,
             _ -> {
                 let start: u64 = name_starts_get(@resolved.names, slot) as u64;
@@ -6664,7 +6664,7 @@ public machine isa_module_prefix(
 ) -> @[u8] {
     let slot: u64 = (module_symbol as u64) -| 1;
     let outcome: @[u8] = match {
-        !file_scope(resolved, module_symbol) || slot >= MAX_SYMBOLS -> "",
+        !file_scope(resolved, module_symbol) || slot >= SYMBOL_HANDLE_LIMIT -> "",
         module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_X86_64 -> "x86_64::",
         module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
         _ -> ""
@@ -7354,7 +7354,7 @@ public machine resolve_source_type_fast(
     end: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    let outcome: u32 = match scope_symbol > 0u32 && (scope_symbol as u64) <= MAX_SYMBOLS && symbol_kind_get(resolved, (scope_symbol - 1u32) as u64) == KIND_DATA {
+    let outcome: u32 = match scope_symbol > 0u32 && (scope_symbol as u64) <= SYMBOL_HANDLE_LIMIT && symbol_kind_get(resolved, (scope_symbol - 1u32) as u64) == KIND_DATA {
         true -> SYMBOL_NONE,
         false -> resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_TYPE, false, false, resolved)
     };
@@ -7375,7 +7375,8 @@ machine resolve_source_in_kind_fast(
         start >= end || end > source.length -> SYMBOL_NONE,
         source[start] == 124u8 -> SYMBOL_NONE,
         resolved.symbol_index_wide || resolved.non_inheritable_data_value_param_count != 0u64 -> SYMBOL_NONE,
-        resolved.indexed_symbol_count != resolved.symbol_count || resolved.symbol_count == 0u32 || (resolved.symbol_count as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
+        resolved.indexed_symbol_count != resolved.symbol_count || resolved.symbol_count == 0u32 || (resolved.symbol_count as u64) > SYMBOL_HANDLE_LIMIT ->
+            SYMBOL_NONE,
         resolved.names.indexed_count != resolved.names.count || resolved.names.indexed_byte_len != resolved.names.byte_len || (resolved.names.count as u64) > MAX_U32_AS_U64 ->
             SYMBOL_NONE,
         _ -> resolve_text_fast(@source[start..end], scope_symbol, kind_bits, allow_runtime, check_overload, resolved)
@@ -7389,7 +7390,7 @@ machine resolve_source_in_kind_fast(
         check_overload: bool8,
         resolved: @mutable ResolvedSyntaxSideTable
     ) -> u32
-        requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= MAX_SYMBOLS && (resolved.names.count as u64) <= MAX_U32_AS_U64
+        requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= SYMBOL_HANDLE_LIMIT && (resolved.names.count as u64) <= MAX_U32_AS_U64
     {
         let size: u64 = text.length;
         let outcome: u32 = match size == 0u64 || size > 65535u64 {
@@ -7577,14 +7578,14 @@ machine resolve_source_in_kind_fast(
         allow_runtime: bool8,
         fuel: u64
     ) -> u32
-        requires name_id != 0u32 && limit <= MAX_SYMBOLS
+        requires name_id != 0u32 && limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
                 let p_slot: u64 = (current_scope as u64) - 1u64;
-                match p_slot >= MAX_SYMBOLS {
+                match p_slot >= SYMBOL_HANDLE_LIMIT {
                     true -> SYMBOL_NONE,
                     false -> {
                         let bloom_hit: bool8 = (symbol_child_bloom_get(resolved, p_slot) & bloom_mask) == bloom_mask;
@@ -7649,7 +7650,7 @@ machine resolve_source_in_kind_fast(
                     true -> SYMBOL_HASH_BUCKETS,
                     false -> {
                         let slot: u64 = (word & SYMBOL_BUCKET_ID_MASK) - 1u64;
-                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < SYMBOL_HANDLE_LIMIT && symbol_parent_get(resolved, slot) == parent_symbol
                                 && symbol_name_get(resolved, slot) == name_id {
                             true -> bucket,
                             false ->
@@ -7678,7 +7679,7 @@ machine resolve_source_in_kind_fast(
         limit: u64,
         fuel: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS
+        requires limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
@@ -7825,7 +7826,7 @@ machine parent_child_head(
     resolved: @ResolvedSyntaxSideTable,
     parent_slot: u64
 ) -> u32
-    requires parent_slot < MAX_SYMBOLS
+    requires parent_slot < SYMBOL_HANDLE_LIMIT
 {
     let word: u64 = parent_child_first_get(resolved, parent_slot);
     transition (word >> 32u64) == (resolved.symbol_epoch as u64) {
@@ -7887,7 +7888,7 @@ public machine first_child_symbol(
     parent_symbol: u32
 ) -> u32 {
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
-    let outcome: u32 = match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match parent_symbol > 0u32 && parent_slot < SYMBOL_HANDLE_LIMIT && symbol_index_fresh(resolved) {
         true -> parent_child_head(resolved, parent_slot),
         false -> SYMBOL_NONE
     };
@@ -7899,7 +7900,7 @@ public machine next_sibling_symbol(
     symbol: u32
 ) -> u32 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    let outcome: u32 = match symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT && symbol_index_fresh(resolved) {
         true -> parent_child_next_get(resolved, slot),
         false -> SYMBOL_NONE
     };
@@ -7929,7 +7930,7 @@ public machine next_child_symbol(
         terminates by 18446744073709551615 - slot
     {
         let outcome: u32 = match {
-            slot >= MAX_SYMBOLS || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
+            slot >= SYMBOL_HANDLE_LIMIT || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
             symbol_parent_get(resolved, slot) == parent_symbol -> (slot + 1) as u32,
             _ -> scan(resolved, parent_symbol, slot + 1)
         };
@@ -7960,7 +7961,7 @@ public machine next_parent_name_symbol(
     symbol: u32
 ) -> u32 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    let outcome: u32 = match symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT && symbol_index_fresh(resolved) {
         true -> parent_name_next_get(resolved, slot),
         false -> SYMBOL_NONE
     };
@@ -7982,7 +7983,7 @@ machine lookup_parent_name_bucket_with_bloom(
     bloom_mask: u64
 ) -> u64 {
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
-    let bloom_miss: bool8 = parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && (symbol_child_bloom_get(resolved, parent_slot) & bloom_mask) != bloom_mask;
+    let bloom_miss: bool8 = parent_symbol > 0u32 && parent_slot < SYMBOL_HANDLE_LIMIT && (symbol_child_bloom_get(resolved, parent_slot) & bloom_mask) != bloom_mask;
     let outcome: u64 = match bloom_miss {
         true -> SYMBOL_HASH_BUCKETS,
         false -> {
@@ -8022,7 +8023,7 @@ machine lookup_parent_name_bucket_with_bloom(
                     true -> SYMBOL_HASH_BUCKETS,
                     false -> {
                         let slot: u64 = (first as u64) - 1u64;
-                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < SYMBOL_HANDLE_LIMIT && symbol_parent_get(resolved, slot) == parent_symbol
                                 && symbol_name_get(resolved, slot) == name_id {
                             true -> bucket,
                             false ->
@@ -8053,7 +8054,7 @@ machine link_symbol_decl_kind(
     decl_index: u32,
     kind: u8
 )
-    requires slot < MAX_SYMBOLS
+    requires slot < SYMBOL_HANDLE_LIMIT
 {
     let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
     let packed: u64 = pack_symbol_bucket(resolved.symbol_epoch as u64, symbol_bucket_tag(hash), slot + 1u64);
@@ -8082,7 +8083,7 @@ machine link_symbol_decl_kind(
                     true -> {},
                     false -> {
                         let existing_slot: u64 = first - 1u64;
-                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS && symbol_parent_get(
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < SYMBOL_HANDLE_LIMIT && symbol_parent_get(
                                 resolved,
                                 existing_slot
                             ) == parent_symbol && symbol_decl_index_get(resolved, existing_slot) == decl_index && symbol_kind_get(resolved, existing_slot) == kind {
@@ -8102,11 +8103,11 @@ machine link_symbol_child(
     slot: u64,
     parent_symbol: u32
 )
-    requires slot < MAX_SYMBOLS
+    requires slot < SYMBOL_HANDLE_LIMIT
 {
     parent_child_next_set(resolved, slot, 0u32);
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
-    match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS {
+    match parent_symbol > 0u32 && parent_slot < SYMBOL_HANDLE_LIMIT {
         false -> {},
         true -> {
             let one_based: u32 = (slot + 1u64) as u32;
@@ -8118,7 +8119,7 @@ machine link_symbol_child(
                 },
                 false -> {
                     let old_last: u32 = parent_child_last_get(resolved, parent_slot);
-                    match old_last > 0u32 && (old_last as u64) <= MAX_SYMBOLS {
+                    match old_last > 0u32 && (old_last as u64) <= SYMBOL_HANDLE_LIMIT {
                         true -> {
                             parent_child_next_set(resolved, (old_last as u64) - 1u64, one_based);
                         },
@@ -8146,7 +8147,7 @@ machine link_symbol_into_index(
     decl_index: u32,
     kind: u8
 )
-    requires slot < MAX_SYMBOLS
+    requires slot < SYMBOL_HANDLE_LIMIT
 {
     parent_name_next_set(resolved, slot, 0u32);
     parent_name_prev_set(resolved, slot, 0u32);
@@ -8154,7 +8155,7 @@ machine link_symbol_into_index(
         true -> {},
         false -> {
             let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
-            match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS {
+            match parent_symbol > 0u32 && parent_slot < SYMBOL_HANDLE_LIMIT {
                 true -> {
                     let next_bloom: u64 = symbol_child_bloom_get(resolved, parent_slot) | name_bloom_mask(name_id);
                     symbol_child_bloom_set(resolved, parent_slot, next_bloom);
@@ -8183,7 +8184,7 @@ machine link_symbol_into_index(
         bucket: u64,
         remaining: u64
     )
-        requires slot < MAX_SYMBOLS && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
+        requires slot < SYMBOL_HANDLE_LIMIT && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining
     {
         match remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
@@ -8196,13 +8197,13 @@ machine link_symbol_into_index(
                     true -> parent_name_last_set(resolved, bucket, one_based),
                     false -> {
                         let head_slot: u64 = first - 1u64;
-                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS && symbol_parent_get(
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < SYMBOL_HANDLE_LIMIT && symbol_parent_get(
                                 resolved,
                                 head_slot
                             ) == parent_symbol && symbol_name_get(resolved, head_slot) == name_id {
                             true -> {
                                 let old_last: u32 = parent_name_last_get(resolved, bucket);
-                                match old_last > 0u32 && (old_last as u64) <= MAX_SYMBOLS {
+                                match old_last > 0u32 && (old_last as u64) <= SYMBOL_HANDLE_LIMIT {
                                     true -> {
                                         parent_name_next_set(resolved, (old_last as u64) - 1u64, one_based);
                                         parent_name_prev_set(resolved, slot, old_last);
@@ -8228,7 +8229,7 @@ public machine rebuild_symbol_index(
     let limit: u64 = resolved.symbol_count as u64;
     let needed: u64 = hash_capacity(limit, SMALL_SYMBOL_HASH_BUCKETS);
     match {
-        limit > MAX_SYMBOLS || !ensure_symbol_len(resolved, limit) ->
+        limit > SYMBOL_HANDLE_LIMIT || !ensure_symbol_len(resolved, limit) ->
             record_capacity(resolved, CapacityTable::Symbols, resolved.symbol_kind.length, limit, 0, 0, 0, 0),
         !ensure_symbol_hash_len(resolved, needed) -> record_hash_capacity(resolved, needed),
         _ -> {
@@ -8251,7 +8252,7 @@ public machine rebuild_symbol_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -8268,7 +8269,7 @@ public machine rebuild_symbol_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -8349,7 +8350,7 @@ public machine find_direct_child_in_namespace(
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
+        limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT || name_id == 0u32 -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
             match bucket < SYMBOL_HASH_BUCKETS {
@@ -8368,7 +8369,7 @@ public machine find_direct_child_in_namespace(
         limit: u64,
         fuel: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS
+        requires limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
@@ -8397,7 +8398,7 @@ public machine find_direct_child_in_namespace(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -8426,7 +8427,7 @@ machine is_live_value_binding(
     resolved: @ResolvedSyntaxSideTable,
     slot: u64
 ) -> bool8
-    requires slot < MAX_SYMBOLS
+    requires slot < SYMBOL_HANDLE_LIMIT
 {
     let kind: u8 = symbol_kind_get(resolved, slot);
     is_runtime_binding(kind) || (kind == KIND_GENERIC_PARAM && parameter_role_get(resolved, slot) == PARAMETER_VALUE)
@@ -8449,7 +8450,7 @@ public machine record_non_inheritable_data_value_param(
                     parameters[count] = symbol;
                     resolved.non_inheritable_data_value_param_count = count + 1u64;
                     let slot: u64 = (symbol as u64) -| 1u64;
-                    match symbol > 0u32 && slot < MAX_SYMBOLS {
+                    match symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT {
                         true -> {
                             mark_cold(resolved, COLD_NON_INHERITABLE_VALUE_PARAM, slot);
                             symbol_non_inheritable_data_value_param_set(resolved, slot, true);
@@ -8469,7 +8470,7 @@ public machine is_non_inheritable_data_value_param(
     symbol: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    resolved.non_inheritable_data_value_param_count != 0u64 && symbol > 0u32 && slot < MAX_SYMBOLS && symbol_non_inheritable_data_value_param_get(
+    resolved.non_inheritable_data_value_param_count != 0u64 && symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT && symbol_non_inheritable_data_value_param_get(
         resolved,
         slot
     )
@@ -8486,7 +8487,7 @@ machine find_lexical_child_in_scope_with_limit(
     limit: u64,
     index_fresh: bool8
 ) -> u32
-    requires limit > 0u64 && limit <= MAX_SYMBOLS && name_id != 0u32
+    requires limit > 0u64 && limit <= SYMBOL_HANDLE_LIMIT && name_id != 0u32
 {
     let outcome: u32 = match index_fresh {
         true -> {
@@ -8509,7 +8510,7 @@ machine find_lexical_child_in_scope_with_limit(
         limit: u64,
         fuel: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS
+        requires limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
@@ -8550,7 +8551,7 @@ machine find_lexical_child_in_scope_with_limit(
         crossed_data_boundary: bool8,
         remaining: u64
     ) -> u32
-        requires remaining <= MAX_SYMBOLS
+        requires remaining <= SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         let outcome: u32 = match remaining > 0u64 {
@@ -8582,7 +8583,7 @@ public machine live_binding(
 ) -> u32 {
     let count: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        count > MAX_SYMBOLS || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
+        count > SYMBOL_HANDLE_LIMIT || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
         symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, name_bloom_mask(name_id), count + 1u64, count, count),
         _ -> scan(resolved, scope, name_id, count)
     };
@@ -8597,7 +8598,7 @@ public machine live_binding(
         count: u64,
         fuel: u64
     ) -> u32
-        requires count <= MAX_SYMBOLS
+        requires count <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
@@ -8637,7 +8638,7 @@ public machine live_binding(
         count: u64,
         fuel: u64
     ) -> u32
-        requires count <= MAX_SYMBOLS
+        requires count <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
@@ -8665,7 +8666,7 @@ public machine live_binding(
         name_id: u32,
         remaining: u64
     ) -> u32
-        requires remaining <= MAX_SYMBOLS
+        requires remaining <= SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         let outcome: u32 = match remaining > 0u64 {
@@ -8690,7 +8691,7 @@ public machine overloaded(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && machine_overloads_get(resolved, (symbol - 1) as u64).group != SYMBOL_NONE
+    symbol > 0 && (symbol as u64) <= SYMBOL_HANDLE_LIMIT && machine_overloads_get(resolved, (symbol - 1) as u64).group != SYMBOL_NONE
 }
 
 // Only completed declarations have a signature for duplicate checking
@@ -8700,7 +8701,7 @@ public machine resolved_overload_member(
     slot: u64,
     group: u32
 ) -> bool8
-    requires slot < MAX_SYMBOLS
+    requires slot < SYMBOL_HANDLE_LIMIT
 {
     machine_overloads_get(resolved, slot).group == group && machine_bodies_get(resolved, slot) in MachineBody::Complete
 }
@@ -8744,7 +8745,7 @@ public machine collides_with_visible_machine(
 ) -> bool8 {
     let limit: u64 = resolved.symbol_count as u64;
     let slot: u64 = (binding_symbol as u64) -| 1u64;
-    let outcome: bool8 = match binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > MAX_SYMBOLS || slot >= limit || slot >= resolved.symbol_parent.length
+    let outcome: bool8 = match binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT || slot >= limit || slot >= resolved.symbol_parent.length
             || slot >= resolved.symbol_name.length {
         true -> false,
         false -> walk_parents(resolved, symbol_parent_get(resolved, slot), symbol_name_get(resolved, slot), resolved.symbol_count as u64)
@@ -8789,7 +8790,7 @@ machine lexical_candidate_with_runtime(
     initial_allow_runtime: bool8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    let outcome: u32 = match name_id == 0u32 || limit == 0u64 || limit > MAX_SYMBOLS {
+    let outcome: u32 = match name_id == 0u32 || limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT {
         true -> SYMBOL_NONE,
         false ->
             walk_scopes(
@@ -8819,7 +8820,7 @@ machine lexical_candidate_with_runtime(
         index_fresh: bool8,
         fuel: u64
     ) -> u32
-        requires name_id != 0u32 && limit > 0u64 && limit <= MAX_SYMBOLS
+        requires name_id != 0u32 && limit > 0u64 && limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match fuel == 0u64 || current_scope == SYMBOL_NONE {
@@ -8855,7 +8856,7 @@ machine lexical_candidate_with_runtime(
                                         let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
                                         let prelude: bool8 = symbol_name_get(resolved, scope_index) != 0 || module_in_build_scope_get(resolved, scope_index);
                                         let shared: bool8 = prelude && seed > resolved.entry_end && seed <= resolved.shared_end;
-                                        match seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || symbol_decl_index_get(resolved, (seed - 1) as u64) == NO_ROOT_DECLARATION) {
+                                        match seed > 0 && (seed as u64) <= SYMBOL_HANDLE_LIMIT && (shared || symbol_decl_index_get(resolved, (seed - 1) as u64) == NO_ROOT_DECLARATION) {
                                             true -> seed,
                                             false -> SYMBOL_NONE
                                         }
@@ -9120,7 +9121,7 @@ public machine find_child_by_name_and_kind(
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
+        limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT || name_id == 0u32 -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
             match bucket < SYMBOL_HASH_BUCKETS {
@@ -9139,7 +9140,7 @@ public machine find_child_by_name_and_kind(
         limit: u64,
         fuel: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS
+        requires limit <= SYMBOL_HANDLE_LIMIT
         terminates by fuel
     {
         let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
@@ -9168,7 +9169,7 @@ public machine find_child_by_name_and_kind(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -9191,7 +9192,7 @@ public machine formal_binder(
     offset: u32
 ) -> u32 {
     let owner: u64 = target as u64;
-    let outcome: u32 = match owner > 0 && owner <= MAX_SYMBOLS {
+    let outcome: u32 = match owner > 0 && owner <= SYMBOL_HANDLE_LIMIT {
         false -> 0,
         true -> {
             let formals: |relocation|::PageHandleSpan = type_parameters_get(resolved, owner - 1);
@@ -9214,13 +9215,13 @@ public machine type_parameter_position(
 ) -> u32 {
     let owner_id: u64 = owner as u64;
     let outcome: u32 = match {
-        owner_id == 0 || owner_id > MAX_SYMBOLS || name == 0 -> 0,
+        owner_id == 0 || owner_id > SYMBOL_HANDLE_LIMIT || name == 0 -> 0,
         _ -> {
             let parameter: u64 = find_child_by_name_and_kind(resolved, owner, name, KIND_GENERIC_PARAM) as u64;
             let formals: |relocation|::PageHandleSpan = type_parameters_get(resolved, owner_id - 1);
             let first: u32 = formals.start.arena_index;
             match {
-                first == 0 || parameter == 0 || parameter > MAX_SYMBOLS || parameter_role_get(resolved, parameter - 1) != PARAMETER_TYPE -> 0,
+                first == 0 || parameter == 0 || parameter > SYMBOL_HANDLE_LIMIT || parameter_role_get(resolved, parameter - 1) != PARAMETER_TYPE -> 0,
                 _ -> {
                     let slot: u32 = symbol_decl_index_get(resolved, parameter - 1);
                     let offset: u32 = slot -| (first - 1);
@@ -9246,7 +9247,7 @@ public machine public_parameter_count(
     let start: u32 = parameters.start.arena_index;
     let outcome: u32 = match {
         limit == 0 || start == 0 || limit > parameters.count -> 0,
-        owner > 0 && (owner as u64) <= MAX_SYMBOLS && generic_binders_get(resolved, (owner - 1) as u64).plain_types -> limit,
+        owner > 0 && (owner as u64) <= SYMBOL_HANDLE_LIMIT && generic_binders_get(resolved, (owner - 1) as u64).plain_types -> limit,
         _ -> count(resolved, owner, start - 1, limit, limit)
     };
     outcome
@@ -9266,7 +9267,7 @@ public machine public_parameter_count(
             remaining - 1 > 4294967295 - start -> 0,
             _ -> {
                 let binder: u32 = find_child_by_decl_and_kind(resolved, owner, start + (remaining - 1), KIND_GENERIC_PARAM);
-                let hidden: bool8 = binder > 0 && (binder as u64) <= MAX_SYMBOLS && parameter_role_get(resolved, (binder - 1) as u64) == PARAMETER_WITNESS;
+                let hidden: bool8 = binder > 0 && (binder as u64) <= SYMBOL_HANDLE_LIMIT && parameter_role_get(resolved, (binder - 1) as u64) == PARAMETER_WITNESS;
                 match hidden {
                     true -> count(resolved, owner, start, remaining - 1, public_count - 1),
                     false -> count(resolved, owner, start, remaining - 1, public_count)
@@ -9285,7 +9286,7 @@ public machine find_child_by_decl_and_kind(
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        limit == 0u64 || limit > MAX_SYMBOLS -> SYMBOL_NONE,
+        limit == 0u64 || limit > SYMBOL_HANDLE_LIMIT -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
             let want_tag: u64 = symbol_bucket_tag(hash);
@@ -9311,7 +9312,7 @@ public machine find_child_by_decl_and_kind(
         steps: u64,
         limit: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS
+        requires limit <= SYMBOL_HANDLE_LIMIT
             && mask <= SYMBOL_HASH_MASK
             && bucket_cap <= SYMBOL_HASH_BUCKETS
             && bucket < SYMBOL_HASH_BUCKETS
@@ -9363,7 +9364,7 @@ public machine find_child_by_decl_and_kind(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -9412,7 +9413,7 @@ public machine insert_symbol_raw(
         false -> buckets
     };
     let outcome: u32 = match {
-        slot >= MAX_SYMBOLS || !ensure_symbol_len(resolved, slot + 1u64) -> {
+        slot >= SYMBOL_HANDLE_LIMIT || !ensure_symbol_len(resolved, slot + 1u64) -> {
             record_capacity(resolved, CapacityTable::Symbols, slot, slot + 1, span_start, span_end, 0, 0);
             SYMBOL_NONE
         },
@@ -9476,7 +9477,7 @@ public machine rebind_symbol_kind_and_decl(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+    match slot < SYMBOL_HANDLE_LIMIT && slot < (resolved.symbol_count as u64) {
         true -> {
             match slot < (resolved.seeded_symbol_count as u64) {
                 true -> {
@@ -9501,7 +9502,7 @@ public machine set_symbol_decl_index(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+    match symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT && slot < (resolved.symbol_count as u64) {
         true -> {
             match slot < (resolved.seeded_symbol_count as u64) {
                 true -> {
@@ -9524,7 +9525,7 @@ public machine set_symbol_parent(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+    match symbol > 0u32 && slot < SYMBOL_HANDLE_LIMIT && slot < (resolved.symbol_count as u64) {
         true -> {
             match slot < (resolved.seeded_symbol_count as u64) {
                 true -> {
@@ -9598,7 +9599,7 @@ machine clear_non_inheritable_flags(
         true -> {
             let symbol_id: u32 = parameters[remaining - 1u64];
             let slot: u64 = (symbol_id as u64) -| 1u64;
-            match symbol_id > 0u32 && slot < MAX_SYMBOLS {
+            match symbol_id > 0u32 && slot < SYMBOL_HANDLE_LIMIT {
                 true -> {
                     symbol_non_inheritable_data_value_param_set(resolved, slot, false);
                 },
@@ -9616,7 +9617,7 @@ public machine mark_cold(
     slot: u64
 ) {
     resolved.cold_dirty = resolved.cold_dirty | bit;
-    match slot < MAX_SYMBOLS && ((slot + 1u64) as u32) > resolved.cold_dirty_end {
+    match slot < SYMBOL_HANDLE_LIMIT && ((slot + 1u64) as u32) > resolved.cold_dirty_end {
         true -> {
             resolved.cold_dirty_end = (slot + 1u64) as u32;
         },
@@ -9629,7 +9630,7 @@ machine clear_dirty_cold(
     mask: u64,
     limit: u64
 )
-    requires limit <= MAX_SYMBOLS
+    requires limit <= SYMBOL_HANDLE_LIMIT
 {
     match (mask & 0x00FFFFFFu64) != 0u64 {
         true -> walk(resolved, mask, 0u64, limit),
@@ -9681,7 +9682,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9698,7 +9699,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9715,7 +9716,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9732,7 +9733,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9749,7 +9750,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9766,7 +9767,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9783,7 +9784,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9800,7 +9801,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9817,7 +9818,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9834,7 +9835,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -9852,7 +9853,7 @@ machine clear_dirty_cold(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -10011,7 +10012,7 @@ machine clear_dirty_cold(
 public machine has_intact_builtin_seed(
     resolved: @ResolvedSyntaxSideTable
 ) -> bool8 {
-    resolved.seeded_intact && resolved.seeded_symbol_count > 0u32 && (resolved.seeded_symbol_count as u64) <= MAX_SYMBOLS && resolved.seeded_name_count > 0u32
+    resolved.seeded_intact && resolved.seeded_symbol_count > 0u32 && (resolved.seeded_symbol_count as u64) <= SYMBOL_HANDLE_LIMIT && resolved.seeded_name_count > 0u32
         && (resolved.seeded_name_count as u64) <= MAX_U32_AS_U64 && (resolved.seeded_name_byte_len as u64) <= MAX_U32_AS_U64
 }
 
@@ -10021,8 +10022,8 @@ public machine record_builtin_seed(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= MAX_SYMBOLS && resolved.names.count > 0u32 && (resolved.names.count as u64) <= MAX_U32_AS_U64
-            && (resolved.names.byte_len as u64) <= MAX_U32_AS_U64 {
+    match is_ok(resolved) && resolved.symbol_count > 0u32 && (resolved.symbol_count as u64) <= SYMBOL_HANDLE_LIMIT && resolved.names.count > 0u32
+            && (resolved.names.count as u64) <= MAX_U32_AS_U64 && (resolved.names.byte_len as u64) <= MAX_U32_AS_U64 {
         true -> {
             resolved.seeded_symbol_count = resolved.symbol_count;
             resolved.seeded_name_count = resolved.names.count;
@@ -10048,7 +10049,7 @@ public machine record_builtin_seed(
         let name_buckets: u64 = active_name_buckets(@resolved.names);
         let symbol_buckets: u64 = active_symbol_buckets(resolved);
         resolved.seeded_snap_valid = false;
-        match !name_index_fresh(@resolved.names) || !symbol_index_fresh(resolved) || symbol_limit > MAX_SYMBOLS || name_limit > MAX_U32_AS_U64
+        match !name_index_fresh(@resolved.names) || !symbol_index_fresh(resolved) || symbol_limit > SYMBOL_HANDLE_LIMIT || name_limit > MAX_U32_AS_U64
                 || name_buckets > 4294967295u64 || symbol_buckets > 4294967295u64 || name_buckets > resolved.names.buckets.length || symbol_buckets > resolved.parent_name_first.length
                 || symbol_buckets > resolved.parent_name_last.length || symbol_buckets > resolved.parent_decl_kind_first.length {
             true -> {},
@@ -10194,7 +10195,7 @@ public machine record_builtin_seed(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         reaches |virtual_memory|::OsPageMemory
         terminates by limit - slot
     {
@@ -10224,7 +10225,7 @@ public machine record_builtin_seed(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         reaches |virtual_memory|::OsPageMemory
         terminates by limit - slot
     {
@@ -10259,7 +10260,7 @@ public machine record_builtin_seed(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -10388,9 +10389,9 @@ machine reset_common_state(
     resolved.primitives = |primitives|::Bindings { .. };
     match resolved.cold_dirty != 0u64 {
         true -> {
-            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= MAX_SYMBOLS {
+            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= SYMBOL_HANDLE_LIMIT {
                 true -> resolved.cold_dirty_end as u64,
-                false -> MAX_SYMBOLS
+                false -> SYMBOL_HANDLE_LIMIT
             };
             clear_dirty_cold(resolved, resolved.cold_dirty, dirty_end);
             resolved.cold_dirty = 0u64;
@@ -10424,7 +10425,7 @@ public machine reset_preserving_builtins(
     let name_bytes: u32 = resolved.seeded_name_byte_len;
     let fixed_core: u32 = resolved.seeded_first_fixed_core;
     let boundary_slot: u64 = resolved.seeded_boundary_trait_slot as u64;
-    match symbol_limit > 0u64 && symbol_limit <= MAX_SYMBOLS && name_limit > 0u64 && name_limit <= MAX_U32_AS_U64 && (name_bytes as u64) <= MAX_U32_AS_U64 {
+    match symbol_limit > 0u64 && symbol_limit <= SYMBOL_HANDLE_LIMIT && name_limit > 0u64 && name_limit <= MAX_U32_AS_U64 && (name_bytes as u64) <= MAX_U32_AS_U64 {
         false -> init_side_table(resolved),
         true -> {
             reset_common_state(resolved);
@@ -10444,7 +10445,7 @@ public machine reset_preserving_builtins(
                 }
             };
             resolved.first_fixed_core = fixed_core;
-            match boundary_slot < MAX_SYMBOLS {
+            match boundary_slot < SYMBOL_HANDLE_LIMIT {
                 true -> {
                     mark_cold(resolved, COLD_IS_BOUNDARY_TRAIT, boundary_slot);
                     symbol_is_boundary_trait_set(resolved, boundary_slot, true);
@@ -10459,7 +10460,7 @@ public machine reset_preserving_builtins(
         name_limit: u64,
         sym_limit: u64
     )
-        requires sym_limit <= MAX_SYMBOLS && name_limit <= MAX_U32_AS_U64
+        requires sym_limit <= SYMBOL_HANDLE_LIMIT && name_limit <= MAX_U32_AS_U64
     {
         bump_name_epoch(@mutable resolved.names);
         resolved.names.index_wide = resolved.seeded_name_index_wide;
@@ -10627,7 +10628,7 @@ public machine reset_preserving_builtins(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SYMBOLS
+        requires slot <= limit && limit <= SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -10686,9 +10687,9 @@ public machine init_side_table(
     reset_name_pool(@mutable resolved.names);
     match resolved.cold_dirty != 0u64 {
         true -> {
-            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= MAX_SYMBOLS {
+            let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= SYMBOL_HANDLE_LIMIT {
                 true -> resolved.cold_dirty_end as u64,
-                false -> MAX_SYMBOLS
+                false -> SYMBOL_HANDLE_LIMIT
             };
             clear_dirty_cold(resolved, resolved.cold_dirty, dirty_end);
             resolved.cold_dirty = 0u64;
@@ -11133,7 +11134,7 @@ public machine without_checked_termination(
     symbol: u32
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    let outcome: bool8 = match symbol_id > 0 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= MAX_SYMBOLS {
+    let outcome: bool8 = match symbol_id > 0 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= SYMBOL_HANDLE_LIMIT {
         true ->
             (symbol_kind_get(resolved, symbol_id - 1) == KIND_MACHINE || symbol_kind_get(resolved, symbol_id - 1) == KIND_STATE) && checked_termination_kind_get(
                 resolved,

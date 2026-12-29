@@ -16,7 +16,7 @@ public machine is_synthetic_build_prelude_constant(
     let slot: u64 = (sym -| 1u32) as u64;
     let outcome: bool8 = match {
         !|resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |resolved_syntax_side_table|::SYMBOL_NONE -> false,
-        sym == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+        sym == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> false,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_CONSTANT || |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) != |resolved_syntax_side_table|::NO_ROOT_DECLARATION ->
             false,
         |typed_syntax_side_table|::type_kind(@typed.pool, expr_ty) != |typed_syntax_side_table|::TY_KIND_DATA -> false,
@@ -58,7 +58,8 @@ public machine emit_prelude_constant(
     let argument_start: u32 = program.arg_count;
     let slot: u64 = (sym -| 1u32) as u64;
     let data_symbol: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, expr_ty);
-    let variant_symbol: u32 = match sym != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |resolved_syntax_side_table|::MAX_SYMBOLS && data_symbol == resolved.build_target {
+    let variant_symbol: u32 = match sym != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+            && data_symbol == resolved.build_target {
         true -> lookup_target_variant_for_const(resolved, sym, 0u64),
         false -> |resolved_syntax_side_table|::SYMBOL_NONE
     };
@@ -77,7 +78,8 @@ machine is_synthetic_build_prelude_machine(
     let slot: u64 = (sym -| 1u32) as u64;
     let outcome: bool8 = match {
         !|resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |resolved_syntax_side_table|::SYMBOL_NONE -> false,
-        sym == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= prepared.sym_flags.length -> false,
+        sym == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || slot >= prepared.sym_flags.length ->
+            false,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) != |resolved_syntax_side_table|::NO_ROOT_DECLARATION ->
             false,
         _ -> (|prepared_syntax_side_table|::sym_flags_get(prepared, slot) & |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) != 0u8
@@ -119,9 +121,9 @@ public machine ensure_called_prelude_machines(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         program: @mutable |lowered_program|::LoweredProgram
     ) {
-        let symbol_limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        let symbol_limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             true -> resolved.symbol_count as u64,
-            false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+            false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         };
         walk_data(resolved, typed, 0u64, symbol_limit, program)
     }
@@ -133,7 +135,7 @@ public machine ensure_called_prelude_machines(
         limit: u64,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot == limit || !|lowered_program|::is_ok(program) {
@@ -208,7 +210,8 @@ public machine ensure_called_prelude_machines(
         terminates by remaining
     {
         let slot: u64 = (child as u64) -| 1u64;
-        match child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u32 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || !|lowered_program|::is_ok(program) {
+        match child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u32 || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                || !|lowered_program|::is_ok(program) {
             true -> {},
             false -> {
                 match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_VARIANT {
@@ -258,7 +261,8 @@ public machine ensure_called_prelude_machines(
         terminates by remaining
     {
         let slot: u64 = (child as u64) -| 1u64;
-        match child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u32 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || !|lowered_program|::is_ok(program) {
+        match child == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u32 || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                || !|lowered_program|::is_ok(program) {
             true -> {},
             false -> {
                 match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_FIELD {
@@ -332,7 +336,7 @@ public machine ensure_prelude_stub(
 ) {
     let spec_slot: u64 = (spec_id -| 1u32) as u64;
     match {
-        spec_id == |prepared_syntax_side_table|::SPEC_NONE || spec_slot >= (prepared.specs.count as u64) || spec_slot >= |prepared_syntax_side_table|::MAX_SPECS -> {},
+        spec_id == |prepared_syntax_side_table|::SPEC_NONE || spec_slot >= (prepared.specs.count as u64) || spec_slot >= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT -> {},
         program.wave_end == 0 && |lowered_program|::find_machine_by_spec(program, spec_id) != |lowered_program|::MACHINE_NONE -> {},
         |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, spec_slot) != 0u32 -> {},
         _ -> {

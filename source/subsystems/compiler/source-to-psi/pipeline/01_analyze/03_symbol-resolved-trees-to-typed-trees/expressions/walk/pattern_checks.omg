@@ -170,7 +170,7 @@ machine check_destructure(
                 expected,
                 unwrapped_subject
             ),
-        limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
         _ -> {
             |typed_syntax_side_table|::begin_field_selection(@mutable typed.selected_fields);
@@ -253,7 +253,7 @@ machine check_destructure(
         let limit: u64 = resolved.symbol_count as u64;
         let declaration_indices: @[u32] = |resolved_syntax_side_table|::symbol_decl_index_slice(resolved);
         let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
-        transition limit == 0u64 || limit > |resolved_syntax_side_table|::MAX_SYMBOLS || limit > declaration_indices.length || limit > kinds.length {
+        transition limit == 0u64 || limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || limit > declaration_indices.length || limit > kinds.length {
             true -> |resolved_syntax_side_table|::SYMBOL_NONE,
             false -> scan_binding(declaration_indices, kinds, decl_slot, 0u64, limit)
         }
@@ -265,7 +265,7 @@ machine check_destructure(
             index: u64,
             limit: u64
         ) -> u32
-            requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= decl_indices.length && limit <= kinds.length
+            requires index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= decl_indices.length && limit <= kinds.length
             terminates by limit - index
         {
             let outcome: u32 = match index == limit {

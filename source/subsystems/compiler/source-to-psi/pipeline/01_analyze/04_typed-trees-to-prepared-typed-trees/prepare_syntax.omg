@@ -161,7 +161,8 @@ public machine is_synthetic_build_prelude_machine(
     let slot: u64 = (symbol -| 1u32) as u64;
     let outcome: bool8 = match {
         !|resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |resolved_syntax_side_table|::SYMBOL_NONE -> false,
-        symbol == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
+        symbol == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length ->
+            false,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_decl_index_get(resolved, slot) != |resolved_syntax_side_table|::NO_ROOT_DECLARATION ->
             false,
         |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::sym_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MACHINE ->
@@ -169,7 +170,7 @@ public machine is_synthetic_build_prelude_machine(
         _ -> {
             let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, slot);
             let parent_slot: u64 = (parent -| 1u32) as u64;
-            parent == |resolved_syntax_side_table|::ROOT_SYMBOL || (parent != |resolved_syntax_side_table|::SYMBOL_NONE && parent_slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+            parent == |resolved_syntax_side_table|::ROOT_SYMBOL || (parent != |resolved_syntax_side_table|::SYMBOL_NONE && parent_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                 && |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_slot) == |resolved_syntax_side_table|::KIND_MODULE && |resolved_syntax_side_table|::module_is_toolchain_get(
                 resolved,
                 parent_slot
@@ -891,7 +892,7 @@ public machine push_fast_body_expr_status(
                                 false -> 0u8,
                                 true -> {
                                     let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expression_slot);
-                                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                                         false -> 0u8,
                                         true -> {
                                             let symbol_slot: u64 = (symbol_id - 1u32) as u64;

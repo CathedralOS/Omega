@@ -227,7 +227,7 @@ machine plain_field_declaration_at_depth(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     index_depth: u64
 ) -> bool8 {
-    let outcome: bool8 = match field > 0 && (field as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: bool8 = match field > 0 && (field as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let row: u64 = (field - 1) as u64;
@@ -269,7 +269,7 @@ machine local_record(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> bool8 {
-    let outcome: bool8 = match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner > 0 && (owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> {
             let slot: u64 = (owner - 1) as u64;

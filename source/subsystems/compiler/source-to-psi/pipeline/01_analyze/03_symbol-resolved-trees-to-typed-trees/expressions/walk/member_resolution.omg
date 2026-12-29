@@ -172,7 +172,7 @@ machine sole_trait_state_signature(
     trait_sym: u32
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    let outcome: u32 = match trait_sym > 0u32 && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: u32 = match trait_sym > 0u32 && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> |typed_syntax_side_table|::TYPE_NONE,
         true ->
             match |resolved_syntax_side_table|::child_list_ready(resolved) {
@@ -191,7 +191,7 @@ machine sole_trait_state_signature(
         limit: u64,
         found: u32
     ) -> u32
-        requires limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         let outcome: u32 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0u64 {
@@ -225,7 +225,7 @@ machine sole_trait_state_signature(
         limit: u64,
         found: u32
     ) -> u32
-        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - index
     {
         let outcome: u32 = match index < limit {
@@ -304,7 +304,7 @@ machine resolve_qualified_name_member(
     let limit: u64 = resolved.symbol_count as u64;
     let max_paths: u64 = tables.expressions.path_members.length;
     let outcome: u32 = match {
-        count < 2 || first == 0 || first > max_paths || count > max_paths - (first - 1) || limit > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        count < 2 || first == 0 || first > max_paths || count > max_paths - (first - 1) || limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> {
             let base: u64 = first - 1;
@@ -341,7 +341,7 @@ machine resolve_qualified_name_member(
         index: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= names.length
+        requires index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= names.length
         terminates by limit - index
     {
         let outcome: u32 = match {
@@ -438,9 +438,9 @@ machine lookup_data_symbol_by_name(
     target_name: @[u8]
 ) -> u32 {
     let raw_limit: u64 = resolved.symbol_count as u64;
-    let limit: u64 = match raw_limit <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let limit: u64 = match raw_limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> raw_limit,
-        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
     let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, target_name);
     let module_local: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
@@ -472,7 +472,7 @@ machine lookup_data_symbol_by_name(
         symbol_index: u64,
         limit: u64
     ) -> u32
-        requires symbol_index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= names.length && limit <= kinds.length
+        requires symbol_index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= names.length && limit <= kinds.length
         terminates by limit - symbol_index
     {
         transition {
@@ -532,13 +532,13 @@ machine builtin_function_call_return_type_expected(
 ) -> u32 {
     let symbol_slot: u64 = (callee_sym -| 1u32) as u64;
     let limit: u64 = resolved.symbol_count as u64;
-    let outcome: u32 = match callee_sym == |resolved_syntax_side_table|::SYMBOL_NONE || symbol_slot >= limit || symbol_slot >= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let outcome: u32 = match callee_sym == |resolved_syntax_side_table|::SYMBOL_NONE || symbol_slot >= limit || symbol_slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> |typed_syntax_side_table|::TYPE_U64,
         false -> {
             let name_id: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_slot);
             let parent_symbol: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_slot);
             let parent_slot: u64 = (parent_symbol -| 1u32) as u64;
-            let parent_is_quotient: bool8 = match parent_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && parent_slot < limit && parent_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            let parent_is_quotient: bool8 = match parent_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && parent_slot < limit && parent_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 true ->
                     |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_slot) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && |resolved_syntax_side_table|::name_equals(
                         @resolved.names,
@@ -642,7 +642,7 @@ machine is_embed_builtin(
 ) -> bool8 {
     let symbol_slot: u64 = (callee_sym -| 1u32) as u64;
     let limit: u64 = resolved.symbol_count as u64;
-    callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && symbol_slot < limit && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+    callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && symbol_slot < limit && symbol_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION && |resolved_syntax_side_table|::name_equals(
         @resolved.names,
         |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_slot),

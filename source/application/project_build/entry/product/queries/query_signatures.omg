@@ -289,7 +289,8 @@ machine signature_parameters(
             let slot: u64 = (symbol as u64) -| 1;
             let expected: u32 = |typing|::pool_args_get(@typed.pool, argument);
             match {
-                parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> 3u8,
+                parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length ->
+                    3u8,
                 |typing|::sym_types_get(typed, slot) != expected -> 4u8,
                 !|identities|::authored(parameter.name, file, source, span.start.generation, @product.names, |symbols|::symbol_name_get(product, slot)) -> 5u8,
                 _ -> {
@@ -403,7 +404,7 @@ public machine prepare_reason(
     };
     let page: |retained|::RetainedSourceEntry = |retained|::owner_lookup(@tables.text, handle);
     let outcome: u8 = match {
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length ->
+        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length ->
             1u8,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) ->
             2u8,
@@ -417,7 +418,7 @@ public machine prepare_reason(
             let at: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             match {
-                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length -> 7u8,
+                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::SYMBOL_HANDLE_LIMIT || index >= typed.sym_types.length -> 7u8,
                 |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_STATE || |symbols|::type_parameters_get(product, index).count != 0 || |symbols|::generic_binders_get(product, index).lifetimes != 0 ->
                     8u8,
                 at >= (parameters.used as u64) || at >= parameters.items.length || |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER) != selected ->
@@ -428,7 +429,7 @@ public machine prepare_reason(
                     let entry: u64 = |symbols|::symbol_decl_index_get(product, index) as u64;
                     let header: u32 = |typing|::sym_types_get(typed, index);
                     match {
-                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> 10u8,
+                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::SYMBOL_HANDLE_LIMIT -> 10u8,
                         |symbols|::find_child_by_decl_and_kind(product, owner, |symbols|::symbol_decl_index_get(product, index), |symbols|::KIND_STATE) != requirement ->
                             11u8,
                         product.active_module == 0 || |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) || |symbols|::symbol_parent_get(product, outer) != product.active_module || |symbols|::symbol_is_public_get(product, outer) != definition.is_public ->
@@ -519,9 +520,9 @@ machine encode_signature(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
-        && outer < |symbols|::MAX_SYMBOLS
-        && index < |symbols|::MAX_SYMBOLS
-        && slot < |symbols|::MAX_SYMBOLS
+        && outer < |symbols|::SYMBOL_HANDLE_LIMIT
+        && index < |symbols|::SYMBOL_HANDLE_LIMIT
+        && slot < |symbols|::SYMBOL_HANDLE_LIMIT
         && slot < typed.sym_types.length
 {
     mutable names: |encoding|::Writer = |encoding|::start();
@@ -603,9 +604,9 @@ machine finish_prepared_signature(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
-        && outer < |symbols|::MAX_SYMBOLS
-        && index < |symbols|::MAX_SYMBOLS
-        && slot < |symbols|::MAX_SYMBOLS
+        && outer < |symbols|::SYMBOL_HANDLE_LIMIT
+        && index < |symbols|::SYMBOL_HANDLE_LIMIT
+        && slot < |symbols|::SYMBOL_HANDLE_LIMIT
         && slot < typed.sym_types.length
 {
     mutable writer: |encoding|::Writer = |encoding|::start();

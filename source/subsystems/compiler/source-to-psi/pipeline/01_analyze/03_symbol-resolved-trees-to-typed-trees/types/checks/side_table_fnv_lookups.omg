@@ -81,9 +81,9 @@ public machine index_resolved_data_symbols_by_name(
     buckets: @mutable [u32]
 ) -> u8 {
     let raw_limit: u64 = resolved.symbol_count as u64;
-    let limit: u64 = match raw_limit <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let limit: u64 = match raw_limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> raw_limit,
-        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
     let outcome: u8 = match buckets.length == 0u64 || !|fnv_table|::fnv_is_power_of_two(buckets.length) {
         true -> |fnv_table|::FNV_INSERT_INVALID_BUCKETS,
@@ -103,7 +103,7 @@ public machine index_resolved_data_symbols_by_name(
         symbol_index: u64,
         limit: u64
     ) -> u8
-        requires symbol_index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires symbol_index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - symbol_index
     {
         let outcome: u8 = match {

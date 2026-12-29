@@ -27,7 +27,7 @@ machine valid_active_module(
     let active: u32 = product.active_module;
     let slot: u64 = (active as u64) -| 1;
     let outcome: bool8 = match {
-        active == 0 || active > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        active == 0 || active > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         active == |symbols|::ROOT_SYMBOL -> !|symbols|::module_in_build_scope_get(product, 0),
         _ -> |symbols|::symbol_kind_get(product, slot) == |symbols|::KIND_MODULE && !|symbols|::module_in_build_scope_get(product, slot)
     };
@@ -62,8 +62,8 @@ public machine prepare(
     let outcome: bool8 = match {
         !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || !valid_active_module(product) -> false,
         file.resolution_stratum != |custody|::STRATUM_BASE -> false,
-        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
-        selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
+        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
+        selected == 0 || selected > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length -> false,
         |symbols|::symbol_parent_get(product, slot) != owner || |symbols|::machine_overloads_get(product, slot).group != 0 || |symbols|::has_applied_boundary_parent_get(product, outer) ->
             false,
         definition.parents.count != 0 || definition.refines.arena_index != 0 || definition.refinement_clauses.count != 0 -> false,
@@ -293,7 +293,7 @@ machine paths(
     );
     let total_count: u64 = filename.written;
     let outcome: bool8 = match {
-        filename.status != |custody|::CUSTODY_OK || total_count == 0 || total_count > path.length || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
+        filename.status != |custody|::CUSTODY_OK || total_count == 0 || total_count > path.length || outer >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= |symbols|::SYMBOL_HANDLE_LIMIT ->
             false,
         _ -> {
             let components: |custody|::ComponentListResult = |custody|::directory_namespace(@path[..total_count], "", @mutable starts[..], @mutable lengths[..]);
@@ -444,7 +444,7 @@ machine fixed_rows(
                     };
                     let slot: u64 = (target as u64) -| 1;
                     match {
-                        !ready || slot >= |symbols|::MAX_SYMBOLS -> false,
+                        !ready || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
                         _ -> {
                             let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
                             let entry: |commitment|::TextSpan = display(scope, name, output, writer);
@@ -475,7 +475,7 @@ machine local_service(
     let outcome: bool8 = match {
         name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
         name.path.start.arena_index == 0 || leaf >= table.used || leaf >= table.names.length -> false,
-        target <= |symbols|::ROOT_SYMBOL || target > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        target <= |symbols|::ROOT_SYMBOL || target > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         |symbols|::symbol_parent_get(product, slot) != |symbols|::ROOT_SYMBOL || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, slot) ->
             false,
         |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |symbols|::has_applied_boundary_parent_get(product, slot) -> false,

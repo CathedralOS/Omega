@@ -124,7 +124,7 @@ machine collect_local_in(
     let status: u8 = match {
         build_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || build_file.origin != |custody|::SOURCE_ORIGIN_USER ->
             |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-        !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
+        !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::SYMBOL_HANDLE_LIMIT -> |bindings|::ROOT_BIND_INVALID_RANGE,
         count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
             let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, requests, @mutable rows[..], 0);

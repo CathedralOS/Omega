@@ -516,16 +516,16 @@ public machine test_field_selection_is_local_to_one_check()
             mutable selection: |typed_table|::FieldSelection = move selection_init;
             |typed_table|::begin_field_selection(@mutable selection);
             require_ok(!|typed_table|::select_field_once(@mutable selection, 0));
-            require_ok(!|typed_table|::select_field_once(@mutable selection, (|resolved_table|::MAX_SYMBOLS + 1) as u32));
+            require_ok(!|typed_table|::select_field_once(@mutable selection, (|resolved_table|::SYMBOL_HANDLE_LIMIT + 1) as u32));
             require_ok(|typed_table|::select_field_once(@mutable selection, 1));
             require_ok(|typed_table|::select_field_once(@mutable selection, 64));
             require_ok(|typed_table|::select_field_once(@mutable selection, 65));
-            require_ok(|typed_table|::select_field_once(@mutable selection, |resolved_table|::MAX_SYMBOLS as u32));
+            require_ok(|typed_table|::select_field_once(@mutable selection, |resolved_table|::SYMBOL_HANDLE_LIMIT as u32));
             require_ok(!|typed_table|::select_field_once(@mutable selection, 64));
             require_ok(|typed_table|::field_selected(@selection, 0));
             require_ok(|typed_table|::field_selected(@selection, 63));
             require_ok(|typed_table|::field_selected(@selection, 64));
-            require_ok(|typed_table|::field_selected(@selection, |resolved_table|::MAX_SYMBOLS - 1));
+            require_ok(|typed_table|::field_selected(@selection, |resolved_table|::SYMBOL_HANDLE_LIMIT - 1));
 
             |typed_table|::begin_field_selection(@mutable selection);
             require_ok(|typed_table|::select_field_once(@mutable selection, 64));
@@ -636,7 +636,7 @@ public machine test_package_openings_do_not_add_public_arguments()
     let reader_storage: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, reader, 0, false, 0, 0, 0);
     let tagged_storage: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, tagged, 0, false, 1, 0, 0);
     let tag_parameter: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, tagged, 0, false, 2, 0, 0);
-    match reader_storage > 0 && (reader_storage as u64) <= |resolved_table|::MAX_SYMBOLS && tagged_storage > 0 && (tagged_storage as u64) <= |resolved_table|::MAX_SYMBOLS {
+    match reader_storage > 0 && (reader_storage as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && tagged_storage > 0 && (tagged_storage as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |resolved_table|::parameter_role_set(@mutable resolved, (reader_storage - 1) as u64, |resolved_table|::PARAMETER_WITNESS);
             |resolved_table|::parameter_role_set(@mutable resolved, (tagged_storage - 1) as u64, |resolved_table|::PARAMETER_WITNESS);
@@ -645,7 +645,7 @@ public machine test_package_openings_do_not_add_public_arguments()
             crash Trap;
         }
     };
-    match reader > 0 && tagged > 0 && (reader as u64) <= |resolved_table|::MAX_SYMBOLS && (tagged as u64) <= |resolved_table|::MAX_SYMBOLS {
+    match reader > 0 && tagged > 0 && (reader as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && (tagged as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |resolved_table|::type_parameters_set(@mutable resolved, (reader - 1) as u64, reader_parameters);
             |resolved_table|::type_parameters_set(@mutable resolved, (tagged - 1) as u64, tagged_parameters);
@@ -1460,7 +1460,7 @@ public machine test_direct_overloads_at_the_end_of_the_argument_pool()
     let bytes: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, name, true, 0, 6, 12);
     require_ok(text > 0);
     require_ok(bytes > 0);
-    require_ok(text != bytes && (text as u64) <= |resolved_table|::MAX_SYMBOLS && (bytes as u64) <= |resolved_table|::MAX_SYMBOLS);
+    require_ok(text != bytes && (text as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && (bytes as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
     let text_slot: u64 = (text - 1) as u64;
     let bytes_slot: u64 = (bytes - 1) as u64;
     mutable row_w_950: |resolved_table|::MachineOverload = |resolved_table|::machine_overloads_get(@resolved, text_slot);
@@ -8307,8 +8307,8 @@ public machine test_sibling_value_index_fields_in_record_twins()
         && b_reg != 0);
 
     resolved.active_module = module_symbol;
-    match p_space > 0u32 && (p_space as u64) <= |resolved_table|::MAX_SYMBOLS && p_base > 0u32 && (p_base as u64) <= |resolved_table|::MAX_SYMBOLS
-            && p_len > 0u32 && (p_len as u64) <= |resolved_table|::MAX_SYMBOLS && region_symbol > 0u32 && (region_symbol as u64) <= |resolved_table|::MAX_SYMBOLS {
+    match p_space > 0u32 && (p_space as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && p_base > 0u32 && (p_base as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT
+            && p_len > 0u32 && (p_len as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && region_symbol > 0u32 && (region_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |resolved_table|::parameter_role_set(@mutable resolved, (p_space - 1u32) as u64, |resolved_table|::PARAMETER_TYPE);
             |resolved_table|::parameter_role_set(@mutable resolved, (p_base - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
@@ -8536,7 +8536,7 @@ public machine test_value_param_domain_arguments_and_generic_carrier_twins()
         && p_access != 0 && p_base != 0 && ptr_local != 0 && flag_local != 0 && address_symbol != 0);
 
     resolved.active_module = module_symbol;
-    match p_base > 0u32 && (p_base as u64) <= |resolved_table|::MAX_SYMBOLS {
+    match p_base > 0u32 && (p_base as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |resolved_table|::parameter_role_set(@mutable resolved, (p_base - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
         },

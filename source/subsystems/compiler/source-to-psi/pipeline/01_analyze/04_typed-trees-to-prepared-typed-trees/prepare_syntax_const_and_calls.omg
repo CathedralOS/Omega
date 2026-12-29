@@ -1142,7 +1142,7 @@ public machine resolve_entered_machine(
         true -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
         false -> {
             let symbol_slot: u64 = (callee_symbol - 1u32) as u64;
-            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 false -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
                 true -> {
                     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
@@ -1177,7 +1177,7 @@ machine applied_template_symbol(
     symbol: u32
 ) -> u32 {
     let symbol_id: u64 = symbol as u64;
-    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && symbol_id <= (resolved.symbol_count as u64) {
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
@@ -2151,9 +2151,9 @@ public machine extract_call_static_type_args(
                                         match {
                                             concrete != |resolved_syntax_side_table|::SYMBOL_NONE -> concrete,
                                             |static_args|::caller_binder(resolved, caller, raw_symbol) -> raw_symbol,
-                                            raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && target_generic_param_is_callable(resolved, typed, target_sym, offset) ->
+                                            raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && target_generic_param_is_callable(resolved, typed, target_sym, offset) ->
                                                 raw_symbol,
-                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
+                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
                                                 raw_symbol,
                                             _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                                         }
@@ -2214,7 +2214,7 @@ public machine extract_call_static_type_args(
                     || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
                 let plain_conformance_name: bool8 = match static_argument {
                     |exprs|::StaticMachineArgument::Name { application,.. } ->
-                        (!|exprs|::has_application(application) || application.arguments.count == 0u32) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                        (!|exprs|::has_application(application) || application.arguments.count == 0u32) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                             && |resolved_syntax_side_table|::symbol_kind_get(resolved, (resolved_argument_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE,
                     _ -> false
                 };
@@ -2606,7 +2606,7 @@ public machine prepare_runtime_invoke_call(
         false -> {
             let callee_is_name: bool8 = |exprs|::expr_kind(@tables.expressions, head - 1u64) == |exprs|::EXPR_NAME;
             let callee_kind: u8 = match callee_is_name && raw_callee_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((raw_callee_sym - 1u32) as u64) < (resolved.symbol_count as u64)
-                    && ((raw_callee_sym - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                    && ((raw_callee_sym - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_callee_sym - 1u32) as u64),
                 false -> 0u8
             };

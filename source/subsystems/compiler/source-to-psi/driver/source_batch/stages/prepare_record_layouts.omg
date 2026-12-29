@@ -137,7 +137,7 @@ machine match_toolchain_policy(
         false -> {
             let policy_ty: u32 = |types|::pool_args_get(pool, policy_slot);
             let provider: u64 = |types|::type_data_a(pool, policy_ty) as u64;
-            match provider == 0u64 || provider >(resolved.symbol_count as u64) || provider > |symbols|::MAX_SYMBOLS {
+            match provider == 0u64 || provider >(resolved.symbol_count as u64) || provider > |symbols|::SYMBOL_HANDLE_LIMIT {
                 true -> PolicyMatch { .. },
                 false -> {
                     let parent: u32 = |symbols|::symbol_parent_get(resolved, provider - 1u64);

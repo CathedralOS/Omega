@@ -21,7 +21,7 @@ machine has_kind(
     kind: u8
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    symbol_id > 0 && symbol <= table.symbol_count && symbol_id <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(table, symbol_id - 1) == kind
+    symbol_id > 0 && symbol <= table.symbol_count && symbol_id <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::symbol_kind_get(table, symbol_id - 1) == kind
 }
 
 // Resolve each subject under its own declaration. Positions are one-based.
@@ -45,14 +45,14 @@ machine requirement(
     let binder: u64 = |symbols|::formal_binder(table, owner, offset) as u64;
     let empty: Requirement = Requirement { .. };
     let outcome: Requirement = match {
-        owner_id == 0 || owner_id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
+        owner_id == 0 || owner_id > |symbols|::SYMBOL_HANDLE_LIMIT || supplied == 0 || supplied > |symbols|::SYMBOL_HANDLE_LIMIT -> empty,
         binder == 0 || binder > table.implementation_heads.length || |symbols|::generic_binders_get(table, owner_id - 1).lifetimes != 0 -> empty,
         _ -> {
             let bound: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(table, binder - 1);
             let actual: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(table, supplied - 1);
             let selected: u64 = bound.selected_trait as u64;
             match {
-                selected == 0 || selected > |symbols|::MAX_SYMBOLS || bound.selected_trait != actual.selected_trait -> empty,
+                selected == 0 || selected > |symbols|::SYMBOL_HANDLE_LIMIT || bound.selected_trait != actual.selected_trait -> empty,
                 !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> empty,
                 |symbols|::generic_binders_get(table, selected - 1).lifetimes != 0 || !|symbols|::generic_binders_get(table, selected - 1).plain_types -> empty,
                 |symbols|::type_parameters_get(table, selected - 1).count == 0 && bound.subject_name == 0 && actual.subject_name == 0 ->
@@ -176,7 +176,8 @@ machine matches_parameter(
     let binder_id: u64 = binder as u64;
     let index: u64 = handle.arena_index as u64;
     let outcome: bool8 = match {
-        binder_id == 0 || binder_id > |symbols|::MAX_SYMBOLS || handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> false,
+        binder_id == 0 || binder_id > |symbols|::SYMBOL_HANDLE_LIMIT || handle.generation == 0 || handle.generation != tables.text.sources[0].generation ->
+            false,
         index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
         |symbols|::parameter_role_get(resolved, binder_id - 1) == |symbols|::PARAMETER_VALUE -> {
             let carrier: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, binder_id - 1);
@@ -573,7 +574,7 @@ public machine prepare(
                 false -> {}
             }
         },
-        owner_id == 0 || owner_id > |symbols|::MAX_SYMBOLS || |symbols|::generic_binders_get(resolved, owner_id - 1).plain_types -> {},
+        owner_id == 0 || owner_id > |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::generic_binders_get(resolved, owner_id - 1).plain_types -> {},
         !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && !has_kind(resolved, owner, |symbols|::KIND_TRAIT) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
         arguments.count != |symbols|::type_parameters_get(resolved, owner_id - 1).count -> {},
         _ -> visit(tables, resolved, owner, arguments, arguments.count, typed)
@@ -597,7 +598,7 @@ public machine prepare(
                 let supplied: Selection = selection(tables, resolved, handle);
                 let provider: u32 = supplied.provider;
                 let symbol: u64 = provider as u64;
-                match symbol > 0 && symbol <= |symbols|::MAX_SYMBOLS {
+                match symbol > 0 && symbol <= |symbols|::SYMBOL_HANDLE_LIMIT {
                     true -> {
                         let bound: Requirement = requirement(resolved, owner, remaining - 1, provider);
                         let subject: u32 = subject_at(tables, resolved, inputs, bound.position);
@@ -739,7 +740,8 @@ public machine valid_alias(
 ) -> bool8 {
     let alias_id: u64 = alias as u64;
     let outcome: bool8 = match {
-        !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || alias_id == 0 || alias_id > |symbols|::MAX_SYMBOLS -> false,
+        !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || alias_id == 0 || alias_id > |symbols|::SYMBOL_HANDLE_LIMIT ->
+            false,
         _ -> {
             let owner: u64 = |symbols|::symbol_parent_get(resolved, alias_id - 1) as u64;
             let row: |symbols|::ProviderAlias = |symbols|::provider_aliases_get(resolved, alias_id - 1);
@@ -747,7 +749,7 @@ public machine valid_alias(
             match {
                 !installed_module(resolved, owner) -> false,
                 !has_kind(resolved, row.owner, |symbols|::KIND_DATA) || !has_kind(resolved, row.requirement, |symbols|::KIND_TRAIT) -> false,
-                !has_kind(resolved, row.provider, |symbols|::KIND_CONFORMANCE) || provider == 0 || provider > |symbols|::MAX_SYMBOLS -> false,
+                !has_kind(resolved, row.provider, |symbols|::KIND_CONFORMANCE) || provider == 0 || provider > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
                 _ ->
                     |symbols|::symbol_parent_get(resolved, provider - 1) as u64 == owner && |symbols|::type_parameters_get(resolved, provider - 1).count == 1
                         && |symbols|::type_parameters_get(resolved, alias_id - 1).count == 1
@@ -767,7 +769,7 @@ public machine closed_record(
     let target: u32 = unfold_closed_alias(resolved, symbol);
     let symbol_id: u64 = target as u64;
     let outcome: u32 = match {
-        !has_kind(resolved, target, |symbols|::KIND_DATA) || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || symbol_id > typed.sym_types.length ->
+        !has_kind(resolved, target, |symbols|::KIND_DATA) || symbol_id == 0 || symbol_id > |symbols|::SYMBOL_HANDLE_LIMIT || symbol_id > typed.sym_types.length ->
             |types|::TYPE_NONE,
         |symbols|::type_parameters_get(resolved, symbol_id - 1).count != 0 || |symbols|::data_lifetime_count_get(resolved, symbol_id - 1) != 0 ->
             |types|::TYPE_NONE,
@@ -818,7 +820,7 @@ machine application_targets(
     let start: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     let outcome: AliasTargets = match {
-        target_id == 0 || target_id > |symbols|::MAX_SYMBOLS || arguments.start.generation != tables.text.sources[0].generation -> AliasTargets { .. },
+        target_id == 0 || target_id > |symbols|::SYMBOL_HANDLE_LIMIT || arguments.start.generation != tables.text.sources[0].generation -> AliasTargets { .. },
         first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> AliasTargets { .. },
         start >= typed.pool.args.length || start + 1 >= typed.pool.args.length || start + 1 >= (typed.pool.args_count as u64) -> AliasTargets { .. },
         _ -> {

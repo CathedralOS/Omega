@@ -182,7 +182,7 @@ machine is_data_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let outcome: bool8 = match symbol > 0u32 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0u32 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT {
         false -> false,
         true -> |symbols|::symbol_kind_get(resolved, (symbol - 1u32) as u64) == |symbols|::KIND_DATA
     };
@@ -237,7 +237,7 @@ machine local_data(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    let outcome: bool8 = match symbol > 0u32 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && is_data_symbol(resolved, symbol) {
+    let outcome: bool8 = match symbol > 0u32 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && is_data_symbol(resolved, symbol) {
         false -> false,
         true -> |symbols|::symbol_parent_get(resolved, (symbol - 1u32) as u64) == resolved.active_module
     };
@@ -325,7 +325,7 @@ public machine field_destination(
     field: u32
 ) -> |spans|::PageHandle {
     let none: |spans|::PageHandle = |spans|::PageHandle { .. };
-    let outcome: |spans|::PageHandle = match field > 0u32 && (field as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: |spans|::PageHandle = match field > 0u32 && (field as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT {
         false -> none,
         true -> {
             let row: u64 = (field - 1u32) as u64;
@@ -342,7 +342,7 @@ public machine field_destination(
                                 |declarations|::DataMember::Variant { .. } -> none
                             }
                     },
-                parent > 0u32 && (parent as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (parent - 1u32) as u64) == |symbols|::KIND_VARIANT && local_data(resolved, |symbols|::symbol_parent_get(resolved, (parent - 1u32) as u64)) ->
+                parent > 0u32 && (parent as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::symbol_kind_get(resolved, (parent - 1u32) as u64) == |symbols|::KIND_VARIANT && local_data(resolved, |symbols|::symbol_parent_get(resolved, (parent - 1u32) as u64)) ->
                     match slot < tables.payload_field_count && slot < tables.payload_fields.length {
                         false -> none,
                         true -> |trees|::tables_payload_fields_get(tables, slot).type_reference
@@ -451,7 +451,7 @@ machine domain_handle_for_symbol(
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
     let outcome: u32 = match {
-        domain_symbol == |symbols|::SYMBOL_NONE || (domain_symbol as u64) > |symbols|::MAX_SYMBOLS -> 0u32,
+        domain_symbol == |symbols|::SYMBOL_NONE || (domain_symbol as u64) > |symbols|::SYMBOL_HANDLE_LIMIT -> 0u32,
         |declared|::lookup_symbol_kind(resolved, domain_symbol) != |symbols|::KIND_DOMAIN -> 0u32,
         !carrier_matches_domain(@typed.pool, |declared|::get_sym_type(typed, domain_symbol), carrier) -> 0u32,
         !|types|::domain_arity_matches(typed, domain_symbol, arity) -> 0u32,
@@ -587,7 +587,7 @@ machine domain_handle(
                     sym_row
                 ));
                 let owner_matches: bool8 = owner_filter == 0u32 || item.owner_name == owner_filter;
-                let applies: bool8 = item.leaf_name == leaf && owner_matches && symbol_id > 0u32 && (symbol_id as u64) <= |symbols|::MAX_SYMBOLS
+                let applies: bool8 = item.leaf_name == leaf && owner_matches && symbol_id > 0u32 && (symbol_id as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT
                     && |symbols|::symbol_parent_get(resolved, sym_row) == target_module && visible && carrier_matches_domain(
                     @typed.pool,
                     |declared|::get_sym_type(typed, symbol_id),

@@ -65,7 +65,7 @@ machine calls(
                 let selected: u64 = |types|::call_targets_get(@workspace.typed, slot) as u64;
                 match {
                     selected == 0 -> scan(workspace, slot + 1, count, found, byte_index, bool_index),
-                    selected <= |symbols|::MAX_SYMBOLS -> {
+                    selected <= |symbols|::SYMBOL_HANDLE_LIMIT -> {
                         let declaration: u32 = |symbols|::symbol_decl_index_get(@workspace.resolved, selected - 1);
                         let result_type: u32 = |types|::expr_types_get(@workspace.typed, slot);
                         |test_helpers|::require_true((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::find_boolean(
@@ -73,7 +73,7 @@ machine calls(
                             8
                         ) && declaration == bool_index));
                         let spec: u64 = |prepared|::machine_spec(|prepared|::calls_get(@workspace.prepared, slot)) as u64;
-                        match spec > 0 && spec <= |prepared|::MAX_SPECS {
+                        match spec > 0 && spec <= |prepared|::SPEC_HANDLE_LIMIT {
                             true -> |test_helpers|::require_true((|prepared|::spec_template_sym_get(@workspace.prepared.specs, spec - 1) as u64) == selected),
                             false -> {
                                 crash Trap;

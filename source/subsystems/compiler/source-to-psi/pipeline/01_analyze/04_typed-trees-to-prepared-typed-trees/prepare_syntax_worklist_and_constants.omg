@@ -394,16 +394,16 @@ public machine prepare_measure(
         symbol: u32,
         index: u64
     ) -> bool8
-        requires index <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires index <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let outcome: bool8 = match (typed.symbol_dirty & |typed_syntax_side_table|::COLD_RANKING_EXPRESSION_CUSTODY) == 0u32 {
             true -> false,
             false -> {
                 let custodies: @[|typed_syntax_side_table|::RankingExpressionCustody] = |typed_syntax_side_table|::ranking_expression_custody_slice(typed);
                 let views: @[|resolved_syntax_side_table|::RankingViewSelection] = |resolved_syntax_side_table|::ranking_views_slice(resolved);
-                let raw_limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+                let raw_limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                     true -> resolved.symbol_count as u64,
-                    false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+                    false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                 };
                 let dirty_limit: u64 = match (typed.symbol_dirty_end as u64) < raw_limit {
                     true -> typed.symbol_dirty_end as u64,
@@ -1873,7 +1873,7 @@ public machine prepare_constants_pass(
             true -> {
                 let record: |ps_root|::ConstDeclEntry = declarations[index];
                 match {
-                    record.const_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || (record.const_symbol as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || record.initializer.arena_index == 0 ->
+                    record.const_symbol == |resolved_syntax_side_table|::SYMBOL_NONE || (record.const_symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || record.initializer.arena_index == 0 ->
                         |prepared_syntax_side_table|::record_refusal(
                             prepared,
                             |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
@@ -1920,7 +1920,7 @@ public machine prepare_constants_pass(
         let dependency: u32 = prepared.refusal.related_symbol;
         let dep_slot: u64 = (dependency as u64) -| 1;
         prepared.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR && dependency != |resolved_syntax_side_table|::SYMBOL_NONE
-            && (dependency as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && dep_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+            && (dependency as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && dep_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
             resolved,
             dep_slot
         ) == |resolved_syntax_side_table|::KIND_CONSTANT && find_constant(declarations, dependency, 0, declarations.length) == declarations.length

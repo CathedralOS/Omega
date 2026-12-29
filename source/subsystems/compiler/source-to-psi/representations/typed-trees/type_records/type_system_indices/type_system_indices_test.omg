@@ -333,11 +333,11 @@ public machine test_typed_rows_grow_past_the_previous_resolver_limit()
     require_true(typed.sym_types.length == last as u64 && typed.variant_owner.length == last as u64);
     |side|::variant_owner_set(@mutable typed, slot, |symbols|::ROOT_SYMBOL);
     require_true(|side|::is_variant(@typed, last));
-    require_true(!|side|::is_variant(@typed, (|symbols|::MAX_SYMBOLS + 1) as u32));
+    require_true(!|side|::is_variant(@typed, (|symbols|::SYMBOL_HANDLE_LIMIT + 1) as u32));
 
     let extra: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
     require_true(extra == last +| 1 && resolved.symbol_count == extra && |symbols|::is_ok(@resolved));
-    resolved.symbol_count = |symbols|::MAX_SYMBOLS as u32;
+    resolved.symbol_count = |symbols|::SYMBOL_HANDLE_LIMIT as u32;
     let refused: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_FIELD, last, 2, false, 2, 5, 6);
     require_true(refused == |symbols|::SYMBOL_NONE && resolved.refusal.kind == |symbols|::REFUSAL_CAPACITY);
     require_true(resolved.refusal.capacity.table in |symbols|::CapacityTable::Symbols && resolved.refusal.span_start == 5 && resolved.refusal.span_end == 6);
@@ -854,7 +854,7 @@ public machine test_only_public_parameters_consume_field_arguments()
     // Tagged<some Storage, Tag> uses only one public argument.
     let storage: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 6, 0, 0);
     let tag: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 7, 0, 0);
-    match owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && storage > 0 && (storage as u64) <= |symbols|::MAX_SYMBOLS {
+    match owner > 0 && (owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && storage > 0 && (storage as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |relocation|::page_handle_span(6, 8, 1));
             |symbols|::parameter_role_set(@mutable resolved, (storage - 1) as u64, |symbols|::PARAMETER_WITNESS);
@@ -913,7 +913,7 @@ public machine test_substitution_outgrows_its_small_table()
     let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 0, 0, 0);
     require_true(owner > 0);
-    require_true((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    require_true((owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     require_true(binder > 0);
     |symbols|::type_parameters_set(@mutable resolved, (owner - 1) as u64, |relocation|::page_handle_span(0, 1, 1));
     mutable typed: |side|::TypedSyntaxSideTable = create_typed_table();

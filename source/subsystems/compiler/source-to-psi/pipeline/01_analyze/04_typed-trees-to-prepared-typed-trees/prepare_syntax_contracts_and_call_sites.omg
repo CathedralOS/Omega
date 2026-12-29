@@ -692,7 +692,7 @@ public machine close_contract(
     count: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> |prepared_syntax_side_table|::CallTarget
-    requires cursor < |prepared_syntax_side_table|::MAX_SPECS
+    requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let base: u64 = prepared.open_argument_count as u64;
     let member: u64 = symbol as u64;
@@ -729,7 +729,7 @@ public machine close_contract(
         remaining: u32,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) -> bool8
-        requires cursor < |prepared_syntax_side_table|::MAX_SPECS
+        requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by remaining
     {
         let offset: u64 = (remaining as u64) -| 1;
@@ -852,7 +852,7 @@ public machine prepare_call_expression(
     let declared_boundary: u32 = |typed_syntax_side_table|::boundary_signature(typed, callee_symbol);
     let callee_slot_index: u64 = (callee_symbol as u64) -| 1u64;
     let callee_kind: u8 = match callee_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && callee_slot_index < (resolved.symbol_count as u64)
-            && callee_slot_index < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            && callee_slot_index < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, callee_slot_index),
         false -> 0u8
     };
@@ -1461,7 +1461,7 @@ public machine prepare_call_expression(
                                     prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                 },
                                 false -> {
-                                    let body_kind: u8 = match body_symbol > 0u32 && ((body_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                                    let body_kind: u8 = match body_symbol > 0u32 && ((body_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                                         true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (body_symbol - 1u32) as u64),
                                         false -> 0u8
                                     };
@@ -1910,7 +1910,7 @@ machine prepare_generic_call_site(
                             @const_vals[..extracted_count]
                         );
                         let target_slot: u64 = (target_sym - 1u32) as u64;
-                        let target_declaration_index: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                        let target_declaration_index: u32 = match target_slot < (resolved.symbol_count as u64) && target_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                             true -> |resolved_syntax_side_table|::symbol_decl_index_get(resolved, target_slot),
                             false -> 0u32
                         };

@@ -234,7 +234,7 @@ machine local_module(
 ) -> bool8 {
     let slot: u64 = (module_scope as u64) -| 1;
     let outcome: bool8 = match {
-        module_scope == 0 || module_scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || path.length == 0 -> false,
+        module_scope == 0 || module_scope > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || path.length == 0 -> false,
         |symbols|::module_in_build_scope_get(product, slot) || !|provenance|::package_key_eq(product.product_package, file.package_identity) -> false,
         module_scope != |symbols|::ROOT_SYMBOL && (|symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE || |symbols|::symbol_parent_get(product, slot) != |symbols|::SYMBOL_NONE || |symbols|::symbol_name_get(product, slot) != 0) ->
             false,
@@ -299,7 +299,7 @@ machine select_imported(
             let slot: u64 = (symbol as u64) -| 1;
             let owner: u32 = roots[root];
             match {
-                alias.length == 0 || path.length == 0 || slot >= |symbols|::MAX_SYMBOLS -> Selection::Refused,
+                alias.length == 0 || path.length == 0 || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> Selection::Refused,
                 _ -> {
                     let source: @[u8] = @product_pool[start..start + size];
                     let epoch: u32 = text.sources[0].generation;

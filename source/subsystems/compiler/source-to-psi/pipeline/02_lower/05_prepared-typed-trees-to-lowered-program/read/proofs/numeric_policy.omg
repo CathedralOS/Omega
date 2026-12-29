@@ -40,7 +40,7 @@ public machine establishes_entry(
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, instance);
     let outcome: bool8 = match {
         domain == 0 || domain > resolved.symbol_count -> false,
-        slot >= |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+        slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> false,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_DOMAIN -> false,
         kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER -> |typed_syntax_side_table|::runtime_type(@typed.pool, instance).domain == domain,
         kind != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_b(@typed.pool, instance) == 0 -> false,

@@ -49,7 +49,7 @@ machine select_direct_call(
         false -> first - 1
     };
     let outcome: u32 = match {
-        symbols >|resolved_syntax_side_table|::MAX_SYMBOLS || used >|typed_syntax_side_table|::MAX_U32_AS_U64 -> {
+        symbols >|resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || used >|typed_syntax_side_table|::MAX_U32_AS_U64 -> {
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |resolved_syntax_side_table|::SYMBOL_NONE
         },
@@ -127,7 +127,7 @@ machine select_direct_call(
         start: u64,
         end: u64
     ) -> u32
-        requires symbols <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires symbols <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && typed.pool.args_count as u64 <= typed.pool.args.length
             && slot < |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT
             && callee > 0
@@ -369,13 +369,13 @@ machine select_direct_call(
     ) -> u64
         requires count <= index
             && index <= limit
-            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && count <= out.length
-            && out.length <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && out.length <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && out.length < 18446744073709551615u64
     {
         let group_u64: u64 = group as u64;
-        let outcome: u64 = match index == 0 && group_u64 > 0 && group_u64 <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::child_list_ready(resolved)
+        let outcome: u64 = match index == 0 && group_u64 > 0 && group_u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::child_list_ready(resolved)
                 && |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1) != 0u32 {
             true -> {
                 let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, group_u64 - 1);
@@ -409,9 +409,9 @@ machine select_direct_call(
         limit: u64
     ) -> u64
         requires count <= out.length
-            && out.length <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && out.length <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && out.length < 18446744073709551615u64
-            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         let outcome: u64 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0 {
@@ -445,9 +445,9 @@ machine select_direct_call(
     ) -> u64
         requires count <= index
             && index <= limit
-            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && count <= out.length
-            && out.length <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && out.length <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && out.length < 18446744073709551615u64
         terminates by limit - index
     {
@@ -868,7 +868,7 @@ machine requirement_member_signature(
 ) -> u32 {
     let owner: u64 = member as u64;
     let outcome: u32 = match {
-        owner == 0u64 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || |typed_syntax_side_table|::boundary_signature(typed, member) == |typed_syntax_side_table|::TYPE_NONE ->
+        owner == 0u64 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || |typed_syntax_side_table|::boundary_signature(typed, member) == |typed_syntax_side_table|::TYPE_NONE ->
             signature,
         |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count == 0u32 ->
             match arguments.count == 0u32 {
@@ -943,7 +943,7 @@ machine direct_signature(
         false -> selected
     };
     let raw_owner: u64 = symbol as u64;
-    let raw_kind: u8 = match raw_owner > 0u64 && raw_owner <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let raw_kind: u8 = match raw_owner > 0u64 && raw_owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, raw_owner - 1u64),
         false -> 0u8
     };
@@ -952,7 +952,7 @@ machine direct_signature(
     let alias_signature_owner: u32 = match is_callable_value_binding {
         true -> {
             let contract_owner: u32 = |typed_syntax_side_table|::callable_contracts_get(typed, raw_owner - 1u64).signature;
-            match contract_owner > 0u32 && (contract_owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::type_parameters_get(
+            match contract_owner > 0u32 && (contract_owner as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::type_parameters_get(
                     resolved,
                     (contract_owner - 1u32) as u64
                 ).count > 0u32 {
@@ -974,21 +974,24 @@ machine direct_signature(
     };
     let args: |relocation|::PageHandleSpan = call.machine_arguments;
     let is_sealed_prim: bool8 = !is_generic_callable_value && |typed_syntax_side_table|::is_sealed_primitive(typed, symbol);
-    let is_boundary_requirement: bool8 = !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
-        resolved,
-        owner - 1u64
-    ) == |resolved_syntax_side_table|::KIND_STATE && |typed_syntax_side_table|::boundary_signature(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE;
-    let is_nested_generic_state: bool8 = match !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS
+    let is_boundary_requirement: bool8 = !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_STATE && |typed_syntax_side_table|::boundary_signature(
+        typed,
+        symbol
+    ) != |typed_syntax_side_table|::TYPE_NONE;
+    let is_nested_generic_state: bool8 = match !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
         false -> false,
         true -> {
             let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, owner - 1u64) as u64;
-            parent > 0u64 && parent <= |resolved_syntax_side_table|::MAX_SYMBOLS && (|resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64) == |resolved_syntax_side_table|::KIND_MACHINE
-                || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64) == |resolved_syntax_side_table|::KIND_STATE)
+            parent > 0u64 && parent <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                parent - 1u64
+            ) == |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64) == |resolved_syntax_side_table|::KIND_STATE)
         }
     };
     let outcome: u32 = match {
-        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS -> raw,
+        owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> raw,
         (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
             raw,
         !is_sealed_prim && !is_boundary_requirement && !is_generic_callable_value && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types && args.count > 0 && (args.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
@@ -1246,7 +1249,7 @@ machine has_value_index(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         id: u64
     ) -> bool8 {
-        let outcome: bool8 = match id > 0 && id <= |resolved_syntax_side_table|::MAX_SYMBOLS && id <= typed.index_values.length {
+        let outcome: bool8 = match id > 0 && id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && id <= typed.index_values.length {
             true -> {
                 let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, id - 1);
                 let carrier: u32 = |type_declarations|::get_sym_type(typed, id as u32);

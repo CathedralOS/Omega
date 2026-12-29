@@ -679,7 +679,7 @@ machine resident_result(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         owner: u64
     ) -> bool8 {
-        let outcome: bool8 = match owner > 0 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        let outcome: bool8 = match owner > 0 && owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
             true ->
                 |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE && |resolved_syntax_side_table|::name_equals(
                     @resolved.names,
@@ -1180,7 +1180,7 @@ machine resolve_cast_domain_symbol_mode(
                     resolved,
                     (symbol_id - 1) as u64
                 ));
-                let matches_symbol: bool8 = item.leaf_name == leaf && symbol_id > 0 && (symbol_id as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                let matches_symbol: bool8 = item.leaf_name == leaf && symbol_id > 0 && (symbol_id as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                     && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol_id - 1) as u64) == |resolved_syntax_side_table|::KIND_DOMAIN
                     && visibility_ok && (scope == |resolved_syntax_side_table|::SYMBOL_NONE || |resolved_syntax_side_table|::symbol_parent_get(
                     resolved,

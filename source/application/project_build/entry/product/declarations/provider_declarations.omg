@@ -172,7 +172,7 @@ machine operand(
     let symbol: u32 = |symbols|::find_child_by_name_and_kind(product, scope, id, kind);
     let slot: u64 = (symbol as u64) -| 1;
     let outcome: u32 = match {
-        member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         |symbols|::symbol_parent_get(product, slot) != scope || |symbols|::symbol_name_get(product, slot) != id || |symbols|::symbol_kind_get(product, slot) != kind ->
             0,
         |symbols|::type_parameters_get(product, slot).count != 0 -> 0,
@@ -203,7 +203,7 @@ public machine resolve(
 ) -> Resolution {
     let module_slot: u64 = (scope as u64) -| 1;
     let outcome: Resolution = match {
-        !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS ->
+        !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::SYMBOL_HANDLE_LIMIT ->
             Resolution::InvalidSubject,
         (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(product, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(product, module_slot) ->
             Resolution::InvalidSubject,

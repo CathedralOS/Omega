@@ -57,7 +57,7 @@ machine read_checked<'a>(
     let types: |typing|::TypedPage = |typing|::page_at(typed_pages, index +| 1);
     let outcome: bool8 = match {
         binding.source_id != page || generation == 0 || binding.headers_only || binding.member_owner != 0 || binding.declarations_only -> false,
-        scope <= |symbols|::ROOT_SYMBOL || scope as u64 > |symbols|::MAX_SYMBOLS -> false,
+        scope <= |symbols|::ROOT_SYMBOL || scope as u64 > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         !|packed|::read(additional, index, parsed) -> false,
         parsed.roots.count > parsed.roots.items.length || parsed.roots.count > binding.root_syms.length -> false,
         parsed.roots.tables.text.count != 1 || parsed.roots.tables.text.sources[0].generation != generation -> false,

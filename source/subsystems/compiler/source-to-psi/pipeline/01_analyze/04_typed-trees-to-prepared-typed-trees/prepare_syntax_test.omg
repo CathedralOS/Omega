@@ -3653,7 +3653,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     require_ok(spec64 != |prepared_table|::SPEC_NONE && spec128 != |prepared_table|::SPEC_NONE && spec64 != spec128);
     let slot64: u64 = symbol_slot(spec64);
     let slot128: u64 = symbol_slot(spec128);
-    require_ok(slot64 < |prepared_table|::MAX_SPECS && slot128 < |prepared_table|::MAX_SPECS);
+    require_ok(slot64 < |prepared_table|::SPEC_HANDLE_LIMIT && slot128 < |prepared_table|::SPEC_HANDLE_LIMIT);
     let arg64: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot64) as u64;
     let arg128: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot128) as u64;
     require_ok(arg64 < |prepared_table|::SPEC_ARG_U32_LIMIT && arg128 < |prepared_table|::SPEC_ARG_U32_LIMIT);
@@ -3722,7 +3722,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     require_ok(|prepare_syntax|::is_ok(@prepared));
     require_ok(require_call_boundary(|prepared_table|::calls_get(@prepared, 1).target) == exact);
     let typed_spec: u32 = |prepared_table|::machine_spec(|prepared_table|::calls_get(@prepared, 3));
-    require_ok(typed_spec > 0 && (typed_spec as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(typed_spec > 0 && (typed_spec as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let position: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(typed_spec)) as u64;
     require_ok(position < |prepared_table|::SPEC_ARG_U32_LIMIT && !|prepared_table|::spec_has_const_value_get(@prepared.specs, position) && |prepared_table|::spec_structured_types_get(
         @prepared.specs,
@@ -4802,7 +4802,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1);
     let matched_spec_3: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, instance, 1));
 
-    require_ok(matched_spec_3 > 0 && (matched_spec_3 as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(matched_spec_3 > 0 && (matched_spec_3 as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let slot_3: u64 = symbol_slot(matched_spec_3);
     require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, slot_3) == target && |prepared_table|::spec_arg_count_get(@prepared.specs, slot_3) == 2);
     let base_3: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, slot_3) as u64;
@@ -4839,7 +4839,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1);
     let matched_spec_4: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, inferred_caller, 1));
 
-    require_ok(matched_spec_4 > 0 && (matched_spec_4 as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(matched_spec_4 > 0 && (matched_spec_4 as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let start_4: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(matched_spec_4)) as u64;
     let applied_4: u32 = |prepared_table|::argument_type(@prepared.specs, start_4, |typed_table|::sym_types_slice(@typed));
     require_ok(|typed_table|::type_kind(@typed.pool, applied_4) == |typed_table|::TY_KIND_REFERENCE);
@@ -4947,7 +4947,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
 
     // 1. outer<u64> -> step<u64> (nested specialization)
     let step_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, outer_spec, 1u64));
-    require_ok(step_spec > 0u32 && (step_spec as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(step_spec > 0u32 && (step_spec as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let step_slot: u64 = symbol_slot(step_spec);
     require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, step_slot) == step && |prepared_table|::spec_is_nested_get(@prepared.specs, step_slot)
         && |prepared_table|::spec_arg_count_get(@prepared.specs, step_slot) == 1u32);
@@ -4958,7 +4958,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
 
     // 3. step<u64> -> finish<u64> (sibling nested call)
     let finish_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, step_spec, 5u64));
-    require_ok(finish_spec > 0u32 && (finish_spec as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(finish_spec > 0u32 && (finish_spec as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let finish_slot: u64 = symbol_slot(finish_spec);
     require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, finish_slot) == finish && |prepared_table|::spec_is_nested_get(
         @prepared.specs,
@@ -4967,7 +4967,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
 
     // 4. finish<u64> -> receive<u64> (enclosing generic param forwarded from nested body)
     let receive_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, finish_spec, 7u64));
-    require_ok(receive_spec > 0u32 && (receive_spec as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(receive_spec > 0u32 && (receive_spec as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let receive_slot: u64 = symbol_slot(receive_spec);
     let receive_base: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, receive_slot) as u64;
     require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, receive_slot) == receive && |prepared_table|::spec_arg_count_get(
@@ -4982,7 +4982,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
     let finish_bool_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, step_bool_spec, 5u64));
     require_ok(finish_bool_spec > 0u32 && finish_bool_spec != finish_spec);
     let receive_bool_spec: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, finish_bool_spec, 7u64));
-    require_ok(receive_bool_spec > 0u32 && receive_bool_spec != receive_spec && (receive_bool_spec as u64) <= |prepared_table|::MAX_SPECS);
+    require_ok(receive_bool_spec > 0u32 && receive_bool_spec != receive_spec && (receive_bool_spec as u64) <= |prepared_table|::SPEC_HANDLE_LIMIT);
     let receive_bool_base: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(receive_bool_spec)) as u64;
     require_ok(receive_bool_base < |prepared_table|::SPEC_ARG_U32_LIMIT && |prepared_table|::spec_type_args_get(@prepared.specs, receive_bool_base) == concrete_bool);
 
@@ -5379,9 +5379,9 @@ public machine test_close_applications_materializes_specialized_types_and_fields
     let alloc_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "alloc", true, 2u32, 0u64, 5u64);
     let alloc_parameter: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, alloc_symbol, "T", false, 2u32, 0u64, 1u64);
 
-    require_ok(u64_symbol > 0u32 && (u64_symbol as u64) <= |resolved_table|::MAX_SYMBOLS && inner_symbol > 0u32 && (inner_symbol as u64) <= |resolved_table|::MAX_SYMBOLS
-        && inner_value > 0u32 && (inner_value as u64) <= |resolved_table|::MAX_SYMBOLS && outcome_symbol > 0u32 && (outcome_symbol as u64) <= |resolved_table|::MAX_SYMBOLS
-        && ready_buffer > 0u32 && (ready_buffer as u64) <= |resolved_table|::MAX_SYMBOLS && alloc_symbol > 0u32 && (alloc_symbol as u64) <= |resolved_table|::MAX_SYMBOLS);
+    require_ok(u64_symbol > 0u32 && (u64_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && inner_symbol > 0u32 && (inner_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT
+        && inner_value > 0u32 && (inner_value as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && outcome_symbol > 0u32 && (outcome_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT
+        && ready_buffer > 0u32 && (ready_buffer as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && alloc_symbol > 0u32 && (alloc_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
 
     |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(inner_symbol), make_span(0u64, 1u64));
     |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(outcome_symbol), make_span(1u64, 1u64));
@@ -5746,7 +5746,7 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
     let item_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Item", true, 0u32, 3u64, 4u64);
     let mem_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Mem", true, 0u32, 4u64, 5u64);
     let wrap_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DOMAIN, "Wrapping", true, 1u32, 5u64, 6u64);
-    require_ok(main_symbol > 0u32 && (main_symbol as u64) <= |resolved_table|::MAX_SYMBOLS && second_machine_symbol > 0u32 && (second_machine_symbol as u64) <= |resolved_table|::MAX_SYMBOLS
+    require_ok(main_symbol > 0u32 && (main_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && second_machine_symbol > 0u32 && (second_machine_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT
         && generic_parameter_symbol != 0u32);
     |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(second_machine_symbol), make_span(0u64, 1u64));
     |declarations|::gen_types_set(
@@ -5879,10 +5879,10 @@ public machine test_canonical_type_symbol_unwraps_type_aliases()
         symbol: u32
     ) -> u64
         crashes? Trap
-        ensures result < |resolved_table|::MAX_SYMBOLS
+        ensures result < |resolved_table|::SYMBOL_HANDLE_LIMIT
     {
         let slot: u64 = (symbol as u64) -| 1;
-        require_ok(symbol > 0 && slot < |resolved_table|::MAX_SYMBOLS);
+        require_ok(symbol > 0 && slot < |resolved_table|::SYMBOL_HANDLE_LIMIT);
         slot
     }
 }
@@ -5901,7 +5901,7 @@ public machine test_nested_generic_state_enters_itself_while_plain_state_enters_
     let generic_inner_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, outer_symbol, "copy_elements", false, 1u32, 11u64, 24u64);
     let plain_inner_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, outer_symbol, "loop_step", false, 2u32, 25u64, 34u64);
     let local_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, outer_symbol, "index", false, 3u32, 35u64, 40u64);
-    require_ok(outer_symbol > 0u32 && (outer_symbol as u64) <= |resolved_table|::MAX_SYMBOLS && generic_inner_symbol > 0u32 && (generic_inner_symbol as u64) <= |resolved_table|::MAX_SYMBOLS);
+    require_ok(outer_symbol > 0u32 && (outer_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT && generic_inner_symbol > 0u32 && (generic_inner_symbol as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(outer_symbol), make_span(0u64, 1u64));
     |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(generic_inner_symbol), make_span(1u64, 1u64));
 
