@@ -2040,6 +2040,52 @@ public machine branch_call(
     outcome
 }
 
+// Narrow an SSA value against one atomic branch comparison, matching:
+// 1. Direct SSA identity (`branch.left_value` / `branch.right_value`), a
+//    value-preserving widening cast source (`before_widening`), or a unique
+//    immutable local initializer (`unique_immutable_init`),
+// 2. Its canonical immutable local (`stable_local`), including affine shifts,
+// 3. Its immutable widening-cast source local (`widening_cast_source_local`).
+// Mutable locals never match via (2)/(3), and match via (1) only when the exact
+// pre-mutation SSA instruction itself was tested and forwarded unchanged.
+machine narrow_target_branch(
+    branch: Branch,
+    destination: u64,
+    value_id: u32,
+    unwrapped_id: u32,
+    immutable_init_id: u32,
+    local: u64,
+    cast_source_local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let positive: bool8 = destination == branch.positive;
+    let on_edge: bool8 = positive || destination == branch.negative;
+    let outcome: |checks|::Interval = match !on_edge {
+        true -> prior,
+        false -> {
+            let after_value: |checks|::Interval = match value_id != 0u32 {
+                false -> prior,
+                true -> {
+                    let match_left: bool8 = branch.left_value != 0u32 && (branch.left_value == value_id || (unwrapped_id != 0u32 && branch.left_value == unwrapped_id)
+                        || (immutable_init_id != 0u32 && branch.left_value == immutable_init_id));
+                    let match_right: bool8 = branch.right_value != 0u32 && (branch.right_value == value_id || (unwrapped_id != 0u32 && branch.right_value == unwrapped_id)
+                        || (immutable_init_id != 0u32 && branch.right_value == immutable_init_id));
+                    narrow_operand(branch, positive, match_left, match_right, prior)
+                }
+            };
+            let after_local: |checks|::Interval = match local != 0u64 {
+                true -> narrow(branch, destination, local, after_value),
+                false -> after_value
+            };
+            match cast_source_local != 0u64 {
+                true -> narrow(branch, destination, cast_source_local, after_local),
+                false -> after_local
+            }
+        }
+    };
+    outcome
+}
+
 // Narrow an immutable local through a branch, also unwrapping immutable
 // Boolean bindings (`let ok = a && b; match ok`) and positive conjunctions
 // (`OP_LOG_AND`) / negated disjunctions (`OP_LOG_OR`). Mutable bindings fail
@@ -2053,7 +2099,66 @@ public machine narrow_with_program(
     local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let direct: |checks|::Interval = narrow(branch, destination, local, prior);
+    narrow_target_with_program(program, facts, verdict, branch, destination, 0u32, 0u32, 0u32, local, 0u64, prior)
+}
+
+// Narrow an arbitrary SSA value through a dominating branch (including
+// conjunctions `OP_LOG_AND`, negated disjunctions `OP_LOG_OR`, and immutable
+// Boolean bindings), preserving tight predecessor bounds across joins and
+// chained `match` expressions while failing closed on mutable reassignments.
+public machine narrow_value_with_program(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    branch: Branch,
+    destination: u64,
+    value_id: u32,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let unwrapped_raw: u32 = before_widening(program, facts, value_id);
+    let unwrapped_id: u32 = match unwrapped_raw != value_id {
+        true -> unwrapped_raw,
+        false -> 0u32
+    };
+    let immutable_init_raw: u32 = unique_immutable_init(program, value_id);
+    let immutable_init_id: u32 = match immutable_init_raw != value_id {
+        true -> immutable_init_raw,
+        false -> 0u32
+    };
+    let stable_local_id: u32 = stable_local(program, value_id);
+    let cast_source_local_id: u32 = match stable_local_id != 0u32 {
+        true -> widening_cast_source_local(program, facts, stable_local_id),
+        false -> 0u32
+    };
+    narrow_target_with_program(
+        program,
+        facts,
+        verdict,
+        branch,
+        destination,
+        value_id,
+        unwrapped_id,
+        immutable_init_id,
+        stable_local_id as u64,
+        cast_source_local_id as u64,
+        prior
+    )
+}
+
+machine narrow_target_with_program(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    branch: Branch,
+    destination: u64,
+    value_id: u32,
+    unwrapped_id: u32,
+    immutable_init_id: u32,
+    local: u64,
+    cast_source_local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let direct: |checks|::Interval = narrow_target_branch(branch, destination, value_id, unwrapped_id, immutable_init_id, local, cast_source_local, prior);
     let positive: bool8 = destination == branch.positive;
     let on_edge: bool8 = positive || destination == branch.negative;
     let outcome: |checks|::Interval = match {
@@ -2065,7 +2170,21 @@ public machine narrow_with_program(
             dirs[0] = true;
             value_ids[1] = branch.right_value;
             dirs[1] = true;
-            narrow_local_worklist(program, facts, verdict, local, @mutable value_ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_local_worklist(
+                program,
+                facts,
+                verdict,
+                value_id,
+                unwrapped_id,
+                immutable_init_id,
+                local,
+                cast_source_local,
+                @mutable value_ids,
+                @mutable dirs,
+                2u64,
+                direct,
+                32u64
+            )
         },
         branch.op == |lowered_program|::OP_LOG_OR && !positive -> {
             mutable value_ids: [u32; 16];
@@ -2074,7 +2193,21 @@ public machine narrow_with_program(
             dirs[0] = false;
             value_ids[1] = branch.right_value;
             dirs[1] = false;
-            narrow_local_worklist(program, facts, verdict, local, @mutable value_ids, @mutable dirs, 2u64, direct, 32u64)
+            narrow_local_worklist(
+                program,
+                facts,
+                verdict,
+                value_id,
+                unwrapped_id,
+                immutable_init_id,
+                local,
+                cast_source_local,
+                @mutable value_ids,
+                @mutable dirs,
+                2u64,
+                direct,
+                32u64
+            )
         },
         is_boolean_truth_branch(branch) -> {
             let immutable_initializer: u32 = unique_immutable_init(program, branch.left_value);
@@ -2084,7 +2217,21 @@ public machine narrow_with_program(
                     mutable dirs: [bool8; 16];
                     value_ids[0] = immutable_initializer;
                     dirs[0] = positive;
-                    narrow_local_worklist(program, facts, verdict, local, @mutable value_ids, @mutable dirs, 1u64, direct, 32u64)
+                    narrow_local_worklist(
+                        program,
+                        facts,
+                        verdict,
+                        value_id,
+                        unwrapped_id,
+                        immutable_init_id,
+                        local,
+                        cast_source_local,
+                        @mutable value_ids,
+                        @mutable dirs,
+                        1u64,
+                        direct,
+                        32u64
+                    )
                 },
                 false -> direct
             }
@@ -2127,7 +2274,11 @@ machine step_local_condition(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    value_id: u32,
+    unwrapped_id: u32,
+    immutable_init_id: u32,
     local: u64,
+    cast_source_local: u64,
     ids: @mutable [u32; 16],
     dirs: @mutable [bool8; 16],
     count: u64,
@@ -2186,7 +2337,7 @@ machine step_local_condition(
                     };
                     ConditionStep {
                         next_count: top,
-                        interval: narrow(branch, target, local, prior)
+                        interval: narrow_target_branch(branch, target, value_id, unwrapped_id, immutable_init_id, local, cast_source_local, prior)
                     }
                 }
             }
@@ -2199,7 +2350,11 @@ machine narrow_local_worklist(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    value_id: u32,
+    unwrapped_id: u32,
+    immutable_init_id: u32,
     local: u64,
+    cast_source_local: u64,
     ids: @mutable [u32; 16],
     dirs: @mutable [bool8; 16],
     count: u64,
@@ -2212,8 +2367,35 @@ machine narrow_local_worklist(
     let outcome: |checks|::Interval = match count == 0u64 || fuel == 0u64 {
         true -> prior,
         false -> {
-            let step: ConditionStep = step_local_condition(program, facts, verdict, local, ids, dirs, count, prior);
-            narrow_local_worklist(program, facts, verdict, local, ids, dirs, step.next_count, step.interval, fuel - 1u64)
+            let step: ConditionStep = step_local_condition(
+                program,
+                facts,
+                verdict,
+                value_id,
+                unwrapped_id,
+                immutable_init_id,
+                local,
+                cast_source_local,
+                ids,
+                dirs,
+                count,
+                prior
+            );
+            narrow_local_worklist(
+                program,
+                facts,
+                verdict,
+                value_id,
+                unwrapped_id,
+                immutable_init_id,
+                local,
+                cast_source_local,
+                ids,
+                dirs,
+                step.next_count,
+                step.interval,
+                fuel - 1u64
+            )
         }
     };
     outcome

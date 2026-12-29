@@ -23,6 +23,7 @@ use shard3_arith_and_results_test.omg as shard3_tests;
 use shard1_invocations_test.omg as shard1_tests;
 use bucket_c_ssa_loans_arith_test.omg as bucket_c_tests;
 use sf6_policy_progress_atomic_test.omg as sf6_tests;
+use selfhost_proof_parity_test.omg as selfhost_parity_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -135,4 +136,5 @@ machine build(
     _ = builder.tests.group::<|transitive_field_order_tests|::ResultFieldLengthPrecondTests::run>();
     _ = builder.tests.group::<|bucket_c_tests|::BucketCSsaLoansArithTests::run>();
     _ = builder.tests.group::<|sf6_tests|::Sf6PolicyProgressAtomicTests::run>();
+    _ = builder.tests.group::<|selfhost_parity_tests|::SelfhostProofParityTests::run>();
 }

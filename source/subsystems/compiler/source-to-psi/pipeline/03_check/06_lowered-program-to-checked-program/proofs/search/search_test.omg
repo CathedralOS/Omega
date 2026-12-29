@@ -1995,20 +1995,25 @@ public machine test_equal_term_order_bfs_clique_and_reentry_guard()
     satisfies SearchTests::run
     crashes? Trap
 {
-    // Dense 8-node pairwise equality clique (28 undirected edges) over terms 0..7.
-    mutable edges: [|graph|::MathEqualityEdge; 28];
+    // Dense 8-node pairwise equality clique (28 undirected edges) over terms 0..7,
+    // plus a disjoint 2-node equality component over terms 8..9 (`fact_index = 28`)
+    // sharing the same carrier bound (`<= 10`).
+    mutable edges: [|graph|::MathEqualityEdge; 29];
     fill_clique(@mutable edges[..], 0u64, 1u64, 0u64, 40u64);
+    edges[28u64] = |graph|::MathEqualityEdge { fact_index: 28u64, left_term: 8u64, right_term: 9u64 };
     mutable active_limits: [|graph|::ActiveEqualTermLimit; 16];
     mutable bfs_nodes: [|graph|::EqualityBfsNode; 16];
 
     // Positive twin: term 7 has upper bound `<= 10`; BFS reaches it in 8 unique visits (linear) with 1-hop witness!
-    let bound_hit: [bool8; 8] = [false, false, false, false, false, false, false, true];
+    let bound_hit: [bool8; 10] = [
+        false, false, false, false, false, false, false, true, false, true
+    ];
     let pos: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
         0u64,
         true,
         10i64,
         @edges[..],
-        28u64,
+        29u64,
         @bound_hit[..],
         @mutable active_limits[..],
         0u64,
@@ -2017,16 +2022,18 @@ public machine test_equal_term_order_bfs_clique_and_reentry_guard()
     assert_true(pos.proved);
     assert_true(pos.visited_count == 8u64);
     assert_true(pos.witness_steps == 1u64);
-    assert_true(!|graph|::active_equal_term_limit_contains(@active_limits[..], 1u64, true, 10i64));
+    assert_true(!|graph|::active_equal_term_limit_contains(@active_limits[..], 1u64, true, 10i64, 0u64));
 
     // Negative twin: tighter bound `<= 9` has no bounded term -> fails closed in exactly 8 visits (zero exponential blowup).
-    let bound_miss: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let bound_miss: [bool8; 10] = [
+        false, false, false, false, false, false, false, false, false, false
+    ];
     let neg: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
         0u64,
         true,
         9i64,
         @edges[..],
-        28u64,
+        29u64,
         @bound_miss[..],
         @mutable active_limits[..],
         0u64,
@@ -2035,29 +2042,60 @@ public machine test_equal_term_order_bfs_clique_and_reentry_guard()
     assert_true(!neg.proved);
     assert_true(neg.visited_count == 8u64);
 
-    // Re-entry guard twin: active `(upper=true, limit=10)` rejects re-entry, while `(upper=false, limit=10)` still runs.
-    let pushed_one: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], 0u64, true, 10i64);
+    // Re-entry guard twins keyed by `(upper, limit_literal, component_min_fact_index)`:
+    // 1. Active `(upper=true, limit=10, component_min=0)` blocks re-entry into component 0..7
+    //    even when entered from a different starting node (`start_term = 5`).
+    // 2. Active `(upper=true, limit=10, component_min=0)` ALLOWS a nested query on the
+    //    disjoint component 8..9 (`component_min=28`) with the SAME `(upper=true, limit=10)`.
+    // 3. Opposite direction `(upper=false, limit=10, component_min=0)` still runs.
+    let pushed_one: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], 0u64, true, 10i64, 0u64);
     assert_true(pushed_one == 1u64);
-    let dup_push: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], pushed_one, true, 10i64);
+    let dup_push: u64 = |graph|::active_equal_term_limit_push(@mutable active_limits[..], pushed_one, true, 10i64, 0u64);
     assert_true(dup_push == 1u64);
-    let blocked: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+    let blocked_same_start: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
         0u64,
         true,
         10i64,
         @edges[..],
-        28u64,
+        29u64,
         @bound_hit[..],
         @mutable active_limits[..],
         pushed_one,
         @mutable bfs_nodes[..]
     );
-    assert_true(!blocked.proved);
+    assert_true(!blocked_same_start.proved);
+    let blocked_other_node_same_component: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        5u64,
+        true,
+        10i64,
+        @edges[..],
+        29u64,
+        @bound_hit[..],
+        @mutable active_limits[..],
+        pushed_one,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(!blocked_other_node_same_component.proved);
+    let allowed_disjoint_component: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
+        8u64,
+        true,
+        10i64,
+        @edges[..],
+        29u64,
+        @bound_hit[..],
+        @mutable active_limits[..],
+        pushed_one,
+        @mutable bfs_nodes[..]
+    );
+    assert_true(allowed_disjoint_component.proved);
+    assert_true(allowed_disjoint_component.visited_count == 2u64);
+    assert_true(allowed_disjoint_component.witness_steps == 1u64);
     let opposite_dir: |graph|::EqualityCliqueOrderResult = |graph|::equal_term_order_bfs(
         0u64,
         false,
         10i64,
         @edges[..],
-        28u64,
+        29u64,
         @bound_hit[..],
         @mutable active_limits[..],
         pushed_one,
@@ -2074,7 +2112,7 @@ public machine test_equal_term_order_bfs_clique_and_reentry_guard()
         slot: u64,
         fuel: u64
     )
-        requires edges.length == 28u64
+        requires edges.length >= 28u64
         requires left_idx <= 8u64
         requires right_idx <= 8u64
         requires slot <= 28u64
