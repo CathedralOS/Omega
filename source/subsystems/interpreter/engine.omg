@@ -92,6 +92,7 @@ public data RunEvent [copy] {
     case WorkExhausted(site: |schedule|::WorkChargeSite, work_used: u64, remaining_units: u64, required_units: u64, schedule_marker: u64);
     case Unavailable;
     case Malformed(code: u8);
+    case ScalarObligationViolated(obligation: u64);
 }
 
 public data CapturedExecution [copy] {
