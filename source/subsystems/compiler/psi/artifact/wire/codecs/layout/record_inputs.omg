@@ -28,6 +28,11 @@ public data ElementBorrow [copy] {
     index: u64;
     obligation: u64;
     operand: u64;
+    outer_fixed_extent: u64;
+    outer_index: u64;
+    outer_obligation: u64;
+    outer_operand: u64;
+    outer_element_fields: u64;
     measurement: u64;
     byte_predicates: u8;
     // Shared by whole-view arguments and indexed loans of their elements.
@@ -389,10 +394,10 @@ machine same_storage(
             let position: u64 = actual.projection.position;
             let width: u64 = projected_width(actual);
             let leaf: bool8 = field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits && field.contract_id == expected.contract_id;
-            actual.element.index != 0 && actual.element.obligation != 0 && actual.element.measurement == 0 && actual.access == |tags|::ACCESS_SHARED_BORROW
-                && !actual.reference && actual.via == 0 && actual.view_element == 0 && actual.storage != 0 && actual.storage == formal.storage
-                && position != 0 && width != 0 && width <= actual.projection.owner_width -| (position -| 1) && leaf && ((actual.array_extent != 0
-                && actual.count == 0) || (actual.array_extent == 0 && actual.count != 0))
+            actual.element.index != 0 && actual.element.obligation != 0 && actual.element.measurement == 0 && (actual.access == |tags|::ACCESS_SHARED_BORROW
+                || actual.access == |tags|::ACCESS_MUTABLE_BORROW) && !actual.reference && actual.via == 0 && actual.view_element == 0 && actual.storage != 0
+                && actual.storage == formal.storage && position != 0 && width != 0 && width <= actual.projection.owner_width -| (position -| 1)
+                && leaf && ((actual.array_extent != 0 && actual.count == 0) || (actual.array_extent == 0 && actual.count != 0))
         },
         actual.element.index != 0 ->
             actual.element.obligation != 0 && actual.element.measurement != 0 && actual.access == |tags|::ACCESS_MUTABLE_BORROW && !actual.reference
@@ -410,9 +415,9 @@ machine same_storage(
             actual.projection.position <= actual.projection.owner_width && actual.count == formal.count && actual.count <= actual.projection.owner_width -| (actual.projection.position -| 1)
                 && actual.array_extent == 0 && actual.storage == formal.storage,
         _ ->
-            actual.projection.position <= actual.projection.owner_width && actual.access == |tags|::ACCESS_MUTABLE_BORROW && actual.count == 1
-                && actual.array_extent == 0 && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits
-                && field.contract_id == expected.contract_id
+            actual.projection.position <= actual.projection.owner_width && (actual.access == |tags|::ACCESS_MUTABLE_BORROW || actual.access == |tags|::ACCESS_WRITE_ONLY_BORROW)
+                && actual.count == 1 && actual.array_extent == 0 && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag
+                && field.width_bits == expected.width_bits && field.contract_id == expected.contract_id
     };
     outcome
 }

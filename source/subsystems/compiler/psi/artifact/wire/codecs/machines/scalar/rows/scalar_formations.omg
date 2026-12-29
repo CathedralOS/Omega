@@ -50,6 +50,7 @@ public machine read_formations_with_exits(
     mutable tail_count: u64 = 0u64;
     mutable tail_owner_edge: u64 = 0u64;
     mutable has_blocking_tail: bool8 = false;
+    mutable has_suspending_tail: bool8 = false;
     mutable runtime_count: u64 = 0u64;
     let ok: bool8 = read_formations_with_exits_slices(
         bytes,
@@ -62,6 +63,7 @@ public machine read_formations_with_exits(
         @mutable tail_count,
         @mutable tail_owner_edge,
         @mutable has_blocking_tail,
+        @mutable has_suspending_tail,
         runtime_ids,
         @mutable runtime_count,
         native_admission
@@ -83,6 +85,7 @@ public machine read_formations_with_exits_slices(
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
     has_blocking_tail: @mutable bool8,
+    has_suspending_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
@@ -90,7 +93,7 @@ public machine read_formations_with_exits_slices(
     let outcome: bool8 = match sites.length <= 256u64 {
         true -> {
             mutable ids: [u64; 256];
-            mutable blocking: [bool8; 256];
+            mutable modalities: [u8; 256];
             read_formations_core(
                 bytes,
                 cursor_position,
@@ -98,12 +101,13 @@ public machine read_formations_with_exits_slices(
                 exit_edges,
                 owner,
                 @mutable ids[..],
-                @mutable blocking[..],
+                @mutable modalities[..],
                 tail_edges,
                 tail_callees,
                 tail_count,
                 tail_owner_edge,
                 has_blocking_tail,
+                has_suspending_tail,
                 runtime_ids,
                 runtime_count,
                 native_admission
@@ -121,6 +125,7 @@ public machine read_formations_with_exits_slices(
                 tail_count,
                 tail_owner_edge,
                 has_blocking_tail,
+                has_suspending_tail,
                 runtime_ids,
                 runtime_count,
                 native_admission
@@ -140,12 +145,13 @@ machine read_formations_large(
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
     has_blocking_tail: @mutable bool8,
+    has_suspending_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
 ) -> bool8 {
     mutable ids: [u64; |scalar|::MAX_CALL_SITES];
-    mutable blocking: [bool8; |scalar|::MAX_CALL_SITES];
+    mutable modalities: [u8; |scalar|::MAX_CALL_SITES];
     read_formations_core(
         bytes,
         cursor_position,
@@ -153,12 +159,13 @@ machine read_formations_large(
         exit_edges,
         owner,
         @mutable ids[..],
-        @mutable blocking[..],
+        @mutable modalities[..],
         tail_edges,
         tail_callees,
         tail_count,
         tail_owner_edge,
         has_blocking_tail,
+        has_suspending_tail,
         runtime_ids,
         runtime_count,
         native_admission
@@ -172,12 +179,13 @@ machine read_formations_core(
     exit_edges: @[u64],
     owner: u64,
     ids: @mutable [u64],
-    blocking: @mutable [bool8],
+    modalities: @mutable [u8],
     tail_edges: @mutable [u64],
     tail_callees: @mutable [u64],
     tail_count: @mutable u64,
     tail_owner_edge: @mutable u64,
     has_blocking_tail: @mutable bool8,
+    has_suspending_tail: @mutable bool8,
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     native_admission: bool8
@@ -190,14 +198,15 @@ machine read_formations_core(
     $tail_count = 0u64;
     $tail_owner_edge = 0u64;
     $has_blocking_tail = false;
+    $has_suspending_tail = false;
     let outcome: bool8 = match {
-        !count.ok || exit_edges.length > sorted_exits.length || total < sites.length || total < sites.length +| exit_edges.length || sites.length > ids.length || sites.length > blocking.length || operations > sites.length ->
+        !count.ok || exit_edges.length > sorted_exits.length || total < sites.length || total < sites.length +| exit_edges.length || sites.length > ids.length || sites.length > modalities.length || operations > sites.length ->
             false,
         !native_admission && (operations != sites.length || exit_edges.length != 0) -> false,
         exit_edges.length != 0 && (!copy_exit_edges(exit_edges, @mutable sorted_exits[..], 0) || |foundation|::order_unique_identities(@mutable sorted_exits[..exit_edges.length]) != |foundation|::ERR_OK) ->
             false,
-        !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
-        !formations_slices(bytes, cursor_position, @ids[..operations], @blocking[..operations], runtime_ids, runtime_count, total, 0, 0) -> false,
+        !mark_modalities(sites, @ids[..sites.length], operations, @mutable modalities[..sites.length], 0) -> false,
+        !formations_slices(bytes, cursor_position, @ids[..operations], @modalities[..operations], runtime_ids, runtime_count, total, 0, 0) -> false,
         $runtime_count > total - operations || (!native_admission && $runtime_count != 0) || total - operations - $runtime_count > tail_edges.length || total - operations - $runtime_count > tail_callees.length ->
             false,
         _ ->
@@ -210,8 +219,9 @@ machine read_formations_core(
                 tail_count,
                 tail_owner_edge,
                 has_blocking_tail,
+                has_suspending_tail,
                 @ids[operations..sites.length],
-                @blocking[operations..sites.length],
+                @modalities[operations..sites.length],
                 @sorted_exits[..exit_edges.length],
                 total - operations - $runtime_count,
                 0,
@@ -248,8 +258,9 @@ machine read_formations_core(
         tail_count: @mutable u64,
         tail_owner_edge: @mutable u64,
         has_blocking_tail: @mutable bool8,
+        has_suspending_tail: @mutable bool8,
         calls: @[u64],
-        blocking: @[bool8],
+        modalities: @[u8],
         exits: @[u64],
         remaining: u64,
         index: u64,
@@ -270,7 +281,7 @@ machine read_formations_core(
                         false,
                     !row.has_tail_callee -> {
                         match {
-                            index < calls.length && calls[index] == row.site.id && index < blocking.length && permits_blocking(row, blocking[index]) ->
+                            index < calls.length && calls[index] == row.site.id && index < modalities.length && permits_modalities(row, modalities[index]) ->
                                 edges(
                                     bytes,
                                     cursor_position,
@@ -280,15 +291,16 @@ machine read_formations_core(
                                     tail_count,
                                     tail_owner_edge,
                                     has_blocking_tail,
+                                    has_suspending_tail,
                                     calls,
-                                    blocking,
+                                    modalities,
                                     exits,
                                     remaining - 1,
                                     index + 1,
                                     exit_index,
                                     row.site.id
                                 ),
-                            exit_index < exits.length && exits[exit_index] == row.site.id && row.acknowledgement.block_modality == |formation|::TAG_MODALITY_NEVER ->
+                            exit_index < exits.length && exits[exit_index] == row.site.id && row.acknowledgement.block_modality == |formation|::TAG_MODALITY_NEVER && row.acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER ->
                                 edges(
                                     bytes,
                                     cursor_position,
@@ -298,8 +310,9 @@ machine read_formations_core(
                                     tail_count,
                                     tail_owner_edge,
                                     has_blocking_tail,
+                                    has_suspending_tail,
                                     calls,
-                                    blocking,
+                                    modalities,
                                     exits,
                                     remaining - 1,
                                     index,
@@ -309,9 +322,9 @@ machine read_formations_core(
                             _ -> false
                         }
                     },
-                    // A folded tail jump in a may-block machine may carry
-                    // TAG_MODALITY_MAY; contract_tail verifies published_may_block.
-                    (row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER && row.acknowledgement.block_modality != |formation|::TAG_MODALITY_MAY) || row.tail_callee == 0 || at >= tail_edges.length || at >= tail_callees.length ->
+                    // A folded tail jump in a may-block or may-suspend machine may carry
+                    // TAG_MODALITY_MAY; contract_tail verifies published modalities.
+                    (row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER && row.acknowledgement.block_modality != |formation|::TAG_MODALITY_MAY) || (row.acknowledgement.suspend_modality != |formation|::TAG_MODALITY_NEVER && row.acknowledgement.suspend_modality != |formation|::TAG_MODALITY_MAY) || row.tail_callee == 0 || at >= tail_edges.length || at >= tail_callees.length ->
                         false,
                     _ -> {
                         tail_edges[at] = row.site.id;
@@ -320,6 +333,12 @@ machine read_formations_core(
                         match row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY {
                             true -> {
                                 $has_blocking_tail = true;
+                            },
+                            false -> {}
+                        };
+                        match row.acknowledgement.suspend_modality == |formation|::TAG_MODALITY_MAY {
+                            true -> {
+                                $has_suspending_tail = true;
                             },
                             false -> {}
                         };
@@ -338,8 +357,9 @@ machine read_formations_core(
                             tail_count,
                             tail_owner_edge,
                             has_blocking_tail,
+                            has_suspending_tail,
                             calls,
-                            blocking,
+                            modalities,
                             exits,
                             remaining - 1,
                             index,
@@ -609,7 +629,7 @@ machine local_formation(
     row: |formation|::CallFormationRecord
 ) -> bool8 {
     let acknowledgement: |formation|::CallAcknowledgementRecord = row.acknowledgement;
-    acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality <= |formation|::TAG_MODALITY_MAY
+    acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality <= |formation|::TAG_MODALITY_MAY && acknowledgement.block_modality <= |formation|::TAG_MODALITY_MAY
 }
 
 // Proof calls follow block order. Rust lower.rs orders formations by
@@ -674,11 +694,11 @@ machine order_call_sites(
 
 // The proof summary is in block order. Match the callee effect to the
 // same namespace and ID as its acknowledgement in the sorted formation table.
-machine mark_blocking(
+machine mark_modalities(
     sites: @[|scalar|::CallSite],
     ids: @[u64],
     split: u64,
-    blocking: @mutable [bool8],
+    modalities: @mutable [u8],
     index: u64
 ) -> bool8
     requires index <= sites.length
@@ -686,7 +706,7 @@ machine mark_blocking(
 {
     let outcome: bool8 = match {
         index == sites.length -> true,
-        !sites[index].may_block -> mark_blocking(sites, ids, split, blocking, index + 1),
+        !sites[index].may_block && !sites[index].may_suspend -> mark_modalities(sites, ids, split, modalities, index + 1),
         split > ids.length -> false,
         _ -> {
             let location: |formation|::CallSiteRecord = sites[index].location;
@@ -694,11 +714,19 @@ machine mark_blocking(
                 true -> |foundation|::bsearch_u64(ids, location.id, 0, split),
                 false -> |foundation|::bsearch_u64(ids, location.id, split, ids.length)
             };
-            match slot < blocking.length {
+            match slot < modalities.length {
                 false -> false,
                 true -> {
-                    blocking[slot] = true;
-                    mark_blocking(sites, ids, split, blocking, index + 1)
+                    let block_bit: u8 = match sites[index].may_block {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let suspend_bit: u8 = match sites[index].may_suspend {
+                        true -> 2u8,
+                        false -> 0u8
+                    };
+                    modalities[slot] = modalities[slot] | block_bit | suspend_bit;
+                    mark_modalities(sites, ids, split, modalities, index + 1)
                 }
             }
         }
@@ -706,11 +734,11 @@ machine mark_blocking(
     outcome
 }
 
-machine permits_blocking(
+machine permits_modalities(
     row: |formation|::CallFormationRecord,
-    possible: bool8
+    possible: u8
 ) -> bool8 {
-    !possible || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY
+    ((possible & 1u8) == 0u8 || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY) && ((possible & 2u8) == 0u8 || row.acknowledgement.suspend_modality == |formation|::TAG_MODALITY_MAY)
 }
 
 // Proof sites cover named callees. Merge them with the operation
@@ -719,7 +747,7 @@ machine formations_slices(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     sites: @[u64],
-    blocking: @[bool8],
+    modalities: @[u8],
     runtime_ids: @mutable [u64],
     runtime_count: @mutable u64,
     remaining: u64,
@@ -740,8 +768,8 @@ machine formations_slices(
             match {
                 decoded.code != |formation|::OK || !local_formation(row) || row.has_tail_callee || id <= previous -> false,
                 index < sites.length && id == sites[index] -> {
-                    match index < blocking.length && permits_blocking(row, blocking[index]) {
-                        true -> formations_slices(bytes, cursor_position, sites, blocking, runtime_ids, runtime_count, remaining - 1, index + 1, id),
+                    match index < modalities.length && permits_modalities(row, modalities[index]) {
+                        true -> formations_slices(bytes, cursor_position, sites, modalities, runtime_ids, runtime_count, remaining - 1, index + 1, id),
                         false -> false
                     }
                 },
@@ -749,7 +777,7 @@ machine formations_slices(
                 _ -> {
                     runtime_ids[count_now] = id;
                     $runtime_count = count_now + 1;
-                    formations_slices(bytes, cursor_position, sites, blocking, runtime_ids, runtime_count, remaining - 1, index, id)
+                    formations_slices(bytes, cursor_position, sites, modalities, runtime_ids, runtime_count, remaining - 1, index, id)
                 }
             }
         }

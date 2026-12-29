@@ -22,6 +22,7 @@ use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/rows/scalar_operation_rows.omg as operation_rows;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
+use codecs/sections/structure/structural_catalog.omg as record_types;
 use codecs/machines/scalar/calls/scalar_signatures.omg as signatures;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
 
@@ -96,7 +97,7 @@ machine edge_cleanup(
                 false -> |local_records|::close_shared_immutable_views(locals)
             };
             match {
-                !result.ok || (|local_records|::has_open_views(locals) && (!straight || !|local_records|::straight_view_loans(locals))) -> false,
+                !result.ok || (straight && |local_records|::has_open_views(locals) && !|local_records|::straight_view_loans(locals)) -> false,
                 locals.open_reference != 0 && !jump -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
                 // ordered_homes verifies each jump in the entry chain.
@@ -184,22 +185,39 @@ public machine index_operands(
                 true -> 0,
                 false -> |array_reads|::latest_view_measurement(operations, first, operations.length, element.place, element.element.index)
             };
+            let has_outer: bool8 = element.element.outer_index != 0;
+            let next_at: u64 = at +| 1;
+            let has_outer_slot: bool8 = has_outer && next_at < arguments.length && next_at != at;
+            let outer_ok: bool8 = !has_outer || (fixed && has_outer_slot && element.element.outer_obligation != 0 && element.element.outer_obligation != element.element.obligation
+                && element.element.outer_fixed_extent != 0);
             rows[slot].element.measurement = length;
             rows[slot].element.operand = at;
             arguments[at] = rows[slot].element.index;
-            body.argument_end = at + 1;
-            // The call owns one additional site per indexed argument.
+            match has_outer && next_at < arguments.length {
+                true -> {
+                    rows[slot].element.outer_operand = next_at;
+                    arguments[next_at] = element.element.outer_index;
+                    body.argument_end = next_at +| 1;
+                },
+                false -> {
+                    body.argument_end = at + 1;
+                }
+            };
+            // The call owns one additional site per indexed argument (two for 2D record-member indexing).
             // Its bound comes from the declaration, not a measured view.
             match fixed {
                 true -> {
-                    body.call_obligation_count = body.call_obligation_count +| 1;
+                    body.call_obligation_count = body.call_obligation_count +| match has_outer {
+                        true -> 2u64,
+                        false -> 1u64
+                    };
                 },
                 false -> {
                     body.has_safety_obligations = true;
                 }
             };
             body.has_indexed_transfer = true;
-            match element.element.obligation != 0 && (fixed || length != 0) {
+            match outer_ok && element.element.obligation != 0 && (fixed || length != 0) {
                 true -> index_operands(operations, first, body, arguments, rows, slot + 1, remaining - 1),
                 false -> false
             }
@@ -232,8 +250,9 @@ machine edge_loans_valid(
                 let row: |inputs|::Input = record_rows[slot];
                 let place: u64 = row.place;
                 let home_ok: bool8 = place > 0 && place <= locals.slots.length && (locals.slots[place - 1].byte_view || (locals.slots[place - 1].referent == 0
-                    && locals.slots[place - 1].storage != 0));
-                let ok: bool8 = !|inputs|::borrowed(row.access) || (row.projection.position == 0 && home_ok);
+                    && (locals.slots[place - 1].storage != 0 || locals.slots[place - 1].element.tag != 0)));
+                let projected_scalar: bool8 = row.projection.position != 0 && row.count == 1 && row.primitive.tag != 0 && row.projection.position <= row.projection.owner_width;
+                let ok: bool8 = !|inputs|::borrowed(row.access) || ((row.projection.position == 0 || projected_scalar) && home_ok);
                 match ok {
                     true -> {
                         match |inputs|::writable(row.access) && place > 0 && place <= locals.slots.length && !locals.slots[place - 1].byte_view
@@ -263,8 +282,7 @@ machine edge_arguments(
 ) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     let outcome: bool8 = match {
-        !count.ok || count.value > 64 || (count.value != 0 && |local_records|::has_open_views(locals) && !|local_records|::only_shared_immutable_views(locals) && !|local_records|::straight_view_loans(locals)) ->
-            false,
+        !count.ok || count.value > 64 -> false,
         locals.open_reference != 0 && count.value != 0 -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             mutable argument: |operands|::StructuralArgument;
@@ -347,6 +365,7 @@ public machine ordered_homes(
 
 machine block_formals(
     qualifications: @|prelude|::QualificationRows,
+    structural_records: @[|record_types|::StructuralRow],
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     block: u64,
@@ -358,11 +377,12 @@ machine block_formals(
 ) -> bool8 {
     let total_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     total_count.ok && total_count.value <= 64 && |signatures|::read_record_formals(bytes, cursor_position, records, record_rows, span, total_count.value as u64)
-        && bind(bytes, qualifications, block, locals, layout, records, record_rows, span, 0)
+        && bind(bytes, qualifications, structural_records, block, locals, layout, records, record_rows, span, 0)
 
     machine bind(
         bytes: @[u8],
         qualifications: @|prelude|::QualificationRows,
+        structural_records: @[|record_types|::StructuralRow],
         block: u64,
         locals: @mutable |local_records|::Locals,
         layout: @mutable |scalar|::FieldLayout,
@@ -378,7 +398,7 @@ machine block_formals(
         let outcome: bool8 = match {
             position == span.count as u64 -> true,
             position >= 64 || slot >= record_rows.length || slot >= records.count -> false,
-            !|local_records|::block_parameter(locals, block, position, @mutable record_rows[slot]) -> false,
+            !|local_records|::block_parameter_with_records(bytes, structural_records, locals, block, position, @mutable record_rows[slot]) -> false,
             _ -> {
                 let parameter: |inputs|::Input = record_rows[slot];
                 let fields: u64 = (span.fields as u64) +| parameter.count;
@@ -409,7 +429,7 @@ machine block_formals(
                                         @mutable record_rows[slot]
                                     ) {
                                     false -> false,
-                                    true -> bind(bytes, qualifications, block, locals, layout, records, record_rows, span, position + 1)
+                                    true -> bind(bytes, qualifications, structural_records, block, locals, layout, records, record_rows, span, position + 1)
                                 }
                             }
                         }
@@ -444,6 +464,7 @@ machine bind_element_field(
 
 public machine read_blocks(
     qualifications: @|prelude|::QualificationRows,
+    structural_records: @[|record_types|::StructuralRow],
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -473,6 +494,7 @@ public machine read_blocks(
         _ ->
             walk(
                 qualifications,
+                structural_records,
                 locals,
                 bytes,
                 cursor_position,
@@ -497,6 +519,7 @@ public machine read_blocks(
 
     machine walk_one(
         qualifications: @|prelude|::QualificationRows,
+        structural_records: @[|record_types|::StructuralRow],
         locals: @mutable |local_records|::Locals,
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
@@ -534,7 +557,7 @@ public machine read_blocks(
                 match {
                     decoded.code != |blocks|::OK || row.first_param > block_params.length || row.param_count > block_params.length - row.first_param -> false,
                     !|local_records|::enter_branch(locals, row.id) -> false,
-                    !formals(qualifications, bytes, cursor_position, table, block_params, row.param_count) || !|row_fields|::empty_lists(bytes, cursor_position, 2) || !block_formals(qualifications, bytes, cursor_position, row.id, locals, @mutable body.layout, @mutable table.records, record_rows, @mutable transfers.parameters) ->
+                    !formals(qualifications, bytes, cursor_position, table, block_params, row.param_count) || !|row_fields|::empty_lists(bytes, cursor_position, 2) || !block_formals(qualifications, structural_records, bytes, cursor_position, row.id, locals, @mutable body.layout, @mutable table.records, record_rows, @mutable transfers.parameters) ->
                         false,
                     !locals.closed && |local_records|::has_open_views(locals) && transfers.parameters.count != 0 && (index == 0 || index <= body.first_block || !|local_records|::forward_views(locals, row.id, @record_rows[..], block_rows[index - 1].transfers.taken, transfers.parameters, transfers.parameters.count as u64)) ->
                         false,
@@ -632,6 +655,7 @@ public machine read_blocks(
 
     machine walk(
         qualifications: @|prelude|::QualificationRows,
+        structural_records: @[|record_types|::StructuralRow],
         locals: @mutable |local_records|::Locals,
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
@@ -658,6 +682,7 @@ public machine read_blocks(
             false ->
                 match walk_one(
                         qualifications,
+                        structural_records,
                         locals,
                         bytes,
                         cursor_position,
@@ -680,6 +705,7 @@ public machine read_blocks(
                     true ->
                         walk(
                             qualifications,
+                            structural_records,
                             locals,
                             bytes,
                             cursor_position,
@@ -840,10 +866,9 @@ machine read_exit(
     let index: u64 = body.site_count;
     let outcome: bool8 = match {
         offset >= bytes.length || end > operations.length -> false,
-        |local_records|::has_open_views(locals) && !|local_records|::only_shared_immutable_views(locals) && (bytes[offset] != |terminator|::TAG_JUMP || !|local_records|::straight_view_loans(locals)) ->
+        |local_records|::has_open_views(locals) && !|local_records|::only_shared_immutable_views(locals) && bytes[offset] != |terminator|::TAG_RETURN_STRUCTURAL && bytes[offset] != |terminator|::TAG_RETURN && bytes[offset] != |terminator|::TAG_RETURN_UNIT && bytes[offset] != |terminator|::TAG_CONDITIONAL && bytes[offset] != |terminator|::TAG_STRUCTURAL_CASE && bytes[offset] != |terminator|::TAG_JUMP ->
             false,
-        bytes[offset] == |terminator|::TAG_CRASH ->
-            |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, cursor_position, body, row, guards),
+        bytes[offset] == |terminator|::TAG_CRASH -> locals.discard == 0 && read_crash_exit(bytes, cursor_position, body, row, guards),
         bytes[offset] == |terminator|::TAG_EXTERNAL_COMPLETION ->
             locals.discard == 0 && locals.open_reference == 0 && read_external_completion_exit(bytes, cursor_position, row),
         bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
@@ -1005,13 +1030,22 @@ machine read_ordinary_exit(
                         record.reference && !|local_records|::finish_reference(locals, source, true) -> false,
                         !record.reference && locals.open_reference != 0 -> false,
                         home.extent != 0 && home.rank == 0 && !|local_records|::pass_array(locals, source, |tags|::ACCESS_OWNED) -> false,
-                        (home.extent == 0 || home.rank > 1) && !record.reference && !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        home.byte_view && home.view_mutable && |local_records|::has_child_view(locals, source, true) -> false,
+                        (home.extent == 0 || home.rank > 1) && !record.reference && !|local_records|::pass_record(locals, source, match home.byte_literal { true -> |tags|::ACCESS_SHARED_BORROW, false -> |tags|::ACCESS_OWNED }) ->
+                            false,
                         _ -> {
+                            match home.byte_view && |local_records|::is_open_view(locals, source) {
+                                true -> {
+                                    locals.open_views = |sets|::set(locals.open_views, source, false);
+                                },
+                                false -> {}
+                            };
                             body.record_result = record;
                             body.result.scalar_type = |field_layout|::result_carrier(@body.layout, record);
                             row.exit = |scalar|::ScalarExit::ReturnStructural { edge: head.primary_id, source: source };
                             let remaining: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, cursor_position, locals, count.value as u64, false);
-                            remaining.ok && |sets|::empty(remaining.roots) && |row_fields|::byte_is(bytes, cursor_position, 0)
+                            remaining.ok && |sets|::empty(remaining.roots) && (!|local_records|::has_open_views(locals) || |local_records|::only_shared_immutable_views(locals))
+                                && |row_fields|::byte_is(bytes, cursor_position, 0)
                         }
                     }
                 }
@@ -1023,7 +1057,8 @@ machine read_ordinary_exit(
                 false -> |scalar|::ScalarExit::ReturnUnit { edge: head.primary_id }
             };
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, cursor_position, locals, head.list_count_a as u64, false);
-            result.ok && |sets|::empty(result.roots) && |row_fields|::byte_is(bytes, cursor_position, 0)
+            result.ok && |sets|::empty(result.roots) && (!|local_records|::has_open_views(locals) || |local_records|::only_shared_immutable_views(locals))
+                && |row_fields|::byte_is(bytes, cursor_position, 0)
         },
         head.tag == |terminator|::TAG_JUMP -> {
             let jump: |scalar|::ScalarSuccessor = read_successor(

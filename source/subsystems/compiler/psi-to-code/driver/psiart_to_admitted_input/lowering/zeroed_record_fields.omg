@@ -529,14 +529,14 @@ machine establish(
                 let width: u64 = geometry.byte_size as u64;
                 let offset: u64 = |zeroed|::compute_aligned_stride(end, geometry.alignment as u64);
                 match {
-                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 1024 - width -> 0u16,
+                    geometry.alignment == 0 || width == 0 || width > 8 || offset < end || offset > 0xffffffffu64 - width -> 0u16,
                     _ -> {
                         let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_RECORD_FIELD, base_offset: offset, width_bytes: width,.. }];
                         mutable stores: [|zeroed|::ZeroedStoreOp; 1];
                         let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
                         let store: |zeroed|::ZeroedStoreOp = stores[0u64];
                         match !plan.valid || plan.store_count != 1u64 || base >= MAX_RECORD_FIELDS || index >= MAX_RECORD_FIELDS - base || store.width_bytes == 0
-                                || store.width_bytes > 8 || store.byte_offset > 16384 - store.width_bytes {
+                                || store.width_bytes > 8 || store.byte_offset > 0xffffffffu64 - store.width_bytes {
                             true -> 0u16,
                             false -> {
                                 fields_buffer[base + index] = FieldBytes {
@@ -2658,9 +2658,106 @@ machine indexed_address(
     };
     let total: u64 = extent *| width;
     let operand: u64 = row.element.operand;
+    let is_record_2d: bool8 = row.element.outer_index != 0;
+    let outer_operand: u64 = row.element.outer_operand;
+    let outer_extent: u64 = row.element.outer_fixed_extent;
+    let outer_fields: u64 = row.element.outer_element_fields;
     let outcome: bool8 = match {
         values.length == 0 || operand >= arguments.length || row.element.index == 0 || row.element.obligation == 0 -> false,
         place == 0 || place > homes.length || place > arrays.length || row.projection.position == 0 -> false,
+        is_record_2d -> {
+            let inner_span: u64 = (outer_extent -| 1) *| outer_fields +| extent;
+            match {
+                arrays[place - 1].live || outer_operand >= arguments.length || outer_extent == 0 || outer_fields == 0 || extent == 0 || width != 1 -> false,
+                row.element.outer_obligation == 0 || first >= row.projection.owner_width || inner_span > row.projection.owner_width - first -> false,
+                homes[place - 1].count != row.projection.owner_width -> false,
+                !contiguous_array(@locals.layout, @fields[..], place, first, extent) -> false,
+                _ -> {
+                    let selected: Location = location(locals, @zext[..], @fields[..], @homes[..], @arrays[..], place, row.projection.position);
+                    let elem_shape: |abi|::ValueShape = field_geometry(|body|::local_field_type(@locals.layout, place, first));
+                    let inner_stride: u64 = |zeroed|::compute_aligned_stride(elem_shape.byte_size as u64, elem_shape.alignment as u64);
+                    let base: u64 = match selected.alignment != 0 && selected.offset <= 0xffffffffu64 && inner_stride != 0 {
+                        false -> 0u64,
+                        true -> {
+                            let selected_u32: u32 = selected.offset as u32;
+                            let outer_stride: u64 = record_array_stride(
+                                locals,
+                                @zext[..],
+                                @fields[..],
+                                @homes[..],
+                                @arrays[..],
+                                place,
+                                first,
+                                selected_u32,
+                                outer_extent,
+                                outer_fields,
+                                elem_shape.alignment as u64
+                            );
+                            let start_field: u64 = (locals.layout.first[place - 1] as u64) +| first;
+                            let first_field_info: LocalField = LocalField {
+                                byte_size: elem_shape.byte_size,
+                                byte_offset: selected_u32,
+                                ..
+                            };
+                            let rows_uniform: bool8 = outer_stride >= inner_stride *| extent && uniform_offsets(
+                                @fields[..],
+                                first_field_info,
+                                start_field,
+                                outer_fields,
+                                outer_stride,
+                                outer_extent
+                            );
+                            match rows_uniform {
+                                true -> record_address(locals, zext, fields, homes, arrays, place, entry, operations, cursor),
+                                false -> 0u64
+                            }
+                        }
+                    };
+                    let outer_stride_val: u64 = match selected.offset <= 0xffffffffu64 {
+                        true ->
+                            record_array_stride(
+                                locals,
+                                @zext[..],
+                                @fields[..],
+                                @homes[..],
+                                @arrays[..],
+                                place,
+                                first,
+                                selected.offset as u32,
+                                outer_extent,
+                                outer_fields,
+                                elem_shape.alignment as u64
+                            ),
+                        false -> 0u64
+                    };
+                    let row_address: u64 = match base != 0 {
+                        true ->
+                            emit_indexed_element_address(
+                                locals,
+                                operation,
+                                base,
+                                selected.offset as u64,
+                                arguments[outer_operand],
+                                outer_stride_val,
+                                operations,
+                                cursor
+                            ),
+                        false -> 0u64
+                    };
+                    let final_address: u64 = match row_address != 0 {
+                        true -> emit_indexed_element_address(locals, operation, row_address, 0u64, arguments[operand], inner_stride, operations, cursor),
+                        false -> 0u64
+                    };
+                    match final_address != 0 && final_address <= 0xffffffffu64 {
+                        true -> {
+                            values[0] = final_address as u32;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
         width == 0 || extent == 0 || first >= row.projection.owner_width || total > row.projection.owner_width - first -> false,
         _ -> {
             let primitive: bool8 = arrays[place - 1].live;
@@ -3157,7 +3254,7 @@ machine access_field(
     let bytes: u32 = field.byte_size;
     let store: bool8 = source != 0;
     let outcome: FieldStep = match {
-        at >= operations.length || field.address == 0 || (store && field.shared) || store == (destination != 0) || bytes == 0 || bytes > 8 ->
+        at >= operations.length || field.address == 0 || (store && field.shared) || store == (destination != 0) || bytes == 0 || bytes > 8 || (field.byte_offset as u64) > 0xffffffffu64 - (bytes as u64) ->
             FieldStep { next_dest: at, .. },
         _ -> {
             operations[at] = |abstract_operation_program|::AdmittedOpInput {
@@ -3425,6 +3522,25 @@ public machine edge_bindings(
                                 let base: u64 = byte_pointer(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], from.place);
                                 emit_indexed_element_address(locals, 0, base, 0, arguments[operand_slot], stride, operations, cursor)
                             }
+                        }
+                    },
+                    from.projection.position != 0 -> {
+                        mutable projected_values: [u32; 1];
+                        match reference(
+                                0u64,
+                                locals,
+                                zext,
+                                fields_buffer,
+                                homes_buffer,
+                                arrays_buffer,
+                                from,
+                                false,
+                                operations,
+                                cursor,
+                                @mutable projected_values[..]
+                            ) {
+                            true -> projected_values[0] as u64,
+                            false -> 0u64
                         }
                     },
                     from.reference || from.array_extent != 0 -> homes_buffer[from.place - 1].address,
@@ -4566,7 +4682,8 @@ machine indexed_read(
         true -> record_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, entry, operations, @mutable cursor),
         false -> 0
     };
-    let is_2d: bool8 = index.outer_value != 0;
+    let is_record_2d: bool8 = member && !measured && !membership && index.outer_value != 0 && index.element_fields != 0;
+    let is_2d: bool8 = !is_record_2d && index.outer_value != 0;
     let dim_register: u64 = locals.next_register;
     let flat_index: u64 = match is_2d {
         true -> dim_register +| 2,
@@ -4587,6 +4704,74 @@ machine indexed_read(
     let mul_at: u64 = base_cursor +| 1;
     let at: u64 = base_cursor +| (pointer -| register);
     let outcome: FieldStep = match {
+        is_record_2d -> {
+            let inner_stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
+            let outer_span: u64 = (index.outer_extent -| 1) *| index.element_fields +| index.inner_extent;
+            let start_field: u64 = match place > 0 && place <= locals.layout.first.length {
+                true -> (locals.layout.first[place - 1] as u64) +| first.position,
+                false -> fields_buffer.length
+            };
+            let second_field: u64 = start_field +| index.element_fields;
+            let outer_stride: u64 = match {
+                index.outer_extent == 0 || index.inner_extent == 0 || inner_stride == 0 -> 0u64,
+                place == 0 || place > homes_buffer.length || first.place == 0 || first.byte_size != shape.byte_size -> 0u64,
+                first.position >= homes_buffer[place - 1].count || outer_span > homes_buffer[place - 1].count - first.position -> 0u64,
+                !contiguous_array(@locals.layout, @fields_buffer[..], place, first.position, index.inner_extent) -> 0u64,
+                index.outer_extent == 1 -> inner_stride *| index.inner_extent,
+                second_field >= fields_buffer.length || fields_buffer[second_field].byte_offset <= first.byte_offset -> 0u64,
+                _ -> {
+                    let row_step: u64 = (fields_buffer[second_field].byte_offset as u64) -| (first.byte_offset as u64);
+                    match row_step >= inner_stride *| index.inner_extent && uniform_offsets(
+                            @fields_buffer[..],
+                            first,
+                            start_field,
+                            index.element_fields,
+                            row_step,
+                            index.outer_extent
+                        ) {
+                        true -> row_step,
+                        false -> 0u64
+                    }
+                }
+            };
+            let rec_base: u64 = match outer_stride != 0 && index.obligation != 0 && index.outer_obligation != 0 && index.value != 0 && index.outer_value != 0
+                    && index.value < |abstract_operation_program|::MAX_ABSTRACT_VREGS && index.outer_value < |abstract_operation_program|::MAX_ABSTRACT_VREGS
+                    && operation.result.id != 0 && operation.result.id < |abstract_operation_program|::MAX_ABSTRACT_VREGS {
+                true -> record_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, entry, operations, @mutable cursor),
+                false -> 0u64
+            };
+            let row_ptr: u64 = match rec_base != 0 {
+                true ->
+                    emit_indexed_element_address(
+                        locals,
+                        operation.id,
+                        rec_base,
+                        first.byte_offset as u64,
+                        index.outer_value,
+                        outer_stride,
+                        operations,
+                        @mutable cursor
+                    ),
+                false -> 0u64
+            };
+            let elem_ptr: u64 = match row_ptr != 0 {
+                true -> emit_indexed_element_address(locals, operation.id, row_ptr, 0u64, index.value, inner_stride, operations, @mutable cursor),
+                false -> 0u64
+            };
+            match elem_ptr == 0 {
+                true -> rejected,
+                false -> {
+                    let elem_field: LocalField = LocalField {
+                        address: elem_ptr,
+                        shared: false,
+                        byte_offset: 0u32,
+                        byte_size: shape.byte_size,
+                        ..
+                    };
+                    read_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, elem_field, scalar, operation.result.id, ty, cursor, operations)
+                }
+            }
+        },
         membership && (!member || index.element_fields == 0 || index.field - 1 != operation.constant || operation.constant_high != 1 || operation.right == 0 || !|body|::is_boolean(operation.result.scalar_type)) ->
             rejected,
         is_2d && (index.inner_extent == 0 || index.outer_value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || cursor >= operations.length || operations.length - cursor < 3 || base_cursor >= operations.length) ->
@@ -4868,7 +5053,8 @@ machine store_element(
                 true -> record_address(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, entry, operations, @mutable cursor),
                 false -> 0
             };
-            let is_2d: bool8 = index.outer_value != 0;
+            let is_record_2d: bool8 = dynamic && index.outer_value != 0 && index.element_fields != 0;
+            let is_2d: bool8 = !is_record_2d && index.outer_value != 0;
             let dim_register: u64 = locals.next_register;
             let flat_index: u64 = match is_2d {
                 true -> dim_register +| 2,
@@ -4889,6 +5075,65 @@ machine store_element(
             let mul_at: u64 = base_cursor +| 1;
             let at: u64 = base_cursor +| (pointer -| register);
             match {
+                is_record_2d -> {
+                    let inner_stride: u64 = |zeroed|::compute_aligned_stride(geometry.byte_size as u64, geometry.alignment as u64);
+                    let outer_span: u64 = (index.outer_extent -| 1) *| index.element_fields +| index.inner_extent;
+                    let start_field: u64 = (locals.layout.first[place - 1] as u64) +| first.position;
+                    let second_field: u64 = start_field +| index.element_fields;
+                    let outer_stride: u64 = match {
+                        index.outer_extent == 0 || index.inner_extent == 0 || inner_stride == 0 || width == 0 || width > 8 -> 0u64,
+                        place == 0 || place > homes_buffer.length || first.place == 0 || first.byte_size != geometry.byte_size -> 0u64,
+                        first.position >= homes_buffer[place - 1].count || outer_span > homes_buffer[place - 1].count - first.position -> 0u64,
+                        !contiguous_array(@locals.layout, @fields_buffer[..], place, first.position, index.inner_extent) -> 0u64,
+                        index.outer_extent == 1 -> inner_stride *| index.inner_extent,
+                        second_field >= fields_buffer.length || fields_buffer[second_field].byte_offset <= first.byte_offset -> 0u64,
+                        _ -> {
+                            let row_step: u64 = (fields_buffer[second_field].byte_offset as u64) -| (first.byte_offset as u64);
+                            match row_step >= inner_stride *| index.inner_extent && uniform_offsets(
+                                    @fields_buffer[..],
+                                    first,
+                                    start_field,
+                                    index.element_fields,
+                                    row_step,
+                                    index.outer_extent
+                                ) {
+                                true -> row_step,
+                                false -> 0u64
+                            }
+                        }
+                    };
+                    let row_ptr: u64 = match record != 0 && outer_stride != 0 && index.measurement == 0 && index.obligation != 0 && index.outer_obligation != 0
+                            && index.value != 0 && index.value < |abstract_operation_program|::MAX_ABSTRACT_VREGS && index.outer_value < |abstract_operation_program|::MAX_ABSTRACT_VREGS {
+                        true ->
+                            emit_indexed_element_address(
+                                locals,
+                                operation.id,
+                                record,
+                                first.byte_offset as u64,
+                                index.outer_value,
+                                outer_stride,
+                                operations,
+                                @mutable cursor
+                            ),
+                        false -> 0u64
+                    };
+                    let elem_ptr: u64 = match row_ptr != 0 {
+                        true -> emit_indexed_element_address(locals, operation.id, row_ptr, 0u64, index.value, inner_stride, operations, @mutable cursor),
+                        false -> 0u64
+                    };
+                    match elem_ptr == 0 {
+                        true -> rejected,
+                        false -> {
+                            let elem_field: LocalField = LocalField {
+                                address: elem_ptr,
+                                byte_offset: 0u32,
+                                byte_size: geometry.byte_size,
+                                ..
+                            };
+                            access_field(operations, cursor, elem_field, value, 0, |abstract_operation_program|::SCALAR_TYPE_UNIT)
+                        }
+                    }
+                },
                 is_2d && (index.inner_extent == 0 || index.outer_value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS || cursor >= operations.length || operations.length - cursor < 3 || base_cursor >= operations.length) ->
                     rejected,
                 !dynamic || index.measurement != 0 || index.obligation == 0 || index.value >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> rejected,
@@ -5582,8 +5827,8 @@ public machine lower(
                     let ok: bool8 = materialize(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant, out_ops, @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 },
-                _ ->
-                    discriminant(
+                _ -> {
+                    let step: FieldStep = discriminant(
                         locals,
                         zext,
                         fields_buf,
@@ -5597,7 +5842,21 @@ public machine lower(
                         operation.result.id,
                         cursor,
                         out_ops
-                    )
+                    );
+                    mutable mat_cursor: u64 = step.next_dest;
+                    let mat_ok: bool8 = step.ok && materialize(
+                        locals,
+                        zext,
+                        fields_buf,
+                        homes_buf,
+                        arrays_buf,
+                        operation.left,
+                        operation.constant,
+                        out_ops,
+                        @mutable mat_cursor
+                    );
+                    FieldStep { ok: mat_ok, next_dest: mat_cursor }
+                }
             }
         },
         operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {

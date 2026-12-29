@@ -340,6 +340,87 @@ public machine record_signature_matches(
     outcome
 }
 
+machine result_identity_matches(
+    bytes: @[u8],
+    identities: @[|names|::IdentitySlot],
+    storage_identity: u32,
+    declared: u32,
+    borrowed_view: bool8
+) -> bool8 {
+    let storage: u64 = storage_identity as u64;
+    let index: u64 = declared as u64;
+    let outcome: bool8 = match {
+        storage == 0 || storage >= identities.length || index == 0 || index >= identities.length -> false,
+        storage == index -> true,
+        !borrowed_view -> false,
+        _ -> {
+            let stored: |names|::IdentitySlot = identities[storage];
+            let reference: |names|::IdentitySlot = identities[index];
+            let stored_len: u64 = stored.end -| stored.start;
+            let ref_len: u64 = reference.end -| reference.start;
+            let is_mut: bool8 = stored_len > 9 && ref_len > 9 && |views|::view_bytes_equal(
+                bytes,
+                |views|::FieldSpan { offset: stored.start, length: 8 },
+                "ref-mut("
+            ) && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: reference.start, length: 8 }, "ref-mut(");
+            let is_shared: bool8 = !is_mut && stored_len > 5 && ref_len > 5 && |views|::view_bytes_equal(
+                bytes,
+                |views|::FieldSpan { offset: stored.start, length: 4 },
+                "ref("
+            ) && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: reference.start, length: 4 }, "ref(");
+            let prefix: u64 = match is_mut {
+                true -> 8u64,
+                false -> 4u64
+            };
+            let elided: [u8; 15] = ",elided-region)";
+            let region: [u8; 30] = ",region(owner(schema),ordinal(";
+            let close: [u8; 3] = ")))";
+            let has_elided: bool8 = stored_len > prefix +| elided.length && |views|::view_bytes_equal(
+                bytes,
+                |views|::FieldSpan { offset: stored.end -| elided.length, length: elided.length },
+                @elided[..]
+            );
+            let has_plain_close: bool8 = !has_elided && stored_len > prefix +| 1 && |views|::view_bytes_equal(
+                bytes,
+                |views|::FieldSpan { offset: stored.end -| 1, length: 1 },
+                ")"
+            );
+            let inner_len: u64 = match {
+                has_elided -> stored_len -| prefix -| elided.length,
+                has_plain_close -> stored_len -| prefix -| 1,
+                _ -> 0u64
+            };
+            let ref_tail_start: u64 = reference.start +| prefix +| inner_len;
+            let ref_tail_len: u64 = reference.end -| ref_tail_start;
+            let digits: u64 = ref_tail_len -| region.length -| close.length;
+            let digit_start: u64 = ref_tail_start +| region.length;
+            let valid_digits: bool8 = match {
+                digits == 1u64 && digit_start < bytes.length -> bytes[digit_start] >= 48u8 && bytes[digit_start] <= 57u8,
+                digits == 2u64 -> {
+                    let next_digit: u64 = digit_start +| 1;
+                    match digit_start < bytes.length && next_digit < bytes.length && next_digit != digit_start {
+                        false -> false,
+                        true -> {
+                            let tens: u8 = bytes[digit_start];
+                            let ones: u8 = bytes[next_digit];
+                            tens >= 49u8 && tens <= 54u8 && ones >= 48u8 && ones <= 57u8 && (((tens - 48u8) as u64) *| 10u64 +| ((ones - 48u8) as u64)) < 64u64
+                        }
+                    }
+                },
+                _ -> false
+            };
+            (is_mut || is_shared) && inner_len != 0 && ref_len > prefix +| inner_len +| region.length +| close.length && equal_fields(
+                bytes,
+                stored.start +| prefix,
+                reference.start +| prefix,
+                inner_len
+            ) && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: ref_tail_start, length: region.length }, @region[..]) && valid_digits
+                && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: reference.end -| close.length, length: close.length }, @close[..])
+        }
+    };
+    outcome
+}
+
 // The declaration interleaves all parameter kinds. Psi values and places
 // each use their own ordinal space. Validate the order while retaining only
 // scalar identities for the caller that checks the value declarations.
@@ -453,12 +534,17 @@ public machine result_origins(
                 let decoded: |origins|::DecodeRefOriginResult = |origins|::decode_reference_origin_header(bytes, cursor_position.offset);
                 let origin: |origins|::ReferenceOriginHeader = decoded.header;
                 let place: u64 = |local_records|::local_id(locals, origin.id);
-                cursor_position.offset = decoded.next_offset;
+                mutable path_reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: decoded.next_offset };
+                mutable origin_path: |places|::StructuralPathList;
+                let path_status: u8 = match decoded.status == |declaration|::CALLABLE_OK {
+                    true -> |places|::decode_reference_origin_path(@mutable path_reader, bytes, @mutable origin_path),
+                    false -> |decl_err|::CODEC_ERR_INVALID_TAG
+                };
+                cursor_position.offset = path_reader.offset;
+                let extent_ok: bool8 = origin.extent == |origins|::REF_EXTENT_PROJECTED || origin.extent == |origins|::REF_EXTENT_WITHIN_REGION;
                 match {
-                    decoded.status != |declaration|::CALLABLE_OK || origin.kind != |origins|::REF_ORIGIN_PARAMETER || origin.extent != |origins|::REF_EXTENT_PROJECTED ->
-                        false,
-                    origin.access != locals.returned_access || |sets|::contains (result.declared, place) || !|row_fields|::count_is(bytes, cursor_position, 0) ->
-                        false,
+                    decoded.status != |declaration|::CALLABLE_OK || origin.kind != |origins|::REF_ORIGIN_PARAMETER || !extent_ok -> false,
+                    origin.access != locals.returned_access || |sets|::contains (result.declared, place) || path_status != |decl_err|::CODEC_OK -> false,
                     !|local_records|::permits_loan(locals, place, origin.access) -> false,
                     _ -> {
                         result.declared = |sets|::set(result.declared, place, true);
@@ -481,7 +567,6 @@ public machine supports_declaration(
 ) -> bool8 {
     let spec: @|declaration|::CheckedMachineSpecialization = @header.specialization;
     let outcome: bool8 = match {
-        header.published_may_suspend -> false,
         !header.has_specialization -> true,
         _ ->
             |names|::has_text(bytes, identities, spec.template) && |names|::has_text(bytes, identities, spec.template_entry) && |names|::has_text(
@@ -544,13 +629,15 @@ public machine signature(
                             let diverging_result: bool8 = body.record_result.place == 0 && body.record_result.storage == 0 && locals.result_place == local_result
                                 && body.crash_exit_count != 0;
                             let returned_result: bool8 = body.record_result.place == local_result && body.record_result.storage != 0 && body.record_result.storage == storage.value;
+                            let result_storage_id: u32 = |local_records|::result_storage_identity(bytes, records, storage.value, multiplicity.value);
+                            let result_is_view: bool8 = |local_records|::result_storage_is_borrowed_view(bytes, records, storage.value);
                             let matched_declaration: bool8 = place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result)
-                                && |local_records|::result_matches(
+                                && result_storage_id != 0u32 && result_identity_matches(
                                 bytes,
-                                records,
-                                storage.value,
+                                identities,
+                                result_storage_id,
                                 machine_declaration_decoding.declaration.result_type,
-                                multiplicity.value
+                                result_is_view
                             );
                             let result_ok: bool8 = match matched_declaration && diverging_result {
                                 true -> {

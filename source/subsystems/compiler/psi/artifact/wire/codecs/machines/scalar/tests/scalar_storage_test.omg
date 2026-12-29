@@ -1586,3 +1586,119 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
     store.records[0].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }
+
+public machine test_view_write_marking_joined_open_views_and_2d_record_array_twins()
+    satisfies ScalarStorageTests::run
+    crashes? Trap
+{
+    // 1. Mutable element view borrows do not eagerly mark written_parameters;
+    //    mark_view_write marks only the borrowed field range through nested views.
+    mutable view_locals: |homes|::Locals;
+    view_locals.count = 3u64;
+    view_locals.total = 4u64;
+    view_locals.readable_parameters = |sets|::single(1u64);
+    view_locals.writable_parameters = |sets|::single(1u64);
+    view_locals.slots[0u64] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        first: 0u64,
+        count: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    view_locals.slots[1u64] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        origin: 1u64,
+        origin_first: 1u64,
+        origin_width: 2u64,
+        count: 2u64,
+        storage: 11u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    view_locals.slots[2u64] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        origin: 2u64,
+        origin_first: 1u64,
+        origin_width: 2u64,
+        count: 2u64,
+        storage: 11u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |support|::require_true(view_locals.written_parameters == 0u64);
+    |support|::require_true(|homes|::mark_view_write(@mutable view_locals, 3u64));
+    // Only fields 1 and 2 (bits 1 and 2 => mask 6) are marked; sibling fields 0 and 3 remain clean.
+    |support|::require_true(view_locals.written_parameters == 6u64);
+    // Negative twin: invalid place 0 fails closed.
+    |support|::require_true(!|homes|::mark_view_write(@mutable view_locals, 0u64));
+
+    // 2. Open views, child reparenting, and joined view origin tracking.
+    |support|::require_true(|homes|::add_open_view(@mutable view_locals, 2u64));
+    |support|::require_true(|homes|::add_open_view(@mutable view_locals, 3u64));
+    |support|::require_true(|homes|::has_child_view(@view_locals, 2u64, false));
+    |support|::require_true(|homes|::view_aliases_place(@view_locals, 3u64, 1u64));
+    |homes|::note_joined_view_origin(@mutable view_locals, 3u64);
+    |support|::require_true(|sets|::contains (view_locals.pending_joined_origins, 1u64));
+    |support|::require_true(!|sets|::contains (view_locals.pending_joined_origins, 2u64));
+    // Negative twin: releasing parent view 2 while child view 3 is still open fails closed.
+    |support|::require_true(!|homes|::finish_reference(@mutable view_locals, 2u64, false));
+    // Release child view 3 first, then parent view 2 succeeds and clears open views.
+    |support|::require_true(|homes|::finish_reference(@mutable view_locals, 3u64, false));
+    |support|::require_true(!|homes|::has_child_view(@view_locals, 2u64, false));
+    |support|::require_true(|homes|::finish_reference(@mutable view_locals, 2u64, false));
+    |support|::require_true(!|homes|::has_open_views(@view_locals));
+
+    // 3. 2D record-array write marking (`mark_record_array_range`) and `[FixedIndex, Field, FixedIndex]`
+    //    position lookup (`array_field_path_position`).
+    mutable array_locals: |homes|::Locals;
+    array_locals.count = 1u64;
+    array_locals.total = 8u64;
+    array_locals.readable_parameters = |sets|::single(1u64);
+    array_locals.writable_parameters = |sets|::single(1u64);
+    array_locals.slots[0u64] = |homes|::Place {
+        live: true,
+        storage: 50u64,
+        record_element: 60u64,
+        extent: 2u64,
+        fields_per_element: 4u64,
+        first: 0u64,
+        count: 0u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    array_locals.member_count = 1u64;
+    array_locals.first_member[0u64] = 0u64;
+    array_locals.members[0u64] = |homes|::Member {
+        id: 20u64,
+        identity: 20u64,
+        storage: 70u64,
+        element_storage: 71u64,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        first: 1u64,
+        width: 2u64,
+        next: 1u64,
+        ..
+    };
+    |support|::require_true(|homes|::mark_record_array_range(@mutable array_locals, 1u64, 1u64, 4u64, 2u64, 2u64));
+    // Rows 0 and 1, inner fields 1..3 => bits {1, 2, 5, 6} = 2 + 4 + 32 + 64 = 102.
+    |support|::require_true(array_locals.written_parameters == 102u64);
+    // Negative twin: out-of-range first offset fails closed.
+    |support|::require_true(!|homes|::mark_record_array_range(@mutable array_locals, 1u64, 9u64, 4u64, 2u64, 2u64));
+
+    mutable prefix_path: |homes|::FieldPath;
+    prefix_path.len = 1u64;
+    prefix_path.segments[0u64] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIXED_INDEX, value: 1u64 };
+    // Row 1 (offset 4) + field 20 (offset 1) + element 1 => field index 6.
+    |support|::require_true(|homes|::array_field_path_position(@array_locals, 1u64, @prefix_path, 20u64, 1u64) == 6u64);
+    // Negative twin 1: out-of-bounds inner index (2 >= dim 2) fails closed.
+    |support|::require_true(|homes|::array_field_path_position(@array_locals, 1u64, @prefix_path, 20u64, 2u64) == array_locals.scalars.length);
+    // Negative twin 2: out-of-bounds outer row index (2 >= extent 2) fails closed.
+    prefix_path.segments[0u64].value = 2u64;
+    |support|::require_true(|homes|::array_field_path_position(@array_locals, 1u64, @prefix_path, 20u64, 0u64) == array_locals.scalars.length);
+}

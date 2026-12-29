@@ -2848,6 +2848,10 @@ public machine contract_tail(
     };
     body.contract = header.contract;
     body.has_services = contract.services != 0 || contract.synchronous != 0;
+    let suspending: u8 = match header.published_may_suspend {
+        true -> 1,
+        false -> 0
+    };
     let blocking: u8 = match header.published_may_block {
         true -> 1u8,
         false -> 0u8
@@ -2871,7 +2875,7 @@ public machine contract_tail(
                 !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !crash_promise(bytes, cursor_position, body) ->
                     false,
                 // Published suspension and blocking, then the retained application.
-                !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, blocking) || !|callbacks|::read(bytes, cursor_position, header, operations, body, table, record_rows, selections, selection_rows, @mutable effects) ->
+                !|row_fields|::byte_is(bytes, cursor_position, suspending) || !|row_fields|::byte_is(bytes, cursor_position, blocking) || !|callbacks|::read(bytes, cursor_position, header, operations, body, table, record_rows, selections, selection_rows, @mutable effects) ->
                     false,
                 // Checked service reach and synchronous entries, then optional writes.
                 !service_list(bytes, cursor_position, contract.services, false) || !service_list(bytes, cursor_position, contract.synchronous, false) || !published_writes(bytes, cursor_position, locals, body) ->

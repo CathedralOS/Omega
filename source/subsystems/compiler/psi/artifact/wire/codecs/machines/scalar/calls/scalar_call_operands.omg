@@ -178,7 +178,8 @@ machine pass_access(
     let outcome: bool8 = match {
         open_view ->
             locals.open_reference == 0 && source.path.len == 0 && locals.slots[place - 1].live && !|local_records|::has_child_view(locals, place, true)
-                && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable && source.access == |tags|::ACCESS_MUTABLE_BORROW)),
+                && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable && source.access == |tags|::ACCESS_MUTABLE_BORROW
+                && (!linked || |local_records|::mark_view_write(locals, place)))),
         disjoint_from_open_views && source.path.len != 0 -> {
             mutable path: |local_records|::FieldPath;
             let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
@@ -242,7 +243,8 @@ machine pass_access(
                         }
                     }
                 },
-                source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_SHARED_BORROW -> false,
+                source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_SHARED_BORROW && source.access != |tags|::ACCESS_WRITE_ONLY_BORROW ->
+                    false,
                 path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
                 _ -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
@@ -250,10 +252,10 @@ machine pass_access(
                     let primitive_array: bool8 = !member.nested && member.array_rank == 1 && member.element_storage != 0 && member.width != 0
                         && member.width == (member.array_dims[0] as u64);
                     match {
-                        home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
+                        home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
                         member.array_rank != 0 && (!linked || !primitive_array) && |inputs|::writable(source.access) && intersects_domain(@locals.domains, home.first +| member.first, member.width, locals.domains.count) ->
                             false,
-                        member.storage != 0 && !member.byte_view && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first -> {
+                        home.case_count == 0 && source.access != |tags|::ACCESS_WRITE_ONLY_BORROW && member.storage != 0 && !member.byte_view && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first -> {
                             match |local_records|::pass_record(locals, place, source.access) {
                                 false -> false,
                                 true -> {
@@ -280,14 +282,20 @@ machine pass_access(
                                 }
                             }
                         },
-                        source.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+                        source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
+                        home.case_count != 0 && (source.access != |tags|::ACCESS_MUTABLE_BORROW || home.requirements.end != 0) -> false,
                         _ -> {
                             let field: u64 = path.segments[path.len - 1].value;
                             path.len = path.len - 1;
                             let index: u64 = |local_records|::field_position(locals, place, @path, field, true);
                             let slot: u64 = home.first +| index;
+                            let sum_leaf_ok: bool8 = home.case_count != 0 && home.live && !|local_records|::is_shared(locals, place) && (|local_records|::owns_root(
+                                locals,
+                                place
+                            ) || |local_records|::permits_loan(locals, place, source.access));
                             match {
-                                index >= home.count || slot >= locals.scalars.length || !|local_records|::pass_record(locals, place, source.access) -> false,
+                                index >= home.count || slot >= locals.scalars.length || (home.case_count == 0 && !|local_records|::pass_record(locals, place, source.access)) || (home.case_count != 0 && !sum_leaf_ok) ->
+                                    false,
                                 _ -> {
                                     input.projection = |inputs|::Projection {
                                         position: index + 1,
@@ -425,16 +433,49 @@ machine indexed_argument(
     let length: u64 = source.path.len;
     let outcome: bool8 = match {
         place == 0 || place > locals.slots.length || length == 0 || length > source.path.segments.length -> false,
-        source.access != |tags|::ACCESS_SHARED_BORROW || locals.open_reference != 0 || |local_records|::open_view_aliases(locals, place, true) -> false,
-        !|local_records|::path_prefix_all_fields(@source.path, length - 1, 0) || !|local_records|::pass_record(locals, place, source.access) -> false,
+        (source.access != |tags|::ACCESS_SHARED_BORROW && source.access != |tags|::ACCESS_MUTABLE_BORROW) || locals.open_reference != 0 || |local_records|::open_view_aliases(locals, place, source.access == |tags|::ACCESS_SHARED_BORROW) ->
+            false,
+        !(|local_records|::path_prefix_all_fields(@source.path, length - 1, 0) || (length == 3 && source.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source.path.segments[1].tag == |places|::SEG_FIELD)) || !|local_records|::pass_record(locals, place, source.access) ->
+            false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             let segment: |places|::StructuralPathSeg = source.path.segments[length - 1];
+            let is_record_2d: bool8 = length == 3 && source.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source.path.segments[1].tag == |places|::SEG_FIELD;
             input.element.index = segment.u64_a;
             input.element.obligation = segment.u64_b;
             match {
                 !home.live || home.referent != 0 || home.byte_view || home.case_count != 0 -> false,
                 segment.tag != |places|::SEG_RUNTIME_INDEX || segment.u64_a == 0 || segment.u64_b == 0 -> false,
+                is_record_2d -> {
+                    let outer_seg: |places|::StructuralPathSeg = source.path.segments[0];
+                    let field_id: u64 = source.path.segments[1].field_index as u64;
+                    let member: |local_records|::Member = |local_records|::home_record_element_member(locals, place, field_id, true);
+                    let inner_extent: u64 = member.array_dims[0] as u64;
+                    let position: u64 = member.first -| home.first;
+                    match {
+                        outer_seg.u64_a == 0 || outer_seg.u64_b == 0 || outer_seg.u64_b == segment.u64_b || field_id == 0 -> false,
+                        home.extent == 0 || home.record_element == 0 || home.fields_per_element == 0 || home.requirements.end != 0 -> false,
+                        member.id == 0 || member.nested || member.array_rank != 1 || inner_extent == 0 || member.width != inner_extent -> false,
+                        member.element_storage == 0 || member.first < home.first || member.first >= locals.scalars.length -> false,
+                        position +| inner_extent > home.fields_per_element -> false,
+                        _ -> {
+                            input.element.outer_index = outer_seg.u64_a;
+                            input.element.outer_obligation = outer_seg.u64_b;
+                            input.element.outer_fixed_extent = home.extent;
+                            input.element.outer_element_fields = home.fields_per_element;
+                            input.element.fixed_extent = inner_extent;
+                            input.storage = member.element_storage;
+                            input.projection = |inputs|::Projection {
+                                position: position +| 1,
+                                owner_width: |local_records|::field_span(home),
+                                ..
+                            };
+                            input.primitive = locals.scalars[member.first];
+                            input.count = 1;
+                            true
+                        }
+                    }
+                },
                 length == 1 && home.element.tag != 0 -> {
                     input.element.fixed_extent = home.extent;
                     input.storage = home.element_storage;
@@ -602,11 +643,19 @@ public machine read_inputs(
                                 && |sets|::contains (locals.copies, source.place) && !|local_records|::open_view_aliases(locals, source.place, true)
                                 && |local_records|::pass_record(locals, source.place, |tags|::ACCESS_SHARED_BORROW),
                         transfer && source.path.len == 0 && source.access == |tags|::ACCESS_OWNED && |local_records|::is_open_view(locals, source.place) -> {
-                            (|local_records|::stable_view_backing(locals, source.place) || (|sets|::contains (
+                            let ok_view_transfer: bool8 = (home.view_mutable || |local_records|::stable_view_backing(locals, source.place) || (|sets|::contains (
                                 locals.writable_parameters,
                                 |local_records|::view_root(locals, source.place)
                             ) && |local_records|::straight_view_loans(locals))) && !|local_records|::has_child_view(locals, source.place, true)
-                                && |local_records|::pass_record(locals, source.place, source.access)
+                                && |local_records|::pass_record(locals, source.place, source.access);
+                            match ok_view_transfer && home.view_mutable {
+                                true -> {
+                                    |local_records|::note_joined_view_origin(locals, source.place);
+                                    |local_records|::close_open_view(locals, source.place);
+                                },
+                                false -> {}
+                            };
+                            ok_view_transfer
                         },
                         _ -> pass_access(locals, @source, @mutable value, !transfer)
                     };

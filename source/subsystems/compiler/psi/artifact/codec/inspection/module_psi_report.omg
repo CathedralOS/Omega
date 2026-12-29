@@ -964,7 +964,7 @@ machine sum_machines_sync_stats(
                 || row.contract.published_may_block;
             match has_trailing {
                 true -> {
-                    match row.contract.published_may_block && !row.contract.published_may_suspend && !row.contract.declared_must_block && !row.contract.declared_must_suspend {
+                    match (row.contract.published_may_block || row.contract.published_may_suspend) && !row.contract.declared_must_block && !row.contract.declared_must_suspend {
                         true -> {
                             state.may_block_rows = state.may_block_rows +| 1u64;
                         },

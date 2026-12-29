@@ -69,15 +69,21 @@ public machine result_predicates(
                                 body.operation_count
                             );
                             let proof: ViewProof = ViewProof { length: true, prefixes: prefixes, .. };
-                            match |local_records|::is_shared(locals, place) && check_returns(locals, table, blocks, rows, body, proof) && publish_length(
-                                    bytes,
+                            match (|local_records|::is_shared(locals, place) || (place > 0 && place <= locals.slots.length && locals.slots[place - 1].byte_view
+                                    && slot == 1 && |sets|::contains (locals.writable_parameters, place))) && check_returns(
+                                    locals,
                                     table,
                                     blocks,
                                     rows,
                                     body,
-                                    place,
-                                    slot
-                                ) {
+                                    proof
+                                ) && publish_length(bytes, table, blocks, rows, body, place, slot) {
+                                false -> false,
+                                true -> result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, operations, body, remaining - 1)
+                            }
+                        },
+                        |conditions|::Term::Constant { bits } -> {
+                            match check_constant_length(locals, table, blocks, indices, operations, body, bits) && publish_constant_length(table, body, bits) {
                                 false -> false,
                                 true -> result_predicates(bytes, cursor_position, locals, table, blocks, rows, indices, operations, body, remaining - 1)
                             }
@@ -94,6 +100,431 @@ public machine result_predicates(
         }
     };
     outcome
+}
+
+machine publish_constant_length(
+    table: @mutable |scalar|::ScalarBlocks,
+    body: @mutable |scalar|::ScalarBodyResult,
+    bits: u64
+) -> bool8 {
+    let first: u64 = table.returns.count;
+    let scalar_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let outcome: bool8 = match {
+        body.result_bound.fields.count != 0 -> true,
+        first >= table.returns.rows.length || first + 1 >= table.returns.rows.length -> false,
+        _ -> {
+            table.returns.rows[first] = |ranges|::ScalarInterval { .. };
+            table.returns.rows[first + 1] = |ranges|::ScalarInterval {
+                valid: true,
+                ty: scalar_type,
+                lo: bits as i128,
+                hi: bits as i128,
+                ..
+            };
+            table.returns.count = first + 2;
+            body.result_bound.fields = |results|::Span { first: first, count: 2 };
+            true
+        }
+    };
+    outcome
+}
+
+machine check_constant_length(
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    blocks: @[|scalar|::ScalarBlock],
+    indices: @[|scalar|::RuntimeIndex],
+    operations: @[|scalar|::ScalarOperation],
+    body: @|scalar|::ScalarBodyResult,
+    expected: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        !body.record_result.view || body.record_result.storage == 0 -> false,
+        body.first_block > blocks.length || body.block_count > blocks.length - body.first_block -> false,
+        body.operation_count > operations.length -> false,
+        _ -> scan_returns(locals, table, blocks, indices, operations, body, expected, false, body.block_count)
+    };
+    outcome
+
+    machine find_producer(
+        operations: @[|scalar|::ScalarOperation],
+        place: u64,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= operations.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> limit,
+            operations[index].left == place && (operations[index].kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operations[index].kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || operations[index].kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || operations[index].kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE) ->
+                index,
+            _ -> find_producer(operations, place, index + 1, limit)
+        }
+    }
+
+    machine count_preds(
+        blocks: @[|scalar|::ScalarBlock],
+        body: @|scalar|::ScalarBodyResult,
+        target_block_id: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let bslot: u64 = body.first_block +| (remaining -| 1);
+        let outcome: u64 = match {
+            remaining == 0 -> acc,
+            bslot >= blocks.length -> 2u64,
+            _ -> {
+                let pred: |scalar|::ScalarBlock = blocks[bslot];
+                let hits: u64 = match pred.exit {
+                    |scalar|::ScalarExit::Jump { successor } ->
+                        match successor.target == target_block_id {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                        (
+                            match when_true.target == target_block_id {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                        ) +| (
+                            match when_false.target == target_block_id {
+                                true -> 1u64,
+                                false -> 0u64
+                            }
+                        ),
+                    |scalar|::ScalarExit::StructuralCase { .. } -> 2u64,
+                    _ -> 0u64
+                };
+                count_preds(blocks, body, target_block_id, remaining - 1, acc +| hits)
+            }
+        };
+        outcome
+    }
+
+    machine block_guard_eq(
+        blocks: @[|scalar|::ScalarBlock],
+        operations: @[|scalar|::ScalarOperation],
+        body: @|scalar|::ScalarBodyResult,
+        target_block_id: u64,
+        value_id: u64,
+        remaining: u64
+    ) -> |ranges|::ScalarInterval
+        requires body.operation_count <= operations.length
+        terminates by remaining
+    {
+        let none_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        let bslot: u64 = body.first_block +| (remaining -| 1);
+        let outcome: |ranges|::ScalarInterval = match {
+            remaining == 0 || bslot >= blocks.length -> none_iv,
+            _ -> {
+                let pred: |scalar|::ScalarBlock = blocks[bslot];
+                let hit: |ranges|::ScalarInterval = match pred.exit {
+                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false as _ } ->
+                        match when_true.target == target_block_id {
+                            true -> match_eq_guard(operations, body.operation_count, condition, value_id, 0),
+                            false -> none_iv
+                        },
+                    _ -> none_iv
+                };
+                match hit.valid {
+                    true -> hit,
+                    false -> block_guard_eq(blocks, operations, body, target_block_id, value_id, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine match_eq_guard(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        cond_id: u64,
+        wanted_val: u64,
+        index: u64
+    ) -> |ranges|::ScalarInterval
+        requires index <= limit && limit <= operations.length
+        terminates by limit - index
+    {
+        let none_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        let outcome: |ranges|::ScalarInterval = match index == limit {
+            true -> none_iv,
+            false -> {
+                let op: |scalar|::ScalarOperation = operations[index];
+                match op.result.id == cond_id && op.kind == |scalar|::INTEGER_EQUAL {
+                    true -> {
+                        let other: u64 = match {
+                            op.left == wanted_val -> op.right,
+                            op.right == wanted_val -> op.left,
+                            _ -> 0u64
+                        };
+                        match other != 0u64 {
+                            true -> eval_const(operations, limit, other, 0u64, 0u64, 4u64),
+                            false -> none_iv
+                        }
+                    },
+                    false -> match_eq_guard(operations, limit, cond_id, wanted_val, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine eval_leaf(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        val_id: u64,
+        guard_val: u64,
+        guard_bits: u64,
+        depth: u64
+    ) -> |ranges|::ScalarInterval
+        requires limit <= operations.length
+        terminates by depth
+    {
+        let none_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        let outcome: |ranges|::ScalarInterval = match depth == 0 {
+            true -> none_iv,
+            false -> {
+                let slot: u64 = find_val_op(operations, limit, val_id, 0);
+                match {
+                    guard_val != 0 && val_id == guard_val ->
+                        |ranges|::ScalarInterval {
+                            valid: true,
+                            ty: |scalar|::unsigned_type(64),
+                            lo: guard_bits as i128,
+                            hi: guard_bits as i128,
+                            ..
+                        },
+                    slot >= limit -> none_iv,
+                    operations[slot].kind == |scalar|::INTEGER_CONSTANT -> {
+                        let op: |scalar|::ScalarOperation = operations[slot];
+                        match !op.result.scalar_type.signed || op.constant <= 9223372036854775807u64 {
+                            true -> |ranges|::ScalarInterval {
+                                    valid: true,
+                                    ty: op.result.scalar_type,
+                                    lo: op.constant as i128,
+                                    hi: op.constant as i128,
+                                    ..
+                                },
+                            false -> none_iv
+                        }
+                    },
+                    operations[slot].kind == |structural|::OP_INTEGER_EXACT_CAST ->
+                        eval_leaf(operations, limit, operations[slot].left, guard_val, guard_bits, depth - 1),
+                    _ -> none_iv
+                }
+            }
+        };
+        outcome
+    }
+
+    machine eval_const(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        val_id: u64,
+        guard_val: u64,
+        guard_bits: u64,
+        depth: u64
+    ) -> |ranges|::ScalarInterval
+        requires limit <= operations.length
+        terminates by depth
+    {
+        let none_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+        let outcome: |ranges|::ScalarInterval = match depth == 0 {
+            true -> none_iv,
+            false -> {
+                let slot: u64 = find_val_op(operations, limit, val_id, 0);
+                match {
+                    slot < limit && operations[slot].kind == |structural|::OP_INTEGER_EXACT_CAST ->
+                        eval_const(operations, limit, operations[slot].left, guard_val, guard_bits, depth - 1),
+                    slot < limit && operations[slot].kind == |structural|::OP_EXACT_INTEGER_ADD -> {
+                        let op: |scalar|::ScalarOperation = operations[slot];
+                        let lhs: |ranges|::ScalarInterval = eval_leaf(operations, limit, op.left, guard_val, guard_bits, depth - 1);
+                        let rhs: |ranges|::ScalarInterval = eval_leaf(operations, limit, op.right, guard_val, guard_bits, depth - 1);
+                        match lhs.valid && rhs.valid && lhs.lo == lhs.hi && rhs.lo == rhs.hi && lhs.lo >= 0i128 && rhs.lo >= 0i128 && lhs.lo <= 1000000000i128
+                                && rhs.lo <= 1000000000i128 {
+                            true -> |ranges|::ScalarInterval {
+                                    valid: true,
+                                    ty: op.result.scalar_type,
+                                    lo: lhs.lo + rhs.lo,
+                                    hi: lhs.lo + rhs.lo,
+                                    ..
+                                },
+                            false -> none_iv
+                        }
+                    },
+                    _ -> eval_leaf(operations, limit, val_id, guard_val, guard_bits, depth)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_val_op(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        val_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= limit && limit <= operations.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> limit,
+            operations[index].result.id == val_id -> index,
+            _ -> find_val_op(operations, limit, val_id, index + 1)
+        }
+    }
+
+    machine prove_one_return(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        indices: @[|scalar|::RuntimeIndex],
+        operations: @[|scalar|::ScalarOperation],
+        body: @|scalar|::ScalarBodyResult,
+        block_id: u64,
+        place: u64,
+        expected: u64
+    ) -> bool8
+        requires body.first_block <=
+        blocks.length && body.block_count <=
+        blocks.length - body.first_block && body.operation_count <= operations.length
+    {
+        let prod: u64 = find_producer(operations, place, 0, body.operation_count);
+        let outcome: bool8 = match {
+            place == 0 || place > locals.slots.length || prod >= body.operation_count -> false,
+            !locals.slots[place - 1].view_subrange ->
+                (operations[prod].kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operations[prod].kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW)
+                    && operations[prod].constant == expected,
+            operations[prod].kind != |structural|::OP_BYTE_SEQUENCE_SUBSLICE && operations[prod].kind != |structural|::OP_ELEMENT_VIEW_SUBSLICE -> false,
+            _ -> {
+                let rt: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, indices, operations[prod].runtime_index_slot);
+                let s_plain: |ranges|::ScalarInterval = eval_const(operations, body.operation_count, rt.value, 0u64, 0u64, 6u64);
+                let e_plain: |ranges|::ScalarInterval = eval_const(operations, body.operation_count, rt.end, 0u64, 0u64, 6u64);
+                let plain_ok: bool8 = s_plain.valid && e_plain.valid && s_plain.lo == s_plain.hi && e_plain.lo == e_plain.hi && s_plain.lo >= 0i128
+                    && e_plain.lo >= s_plain.lo && (e_plain.lo - s_plain.lo) == (expected as i128);
+                match plain_ok {
+                    true -> true,
+                    false -> {
+                        // Also check a unique Conditional equality guard entering this return block (e.g. `index == 0 -> 0..index+2`).
+                        let guard_op: u64 = find_guard_param(operations, body.operation_count, rt.end, 6u64);
+                        let unique_pred: bool8 = block_id != body.entry_block && count_preds(blocks, body, block_id, body.block_count, 0u64) == 1u64;
+                        let g_iv: |ranges|::ScalarInterval = match guard_op != 0u64 && unique_pred {
+                            true -> block_guard_eq(blocks, operations, body, block_id, guard_op, body.block_count),
+                            false -> |ranges|::ScalarInterval { .. }
+                        };
+                        match g_iv.valid && g_iv.lo == g_iv.hi && g_iv.lo >= 0i128 && g_iv.lo <= 1000000000i128 {
+                            false -> false,
+                            true -> {
+                                let g_bits: u64 = g_iv.lo as u64;
+                                let s2: |ranges|::ScalarInterval = eval_const(operations, body.operation_count, rt.value, guard_op, g_bits, 6u64);
+                                let e2: |ranges|::ScalarInterval = eval_const(operations, body.operation_count, rt.end, guard_op, g_bits, 6u64);
+                                s2.valid && e2.valid && s2.lo == s2.hi && e2.lo == e2.hi && s2.lo >= 0i128 && e2.lo >= s2.lo && (e2.lo - s2.lo) == (expected as i128)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_leaf_param(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        val_id: u64,
+        depth: u64
+    ) -> u64
+        requires limit <= operations.length
+        terminates by depth
+    {
+        let outcome: u64 = match depth == 0 {
+            true -> 0u64,
+            false -> {
+                let slot: u64 = find_val_op(operations, limit, val_id, 0);
+                match {
+                    slot >= limit -> val_id,
+                    operations[slot].kind == |structural|::OP_INTEGER_EXACT_CAST -> find_leaf_param(operations, limit, operations[slot].left, depth - 1),
+                    _ -> 0u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_guard_param(
+        operations: @[|scalar|::ScalarOperation],
+        limit: u64,
+        val_id: u64,
+        depth: u64
+    ) -> u64
+        requires limit <= operations.length
+        terminates by depth
+    {
+        let outcome: u64 = match depth == 0 {
+            true -> 0u64,
+            false -> {
+                let slot: u64 = find_val_op(operations, limit, val_id, 0);
+                match {
+                    slot >= limit -> val_id,
+                    operations[slot].kind == |scalar|::INTEGER_CONSTANT -> 0u64,
+                    operations[slot].kind == |structural|::OP_INTEGER_EXACT_CAST -> find_guard_param(operations, limit, operations[slot].left, depth - 1),
+                    operations[slot].kind == |structural|::OP_EXACT_INTEGER_ADD -> {
+                        let left_p: u64 = find_leaf_param(operations, limit, operations[slot].left, depth - 1);
+                        match left_p != 0u64 {
+                            true -> left_p,
+                            false -> find_leaf_param(operations, limit, operations[slot].right, depth - 1)
+                        }
+                    },
+                    _ -> 0u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_returns(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        indices: @[|scalar|::RuntimeIndex],
+        operations: @[|scalar|::ScalarOperation],
+        body: @|scalar|::ScalarBodyResult,
+        expected: u64,
+        found: bool8,
+        remaining: u64
+    ) -> bool8
+        requires body.first_block <=
+        blocks.length && body.block_count <=
+        blocks.length - body.first_block && body.operation_count <= operations.length
+        terminates by remaining
+    {
+        let bslot: u64 = body.first_block +| (remaining -| 1);
+        let outcome: bool8 = match {
+            remaining == 0 -> found,
+            bslot >= blocks.length -> false,
+            _ -> {
+                let incoming: |scalar|::ScalarBlock = blocks[bslot];
+                let place: u64 = match incoming.exit {
+                    |scalar|::ScalarExit::ReturnStructural { source,.. } -> source,
+                    _ -> 0u64
+                };
+                match place == 0u64 {
+                    true -> scan_returns(locals, table, blocks, indices, operations, body, expected, found, remaining - 1),
+                    false ->
+                        match prove_one_return(locals, table, blocks, indices, operations, body, incoming.id, place, expected) {
+                            false -> false,
+                            true -> scan_returns(locals, table, blocks, indices, operations, body, expected, true, remaining - 1)
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Publish the field's declared range after proving the equality on
@@ -344,8 +775,10 @@ machine survives_return(
         root == 0 || root > locals.count || root > locals.slots.length -> false,
         (mask != 0 || proof.length) && locals.slots[place - 1].from_call -> false,
         proof.length ->
-            locals.slots[place - 1].byte_view && !locals.slots[place - 1].view_mutable && (|sets|::contains (proof.prefixes, place) || (!locals.slots[place - 1].view_subrange
-                && |sets|::contains (known, root))),
+            locals.slots[place - 1].byte_view && (!locals.slots[place - 1].view_mutable || (root <= parameters && |sets|::contains (
+                locals.writable_parameters,
+                root
+            ))) && (|sets|::contains (proof.prefixes, place) || (!locals.slots[place - 1].view_subrange && |sets|::contains (known, root))),
         (mask & |byte_rules|::BYTE_PREDICATE_VALID_UTF8) != 0 && locals.slots[place - 1].view_subrange && (locals.slots[place - 1].view_predicates & |byte_rules|::BYTE_PREDICATE_ASCII_ONLY) == 0 ->
             false,
         mask != 0 && (locals.slots[place - 1].view_predicates & mask) == mask && !locals.slots[place - 1].view_mutable && (locals.slots[root - 1].byte_literal || (root <= parameters && (|local_records|::is_shared(locals, root) || locals.slots[root - 1].byte_view))) ->
@@ -354,6 +787,7 @@ machine survives_return(
             (|local_records|::is_shared(locals, root) || (proof.local && |sets|::contains (locals.readable_parameters, root) && !locals.slots[place - 1].view_mutable))
                 && covered_bytes(@body.layout, locals.slots[root - 1], locals.slots[place - 1], mask),
         locals.slots[root - 1].byte_literal -> mask == 0 && !locals.slots[root - 1].view_mutable,
+        locals.slots[place - 1].view_mutable -> mask == 0 && root <= parameters && |sets|::contains (locals.writable_parameters, root),
         root <= parameters -> |local_records|::is_shared(locals, root) || (locals.slots[root - 1].byte_view && !locals.slots[root - 1].view_mutable),
         _ -> |sets|::contains (known, root)
     };
@@ -672,7 +1106,7 @@ machine check_returns(
                 match {
                     place > locals.count || place > locals.slots.length -> false,
                     place == 0 -> check(locals, table, blocks, rows, body, proof, known, resolved, remaining - 1),
-                    !locals.slots[place - 1].byte_view || locals.slots[place - 1].view_mutable -> false,
+                    !locals.slots[place - 1].byte_view -> false,
                     _ -> {
                         let origins: |sets|::PlaceSet = match resolved {
                             true -> known,
@@ -707,9 +1141,10 @@ public machine bind_call(
     let index: u64 = arguments.first as u64;
     let outcome: bool8 = match {
         place == 0 || place > locals.count || place > locals.slots.length || locals.open_reference != 0 -> false,
-        !locals.slots[place - 1].byte_view || locals.slots[place - 1].view_mutable || !locals.slots[place - 1].live -> false,
+        !locals.slots[place - 1].byte_view || !locals.slots[place - 1].live -> false,
         arguments.count != 1 || index >= records.count || index >= rows.length -> false,
         _ -> {
+            let result_mutable: bool8 = locals.slots[place - 1].view_mutable;
             let argument: |inputs|::Input = rows[index];
             let source: u64 = argument.place;
             let projected: bool8 = argument.projection.position != 0;
@@ -718,16 +1153,19 @@ public machine bind_call(
                 true -> |inputs|::projected_width(argument),
                 false -> 0
             };
+            let access_ok: bool8 = match result_mutable {
+                true -> argument.access == |tags|::ACCESS_MUTABLE_BORROW,
+                false -> argument.access == |tags|::ACCESS_SHARED_BORROW
+            };
             match {
                 source == 0 || source > locals.slots.length -> false,
                 source == place || source > locals.count || !locals.slots[source - 1].live -> false,
-                argument.access != |tags|::ACCESS_SHARED_BORROW || argument.reference || argument.via != 0 || argument.element.index != 0 || argument.element.fixed_extent != 0 ->
-                    false,
+                !access_ok || argument.reference || argument.via != 0 || argument.element.index != 0 || argument.element.fixed_extent != 0 -> false,
                 projected && (locals.slots[source - 1].byte_view || argument.projection.owner_width != locals.slots[source - 1].count || argument.storage == 0 || width == 0 || first >= argument.projection.owner_width || width > argument.projection.owner_width - first) ->
                     false,
-                locals.slots[source - 1].view_mutable -> false,
-                projected && |local_records|::open_view_conflicts_borrow_range(locals, source, first, width, false) -> false,
-                !projected && |local_records|::open_view_conflicts_borrow(locals, source, false) -> false,
+                !result_mutable && locals.slots[source - 1].view_mutable -> false,
+                projected && |local_records|::open_view_conflicts_borrow_range(locals, source, first, width, result_mutable) -> false,
+                !projected && |local_records|::open_view_conflicts_borrow(locals, source, result_mutable) -> false,
                 _ -> {
                     locals.slots[place - 1].origin = source;
                     locals.slots[place - 1].origin_first = first;
@@ -1129,7 +1567,6 @@ public machine establish_byte_view(
                 |local_records|::open_view_conflicts_borrow_range(locals, place, member.first, member.width, writable) -> false,
                 writable && (|local_records|::is_shared(locals, place) || !|requirements|::independent_range(bytes, locals, place, member.first, member.width)) ->
                     false,
-                writable && !|local_records|::mark_range(locals, place, member.first, member.width) -> false,
                 !mark_address(locals, layout, records, record_rows, place, entry) -> false,
                 !|local_records|::establish(produced, operation.id, locals).live -> false,
                 !|local_records|::add_open_view(locals, result) -> false,
