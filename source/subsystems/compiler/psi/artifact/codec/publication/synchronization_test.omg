@@ -1625,6 +1625,7 @@ machine expected_policy_wire_operation(
         46u8 -> true,
         50u8 -> true,
         62u8 -> true,
+        66u8 -> true,
         68u8 -> true,
         69u8 -> true,
         70u8 -> true,
@@ -1652,6 +1653,7 @@ public machine test_wire_tag_policy_and_sync_classifiers()
     crashes? Trap
 {
     // Mirrors `#29478` (`fc8865ec3`) positive/negative twins and `admission.rs:445-482`.
+    require_true(|synchronization|::is_policy_wire_operation(66u8)); // StructuralCaseMembership
     require_true(|synchronization|::is_policy_wire_operation(117u8)); // EstablishPrimitiveLocal
     require_true(|synchronization|::is_policy_wire_operation(116u8)); // WriteOnlyPrimitiveStore (restricted)
     require_true(|synchronization|::is_policy_wire_operation(124u8)); // MoveStructuralValue
