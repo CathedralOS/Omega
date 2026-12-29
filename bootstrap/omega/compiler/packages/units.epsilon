@@ -801,14 +801,24 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
         self.parser.retain_unit_namespace(source, unit, self.parser.sources.units[unit].path);
         transition self.parser.status {
             OmegaParserStatus::Complete -> reparse_deferred_parse(headers)
-            _ -> {}
+            OmegaParserStatus::Parsing -> {}
+            OmegaParserStatus::LexicalFailure -> {}
+            OmegaParserStatus::SyntaxFailure -> {}
+            OmegaParserStatus::Incomplete -> {}
+            OmegaParserStatus::ResourceFailure -> {}
+            OmegaParserStatus::InternalFailure -> {}
         }
     }
     machine reparse_deferred_parse(headers: OmegaParser) {
         self.parse_construction_file_deferred(source, unit, OmegaUnitPreflight::DemandedUnitsAccepted);
         transition self.parser.status {
             OmegaParserStatus::Complete -> reparse_deferred_collect(headers)
-            _ -> {}
+            OmegaParserStatus::Parsing -> {}
+            OmegaParserStatus::LexicalFailure -> {}
+            OmegaParserStatus::SyntaxFailure -> {}
+            OmegaParserStatus::Incomplete -> {}
+            OmegaParserStatus::ResourceFailure -> {}
+            OmegaParserStatus::InternalFailure -> {}
         }
     }
     machine reparse_deferred_collect(headers: OmegaParser) {
