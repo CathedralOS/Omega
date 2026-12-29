@@ -264,7 +264,7 @@ fn installed_core_joins_two_owned_vacant_regions_only_under_its_contract() {
 data Window [linear] {
     base: address;
     length: u64;
-    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
+    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
 }
 machine join(
     left: Window,
@@ -281,8 +281,8 @@ requires
         false -> left_base
     };
     let merged_length: u64 = left_length + right_length;
-    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, merged_base, merged_length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
-        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(move left_region, move right_region);
+    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, merged_base, merged_length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
+        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(move left_region, move right_region);
     Window { base: merged_base, length: merged_length, region: move merged }
 }
 machine main() {}"#;
@@ -300,7 +300,7 @@ requires |ranges|::no_wrap(self.base, self.length)
 {
     base: address;
     length: u64;
-    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
+    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
 }
 machine rejoin(
     whole: Window,
@@ -314,11 +314,11 @@ requires requested <= whole.length
         true -> base,
         false -> base + requested
     };
-    let parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length> =
-        |ranges|::split_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length, requested, right_base, right_length>(move r);
+    let parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length> =
+        |ranges|::split_vacant::<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, length, requested, right_base, right_length>(move r);
     let { left, right } = move parts;
-    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
-        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length, base, length>(move left, move right);
+    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
+        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length, base, length>(move left, move right);
     Window { base: base, length: length, region: move merged }
 }
 machine main() {}"#;
@@ -477,8 +477,8 @@ machine main() {}"#;
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
     let source = r#"use {omega}/language/core/memory/region.omg as ranges;
 machine forward(
-    parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64>
-) -> |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64> {
+    parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64>
+) -> |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::Access::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64> {
     let { left, right } = parts;
     |ranges|::VacantRegionParts { left: left, right: right }
 }

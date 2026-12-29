@@ -25,7 +25,7 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 
 pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
-    leaf_types: Arc<[&'a StructuralTypeDeclaration]>, // Filtered subset of primitive scalar and byte-sequence declarations shared across worker threads.
+    leaf_types: Arc<[&'a StructuralTypeDeclaration]>, // Filtered subset of primitive scalar, atomic cell and byte-sequence declarations shared across worker threads.
     reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>, // Precomputed transitive closure shared across worker threads.
     home_layouts: Arc<DenseIdMap<StructuralTypeId, TargetStructuralHomeLayout>>, // Precomputed value home layouts indexed by structural type.
     machine_signatures: RefCell<
@@ -184,7 +184,9 @@ impl<'a> StructuralTypeLookup<'a> {
             .filter(|declaration| {
                 matches!(
                     declaration.shape,
-                    StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_)
+                    StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::ByteSequence(_)
                 )
             })
             .collect::<Vec<_>>()

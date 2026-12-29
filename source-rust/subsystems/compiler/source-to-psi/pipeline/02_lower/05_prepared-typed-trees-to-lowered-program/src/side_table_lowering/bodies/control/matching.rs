@@ -1705,11 +1705,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Err(pattern_refusal("unresolved sum case pattern in dispatch"))
     }
 
-    pub(super) fn bind_irrefutable_subject(
-        &mut self,
-        subject_binding: ExpressionHandle,
-        subject_expression: &Expression,
-    ) -> Checked<Option<Statement>> {
+    fn subject_binding_name(&self, subject_binding: ExpressionHandle) -> Checked<String> {
         let ExpressionNode::Name { members, .. } =
             self.context.syntax.expressions.expression(subject_binding)
         else {
@@ -1730,7 +1726,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .at_machine(self.machine_id),
             );
         };
-        let binding_name = ident.as_str(self.context.syntax).to_owned();
+        Ok(ident.as_str(self.context.syntax).to_owned())
+    }
+
+    pub(super) fn bind_scalar_pattern(
+        &mut self,
+        binding: ExpressionHandle,
+        subject: &Expression,
+    ) -> Checked<()> {
+        let ExpressionKind::Slot(slot) = subject.kind else {
+            return Err(
+                Unserved::Transition("scalar binding requires a saved subject")
+                    .at_machine(self.machine_id),
+            );
+        };
+        let name = self.subject_binding_name(binding)?;
+        let symbol = self
+            .context
+            .effective_expression_symbol(self.active_spec, binding)
+            .map(symbol_resolved_trees::side_table::SymbolId::raw);
+        self.scope.bind_formal(slot, symbol, name);
+        Ok(())
+    }
+
+    pub(super) fn bind_irrefutable_subject(
+        &mut self,
+        subject_binding: ExpressionHandle,
+        subject_expression: &Expression,
+    ) -> Checked<Option<Statement>> {
+        let binding_name = self.subject_binding_name(subject_binding)?;
         if binding_name == "_" {
             return Ok(None);
         }

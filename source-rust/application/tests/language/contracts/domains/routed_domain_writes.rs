@@ -872,7 +872,7 @@ fn a_checked_provider_reads_only_permitted_bytes_while_updating_a_record() {
          public data Counter {{ value: u32; }}\n\
          public data Status [copy] {{ case Updated; case Failed; }}\n\
          public boundary trait Change {{ machine update(counter: @mutable Counter, bytes: @[u8]) -> Status blocks? reaches |unsafe|::ForeignCodeExecution; }}\n\
-         public Provider satisfies Change {{ machine update(counter: @mutable Counter, bytes: @[u8]) -> Status blocks? {{ transition bytes.length == 2 && bytes[0] == 7 {{ true -> {{ counter.value = 9; Status::Updated }}, false -> Status::Failed }} }} }}\n\
+         public Provider satisfies Change {{ machine update(counter: @mutable Counter, bytes: @[u8]) -> Status blocks? {{ let result: Status = match bytes.length == 2 && bytes[0] == 7 {{ true -> {{ counter.value = 9; Status::Updated }}, false -> Status::Failed }}; result }} }}\n\
          machine forward(counter: @mutable Counter, bytes: @[u8]) -> Status blocks? reaches |unsafe|::ForeignCodeExecution {{ blocks? Change::update(counter, bytes) }}\n\
          public machine main() blocks? reaches |unsafe|::ForeignCodeExecution crashes? Trap {{\n\
              let fixed: Ticket in Stamped = stamp(Ticket {{ amount: [7, 9] }});\n\
@@ -907,7 +907,7 @@ fn checked_provider_reads_a_shared_scalar_slice_and_respects_its_lender() {
          public data Counter {{ value: u32; }}\n\
          data Input {{ base: u64; }}\n\
          public boundary trait Change {{ machine update(counter: @mutable Counter, values: @[u32]) -> bool8 reaches |unsafe|::ForeignCodeExecution; }}\n\
-         public Provider satisfies Change {{ machine update(counter: @mutable Counter, values: @[u32]) -> bool8 {{ transition values.length > 0 {{ true -> {{ counter.value = values[0]; true }}, false -> false }} }} }}\n\
+         public Provider satisfies Change {{ machine update(counter: @mutable Counter, values: @[u32]) -> bool8 {{ let result: bool8 = match values.length > 0 {{ true -> {{ counter.value = values[0]; true }}, false -> false }}; result }} }}\n\
          machine forward(counter: @mutable Counter, values: @[u32]) -> bool8 {{ Change::update(counter, values) }}\n\
          machine read_native(counter: @mutable Counter, input: Input) -> bool8 {{ let values: @[u32] = |unsafe|::borrow_slice_at::<u32>(input.base, 2); Change::update(counter, values) }}\n\
          machine forward_native(counter: @mutable Counter, input: Input) -> bool8 {{ let values: @[u32] = |unsafe|::borrow_slice_at::<u32>(input.base, 2); verify(counter, values) }}\n\
@@ -1011,7 +1011,7 @@ fn a_checked_host_provider_can_write_only_the_unprotected_slice_through_a_helper
         "use {{omega}}/language/core/authority/presentation_authority.omg as presentation;\n{declarations}\n\
          public data Counter [copy] {{ value: u32; }}\n\
          public boundary trait Change {{ machine update(counters: @mutable [Counter]) -> bool8 reaches |presentation|::WindowManagement; }}\n\
-         public Provider satisfies Change {{ machine update(counters: @mutable [Counter]) -> bool8 {{ transition counters.length > 0 {{ true -> {{ counters[0].value = 9; true }}, false -> false }} }} }}\n\
+         public Provider satisfies Change {{ machine update(counters: @mutable [Counter]) -> bool8 {{ let result: bool8 = match counters.length > 0 {{ true -> {{ counters[0].value = 9; true }}, false -> false }}; result }} }}\n\
          machine forward(counters: @mutable [Counter]) -> bool8 reaches |presentation|::WindowManagement {{ Change::update(counters) }}\n\
          public machine main() reaches |presentation|::WindowManagement crashes? Trap {{\n\
              let zero: Counter = Counter {{ value: 0 }};\n\
