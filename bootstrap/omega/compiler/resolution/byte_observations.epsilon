@@ -17,6 +17,8 @@ data OmegaByteObservation {
     case LeadingZerosU32;
     case SwapBytesU64;
     case SwapBytesU32;
+    case CountOnesU64;
+    case CountOnesU32;
 }
 
 machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item: OmegaMachineSyntax) -> OmegaByteObservation {
@@ -86,6 +88,18 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine bswap32(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "swap_bytes_u32") {
             1 -> integer_sig(32, OmegaByteObservation::SwapBytesU32)
+            _ -> popcnt64(name)
+        }
+    }
+    machine popcnt64(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "count_ones_u64") {
+            1 -> integer_sig(64, OmegaByteObservation::CountOnesU64)
+            _ -> popcnt32(name)
+        }
+    }
+    machine popcnt32(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "count_ones_u32") {
+            1 -> integer_sig(32, OmegaByteObservation::CountOnesU32)
             _ -> OmegaByteObservation::Absent
         }
     }

@@ -1,5 +1,5 @@
 format 1
-packed 3012085 f526fd294797b8cc019108bdfa219c3088b282b414d95694e48307b5afd6b122
+packed 3065592 3924b6077927db3ecbf5a5cf1b8bbdf5b87acf0df0f0ae4433e7f1a8c39beda2
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,7 +8,7 @@ member 34931 parser/unit_set.epsilon
 member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 28283 scalar_compilation.epsilon
+member 28830 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115545 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
@@ -44,8 +44,8 @@ member 2629 packages/parameters.epsilon
 member 4884 checking/storage/terminal_loans.epsilon
 member 6692 checking/arithmetic/policy_operators.epsilon
 member 17382 alpha/values/policy_operators.epsilon
-member 14068 resolution/byte_observations.epsilon
-member 15666 alpha/values/byte_observations.epsilon
+member 14616 resolution/byte_observations.epsilon
+member 17660 alpha/values/byte_observations.epsilon
 member 57883 resolution/type_aliases.epsilon
 member 10018 checking/storage/stores.epsilon
 member 24133 checking/patterns/transition_blocks.epsilon
@@ -56,7 +56,7 @@ member 45034 checking/patterns/case_matches.epsilon
 member 12934 alpha/control/emit_case_match.epsilon
 member 18791 parser/type_operands.epsilon
 member 11563 packages/build/link_syntax.epsilon
-member 4506 checking/patterns/record_patterns.epsilon
+member 5617 checking/patterns/record_patterns.epsilon
 member 15517 resolution/services/abstract_requirements.epsilon
 member 14515 checking/calls/statement_calls.epsilon
 member 1472 alpha/control/statement_calls.epsilon
@@ -76,6 +76,7 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 82703 checking/generics/monomorphize.epsilon
-member 41074 alpha/values/virtual_memory.epsilon
+member 83287 checking/generics/monomorphize.epsilon
+member 47724 alpha/values/virtual_memory.epsilon
 member 28971 alpha/values/blake3_alpha.epsilon
+member 42073 alpha/values/page_slab_alpha.epsilon

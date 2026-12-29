@@ -272,6 +272,9 @@ data OmegaVmCallKind {
     case None;
     case PagesAllocateZeroed;
     case PagesAllocateBytes;
+    case PagesAllocateEmptyZeroed;
+    case PagesAdviseNoHugePages;
+    case PagesBorrowFirst;
     case PagesAsSlice;
     case PagesAsMutSlice;
     case PagesReleasePlain;
@@ -284,6 +287,20 @@ data OmegaVmCallKind {
     case Blake3PushOneBlock;
     case Blake3UpdateNonfinalGroup;
     case Blake3HashBatch;
+    case SlabForgetZeroed;
+    case SlabSplitZeroedExtent;
+    case SlabMergeExtents;
+    case SlabEmptyAtAddress;
+    case SlabRetireEmpty;
+    case SlabAsSlice;
+    case SlabAsMutSlice;
+    case SlabAdoptZeroed;
+    case SlabRetirePlain;
+    case SlabSplit;
+    case SlabAllocZeroedSlab;
+    case SlabDeallocateExtent;
+    case SlabAllocHetero8;
+    case SlabReleaseHetero8;
 }
 
 data OmegaVmCallPlan {
@@ -590,6 +607,8 @@ data OmegaScalarCompiler {
     vm_zero_label: i32;
     blake3_compress_label: i32;
     blake3_g_label: i32;
+    slab_hetero_strides: [OmegaMonoArgs; 128];
+    slab_hetero_count: i32;
     vm_expr_plans: [OmegaVmCallPlan; 65536];
     vm_stmt_plans: [OmegaVmCallPlan; 16384];
 }

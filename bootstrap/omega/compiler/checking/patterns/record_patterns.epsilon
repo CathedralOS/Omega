@@ -8,12 +8,33 @@ machine OmegaScalarCompiler::check_pattern_subject(
     let value: i32 = self.parser.local_data_statements[slot].initial_value;
     transition pattern.path_member_count {
         0 -> record(value, self.expression_type(source, owner, state, before, self.pattern_operand(value)))
-        1 -> named(value, self.parser.members[pattern.first_path_member])
-        _ -> unsupported()
+        _ -> named_span(value, self.parser.members[pattern.first_path_member].start,
+            self.parser.members[pattern.first_path_member + pattern.path_member_count - 1].end)
     }
-    machine named(value: i32, name: OmegaRelativeSpan) {
-        let id: i32 = self.resolve_data(source, name.start, name.end);
-        transition id >= 0 { true -> record(value, 1000000 + id) _ -> unsupported() }
+    machine named_span(value: i32, start: i32, end: i32) {
+        let id: i32 = self.resolve_data(source, start, end);
+        transition id >= 0 {
+            true -> record(value, 1000000 + id)
+            _ -> named_generic(value, self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data))
+        }
+    }
+    machine named_generic(value: i32, generic_id: i32) {
+        transition (generic_id >= 0) && (generic_id < 16384) && (self.mono_data_tmpl_of_decl[generic_id] > 0) {
+            true -> match_generic(value, generic_id, self.expression_type(source, owner, state, before, self.pattern_operand(value)))
+            _ -> unsupported()
+        }
+    }
+    machine match_generic(value: i32, generic_id: i32, inferred: i32) {
+        transition (inferred >= 1000000) && (inferred < 1016384) {
+            true -> verify_generic(value, generic_id, inferred, self.mono_data_of_slot[inferred - 1000000])
+            _ -> unsupported()
+        }
+    }
+    machine verify_generic(value: i32, generic_id: i32, inferred: i32, inst_slot: i32) {
+        transition (inst_slot > 0) && (self.mono_data_instances[inst_slot - 1].owner == generic_id) {
+            true -> record(value, inferred)
+            _ -> unsupported()
+        }
     }
     machine record(value: i32, kind: i32) {
         transition (kind >= 1000000) && (kind < 1016384) {

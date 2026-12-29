@@ -743,7 +743,7 @@ public machine lemma_align16_divides(
         align == 2u64 -> {},
         align == 4u64 -> {},
         align == 8u64 -> {},
-        align == 16u64 -> {}
+        _ -> {}
     }
 }
 
