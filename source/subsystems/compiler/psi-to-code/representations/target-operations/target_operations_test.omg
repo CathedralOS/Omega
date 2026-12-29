@@ -1,4 +1,4 @@
-use {native_machine_forms}/entry.omg as entry_contract;
+use {native_machine_forms}/entry.omg;
 use {backend_native_body_plan}/body_plan.omg;
 use {backend_target}/target_profile.omg;
 use {function_identity}/function_identity.omg;
@@ -8,14 +8,14 @@ use {legalized_operations}/scalar_graph.omg;
 use {legalized_operations}/structural/structural_inputs.omg;
 use {legalized_operations}/structural/structural_step_walker.omg;
 use {legalized_operations}/validation.omg;
-use {native_machine_forms}/arithmetic.omg as arith;
-use {target_vocabulary}/identity/calling_and_foreign_identity.omg as cfid;
+use {native_machine_forms}/arithmetic.omg;
+use {target_vocabulary}/identity/calling_and_foreign_identity.omg;
 use {target_vocabulary}/identity/identity_codec.omg;
-use {target_vocabulary}/operations.omg as tvops;
-use {target_vocabulary}/facts/provenance.omg as prov;
-use {target_vocabulary}/values.omg as vals;
+use {target_vocabulary}/operations.omg as target_vocabulary_operations;
+use {target_vocabulary}/facts/provenance.omg;
+use {target_vocabulary}/values.omg;
 use model/control_flow.omg;
-use model/operations.omg as toops;
+use model/operations.omg;
 use target_operations.omg;
 
 public trait TargetOperationsTests {
@@ -37,18 +37,95 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
+machine make_target_function(
+    machine_id: u64,
+    attachment: u64,
+    entry_block: u64,
+    block_start: u64,
+    block_len: u64
+) -> |control_flow|::TargetFunctionDesc {
+    |control_flow|::TargetFunctionDesc {
+        machine_id: machine_id,
+        attachment: attachment,
+        entry_block: entry_block,
+        block_start: block_start,
+        block_len: block_len
     }
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine make_target_block(
+    block: u64,
+    struct_param_start: u64,
+    struct_param_len: u64,
+    op_start: u64,
+    op_len: u64,
+    terminator_kind: u8
+) -> |control_flow|::TargetControlBlock {
+    |control_flow|::TargetControlBlock {
+        block: block,
+        struct_param_start: struct_param_start,
+        struct_param_len: struct_param_len,
+        op_start: op_start,
+        op_len: op_len,
+        terminator_kind: terminator_kind
     }
+}
+
+machine make_structural_parameter(
+    place: u64,
+    position: u32,
+    structural_type: u64,
+    multiplicity: u8,
+    access: u8
+) -> |control_flow|::StructuralParameterDesc {
+    |control_flow|::StructuralParameterDesc {
+        place: place,
+        position: position,
+        structural_type: structural_type,
+        multiplicity: multiplicity,
+        access: access
+    }
+}
+
+machine make_structural_binding(
+    parameter: u64,
+    source_place: u64,
+    access: u8
+) -> |control_flow|::StructuralBindingDesc {
+    |control_flow|::StructuralBindingDesc {
+        parameter: parameter,
+        source_place: source_place,
+        access: access
+    }
+}
+
+machine make_plan_header(
+    target_arch: u8,
+    profile: u8,
+    entry_machine: u64,
+    function_count: u64
+) -> |target_operations|::TargetOperationPlanHeader {
+    |target_operations|::TargetOperationPlanHeader {
+        target_arch: target_arch,
+        profile: profile,
+        entry_machine: entry_machine,
+        function_count: function_count,
+        callback_argument_count: 0u64
+    }
+}
+
+machine make_closed_integer(
+    sign: u8,
+    bits: u16
+) -> |arithmetic|::ClosedIntegerDesc {
+    |arithmetic|::ClosedIntegerDesc { carrier: |arithmetic|::CARRIER_FIXED, sign: sign, bits: bits }
 }
 
 public machine test_plan_and_control_flow()
@@ -57,27 +134,9 @@ public machine test_plan_and_control_flow()
 {
     // TargetOperationPlan::function lookup.
     let functions: [|control_flow|::TargetFunctionDesc; 3] = [
-        |control_flow|::TargetFunctionDesc {
-            machine_id: 10u64,
-            attachment: 0u64,
-            entry_block: 1u64,
-            block_start: 0u64,
-            block_len: 2u64
-        },
-        |control_flow|::TargetFunctionDesc {
-            machine_id: 25u64,
-            attachment: 9u64,
-            entry_block: 3u64,
-            block_start: 2u64,
-            block_len: 1u64
-        },
-        |control_flow|::TargetFunctionDesc {
-            machine_id: 42u64,
-            attachment: 0u64,
-            entry_block: 3u64,
-            block_start: 3u64,
-            block_len: 0u64
-        }
+        make_target_function(10u64, 0u64, 1u64, 0u64, 2u64),
+        make_target_function(25u64, 9u64, 3u64, 2u64, 1u64),
+        make_target_function(42u64, 0u64, 3u64, 3u64, 0u64)
     ];
     require_true(|target_operations|::function(@functions[..], 10u64) == 1u64);
     require_true(|target_operations|::function(@functions[..], 25u64) == 2u64);
@@ -85,53 +144,14 @@ public machine test_plan_and_control_flow()
 
     // TargetControlBlock::structural_parameter & graph_operation_count.
     let blocks: [|control_flow|::TargetControlBlock; 3] = [
-        |control_flow|::TargetControlBlock {
-            block: 1u64,
-            struct_param_start: 0u64,
-            struct_param_len: 2u64,
-            op_start: 0u64,
-            op_len: 4u64,
-            terminator_kind: |control_flow|::TERM_JUMP
-        },
-        |control_flow|::TargetControlBlock {
-            block: 2u64,
-            struct_param_start: 2u64,
-            struct_param_len: 1u64,
-            op_start: 4u64,
-            op_len: 3u64,
-            terminator_kind: |control_flow|::TERM_RETURN
-        },
-        |control_flow|::TargetControlBlock {
-            block: 3u64,
-            struct_param_start: 0u64,
-            struct_param_len: 0u64,
-            op_start: 7u64,
-            op_len: 5u64,
-            terminator_kind: |control_flow|::TERM_RETURN_SCALAR
-        }
+        make_target_block(1u64, 0u64, 2u64, 0u64, 4u64, |control_flow|::TERM_JUMP),
+        make_target_block(2u64, 2u64, 1u64, 4u64, 3u64, |control_flow|::TERM_RETURN),
+        make_target_block(3u64, 0u64, 0u64, 7u64, 5u64, |control_flow|::TERM_RETURN_SCALAR)
     ];
     let parameters: [|control_flow|::StructuralParameterDesc; 3] = [
-        |control_flow|::StructuralParameterDesc {
-            place: 100u64,
-            position: 0u32,
-            structural_type: 1u64,
-            multiplicity: 0u8,
-            access: |tvops|::ACCESS_OWNED
-        },
-        |control_flow|::StructuralParameterDesc {
-            place: 101u64,
-            position: 1u32,
-            structural_type: 2u64,
-            multiplicity: 0u8,
-            access: |tvops|::ACCESS_SHARED
-        },
-        |control_flow|::StructuralParameterDesc {
-            place: 200u64,
-            position: 0u32,
-            structural_type: 3u64,
-            multiplicity: 1u8,
-            access: |tvops|::ACCESS_EXCLUSIVE
-        }
+        make_structural_parameter(100u64, 0u32, 1u64, 0u8, |target_vocabulary_operations|::ACCESS_OWNED),
+        make_structural_parameter(101u64, 1u32, 2u64, 0u8, |target_vocabulary_operations|::ACCESS_SHARED),
+        make_structural_parameter(200u64, 0u32, 3u64, 1u8, |target_vocabulary_operations|::ACCESS_EXCLUSIVE)
     ];
     require_true(|control_flow|::structural_parameter(blocks[0], @parameters[..], 100u64) == 1u64);
     require_true(|control_flow|::structural_parameter(blocks[0], @parameters[..], 101u64) == 2u64);
@@ -142,16 +162,8 @@ public machine test_plan_and_control_flow()
 
     // TargetControlSuccessor::structural_binding.
     let bindings: [|control_flow|::StructuralBindingDesc; 2] = [
-        |control_flow|::StructuralBindingDesc {
-            parameter: 300u64,
-            source_place: 10u64,
-            access: |tvops|::ACCESS_SHARED
-        },
-        |control_flow|::StructuralBindingDesc {
-            parameter: 301u64,
-            source_place: 11u64,
-            access: |tvops|::ACCESS_OWNED
-        }
+        make_structural_binding(300u64, 10u64, |target_vocabulary_operations|::ACCESS_SHARED),
+        make_structural_binding(301u64, 11u64, |target_vocabulary_operations|::ACCESS_OWNED)
     ];
     let successor: |control_flow|::TargetControlSuccessor = |control_flow|::TargetControlSuccessor {
         psi_edge: 5u64,
@@ -164,36 +176,36 @@ public machine test_plan_and_control_flow()
     require_true(|control_flow|::structural_binding(successor, @bindings[..], 999u64) == 0u64);
 
     // TargetStructuralCaseSource accessors (Home vs Parameter).
-    let home_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
-        kind: |tvops|::HOME_SUM,
-        shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+    let home_layout: |target_vocabulary_operations|::TargetStructuralHomeLayout = |target_vocabulary_operations|::TargetStructuralHomeLayout {
+        kind: |target_vocabulary_operations|::HOME_SUM,
+        shape: |target_vocabulary_operations|::ValueShape { byte_size: 16u32, alignment: 8u16 },
         sum_layout_digest: 77u64
     };
-    let parameter_layout: |tvops|::TargetStructuralHomeLayout = |tvops|::TargetStructuralHomeLayout {
-        kind: |tvops|::HOME_AGGREGATE,
-        shape: |tvops|::ValueShape { byte_size: 24u32, alignment: 8u16 },
+    let parameter_layout: |target_vocabulary_operations|::TargetStructuralHomeLayout = |target_vocabulary_operations|::TargetStructuralHomeLayout {
+        kind: |target_vocabulary_operations|::HOME_AGGREGATE,
+        shape: |target_vocabulary_operations|::ValueShape { byte_size: 24u32, alignment: 8u16 },
         sum_layout_digest: 0u64
     };
-    let home_req: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
-        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
+    let home_requirement: |target_vocabulary_operations|::TargetStructuralHomeRequirement = |target_vocabulary_operations|::TargetStructuralHomeRequirement {
+        origin_kind: |target_vocabulary_operations|::HOME_ORIGIN_OP_RESULT,
         operation_or_block_id: 7u64,
         place_id: 50u64,
         structural_type_id: 60u64,
         multiplicity: 0u8,
-        block_param_access: |tvops|::ACCESS_OWNED,
+        block_param_access: |target_vocabulary_operations|::ACCESS_OWNED,
         claim_count: 0u32,
         layout: home_layout
     };
     let source_home: |control_flow|::TargetStructuralCaseSource = |control_flow|::TargetStructuralCaseSource {
         kind: |control_flow|::CASE_SRC_HOME,
-        home: home_req,
+        home: home_requirement,
         param_place: 0u64,
         param_structural_type: 0u64,
         param_layout: parameter_layout
     };
     let source_parameter: |control_flow|::TargetStructuralCaseSource = |control_flow|::TargetStructuralCaseSource {
         kind: |control_flow|::CASE_SRC_BORROWED_PARAMETER,
-        home: home_req,
+        home: home_requirement,
         param_place: 80u64,
         param_structural_type: 90u64,
         param_layout: parameter_layout
@@ -206,13 +218,12 @@ public machine test_plan_and_control_flow()
     require_true(|control_flow|::case_source_layout(source_parameter).shape.byte_size == 24u32);
 
     // Header smoke check using TargetProfile tag.
-    let header: |target_operations|::TargetOperationPlanHeader = |target_operations|::TargetOperationPlanHeader {
-        target_arch: |target_profile|::ARCH_AARCH64,
-        profile: |target_profile|::PROFILE_MACOS_ARM64,
-        entry_machine: 10u64,
-        function_count: 3u64,
-        callback_argument_count: 0u64
-    };
+    let header: |target_operations|::TargetOperationPlanHeader = make_plan_header(
+        |target_profile|::ARCH_AARCH64,
+        |target_profile|::PROFILE_MACOS_ARM64,
+        10u64,
+        3u64
+    );
     require_true(|target_operations|::plan_has_profile(header) && header.entry_machine == 10u64);
 }
 
@@ -294,125 +305,122 @@ public machine test_operation_result_and_home_queries()
     satisfies TargetOperationsTests::run
     crashes? Trap
 {
-    let home: |tvops|::TargetStructuralHomeRequirement = |tvops|::TargetStructuralHomeRequirement {
-        origin_kind: |tvops|::HOME_ORIGIN_OP_RESULT,
+    let home: |target_vocabulary_operations|::TargetStructuralHomeRequirement = |target_vocabulary_operations|::TargetStructuralHomeRequirement {
+        origin_kind: |target_vocabulary_operations|::HOME_ORIGIN_OP_RESULT,
         operation_or_block_id: 12u64,
         place_id: 500u64,
         structural_type_id: 77u64,
         multiplicity: 1u8,
-        block_param_access: |tvops|::ACCESS_OWNED,
-        layout: |tvops|::TargetStructuralHomeLayout {
-            kind: |tvops|::HOME_AGGREGATE,
-            shape: |tvops|::ValueShape { byte_size: 16u32, alignment: 8u16 },
+        block_param_access: |target_vocabulary_operations|::ACCESS_OWNED,
+        layout: |target_vocabulary_operations|::TargetStructuralHomeLayout {
+            kind: |target_vocabulary_operations|::HOME_AGGREGATE,
+            shape: |target_vocabulary_operations|::ValueShape { byte_size: 16u32, alignment: 8u16 },
             ..
         },
         ..
     };
-    mutable operation: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_INSTALL_STATIC_INTERRUPT,
+    mutable operation: |operations|::TargetUnitOperationDesc = |operations|::TargetUnitOperationDesc {
+        kind: |operations|::OP_INSTALL_STATIC_INTERRUPT,
         psi_operation: 7u64,
         result_home: home,
         ..
     };
-    require_true(|toops|::installation_operation(@operation) == 7u64);
-    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    require_true(|operations|::installation_operation(@operation) == 7u64);
+    require_true(|operations|::structural_result_home(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
 
-    operation.kind = |toops|::OP_HOME_PRODUCER;
+    operation.kind = |operations|::OP_HOME_PRODUCER;
     operation.psi_operation = 12u64;
-    require_true(|toops|::installation_operation(@operation) == 0u64);
-    let storage: |toops|::StructuralHomeQuery = |toops|::structural_result_home(@operation);
+    require_true(|operations|::installation_operation(@operation) == 0u64);
+    let storage: |operations|::StructuralHomeQuery = |operations|::structural_result_home(@operation);
     require_true(storage.operation == 12u64 && storage.home.place_id == 500u64);
-    let produced: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    let produced: |operations|::StructuralResultQuery = |operations|::structural_result(@operation);
     require_true(produced.operation == 12u64 && produced.result.place == 500u64 && produced.result.structural_type == 77u64);
     require_true(produced.result.multiplicity == 1u8);
 
     operation.result_home.operation_or_block_id = 99u64;
     operation.result_home.place_id = 501u64;
-    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    require_true(|operations|::structural_result_home(@operation).operation == 12u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
 
-    operation.kind = |toops|::OP_IEEE_FLOAT_CLASSIFY;
+    operation.kind = |operations|::OP_IEEE_FLOAT_CLASSIFY;
     operation.psi_operation = 20u64;
-    let classification: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    let classification: |operations|::StructuralResultQuery = |operations|::structural_result(@operation);
     require_true(classification.operation == 20u64 && classification.result.place == 501u64);
-    operation.result_home.origin_kind = |tvops|::HOME_ORIGIN_BLOCK_PARAM;
-    require_true(|toops|::structural_result_home(@operation).operation == 20u64);
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.result_home.origin_kind = |target_vocabulary_operations|::HOME_ORIGIN_BLOCK_PARAM;
+    require_true(|operations|::structural_result_home(@operation).operation == 20u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
 
     // Even a matching home cannot supply a missing structural call result.
-    operation.kind = |toops|::OP_CALL_STRUCTURAL;
+    operation.kind = |operations|::OP_CALL_STRUCTURAL;
     operation.psi_operation = 12u64;
     operation.result_home = home;
-    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
-    operation.direct_result = |toops|::StructuralOperationResultDesc { place: 400u64, structural_type: 55u64, .. };
-    let call: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    require_true(|operations|::structural_result_home(@operation).operation == 12u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
+    operation.direct_result = |operations|::StructuralOperationResultDesc { place: 400u64, structural_type: 55u64, .. };
+    let call: |operations|::StructuralResultQuery = |operations|::structural_result(@operation);
     require_true(call.operation == 12u64 && call.result.place == 400u64);
-    operation.result_home = |tvops|::TargetStructuralHomeRequirement { .. };
-    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
-    require_true(|toops|::structural_result(@operation).result.place == 400u64);
+    operation.result_home = |target_vocabulary_operations|::TargetStructuralHomeRequirement { .. };
+    require_true(|operations|::structural_result_home(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).result.place == 400u64);
 
-    operation.kind = |toops|::OP_VIEW_SUBSLICE_OR_ESTABLISH;
+    operation.kind = |operations|::OP_VIEW_SUBSLICE_OR_ESTABLISH;
     operation.psi_operation = 30u64;
     operation.view_place = 400u64;
-    let view: |toops|::StructuralResultQuery = |toops|::structural_result(@operation);
+    let view: |operations|::StructuralResultQuery = |operations|::structural_result(@operation);
     require_true(view.operation == 30u64 && view.result.place == 400u64);
     operation.view_place = 401u64;
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
-    operation.kind = |toops|::OP_ESTABLISH_PRIMITIVE_OR_CONCAT;
-    require_true(|toops|::structural_result(@operation).operation == 30u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
+    operation.kind = |operations|::OP_ESTABLISH_PRIMITIVE_OR_CONCAT;
+    require_true(|operations|::structural_result(@operation).operation == 30u64);
     operation.direct_result.structural_type = 0u64;
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
 
-    operation.kind = |toops|::OP_OPTIONAL_HOME_PRODUCER;
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    operation.kind = |operations|::OP_OPTIONAL_HOME_PRODUCER;
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
     operation.result_home = home;
     operation.psi_operation = 12u64;
-    require_true(|toops|::structural_result(@operation).operation == 12u64);
-    operation.kind = |toops|::OP_BOUNDARY_OR_FOREIGN;
-    require_true(|toops|::structural_result(@operation).operation == 12u64);
+    require_true(|operations|::structural_result(@operation).operation == 12u64);
+    operation.kind = |operations|::OP_BOUNDARY_OR_FOREIGN;
+    require_true(|operations|::structural_result(@operation).operation == 12u64);
     operation.result_home.origin_kind = 99u8;
-    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
+    require_true(|operations|::structural_result_home(@operation).operation == 0u64);
     operation.result_home = home;
     operation.result_home.place_id = 0u64;
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
     operation.result_home = home;
     operation.psi_operation = 0u64;
-    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
-    require_true(|toops|::structural_result(@operation).result.place == 0u64);
+    require_true(|operations|::structural_result_home(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).result.place == 0u64);
 
     // CoreResidentStore / CoreResidentLoad / CoreResidentProject produce their result_home.
-    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_STORE));
-    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_LOAD));
-    require_true(|toops|::is_core_resident_operation(|toops|::OP_CORE_RESIDENT_PROJECT));
-    require_true(!|toops|::is_core_resident_operation(|toops|::OP_OTHER));
-    require_true(!|toops|::is_core_resident_operation(99u8));
+    require_true(|operations|::is_core_resident_operation(|operations|::OP_CORE_RESIDENT_STORE));
+    require_true(|operations|::is_core_resident_operation(|operations|::OP_CORE_RESIDENT_LOAD));
+    require_true(|operations|::is_core_resident_operation(|operations|::OP_CORE_RESIDENT_PROJECT));
+    require_true(!|operations|::is_core_resident_operation(|operations|::OP_OTHER));
+    require_true(!|operations|::is_core_resident_operation(99u8));
 
     operation.psi_operation = 12u64;
     operation.result_home = home;
-    operation.kind = |toops|::OP_CORE_RESIDENT_STORE;
-    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
-    require_true(|toops|::structural_result(@operation).result.place == 500u64);
-    operation.kind = |toops|::OP_CORE_RESIDENT_LOAD;
-    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
-    require_true(|toops|::structural_result(@operation).result.place == 500u64);
-    operation.kind = |toops|::OP_CORE_RESIDENT_PROJECT;
-    require_true(|toops|::structural_result_home(@operation).operation == 12u64);
-    require_true(|toops|::structural_result(@operation).result.place == 500u64);
+    operation.kind = |operations|::OP_CORE_RESIDENT_STORE;
+    require_true(|operations|::structural_result_home(@operation).operation == 12u64 && |operations|::structural_result(@operation).result.place == 500u64);
+    operation.kind = |operations|::OP_CORE_RESIDENT_LOAD;
+    require_true(|operations|::structural_result_home(@operation).operation == 12u64 && |operations|::structural_result(@operation).result.place == 500u64);
+    operation.kind = |operations|::OP_CORE_RESIDENT_PROJECT;
+    require_true(|operations|::structural_result_home(@operation).operation == 12u64 && |operations|::structural_result(@operation).result.place == 500u64);
 
     // Negative twin: unknown operation tag fails closed.
     operation.kind = 99u8;
-    require_true(|toops|::structural_result_home(@operation).operation == 0u64);
-    require_true(|toops|::structural_result(@operation).operation == 0u64);
+    require_true(|operations|::structural_result_home(@operation).operation == 0u64);
+    require_true(|operations|::structural_result(@operation).operation == 0u64);
 
     // CoreResident descriptor validation (positive and negative twins).
-    let store_ok: |toops|::CoreResidentStoreDesc = |toops|::CoreResidentStoreDesc {
+    mutable store_desc: |operations|::CoreResidentStoreDesc = |operations|::CoreResidentStoreDesc {
         psi_operation: 12u64,
         result_home: home,
         address: 41u64,
-        value: |vals|::CoreResidentValueSource {
-            kind: |vals|::CORE_RESIDENT_VALUE_SCALAR,
+        value: |values|::CoreResidentValueSource {
+            kind: |values|::CORE_RESIDENT_VALUE_SCALAR,
             primary_value_id: 42u64,
             byte_size: 8u32,
             ..
@@ -420,18 +428,11 @@ public machine test_operation_result_and_home_queries()
         result_byte_size: 16u32,
         result_alignment: 8u32
     };
-    require_true(|toops|::is_valid_core_resident_store(@store_ok));
-    let store_bad_source: |toops|::CoreResidentStoreDesc = |toops|::CoreResidentStoreDesc {
-        psi_operation: 12u64,
-        result_home: home,
-        address: 41u64,
-        value: |vals|::CoreResidentValueSource { kind: 99u8, primary_value_id: 42u64, byte_size: 8u32, .. },
-        result_byte_size: 16u32,
-        result_alignment: 8u32
-    };
-    require_true(!|toops|::is_valid_core_resident_store(@store_bad_source));
+    require_true(|operations|::is_valid_core_resident_store(@store_desc));
+    store_desc.value.kind = 99u8;
+    require_true(!|operations|::is_valid_core_resident_store(@store_desc));
 
-    let load_ok: |toops|::CoreResidentLoadDesc = |toops|::CoreResidentLoadDesc {
+    mutable load_desc: |operations|::CoreResidentLoadDesc = |operations|::CoreResidentLoadDesc {
         psi_operation: 13u64,
         result_home: home,
         address: 41u64,
@@ -440,23 +441,15 @@ public machine test_operation_result_and_home_queries()
         result_byte_size: 16u32,
         result_alignment: 8u32
     };
-    require_true(|toops|::is_valid_core_resident_load(@load_ok));
-    let load_bad_span: |toops|::CoreResidentLoadDesc = |toops|::CoreResidentLoadDesc {
-        psi_operation: 13u64,
-        result_home: home,
-        address: 41u64,
-        value_offset: 12u32,
-        value_byte_size: 8u32,
-        result_byte_size: 16u32,
-        result_alignment: 8u32
-    };
-    require_true(!|toops|::is_valid_core_resident_load(@load_bad_span));
+    require_true(|operations|::is_valid_core_resident_load(@load_desc));
+    load_desc.value_offset = 12u32;
+    require_true(!|operations|::is_valid_core_resident_load(@load_desc));
 
-    let proj_ok: |toops|::CoreResidentProjectDesc = |toops|::CoreResidentProjectDesc {
+    mutable project_desc: |operations|::CoreResidentProjectDesc = |operations|::CoreResidentProjectDesc {
         psi_operation: 14u64,
         result_home: home,
-        address_source: |vals|::CoreResidentAddressSource {
-            kind: |vals|::CORE_RESIDENT_ADDR_PINNED_FIELD,
+        address_source: |values|::CoreResidentAddressSource {
+            kind: |values|::CORE_RESIDENT_ADDR_PINNED_FIELD,
             source_place_id: 77u64,
             addr_offset: 0u32,
             field_byte_offset: 16u32,
@@ -465,15 +458,9 @@ public machine test_operation_result_and_home_queries()
         has_scalar_codec: false,
         scalar_codec: 0u64
     };
-    require_true(|toops|::is_valid_core_resident_project(@proj_ok));
-    let proj_bad: |toops|::CoreResidentProjectDesc = |toops|::CoreResidentProjectDesc {
-        psi_operation: 14u64,
-        result_home: home,
-        address_source: |vals|::CoreResidentAddressSource { kind: 99u8, source_place_id: 77u64, .. },
-        has_scalar_codec: false,
-        scalar_codec: 0u64
-    };
-    require_true(!|toops|::is_valid_core_resident_project(@proj_bad));
+    require_true(|operations|::is_valid_core_resident_project(@project_desc));
+    project_desc.address_source = |values|::CoreResidentAddressSource { kind: 99u8, source_place_id: 77u64, .. };
+    require_true(!|operations|::is_valid_core_resident_project(@project_desc));
 }
 
 public machine test_wired_body_plan_and_legalized_operations_entrypoints()
@@ -491,26 +478,12 @@ public machine test_wired_body_plan_and_legalized_operations_entrypoints()
     // Positive + fail-closed negative twin for legalized-operations alignment & exact cast carriers.
     let aligned_ok: |structural_inputs|::OptU32 = |target_operations|::align_structural_offset(13u32, 8u16);
     require_true(aligned_ok.some && aligned_ok.value == 16u32);
-    let aligned_zero: |structural_inputs|::OptU32 = |target_operations|::align_structural_offset(13u32, 0u16);
-    require_true(!aligned_zero.some);
-    let aligned_overflow: |structural_inputs|::OptU32 = |target_operations|::align_structural_offset(4294967295u32, 8u16);
-    require_true(!aligned_overflow.some);
+    require_true(!|target_operations|::align_structural_offset(13u32, 0u16).some);
+    require_true(!|target_operations|::align_structural_offset(4294967295u32, 8u16).some);
 
-    let i32_descriptor: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_SIGNED,
-        bits: 32u16
-    };
-    let u64_descriptor: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 64u16
-    };
-    let wide_bad: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 128u16
-    };
+    let i32_descriptor: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_SIGNED, 32u16);
+    let u64_descriptor: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 64u16);
+    let wide_bad: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 128u16);
     require_true(|target_operations|::exact_cast_carriers_supported(i32_descriptor, u64_descriptor));
     require_true(!|target_operations|::exact_cast_carriers_supported(i32_descriptor, wide_bad));
 }
@@ -520,7 +493,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     crashes? Trap
 {
     // 1. interrupt_geometry: valid vs zero-extent fail-closed
-    let integer_in: |interrupt_geometry|::InstalledInterruptInputs = |interrupt_geometry|::InstalledInterruptInputs {
+    mutable interrupt_in: |interrupt_geometry|::InstalledInterruptInputs = |interrupt_geometry|::InstalledInterruptInputs {
         table_bytes: 4096u32,
         gdt_bytes: 64u32,
         tss_bytes: 104u32,
@@ -539,26 +512,25 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         frame_tag_byte_offset: 0u32,
         frame_tag_byte_size: |target_profile|::CASE_TAG_BYTE_SIZE as u32
     };
-    let integer_ok: |interrupt_geometry|::InstalledInterruptOperandLayout = |target_operations|::derive_target_interrupt_layout(integer_in);
-    require_true(integer_ok.error == |interrupt_geometry|::INT_GEOM_OK && integer_ok.stack_stride == 16u32 && integer_ok.arrival_stride == 16u32);
-    mutable integer_bad: |interrupt_geometry|::InstalledInterruptInputs = integer_in;
-    integer_bad.table_bytes = 0u32;
-    require_true(|target_operations|::derive_target_interrupt_layout(integer_bad).error == |interrupt_geometry|::INT_GEOM_ERR_EXTENT);
+    let interrupt_ok: |interrupt_geometry|::InstalledInterruptOperandLayout = |target_operations|::derive_target_interrupt_layout(interrupt_in);
+    require_true(interrupt_ok.error == |interrupt_geometry|::INT_GEOM_OK && interrupt_ok.stack_stride == 16u32 && interrupt_ok.arrival_stride == 16u32);
+    interrupt_in.table_bytes = 0u32;
+    require_true(|target_operations|::derive_target_interrupt_layout(interrupt_in).error == |interrupt_geometry|::INT_GEOM_ERR_EXTENT);
 
     // 2. legalized_plan: lookup + total op count
     let functions: [|legalized_plan|::LegalizedFunctionSummary; 2] = [
         |legalized_plan|::LegalizedFunctionSummary { machine_id: 10u64, instruction_count: 7u64 },
         |legalized_plan|::LegalizedFunctionSummary { machine_id: 20u64, instruction_count: 5u64 }
     ];
-    let fsum_ok: |target_operations|::LegalizedFunctionLookupSummary = |target_operations|::lookup_legalized_function_and_count(@functions[..], 20u64);
-    require_true(fsum_ok.found && fsum_ok.function_index == 1u64 && fsum_ok.total_operations == 12u64);
+    let lookup_ok: |target_operations|::LegalizedFunctionLookupSummary = |target_operations|::lookup_legalized_function_and_count(@functions[..], 20u64);
+    require_true(lookup_ok.found && lookup_ok.function_index == 1u64 && lookup_ok.total_operations == 12u64);
     require_true(!|target_operations|::lookup_legalized_function_and_count(@functions[..], 99u64).found);
 
     // 3. reference_geometry: borrow crossing + storage bounds
     let no_elements: [|structural_inputs|::RuntimeElement; 0] = [];
     require_true(|target_operations|::verify_borrow_crossing_and_storage_access(
-        |tvops|::ACCESS_EXCLUSIVE,
-        |tvops|::ACCESS_SHARED,
+        |target_vocabulary_operations|::ACCESS_EXCLUSIVE,
+        |target_vocabulary_operations|::ACCESS_SHARED,
         false,
         16u32,
         8u32,
@@ -566,8 +538,8 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         @no_elements[..]
     ));
     require_true(!|target_operations|::verify_borrow_crossing_and_storage_access(
-        |tvops|::ACCESS_SHARED,
-        |tvops|::ACCESS_EXCLUSIVE,
+        |target_vocabulary_operations|::ACCESS_SHARED,
+        |target_vocabulary_operations|::ACCESS_EXCLUSIVE,
         false,
         16u32,
         8u32,
@@ -575,8 +547,8 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         @no_elements[..]
     ));
     require_true(!|target_operations|::verify_borrow_crossing_and_storage_access(
-        |tvops|::ACCESS_EXCLUSIVE,
-        |tvops|::ACCESS_SHARED,
+        |target_vocabulary_operations|::ACCESS_EXCLUSIVE,
+        |target_vocabulary_operations|::ACCESS_SHARED,
         false,
         16u32,
         12u32,
@@ -585,7 +557,7 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
     ));
 
     // 4. scalar_graph + validation
-    let sblocks: [|scalar_graph|::ScalarBlockHeader; 2] = [
+    let scalar_blocks: [|scalar_graph|::ScalarBlockHeader; 2] = [
         |scalar_graph|::ScalarBlockHeader {
             block_id: 1u64,
             instructions_start: 0u32,
@@ -599,11 +571,11 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
             terminator_index: 1u32
         }
     ];
-    let vblocks: [|validation|::LegalizedBlockRow; 2] = [
+    let validation_blocks: [|validation|::LegalizedBlockRow; 2] = [
         |validation|::LegalizedBlockRow { block_id: 1u64, instruction_count: 2u64 },
         |validation|::LegalizedBlockRow { block_id: 2u64, instruction_count: 3u64 }
     ];
-    let prods: [|validation|::StructuralProducerRow; 2] = [
+    let producers: [|validation|::StructuralProducerRow; 2] = [
         |validation|::StructuralProducerRow {
             place_id: 50u64,
             block_index: 0u64,
@@ -615,114 +587,82 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
             instruction_position: 2u64
         }
     ];
-    let gq: |target_operations|::LegalizedGraphQuerySummary = |target_operations|::find_legalized_scalar_block_and_producers(
-        @sblocks[..],
-        @vblocks[..],
-        @prods[..],
+    let graph_query: |target_operations|::LegalizedGraphQuerySummary = |target_operations|::find_legalized_scalar_block_and_producers(
+        @scalar_blocks[..],
+        @validation_blocks[..],
+        @producers[..],
         2u64,
         50u64
     );
-    require_true(gq.scalar_block_found && gq.scalar_block_index == 1u64 && gq.validation_block_found && gq.producer_start == 0u64 && gq.producer_end == 2u64);
+    require_true(graph_query.scalar_block_found && graph_query.scalar_block_index == 1u64 && graph_query.validation_block_found && graph_query.producer_start == 0u64
+        && graph_query.producer_end == 2u64);
 
     // 5. structural_step_walker
-    let rec_types: [|structural_step_walker|::TypeEntry; 2] = [
+    let record_types: [|structural_step_walker|::TypeEntry; 2] = [
         |structural_step_walker|::TypeEntry {
             id: 1u64,
             kind: |structural_step_walker|::TKind_RECORD,
             byte_size: 16u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
             fields_len: 1u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         },
         |structural_step_walker|::TypeEntry {
             id: 2u64,
             kind: |structural_step_walker|::TKind_SCALAR,
             byte_size: 8u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         }
     ];
-    let rec_fields: [|structural_step_walker|::FieldEntry; 1] = [|structural_step_walker|::FieldEntry { id: 10u64, identity: 10u64, is_erased: false, val_kind: |structural_step_walker|::FVAL_STRUCTURAL, child_type_id: 2u64, scalar_tag: 0u8, scalar_byte_size: 8u32, is_atomic: false, has_authored_offset: true, authored_offset: 8u32, field_byte_size: 8u32, field_alignment: 8u16, has_repeated_stride: false, repeated_stride: 0u32, has_stored_scalar: false, stored_scalar_tag: 0u8, stored_scalar_bytes: 0u32, is_fragmented: false, frag_byte_start: 0u32, frag_byte_len: 0u32, byte_seq_capacity: 0u64 }];
+    let record_fields: [|structural_step_walker|::FieldEntry; 1] = [|structural_step_walker|::FieldEntry { id: 10u64, identity: 10u64, val_kind: |structural_step_walker|::FVAL_STRUCTURAL, child_type_id: 2u64, scalar_byte_size: 8u32, has_authored_offset: true, authored_offset: 8u32, field_byte_size: 8u32, field_alignment: 8u16,.. }];
     let no_cases: [|structural_step_walker|::CaseEntry; 0] = [];
     let walk_steps: [|structural_step_walker|::StepSegment; 1] = [|structural_step_walker|::StepSegment { kind: |structural_step_walker|::STEP_FIELD, id_or_pos: 10u64, obligation: 0u64 }];
-    mutable output_elements: [|structural_inputs|::RuntimeElement; 2] = [
-        |structural_inputs|::RuntimeElement {
-            index: 0u64,
-            obligation: 0u64,
-            stride: 0u32,
-            has_extent: false,
-            extent: 0u64
-        },
-        |structural_inputs|::RuntimeElement {
-            index: 0u64,
-            obligation: 0u64,
-            stride: 0u32,
-            has_extent: false,
-            extent: 0u64
-        }
-    ];
+    mutable output_elements: [|structural_inputs|::RuntimeElement; 2];
     let walked: |structural_step_walker|::StorageWalkResult = |target_operations|::walk_and_validate_structural_storage_steps(
         1u64,
         @walk_steps[..],
-        @rec_types[..],
-        @rec_fields[..],
+        @record_types[..],
+        @record_fields[..],
         @no_cases[..],
         @mutable output_elements[..]
     );
     require_true(walked.ok && walked.selected_type_id == 2u64 && walked.byte_offset == 8u32);
 
     // 6. target_vocabulary facts across 8 modules
-    let accesses: [u8; 1] = [|tvops|::ACCESS_OWNED];
+    let accesses: [u8; 1] = [|target_vocabulary_operations|::ACCESS_OWNED];
     let roots: [u64; 3] = [1u64, 4u64, 9u64];
-    let case_slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
+    let case_slot: |values|::TargetCasePointerSlot = |values|::TargetCasePointerSlot {
         byte_offset: 8u32,
         index_start: 1u32,
         index_end: 4u32,
         scalar_descriptor: false
     };
-    let zero_dig: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
-    let entry: |entry_contract|::AdmittedEntry = |entry_contract|::AdmittedEntry::Published {
-        entry: |entry_contract|::PublishedEntry {
-            terminal: |function_identity|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_dig },
+    mutable zero_digest: [u8; 32];
+    let admitted_entry: |entry|::AdmittedEntry = |entry|::AdmittedEntry::Published {
+        entry: |entry|::PublishedEntry {
+            terminal: |function_identity|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: zero_digest },
             target_profile: |target_profile|::PROFILE_MACOS_ARM64,
             contract_entry: 0u64,
             schema_declaration: 1u32,
             schema_application: 1u32,
-            physical_source_digest: zero_dig
+            physical_source_digest: zero_digest
         }
     };
-    let vfacts: |target_operations|::TargetVocabularyFactsSummary = |target_operations|::verify_target_vocabulary_facts(
-        |tvops|::ATOMIC_LOAD,
-        |tvops|::ORDER_ACQUIRE,
+    let vocabulary_facts: |target_operations|::TargetVocabularyFactsSummary = |target_operations|::verify_target_vocabulary_facts(
+        |target_vocabulary_operations|::ATOMIC_LOAD,
+        |target_vocabulary_operations|::ORDER_ACQUIRE,
         @accesses[..],
         @roots[..],
         |target_profile|::PROFILE_MACOS_ARM64,
         42u64,
         case_slot,
-        @zero_dig,
-        entry,
+        @zero_digest,
+        admitted_entry,
         |target_profile|::PROFILE_MACOS_ARM64
     );
-    require_true(vfacts.atomic_legal && vfacts.publishes_abi && vfacts.roots_strictly_ordered && vfacts.owner_kind == |prov|::OWNER_OPERATION
-        && vfacts.case_slot_indices == 3u32 && vfacts.zero_digest_detected && vfacts.entry_matches_profile);
+    require_true(vocabulary_facts.atomic_legal && vocabulary_facts.publishes_abi && vocabulary_facts.roots_strictly_ordered && vocabulary_facts.owner_kind == |provenance|::OWNER_OPERATION
+        && vocabulary_facts.case_slot_indices == 3u32 && vocabulary_facts.zero_digest_detected && vocabulary_facts.entry_matches_profile);
 
     // 7. identity_codec + calling_and_foreign_identity + structural_identity BLAKE3 digest sensitivity
     let domain: [u8; 4] = [116u8, 111u8, 101u8, 0u8];
@@ -733,34 +673,42 @@ public machine test_wired_all_legalized_and_vocabulary_entrypoints()
         byte_size: 16u32,
         alignment: 8u16
     };
-    let u64_integer: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 64u16
-    };
-    let home1: |cfid|::WireScalarHomeReq = |cfid|::WireScalarHomeReq {
+    mutable scalar_home: |calling_and_foreign_identity|::WireScalarHomeReq = |calling_and_foreign_identity|::WireScalarHomeReq {
         defining_operation: 7u64,
         source_value: 1u64,
         scalar_tag: |identity_codec|::WIRE_SCALAR_INTEGER,
-        scalar_int: u64_integer,
+        scalar_int: make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 64u16),
         scalar_float_fmt: 0u8,
         scalar_callable_contract: 0u64,
         shape: shape
     };
-    let home2: |cfid|::WireScalarHomeReq = |cfid|::WireScalarHomeReq {
-        defining_operation: 8u64,
-        source_value: 1u64,
-        scalar_tag: |identity_codec|::WIRE_SCALAR_INTEGER,
-        scalar_int: u64_integer,
-        scalar_float_fmt: 0u8,
-        scalar_callable_contract: 0u64,
-        shape: shape
-    };
-    let d1: [u8; 32] = |target_operations|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
-    let d2: [u8; 32] = |target_operations|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home1, 1u8, |tvops|::ACCESS_SHARED);
-    let d3: [u8; 32] = |target_operations|::digest_target_identity_envelope(@domain[..], @roots[..], shape, home2, 1u8, |tvops|::ACCESS_SHARED);
-    require_true(|entry_contract|::digest32_eq(@d1, @d2));
-    require_true(!|entry_contract|::digest32_eq(@d1, @d3));
+    let digest_1: [u8; 32] = |target_operations|::digest_target_identity_envelope(
+        @domain[..],
+        @roots[..],
+        shape,
+        scalar_home,
+        1u8,
+        |target_vocabulary_operations|::ACCESS_SHARED
+    );
+    let digest_2: [u8; 32] = |target_operations|::digest_target_identity_envelope(
+        @domain[..],
+        @roots[..],
+        shape,
+        scalar_home,
+        1u8,
+        |target_vocabulary_operations|::ACCESS_SHARED
+    );
+    scalar_home.defining_operation = 8u64;
+    let digest_3: [u8; 32] = |target_operations|::digest_target_identity_envelope(
+        @domain[..],
+        @roots[..],
+        shape,
+        scalar_home,
+        1u8,
+        |target_vocabulary_operations|::ACCESS_SHARED
+    );
+    require_true(|entry|::digest32_eq(@digest_1, @digest_2));
+    require_true(!|entry|::digest32_eq(@digest_1, @digest_3));
 }
 
 public machine test_wired_target_operations_direct_modules_entrypoints()
@@ -769,90 +717,47 @@ public machine test_wired_target_operations_direct_modules_entrypoints()
 {
     // 1. control_flow via facade: graph_operation_count + structural_parameter hit & miss.
     let blocks: [|control_flow|::TargetControlBlock; 2] = [
-        |control_flow|::TargetControlBlock {
-            block: 1u64,
-            struct_param_start: 0u64,
-            struct_param_len: 1u64,
-            op_start: 0u64,
-            op_len: 3u64,
-            terminator_kind: |control_flow|::TERM_JUMP
-        },
-        |control_flow|::TargetControlBlock {
-            block: 2u64,
-            struct_param_start: 1u64,
-            struct_param_len: 0u64,
-            op_start: 3u64,
-            op_len: 4u64,
-            terminator_kind: |control_flow|::TERM_RETURN
-        }
+        make_target_block(1u64, 0u64, 1u64, 0u64, 3u64, |control_flow|::TERM_JUMP),
+        make_target_block(2u64, 1u64, 0u64, 3u64, 4u64, |control_flow|::TERM_RETURN)
     ];
     require_true(|target_operations|::target_control_graph_operation_count(@blocks[..], 0u64, 2u64) == 7u64);
     require_true(|target_operations|::target_control_graph_operation_count(@blocks[..], 5u64, 2u64) == 0u64);
-    let parameters: [|control_flow|::StructuralParameterDesc; 1] = [|control_flow|::StructuralParameterDesc { place: 42u64, position: 0u32, structural_type: 9u64, multiplicity: 1u8, access: |tvops|::ACCESS_SHARED }];
+    let parameters: [|control_flow|::StructuralParameterDesc; 1] = [make_structural_parameter(42u64, 0u32, 9u64, 1u8, |target_vocabulary_operations|::ACCESS_SHARED)];
     require_true(|target_operations|::lookup_target_structural_parameter(blocks[0u64], @parameters[..], 42u64) == 1u64);
     require_true(|target_operations|::lookup_target_structural_parameter(blocks[0u64], @parameters[..], 99u64) == 0u64);
 
     // 2. operations via facade: installation_operation + structural_result positive & fail-closed.
-    let install_operation: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_INSTALL_STATIC_INTERRUPT,
+    let install_operation: |operations|::TargetUnitOperationDesc = |operations|::TargetUnitOperationDesc {
+        kind: |operations|::OP_INSTALL_STATIC_INTERRUPT,
         psi_operation: 12u64,
-        view_place: 0u64,
-        direct_result: |toops|::StructuralOperationResultDesc { .. },
-        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
+        ..
     };
-    let call_operation_ok: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_CALL_STRUCTURAL,
+    mutable call_operation: |operations|::TargetUnitOperationDesc = |operations|::TargetUnitOperationDesc {
+        kind: |operations|::OP_CALL_STRUCTURAL,
         psi_operation: 15u64,
-        view_place: 0u64,
-        direct_result: |toops|::StructuralOperationResultDesc { place: 7u64, structural_type: 3u64, multiplicity: 1u8 },
-        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
-    };
-    let call_operation_bad: |toops|::TargetUnitOperationDesc = |toops|::TargetUnitOperationDesc {
-        kind: |toops|::OP_CALL_STRUCTURAL,
-        psi_operation: 15u64,
-        view_place: 0u64,
-        direct_result: |toops|::StructuralOperationResultDesc { place: 0u64, structural_type: 3u64, multiplicity: 1u8 },
-        result_home: |tvops|::TargetStructuralHomeRequirement { .. }
+        direct_result: |operations|::StructuralOperationResultDesc { place: 7u64, structural_type: 3u64, multiplicity: 1u8 },
+        ..
     };
     require_true(|target_operations|::query_target_unit_operation_installation(@install_operation) == 12u64);
-    require_true(|target_operations|::query_target_unit_operation_installation(@call_operation_ok) == 0u64);
-    let q_ok: |toops|::StructuralResultQuery = |target_operations|::query_target_unit_operation_result(@call_operation_ok);
-    let q_bad: |toops|::StructuralResultQuery = |target_operations|::query_target_unit_operation_result(@call_operation_bad);
-    require_true(q_ok.operation == 15u64 && q_ok.result.place == 7u64);
-    require_true(q_bad.operation == 0u64);
+    require_true(|target_operations|::query_target_unit_operation_installation(@call_operation) == 0u64);
+    let query_ok: |operations|::StructuralResultQuery = |target_operations|::query_target_unit_operation_result(@call_operation);
+    require_true(query_ok.operation == 15u64 && query_ok.result.place == 7u64);
+    call_operation.direct_result.place = 0u64;
+    require_true(|target_operations|::query_target_unit_operation_result(@call_operation).operation == 0u64);
 
     // 3. target_operations via facade: plan_has_profile + function lookup positive & fail-closed.
-    let header_ok: |target_operations|::TargetOperationPlanHeader = |target_operations|::TargetOperationPlanHeader {
-        target_arch: |target_profile|::ARCH_X86_64,
-        profile: |target_profile|::PROFILE_MACOS_ARM64,
-        entry_machine: 10u64,
-        function_count: 1u64,
-        callback_argument_count: 0u64
-    };
-    let header_none: |target_operations|::TargetOperationPlanHeader = |target_operations|::TargetOperationPlanHeader {
-        target_arch: |target_profile|::ARCH_X86_64,
-        profile: |target_profile|::PROFILE_NONE,
-        entry_machine: 10u64,
-        function_count: 1u64,
-        callback_argument_count: 0u64
-    };
-    require_true(|target_operations|::plan_has_profile(header_ok));
-    require_true(!|target_operations|::plan_has_profile(header_none));
+    mutable header: |target_operations|::TargetOperationPlanHeader = make_plan_header(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::PROFILE_MACOS_ARM64,
+        10u64,
+        1u64
+    );
+    require_true(|target_operations|::plan_has_profile(header));
+    header.profile = |target_profile|::PROFILE_NONE;
+    require_true(!|target_operations|::plan_has_profile(header));
     let functions: [|control_flow|::TargetFunctionDesc; 2] = [
-        |control_flow|::TargetFunctionDesc {
-            machine_id: 10u64,
-            attachment: 0u64,
-            entry_block: 1u64,
-            block_start: 0u64,
-            block_len: 2u64
-        },
-        |control_flow|::TargetFunctionDesc {
-            machine_id: 20u64,
-            attachment: 0u64,
-            entry_block: 0u64,
-            block_start: 0u64,
-            block_len: 0u64
-        }
+        make_target_function(10u64, 0u64, 1u64, 0u64, 2u64),
+        make_target_function(20u64, 0u64, 0u64, 0u64, 0u64)
     ];
     require_true(|target_operations|::function(@functions[..], 10u64) == 1u64);
     require_true(|target_operations|::function(@functions[..], 20u64) == 0u64);
