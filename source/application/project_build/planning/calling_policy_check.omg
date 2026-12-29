@@ -1091,43 +1091,50 @@ machine scan_all_pages_calling_policies(
                         match start <= used && len <= used - start {
                             false -> POLICY_CHECK_ERR_INVALID_POLICY,
                             true -> {
-                                let occ_pool: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(resolved);
-                                let tspan: |symbols|::SymbolSpan = additional_bindings[page_index].type_syms;
-                                let page_type_syms: @[u32] = match tspan.start <= occ_pool.length && tspan.length <= occ_pool.length - tspan.start {
-                                    true -> @occ_pool[tspan.start..tspan.start + tspan.length],
-                                    false -> @occ_pool[..0u64]
-                                };
-                                let step: u8 = scan_page_calling_policies(
-                                    @inputs_pool[start..start + len],
-                                    @scratch_parsed.roots,
-                                    additional_bindings[page_index].module_scope,
-                                    page_type_syms,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    collect_attachments,
-                                    attachments,
-                                    attachment_count
-                                );
-                                match step == POLICY_CHECK_OK {
-                                    true ->
-                                        scan_additional(
-                                            inputs,
-                                            inputs_pool,
-                                            used,
-                                            additional_view,
-                                            additional_bindings,
-                                            scratch_parsed,
+                                let page_end: u64 = start +| len;
+                                match start <= page_end && page_end <= inputs_pool.length {
+                                    false -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                    true -> {
+                                        let page_source: @[u8] = @inputs_pool[start..page_end];
+                                        let occ_pool: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(resolved);
+                                        let tspan: |symbols|::SymbolSpan = additional_bindings[page_index].type_syms;
+                                        let page_type_syms: @[u32] = match tspan.start <= occ_pool.length && tspan.length <= occ_pool.length - tspan.start {
+                                            true -> @occ_pool[tspan.start..tspan.start + tspan.length],
+                                            false -> @occ_pool[..0u64]
+                                        };
+                                        let step: u8 = scan_page_calling_policies(
+                                            page_source,
+                                            @scratch_parsed.roots,
+                                            additional_bindings[page_index].module_scope,
+                                            page_type_syms,
                                             resolved,
                                             typed,
                                             prepared,
                                             collect_attachments,
                                             attachments,
-                                            attachment_count,
-                                            page_count,
-                                            page_index + 1u64
-                                        ),
-                                    false -> step
+                                            attachment_count
+                                        );
+                                        match step == POLICY_CHECK_OK {
+                                            true ->
+                                                scan_additional(
+                                                    inputs,
+                                                    inputs_pool,
+                                                    used,
+                                                    additional_view,
+                                                    additional_bindings,
+                                                    scratch_parsed,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    collect_attachments,
+                                                    attachments,
+                                                    attachment_count,
+                                                    page_count,
+                                                    page_index + 1u64
+                                                ),
+                                            false -> step
+                                        }
+                                    }
                                 }
                             }
                         }

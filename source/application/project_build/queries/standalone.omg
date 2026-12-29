@@ -1064,6 +1064,7 @@ machine finish_owner_invocation(
 ) -> |receiver|::Invocation
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let members: @[|member|::Entry] = |request|::members_slice(sources);
