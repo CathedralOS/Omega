@@ -54,11 +54,8 @@ public machine scalar_record(
         id > input.structural_type_count || id > input.structural_types.length -> false,
         _ -> {
             let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
-            row.id == id && row.shape_tag == |type_wire|::TAG_RECORD_PACKED && !row.has_erased_lifetimes && scalar_fields(
-                input,
-                row.first_field,
-                row.field_count
-            )
+            row.id == id && (row.shape_tag == |type_wire|::TAG_RECORD_PACKED || row.shape_tag == |type_wire|::TAG_RECORD_TARGET_LAYOUT) && !row.has_erased_lifetimes
+                && scalar_fields(input, row.first_field, row.field_count)
         }
     };
     outcome
@@ -156,7 +153,8 @@ public machine admits_storage(
                     row.shape_tag == |type_wire|::TAG_BYTE_SEQUENCE ->
                         native && row.has_target_access && row.target_access == |field_wire|::TAG_ACCESS_SHARED_BORROW,
                     row.shape_tag == |type_wire|::TAG_FIXED_ARRAY -> child(reached, id, row.target_type),
-                    row.shape_tag == |type_wire|::TAG_RECORD_PACKED -> fields(input, native, false, reached, id, row.first_field, row.field_count),
+                    row.shape_tag == |type_wire|::TAG_RECORD_PACKED || row.shape_tag == |type_wire|::TAG_RECORD_TARGET_LAYOUT ->
+                        fields(input, native, false, reached, id, row.first_field, row.field_count),
                     row.shape_tag == |type_wire|::TAG_SUM -> cases(input, native, reached, id, row.first_case, row.case_count),
                     _ -> false
                 };

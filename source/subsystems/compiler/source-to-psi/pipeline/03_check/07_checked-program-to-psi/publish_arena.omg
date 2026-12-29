@@ -5765,7 +5765,7 @@ machine copy_retained_input_tables_b(
     ) && copy_rows::<|at|::RequiredStorage>(
         |dyn|::as_slice::<|at|::RequiredStorage>(@source.layouts.layout_storage),
         @mutable target.layouts.storage[..],
-        st.layouts_target_count
+        st.layouts_field_count
     ) && copy_rows::<u64>(|dyn|::as_slice::<u64>(@source.layouts.layout_retired), @mutable target.layouts.retired[..], st.layouts_retired_count)
         && copy_rows::<|at|::BitFragmentRec>(
         |dyn|::as_slice::<|at|::BitFragmentRec>(@source.layouts.layout_fragments),

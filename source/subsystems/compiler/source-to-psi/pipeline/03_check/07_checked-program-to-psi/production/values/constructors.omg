@@ -4,6 +4,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
+use production/selected_layouts.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
@@ -36,7 +37,12 @@ public machine case_identity(
                         entry_id == 0 || entry_slot >= input.structural_type_count || entry_slot >= input.structural_types.length -> 0,
                         input.structural_types[entry_slot].id != entry_id -> 0,
                         _ -> {
-                            let owner: u32 = |types|::type_data_a(@typed.pool, type_id);
+                            let schema_ty: u32 = |selected|::schema(@program.record_plans, type_id);
+                            let effective_ty: u32 = match schema_ty != 0u32 && schema_ty != 0xffff_ffffu32 {
+                                true -> schema_ty,
+                                false -> type_id
+                            };
+                            let owner: u32 = |types|::type_data_a(@typed.pool, effective_ty);
                             let selected: |members|::Roster = |members|::roster(program, input, owner, inst, input.structural_types[entry_slot]);
                             match selected.valid {
                                 true -> selected.variant,
@@ -125,10 +131,16 @@ machine append_fields(
                     // Compare the operand with its concrete field type, including
                     // any array extent supplied by the enclosing application.
                     let symbol: u64 = |lowered_program|::fields_at(program, source).symbol as u64;
+                    let raw_ty: u32 = |lowered_program|::insts_at(program, slot).type_id as u32;
+                    let schema_ty: u32 = |selected|::schema(@program.record_plans, raw_ty);
+                    let effective_ty: u32 = match schema_ty != 0u32 && schema_ty != 0xffff_ffffu32 {
+                        true -> schema_ty,
+                        false -> raw_ty
+                    };
                     match {
                         key == 0 || argument_id == 0 || argument_id > slot || argument_id > program.insts.length || argument_id > values.length || argument_id > places.length ->
                             false,
-                        !|storage|::matches_field_value(typed, |lowered_program|::insts_at(program, slot).type_id as u32, |lowered_program|::fields_at(program, source).symbol, |lowered_program|::insts_at(program, argument_id - 1).type_id as u32) ->
+                        !|storage|::matches_field_value(typed, effective_ty, |lowered_program|::fields_at(program, source).symbol, |lowered_program|::insts_at(program, argument_id - 1).type_id as u32) ->
                             false,
                         !matches_domain(typed, symbol, |lowered_program|::insts_at(program, argument_id - 1)) -> false,
                         !append_value(input, key, values[argument_id - 1], |projection|::whole(places[argument_id - 1]), target) -> false,

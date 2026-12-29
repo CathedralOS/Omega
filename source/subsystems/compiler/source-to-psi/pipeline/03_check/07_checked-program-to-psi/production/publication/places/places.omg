@@ -17,6 +17,7 @@ use production/values/collection_views.omg;
 use production/values/returned_borrow.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
+use production/selected_layouts.omg as selected;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -1248,7 +1249,8 @@ machine emit_place(
                 !array && !|projection|::nominal(@typed.pool, type_id) && !(zero && kind == |typed_table|::TY_KIND_ATOMIC) -> invalid,
                 zero && (left != 0 || right != 0 || instruction.imm_u64 != 0) -> invalid,
                 zero && kind == |typed_table|::TY_KIND_DATA && !|lowered_ir|::can_zero_record(program, owner) -> invalid,
-                zero && kind == |typed_table|::TY_KIND_GENERIC_INSTANCE && !|lowered_ir|::can_zero_application(program, owner, type_id) -> invalid,
+                zero && kind == |typed_table|::TY_KIND_GENERIC_INSTANCE && !(|lowered_ir|::can_zero_application(program, owner, type_id) || (|selected|::schema(@program.record_plans, type_id) != 0u32 && |selected|::schema(@program.record_plans, type_id) != 0xffff_ffffu32 && type_id > 0u32 && |lowered_ir|::zeroable_application_at(program, (type_id as u64) - 1u64) == owner)) ->
+                    invalid,
                 _ ->
                     match |storage|::declare(resolved, typed, program, type_id, false, @mutable arenas.storage_types, @mutable workspace.input) {
                         |storage|::Declaration::Unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
@@ -1270,11 +1272,16 @@ machine emit_place(
                                         },
                                         zero -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, prepped.next_op_id, id),
                                         initialize -> |arrays|::emit_array(verdict, program, typed, instruction, id, prepped.next_op_id, workspace, arenas),
-                                        _ ->
+                                        _ -> {
+                                            let schema_ty: u32 = |selected|::schema(@program.record_plans, type_id);
+                                            let effective_owner: u32 = match schema_ty != 0u32 && schema_ty != 0xffff_ffffu32 {
+                                                true -> |typed_table|::type_data_a(@typed.pool, schema_ty),
+                                                false -> owner
+                                            };
                                             |constructors|::establish(
                                                 typed,
                                                 program,
-                                                owner,
+                                                effective_owner,
                                                 id,
                                                 prepped.next_op_id,
                                                 slot,
@@ -1282,6 +1289,7 @@ machine emit_place(
                                                 |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
                                                 @mutable workspace.input
                                             )
+                                        }
                                     };
                                     match place > 0 {
                                         false -> invalid,

@@ -15,6 +15,7 @@ use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as c
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
+use driver/source_batch/stages/prepare_record_layouts.omg as record_layout_prep;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {source_admission}/custody.omg;
@@ -1990,4 +1991,313 @@ public machine test_stage04_layout_code_layout_member_invoke_and_trait_receiver_
     |prepared_table|::prepared_syntax_side_table_release(move bad3_prepared);
     |types|::typed_syntax_side_table_release(move bad3_typed);
     |resolved_table|::resolved_syntax_side_table_release(move bad3_resolved);
+}
+
+public machine test_populate_record_plans_c_abi_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |resolved_table|::begin_page(@mutable resolved, 64u64, |resolved_table|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    |test_helpers|::require_true(|resolved_table|::ensure_symbol_len(@mutable resolved, 64u64));
+    |test_helpers|::require_true(|resolved_table|::ensure_file_len(@mutable resolved, 8u64));
+    |types|::init_typed_side_table(@mutable typed);
+    |test_helpers|::require_true(|types|::ensure_symbol_len(@mutable typed, 64u64));
+    |plans|::reset(@mutable prepared.record_plans);
+
+    let root_scope: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        0u32,
+        |resolved_table|::intern_name(@mutable resolved.names, "root"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let core_mod: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        root_scope,
+        |resolved_table|::intern_name(@mutable resolved.names, "c_layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let user_mod: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MODULE,
+        root_scope,
+        |resolved_table|::intern_name(@mutable resolved.names, "user_layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    resolved.imported_file_count = 2u64;
+    |resolved_table|::imported_files_set(
+        @mutable resolved,
+        0u64,
+        |resolved_table|::ModuleFile {
+            scope: core_mod,
+            filename: |resolved_table|::intern_name(@mutable resolved.names, "memory/c_layout.omg"),
+            owner: |resolved_table|::FileOwner::Toolchain { revision: zero_value::<[u8; 32]>() }
+        }
+    );
+    |resolved_table|::imported_files_set(
+        @mutable resolved,
+        1u64,
+        |resolved_table|::ModuleFile {
+            scope: user_mod,
+            filename: |resolved_table|::intern_name(@mutable resolved.names, "user.omg"),
+            owner: |resolved_table|::FileOwner::Package { key: resolved.product_package }
+        }
+    );
+
+    let storage_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        core_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "LayoutStorage"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(storage_sym > 0u32);
+    |resolved_table|::layout_types_set(@mutable resolved, (storage_sym - 1u32) as u64, |resolved_table|::LAYOUT_STORAGE);
+
+    let trait_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_TRAIT,
+        core_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Layout"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let policy_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "CAbiPolicy");
+    let plan_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "plan");
+    let core_provider: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        core_mod,
+        policy_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(core_provider > 0u32);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (core_provider - 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: trait_sym, .. }
+    );
+    let core_plan: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        core_provider,
+        plan_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+
+    let user_provider: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        user_mod,
+        policy_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(user_provider > 0u32);
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        (user_provider - 1u32) as u64,
+        |resolved_table|::ImplementationHead { selected_trait: trait_sym, .. }
+    );
+    let user_plan: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        user_provider,
+        plan_name,
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(core_plan != 0u32 && user_plan != 0u32);
+
+    // Schema 1: Inner { seconds: i64; nanoseconds: i64 } -> 16B, align 8.
+    let inner_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        user_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Inner"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_sec: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        inner_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "seconds"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_nsec: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        inner_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "nanoseconds"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(f_sec > 0u32 && f_nsec > 0u32);
+    |types|::sym_types_set(@mutable typed, (f_sec - 1u32) as u64, |types|::TYPE_I64);
+    |types|::sym_types_set(@mutable typed, (f_nsec - 1u32) as u64, |types|::TYPE_I64);
+    let inner_schema_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, inner_sym, 0u32, 0u32);
+
+    let inner_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, core_provider, trait_sym, inner_schema_ty);
+    let inner_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_policy_ty));
+    let inner_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, inner_args, 2u32);
+
+    // Negative twin: user-owned (non-toolchain) policy on Inner must NOT be auto-planned.
+    let bad_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, user_provider, trait_sym, inner_schema_ty);
+    let bad_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, inner_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, bad_policy_ty));
+    let bad_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, bad_args, 2u32);
+
+    // Schema 2: Outer { dev: i32; stamp: CLayout<Inner>; spare: [i64; 2] } -> offsets 0, 8, 24; size 40, align 8.
+    let outer_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        user_mod,
+        |resolved_table|::intern_name(@mutable resolved.names, "Outer"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    let f_dev: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "dev"),
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    let f_stamp: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "stamp"),
+        true,
+        1u32,
+        0u64,
+        1u64
+    );
+    let f_spare: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_FIELD,
+        outer_sym,
+        |resolved_table|::intern_name(@mutable resolved.names, "spare"),
+        true,
+        2u32,
+        0u64,
+        1u64
+    );
+    |test_helpers|::require_true(|types|::ensure_pool_lengths(@mutable typed.pool, 1u64));
+    typed.pool.length_count = 1u32;
+    |types|::pool_lengths_set(@mutable typed.pool, 0u64, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_I64, 1u32, 0u32);
+    |test_helpers|::require_true(f_dev > 0u32 && f_stamp > 0u32 && f_spare > 0u32);
+    |types|::sym_types_set(@mutable typed, (f_dev - 1u32) as u64, |types|::TYPE_I32);
+    |types|::sym_types_set(@mutable typed, (f_stamp - 1u32) as u64, inner_layout_ty);
+    |types|::sym_types_set(@mutable typed, (f_spare - 1u32) as u64, arr_ty);
+    let outer_schema_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, outer_sym, 0u32, 0u32);
+
+    let outer_policy_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, core_provider, trait_sym, outer_schema_ty);
+    let outer_args: u32 = typed.pool.args_count;
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, outer_schema_ty));
+    |test_helpers|::require_true(|types|::append_type_arg(@mutable typed.pool, outer_policy_ty));
+    let outer_layout_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, storage_sym, outer_args, 2u32);
+
+    |record_layout_prep|::populate_record_plans(@mutable resolved, @typed, @mutable prepared);
+
+    // Expect 12 plans total (6 hosted targets for Inner + 6 for Outer; 0 for user-owned bad_layout_ty).
+    verify_populated_plans(@resolved, @typed.pool, @prepared.record_plans, inner_layout_ty, outer_layout_ty, bad_layout_ty);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine verify_populated_plans(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        pool: @|types|::TypePool,
+        record_plans: @|plans|::Plans,
+        inner_layout_ty: u32,
+        outer_layout_ty: u32,
+        bad_layout_ty: u32
+    )
+        crashes? Trap
+    {
+        |test_helpers|::require_true(record_plans.count == 12u64);
+        let inner_plan: |plans|::Plan = record_plans.entries[0];
+        |test_helpers|::require_true(inner_plan.application.record_type == inner_layout_ty && inner_plan.byte_size == 16u64 && inner_plan.byte_alignment == 8u64
+            && inner_plan.field_count == 2u64);
+        |test_helpers|::require_true(|types|::bound_record_layout(resolved, pool, inner_plan.application, inner_plan.target.name));
+
+        let outer_plan: |plans|::Plan = record_plans.entries[6];
+        |test_helpers|::require_true(outer_plan.application.record_type == outer_layout_ty && outer_plan.byte_size == 40u64 && outer_plan.byte_alignment == 8u64
+            && outer_plan.field_count == 3u64);
+        |test_helpers|::require_true(|types|::bound_record_layout(resolved, pool, outer_plan.application, outer_plan.target.name));
+        let first_f: u64 = outer_plan.first_field;
+        |test_helpers|::require_true(first_f <= 2045u64 && first_f + 2u64 < record_plans.fields.length);
+        let f0: |plans|::Field = record_plans.fields[first_f];
+        let f1: |plans|::Field = record_plans.fields[first_f + 1u64];
+        let f2: |plans|::Field = record_plans.fields[first_f + 2u64];
+        |test_helpers|::require_true(f0.kind == 0u8 && f0.layout_source == 1u8 && f0.byte_size == 4u64 && f0.byte_alignment == 4u64);
+        |test_helpers|::require_true(f1.kind == 1u8 && f1.layout_source == 2u8 && f1.byte_size == 16u64 && f1.byte_alignment == 8u64);
+        |test_helpers|::require_true(f2.kind == 2u8 && f2.layout_source == 1u8 && f2.byte_size == 16u64 && f2.byte_alignment == 8u64);
+        let p0: u64 = f0.first_placement;
+        let p1: u64 = f1.first_placement;
+        let p2: u64 = f2.first_placement;
+        |test_helpers|::require_true(p0 < record_plans.placements.length && p1 < record_plans.placements.length && p2 < record_plans.placements.length);
+        let off0_ok: bool8 = match record_plans.placements[p0] {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 0u64,
+            _ -> false
+        };
+        let off1_ok: bool8 = match record_plans.placements[p1] {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 8u64,
+            _ -> false
+        };
+        let off2_ok: bool8 = match record_plans.placements[p2] {
+            |plans|::Placement::Direct { byte_offset } -> byte_offset == 24u64,
+            _ -> false
+        };
+        |test_helpers|::require_true(off0_ok && off1_ok && off2_ok);
+        |test_helpers|::require_true(outer_plan.application.record_type != bad_layout_ty && inner_plan.application.record_type != bad_layout_ty);
+    }
 }

@@ -595,10 +595,10 @@ public machine is_affine_discardable_type(
         true -> false,
         false -> {
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1u64];
-            spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_SUM
-                || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE
-                || spec.shape_tag == |types|::TAG_REFERENCE || spec.shape_tag == |types|::TAG_ATOMIC_CELL) && !spec.owns_linear_claim && spec.no_code_affine_cleanup
-                && spec.descriptor_cleanup
+            spec.id == type_id && spec.multiplicity == |tags|::MULTIPLICITY_AFFINE && (spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT
+                || spec.shape_tag == |types|::TAG_SUM || spec.shape_tag == |types|::TAG_FIXED_ARRAY || spec.shape_tag == |types|::TAG_ELEMENT_VIEW
+                || spec.shape_tag == |types|::TAG_BYTE_SEQUENCE || spec.shape_tag == |types|::TAG_REFERENCE || spec.shape_tag == |types|::TAG_ATOMIC_CELL)
+                && !spec.owns_linear_claim && spec.no_code_affine_cleanup && spec.descriptor_cleanup
         }
     };
     outcome
@@ -2942,17 +2942,18 @@ machine plain_linear_retirable(
                 match {
                     node.done -> true,
                     published_structural_type_specification.id != current -> false,
-                    published_structural_type_specification.owns_linear_claim && (!allow_root_claim || current != root_id || published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED) ->
+                    published_structural_type_specification.owns_linear_claim && (!allow_root_claim || current != root_id || (published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_RECORD_TARGET_LAYOUT)) ->
                         false,
                     !node.active -> {
-                        match published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_SUM {
+                        match published_structural_type_specification.shape_tag != |types|::TAG_RECORD_PACKED && published_structural_type_specification.shape_tag != |types|::TAG_RECORD_TARGET_LAYOUT
+                                && published_structural_type_specification.shape_tag != |types|::TAG_SUM {
                             true -> false,
                             false -> {
                                 nodes[current - 1] = RetireNode {
                                     active: true,
                                     parent: parent,
                                     first_field: published_structural_type_specification.first_field,
-                                    fields_left: match published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED {
+                                    fields_left: match published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT {
                                         true -> published_structural_type_specification.field_count,
                                         false -> 0
                                     },
@@ -3145,10 +3146,10 @@ machine discard_root(
             }
         },
         _ -> {
-            let tracked_affine_shape: bool8 = published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_SUM
-                || published_structural_type_specification.shape_tag == |types|::TAG_FIXED_ARRAY || published_structural_type_specification.shape_tag == |types|::TAG_ELEMENT_VIEW
-                || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE || published_structural_type_specification.shape_tag == |types|::TAG_REFERENCE
-                || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
+            let tracked_affine_shape: bool8 = published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT
+                || published_structural_type_specification.shape_tag == |types|::TAG_SUM || published_structural_type_specification.shape_tag == |types|::TAG_FIXED_ARRAY
+                || published_structural_type_specification.shape_tag == |types|::TAG_ELEMENT_VIEW || published_structural_type_specification.shape_tag == |types|::TAG_BYTE_SEQUENCE
+                || published_structural_type_specification.shape_tag == |types|::TAG_REFERENCE || published_structural_type_specification.shape_tag == |types|::TAG_ATOMIC_CELL;
             match {
                 !tracked_affine_shape -> true,
                 !exact_discardable && !allow_deferred_linear -> false,

@@ -4,6 +4,7 @@ use production/values/index_evidence.omg;
 // includes it in the path.
 use members.omg;
 use production/storage_types.omg as storage;
+use production/selected_layouts.omg as selected;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
@@ -141,7 +142,12 @@ machine field(
     instruction_slot: u64
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
-    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+    let schema_ty: u32 = |selected|::schema(@program.record_plans, ty);
+    let effective_ty: u32 = match schema_ty != 0u32 && schema_ty != 0xffff_ffffu32 {
+        true -> schema_ty,
+        false -> ty
+    };
+    let owner: u32 = |types|::type_data_a(@typed.pool, effective_ty);
     let outcome: Member = match {
         ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> Member { .. },
         _ -> {
@@ -160,7 +166,8 @@ machine field(
                     match {
                         row.id != entry_id || !fields.valid || ordinal >= fields.count -> Member { .. },
                         source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
-                        !|storage|::matches_field_value(typed, ty, |lowered_program|::fields_at(program, source).symbol, op.type_id as u32) -> Member { .. },
+                        !|storage|::matches_field_value(typed, effective_ty, |lowered_program|::fields_at(program, source).symbol, op.type_id as u32) ->
+                            Member { .. },
                         entry_position >= input.structural_field_count || entry_position >= input.structural_fields.length -> Member { .. },
                         _ -> Member {
                                 id: input.structural_fields[entry_position].id,
