@@ -273,9 +273,8 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         self.typed.set_builtin_operands(operands);
-        self.typed
-            .call_targets
-            .reserve_exact(calls.saturating_sub(self.typed.call_targets.len()));
+        let targets = &mut self.typed.call_targets;
+        targets.reserve_exact(calls.saturating_sub(targets.len()));
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
         for index in 0..self.inferred_constants.len() {

@@ -23,7 +23,11 @@ impl TyperTables<'_> {
     pub(super) fn new(mut table: TypedSideTable) -> Self {
         let local = std::mem::take(&mut table.type_pool);
         Self {
-            type_pool: TypePoolOverlay { local, base: None },
+            type_pool: TypePoolOverlay {
+                local,
+                base: None,
+                reused_parameters: Default::default(),
+            },
             table,
         }
     }
@@ -87,7 +91,22 @@ impl<'a> DeclarationCatalog<'a> {
                 row.data_first,
                 self.pool.array_extent(TypeId::from_zero_based(slot)),
             ),
-            _ => TypeKey::Row(row),
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => TypeKey::Row(row),
         }
     }
     fn find(&self, key: TypeKey<'_>) -> Option<TypeId> {
@@ -104,6 +123,8 @@ impl<'a> DeclarationCatalog<'a> {
 }
 pub(super) struct TypePoolOverlay<'a> {
     pub(super) local: TypePool,
+    // Result-only substitutions reuse their source signature's argument span.
+    pub(super) reused_parameters: arena::Arena<(usize, u32)>,
     base: Option<&'a DeclarationCatalog<'a>>,
 }
 impl<'a> TypePoolOverlay<'a> {
@@ -113,6 +134,7 @@ impl<'a> TypePoolOverlay<'a> {
         Self {
             local,
             base: Some(base),
+            reused_parameters: Default::default(),
         }
     }
     fn base_len(&self) -> usize {
@@ -179,17 +201,6 @@ impl<'a> TypePoolOverlay<'a> {
         data_second: u32,
         data_third: u32,
     ) -> TypeId {
-        if kind == TypeKind::Machine && self.base.is_some() {
-            let parameters: Vec<_> = self
-                .arguments_slice(data_first, data_second)
-                .iter()
-                .map(|&raw| TypeId::new(raw).expect("machine parameter"))
-                .collect();
-            return self.intern_machine(
-                &parameters,
-                TypeId::new(data_third).expect("machine result"),
-            );
-        }
         self.intern_key(
             TypeKey::Row(TypeRow {
                 kind,
@@ -199,6 +210,28 @@ impl<'a> TypePoolOverlay<'a> {
             }),
             |pool| pool.intern(kind, data_first, data_second, data_third),
         )
+    }
+    pub(super) fn replace_result(&mut self, original: TypeId, result: TypeId) -> TypeId {
+        let row = self.row(original).expect("existing machine signature");
+        if self.base.is_none() {
+            return self.local.intern(
+                TypeKind::Machine,
+                row.data_first,
+                row.data_second,
+                result.raw(),
+            );
+        }
+        let parameters: Vec<_> = self
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .map(|&raw| TypeId::new(raw).expect("machine parameter"))
+            .collect();
+        let before = self.local.len();
+        let id = self.intern_machine(&parameters, result);
+        if self.local.len() != before {
+            self.reused_parameters.insert((before, original.raw()));
+        }
+        id
     }
     pub(super) fn intern_generic_instance(&mut self, symbol: u32, arguments: &[u32]) -> TypeId {
         self.intern_key(
@@ -294,6 +327,10 @@ impl<'a> TypePoolOverlay<'a> {
     }
 
     /// Extracts the literal `u64` value from a `u64` [`TypeKind::ConstInteger`] row.
+    pub fn const_bool_value(&self, id: TypeId) -> Option<bool> {
+        let (pool, physical) = self.physical(id);
+        pool.const_bool_value(physical)
+    }
     pub fn const_u64_value(&self, type_id: TypeId) -> Option<u64> {
         let row = self.row(type_id)?;
         if row.kind != TypeKind::ConstInteger || row.data_first != TypeId::U64.raw() {

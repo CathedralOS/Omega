@@ -526,12 +526,7 @@ fn substitute_type_bounded(
             match parameters {
                 Some(parameters) => pool.intern_machine(&parameters, applied),
                 None if applied == result => type_id,
-                None => pool.intern(
-                    TypeKind::Machine,
-                    row.data_first,
-                    row.data_second,
-                    applied.raw(),
-                ),
+                None => pool.replace_result(type_id, applied),
             }
         }
         TypeKind::Unit

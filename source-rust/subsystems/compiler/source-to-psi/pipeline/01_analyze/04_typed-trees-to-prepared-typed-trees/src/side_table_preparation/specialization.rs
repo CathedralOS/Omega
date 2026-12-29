@@ -837,20 +837,20 @@ fn plan_body<'a>(
         .iter()
         .map(|&(expression, slot, node)| {
             let ty = typed.expression_type(slot);
-            let folded = match node {
-                ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
-                ExpressionNode::Integer(literal) => {
-                    if literal.is_negative()
-                        || ty
-                            .and_then(|id| unwrap_carrier_type_row(id, typed))
-                            .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
-                    {
-                        literal.value_i64().map(PreparedConstValue::Int)
-                    } else {
-                        literal.value_u64().map(PreparedConstValue::Uint)
-                    }
+            let folded = if let ExpressionNode::Boolean(value) = node {
+                Some(PreparedConstValue::Bool(*value))
+            } else if let ExpressionNode::Integer(literal) = node {
+                if literal.is_negative()
+                    || ty
+                        .and_then(|id| unwrap_carrier_type_row(id, typed))
+                        .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
+                {
+                    literal.value_i64().map(PreparedConstValue::Int)
+                } else {
+                    literal.value_u64().map(PreparedConstValue::Uint)
                 }
-                _ => None,
+            } else {
+                None
             };
             let specialized = if !arguments.is_empty()
                 && let Some(raw) = ty

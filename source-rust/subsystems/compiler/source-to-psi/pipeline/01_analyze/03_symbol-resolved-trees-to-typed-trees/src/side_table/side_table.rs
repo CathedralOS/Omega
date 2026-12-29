@@ -482,7 +482,7 @@ fn new_typer<'input>(
     }
     typer.deferred_body_symbol_set =
         DeclarationTable(std::borrow::Cow::Owned(deferred_body_symbol_set));
-    typer.root_by_symbol = root_by_symbol;
+    typer.root_by_symbol = DeclarationTable(std::borrow::Cow::Owned(root_by_symbol));
     // Only a fresh declaration pass needs to defer implementation checks.
     // Appended Build bodies already have the installed conformances.
     typer.pending_data_implementations = Some(Vec::new());
@@ -511,12 +511,12 @@ fn empty_typer<'input>(
         dense_index,
         resolved,
         typed: TyperTables::new(typed),
-        root_by_symbol: Vec::new(),
+        root_by_symbol: DeclarationTable::default(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
         all_domain_items: DeclarationSlice::default(),
         type_alias_items: DeclarationSlice::default(),
-        data_names: FlatFnvMap::new(),
+        data_names: DeclarationTable::default(),
         data_symbols_by_name: DeclarationNames::new(),
         data_symbols_by_source_name: DeclarationNames::new(),
         empty_data: DeclarationSlice::default(),
@@ -524,10 +524,10 @@ fn empty_typer<'input>(
         machine_satisfies: DeclarationSlice::default(),
         callback_applications: DeclarationSlice::default(),
         const_param_callable_requirements: DeclarationSlice::default(),
-        data_fields: Vec::new(),
+        data_fields: DeclarationTable::default(),
         data_field_by_name: DeclarationNames::new(),
         data_field_by_position: DeclarationTable::default(),
-        data_variants: Vec::new(),
+        data_variants: DeclarationTable::default(),
         data_variant_by_name: DeclarationNames::new(),
         data_variant_by_ordinal: DeclarationTable::default(),
         data_variant_counts: DeclarationTable::default(),
@@ -560,7 +560,7 @@ fn empty_typer<'input>(
         pending_data_implementations: None,
         domain_carrier_types: DeclarationTable::default(),
         domain_index_param_symbols: DeclarationTable::default(),
-        owner_lifetime_counts: FlatFnvMap::new(),
+        owner_lifetime_counts: DeclarationTable::default(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
         state_binding_type_refs: Vec::new(),
@@ -569,8 +569,8 @@ fn empty_typer<'input>(
         state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
         const_values_by_symbol: DeclarationSlice::default(),
-        const_symbols: Vec::new(),
-        inferred_constants: Vec::new(),
+        const_symbols: DeclarationTable::default(),
+        inferred_constants: DeclarationTable::default(),
         constant_depth: 0,
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
@@ -578,9 +578,9 @@ fn empty_typer<'input>(
         active_carrier_families: Vec::new(),
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
-        top_level_machines: Vec::new(),
-        top_level_machine_by_symbol: FlatFnvMap::new(),
-        operator_machines: Vec::new(),
+        top_level_machines: DeclarationTable::default(),
+        top_level_machine_by_symbol: DeclarationTable::default(),
+        operator_machines: DeclarationTable::default(),
         callback_generic_owners: DeclarationTable::default(),
         in_contract: false,
         in_cast_run: false,
@@ -1069,7 +1069,7 @@ struct SideTableTyper<'input> {
     last_builtin_truth_comparison: Option<ExpressionHandle>,
 
     // Frozen frontend inputs and output side-table.
-    root_by_symbol: Vec<ItemHandle>,
+    root_by_symbol: DeclarationTable<'input, Vec<ItemHandle>>,
     deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
     domains_by_source: DeclarationTable<'input, PublicDomains>,
     all_domain_items: DeclarationSlice<'input, ItemHandle>,
@@ -1080,7 +1080,7 @@ struct SideTableTyper<'input> {
     typed: TyperTables<'input>,
 
     // Nominal data, field, and variant indexes.
-    data_names: FlatFnvMap<u32, &'input str>,
+    data_names: DeclarationTable<'input, FlatFnvMap<u32, &'input str>>,
     data_symbols_by_name: DeclarationNames<'input, Option<u32>>, // `None` value is a collision sentinel meaning multiple data types share this name.
     data_symbols_by_source_name: DeclarationNames<'input, Option<u32>>, // Same collision-sentinel convention, scoped per `SourceId`.
     /// Nominal declarations whose default domain directly requires false.
@@ -1107,10 +1107,10 @@ struct SideTableTyper<'input> {
             std::sync::Arc<[TypeId]>,
         ),
     >,
-    data_fields: Vec<DataFieldEntry<'input>>,
+    data_fields: DeclarationTable<'input, Vec<DataFieldEntry<'input>>>,
     data_field_by_name: DeclarationNames<'input, NamedField>,
     data_field_by_position: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
-    data_variants: Vec<DataVariantEntry<'input>>,
+    data_variants: DeclarationTable<'input, Vec<DataVariantEntry<'input>>>,
     data_variant_by_name: DeclarationNames<'input, usize>,
     data_variant_by_ordinal: DeclarationTable<'input, FlatFnvMap<(u32, u32), usize>>,
     data_variant_counts: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
@@ -1152,7 +1152,7 @@ struct SideTableTyper<'input> {
         DeclarationTable<'input, FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>>,
 
     // Active state lifetime and return-type tracking.
-    owner_lifetime_counts: FlatFnvMap<u32, u32>,
+    owner_lifetime_counts: DeclarationTable<'input, FlatFnvMap<u32, u32>>,
     active_lifetimes: Vec<&'input str>, // Lexical stack saved and truncated by `push_lifetimes`.
     state_parameter_lifetimes: Vec<(&'input str, Option<LifetimeBinding>)>,
     state_binding_type_refs: Vec<(&'input str, TypeReferenceHandle)>,
@@ -1163,8 +1163,8 @@ struct SideTableTyper<'input> {
 
     // Constant evaluation and type-equation narrowing state.
     const_values_by_symbol: DeclarationSlice<'input, Option<u64>>, // Through the highest declared constant, excluding trailing local symbols.
-    const_symbols: Vec<bool>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
-    inferred_constants: Vec<(SymbolId, ItemHandle, bool)>,
+    const_symbols: DeclarationTable<'input, Vec<bool>>, // Dense Vec sized to `counts.symbol_count`, indexed by zero-based `SymbolId`.
+    inferred_constants: DeclarationTable<'input, Vec<(SymbolId, ItemHandle, bool)>>,
     constant_depth: usize,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
@@ -1174,9 +1174,9 @@ struct SideTableTyper<'input> {
     state_domain_constraints: Vec<(u32, u32, std::sync::Arc<[TypeId]>)>,
 
     // Top-level machine lookup tables and contract-mode flag.
-    top_level_machines: Vec<RegisteredMachine<'input>>,
-    top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
-    operator_machines: Vec<OperatorMachine>,
+    top_level_machines: DeclarationTable<'input, Vec<RegisteredMachine<'input>>>,
+    top_level_machine_by_symbol: DeclarationTable<'input, FlatFnvMap<u32, usize>>,
+    operator_machines: DeclarationTable<'input, Vec<OperatorMachine>>,
     // (declaring owner, parameter index) -> generic signature of the callback.
     callback_generic_owners: DeclarationTable<'input, FlatFnvMap<(u32, u32), u32>>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.

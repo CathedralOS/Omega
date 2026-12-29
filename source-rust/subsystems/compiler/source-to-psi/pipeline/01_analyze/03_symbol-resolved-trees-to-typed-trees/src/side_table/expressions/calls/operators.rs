@@ -42,7 +42,7 @@ impl<'input> SideTableTyper<'input> {
         // Count matching declarations, even when both signatures interned
         // to the same machine type. Result context cannot break a tie.
         let mut selected = None;
-        for candidate in &self.operator_machines {
+        for candidate in self.operator_machines.iter() {
             let machine_type = candidate.machine_type;
             if candidate.spelling != expected_spelling
                 || candidate
