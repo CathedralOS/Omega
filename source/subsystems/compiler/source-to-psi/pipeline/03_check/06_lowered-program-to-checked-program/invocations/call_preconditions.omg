@@ -579,11 +579,16 @@ machine check_preconditions(
     ) -> u32 {
         let local_id: u64 = local as u64;
         let start: u64 = target.param_start as u64;
+        let carrier_type: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, carrier);
+        let local_carrier: u32 = match local_id > 0u64 && local_id <= program.locals.length {
+            true -> |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lowered_program|::locals_at(program, local_id - 1u64).type_id as u32),
+            false -> |lowered_types|::TYPE_NONE
+        };
         let outcome: u32 = match {
             local_id <= start || local_id > start + (target.param_count as u64) || local_id > program.locals.length || local_id >(program.local_count as u64) ->
                 |lowered_program|::VALUE_NONE,
             local_id == 0 || !|lowered_program|::locals_at(program, local_id - 1).is_param -> |lowered_program|::VALUE_NONE,
-            !is_length && |lowered_program|::locals_at(program, local_id - 1).type_id != carrier && !(carrier == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32) == 0u32 && |lowered_types|::type_data_b(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32) > 0u32 && |lowered_types|::type_data_b(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32) <= 64u32) ->
+            !is_length && local_carrier != carrier_type && !(carrier_type == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(@facts.pool, local_carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, local_carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, local_carrier) > 0u32 && |lowered_types|::type_data_b(@facts.pool, local_carrier) <= 64u32) ->
                 |lowered_program|::VALUE_NONE,
             is_length && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32)) != |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, local_id - 1).type_id as u32)) != |lowered_types|::TY_KIND_ARRAY ->
                 |lowered_program|::VALUE_NONE,
@@ -613,18 +618,23 @@ machine check_preconditions(
                     false -> |lowered_program|::VALUE_NONE,
                     true ->
                         match is_length {
-                            false ->
-                                match |lowered_program|::insts_at(program, slot).type_id == carrier || (carrier == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(
+                            false -> {
+                                let carrier_type: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, carrier);
+                                let value_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(
+                                    @facts.pool,
+                                    |lowered_program|::insts_at(program, slot).type_id as u32
+                                );
+                                match value_carrier == carrier_type || (carrier_type == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(
                                         @facts.pool,
-                                        |lowered_program|::insts_at(program, slot).type_id as u32
-                                    ) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                                        value_carrier
+                                    ) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, value_carrier) == 0u32 && |lowered_types|::type_data_b(
                                         @facts.pool,
-                                        |lowered_program|::insts_at(program, slot).type_id as u32
-                                    ) == 0u32 && |lowered_types|::type_data_b(@facts.pool, |lowered_program|::insts_at(program, slot).type_id as u32) > 0u32
-                                        && |lowered_types|::type_data_b(@facts.pool, |lowered_program|::insts_at(program, slot).type_id as u32) <= 64u32) {
+                                        value_carrier
+                                    ) > 0u32 && |lowered_types|::type_data_b(@facts.pool, value_carrier) <= 64u32) {
                                     true -> value,
                                     false -> |lowered_program|::VALUE_NONE
-                                },
+                                }
+                            },
                             true -> {
                                 let collection_kind: u8 = |lowered_types|::type_kind(
                                     @facts.pool,
@@ -1672,8 +1682,9 @@ machine comparison_holds_direct(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let incoming_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block);
-    let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
-    let allow_scalar_window: bool8 = carrier == |lowered_types|::TYPE_U64;
+    let eff_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, carrier);
+    let width: u32 = |lowered_types|::type_data_b(@facts.pool, eff_carrier);
+    let allow_scalar_window: bool8 = eff_carrier == |lowered_types|::TYPE_U64;
     let resolved_left: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
     let resolved_right: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, right, right_length, allow_scalar_window);
     let eff_left: u32 = resolved_left.value;
@@ -2057,14 +2068,14 @@ machine comparison_holds_direct(
         right_length_target
     );
     let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && length_right_value != 0u32;
-    let is_signed_int: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+    let is_signed_int: bool8 = |lowered_types|::type_kind(@facts.pool, eff_carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
         @facts.pool,
-        carrier
+        eff_carrier
     ) == 1u32 && width > 0u32 && width <= 64u32;
     let outcome: bool8 = match {
-        |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || (!is_signed_int && |lowered_types|::type_data_a(@facts.pool, carrier) != 0) || width == 0 || width > 64 ->
+        |lowered_types|::type_kind(@facts.pool, eff_carrier) != |lowered_types|::TY_KIND_INT || (!is_signed_int && |lowered_types|::type_data_a(@facts.pool, eff_carrier) != 0) || width == 0 || width > 64 ->
             false,
-        left_length && right_length && carrier != |lowered_types|::TYPE_U64 -> false,
+        left_length && right_length && eff_carrier != |lowered_types|::TYPE_U64 -> false,
         left_value == 0 || right_value == 0 || left_value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || right_value > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT ->
             false,
         is_signed_int -> {
@@ -3959,7 +3970,10 @@ machine prove_param_byte_predicates(
 )
     requires parameter < program.locals.length
 {
-    let required_mask: u8 = |lowered_program|::locals_at(program, parameter).entry_byte_mask;
+    let required_mask: u8 = match parameter < 4294967295u64 {
+        true -> |instruction_shapes|::local_established_byte_mask(program, facts, (parameter + 1u64) as u32),
+        false -> |lowered_program|::locals_at(program, parameter).entry_byte_mask
+    };
     match required_mask != 0u8 && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {

@@ -1,5 +1,6 @@
 use proofs/bounds/structural/projection_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -503,5 +504,282 @@ machine apply_param_index_bounds(
             }
         };
         outcome
+    }
+}
+
+// Discharge a constant-index element bound (e.g. `CText::length::<4>(@value.bytes)`
+// requiring `text[3] == 0`) from a data record invariant (`data Text requires self.bytes[3] == 0`)
+// when the argument is an unmodified shared borrow/projection of an immutable record.
+// Fails closed on mutable locals, `@mutable` references, variant-guarded bounds, or mismatched paths.
+data RecordFieldOrigin [copy] {
+    valid: bool8;
+    owner_sym: u32;
+    field_offset: u32;
+}
+
+machine record_invariant_index_bound_holds(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    arg_val: u32,
+    idx_arg_val: u32,
+    bound: |lowered_program|::ParameterFieldBound
+) -> bool8 {
+    let index_slot: u64 = (idx_arg_val as u64) -| 1u64;
+    let index_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index_slot);
+    let index_is_constant: bool8 = idx_arg_val > 0u32 && index_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && index_slot_interval.known && index_slot_interval.minimum == index_slot_interval.maximum
+        && index_slot_interval.minimum >= 0i128 && index_slot_interval.minimum <= 18446744073709551615i128;
+    let has_constant_index: bool8 = bound.index_param == 0u32 || index_is_constant;
+    let constant_index: u64 = match bound.index_param == 0u32 {
+        true -> bound.index_const,
+        false ->
+            match index_is_constant {
+                true -> index_slot_interval.minimum as u64,
+                false -> 0u64
+            }
+    };
+    let outcome: bool8 = match !bound.has_index || !has_constant_index || arg_val == 0u32 || program.field_bound_count == 0u64 || program.field_bound_count > program.field_bounds.length
+            || (bound.depth != 0u64 && bound.depth != 1u64) {
+        true -> false,
+        false -> {
+            let source_proj: RecordFieldOrigin = extract_record_field_origin(program, facts, arg_val, bound);
+            match source_proj.valid {
+                false -> false,
+                true -> scan_record_field_bounds(program, source_proj.owner_sym, source_proj.field_offset, constant_index, bound)
+            }
+        }
+    };
+    outcome
+
+    machine unwrap_shared_value(
+        program: @|lowered_program|::LoweredProgram,
+        value_id: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel
+    {
+        let slot: u64 = (value_id as u64) -| 1u64;
+        let outcome: u32 = match fuel == 0u8 || value_id == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+            true -> 0u32,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                match {
+                    row.op == |lowered_program|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && row.imm_u64 == 0u64 ->
+                        unwrap_shared_value(program, row.arg_a, fuel - 1u8),
+                    row.op == |lowered_program|::OP_LOAD_LOCAL && row.arg_a != |lowered_program|::LOCAL_NONE -> {
+                        let local_slot: u64 = (row.arg_a as u64) -| 1u64;
+                        let init_id: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+                        match local_slot < program.locals.length && !|lowered_program|::locals_at(program, local_slot).is_mutable && init_id != 0u32
+                                && init_id != value_id {
+                            true -> unwrap_shared_value(program, init_id, fuel - 1u8),
+                            false -> value_id
+                        }
+                    },
+                    _ -> value_id
+                }
+            }
+        };
+        outcome
+    }
+
+    machine receiver_is_immutable_record(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        receiver_id: u32,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel
+    {
+        let slot: u64 = (receiver_id as u64) -| 1u64;
+        let outcome: bool8 = match fuel == 0u8 || receiver_id == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                let row_type: u32 = row.type_id as u32;
+                let row_is_ref: bool8 = |lowered_types|::type_kind(@facts.pool, row_type) == |lowered_types|::TY_KIND_REFERENCE;
+                let row_is_mut_ref: bool8 = row_is_ref && |lowered_types|::type_data_b(@facts.pool, row_type) != |lowered_types|::REF_ACCESS_SHARED;
+                match {
+                    row_is_mut_ref -> false,
+                    row.op == |lowered_program|::OP_STRUCT_INIT || row.op == |lowered_program|::OP_CALL || row.op == |lowered_program|::OP_BOUNDARY_CALL -> true,
+                    row.op == |lowered_program|::OP_PARAM || row.op == |lowered_program|::OP_LOAD_LOCAL -> {
+                        let local_slot: u64 = (row.arg_a as u64) -| 1u64;
+                        match row.arg_a != |lowered_program|::LOCAL_NONE && local_slot < program.locals.length {
+                            false -> false,
+                            true -> {
+                                let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                                let local_type: u32 = local_row.type_id as u32;
+                                let local_is_ref: bool8 = |lowered_types|::type_kind(@facts.pool, local_type) == |lowered_types|::TY_KIND_REFERENCE;
+                                let local_is_mut_ref: bool8 = local_is_ref && |lowered_types|::type_data_b(@facts.pool, local_type) != |lowered_types|::REF_ACCESS_SHARED;
+                                !local_row.is_mutable && !local_is_mut_ref
+                            }
+                        }
+                    },
+                    row.op == |lowered_program|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && row.imm_u64 == 0u64 ->
+                        receiver_is_immutable_record(program, facts, row.arg_a, fuel - 1u8),
+                    row.op == |lowered_program|::OP_DEREF -> receiver_is_immutable_record(program, facts, row.arg_a, fuel - 1u8),
+                    row.op == |lowered_program|::OP_FIELD_READ && row.imm_u64 == 0u64 -> receiver_is_immutable_record(program, facts, row.arg_a, fuel - 1u8),
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine extract_record_field_origin(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        arg_val: u32,
+        bound: |lowered_program|::ParameterFieldBound
+    ) -> RecordFieldOrigin {
+        let peeled: u32 = unwrap_shared_value(program, arg_val, 8u8);
+        let peeled_slot: u64 = (peeled as u64) -| 1u64;
+        let outcome: RecordFieldOrigin = match peeled == 0u32 || peeled_slot >= program.insts.length || peeled_slot >= (program.inst_count as u64) {
+            true -> RecordFieldOrigin { .. },
+            false -> {
+                let peeled_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, peeled_slot);
+                let receiver_id: u32 = match bound.depth == 0u64 {
+                    true ->
+                        match peeled_inst.op == |lowered_program|::OP_FIELD_READ && peeled_inst.imm_u64 == 0u64 {
+                            true -> peeled_inst.arg_a,
+                            false -> 0u32
+                        },
+                    false -> peeled
+                };
+                let field_offset: u32 = match bound.depth == 0u64 {
+                    true -> peeled_inst.arg_b,
+                    false -> bound.offsets[0]
+                };
+                let receiver_slot: u64 = (receiver_id as u64) -| 1u64;
+                match receiver_id != 0u32 && receiver_slot < program.insts.length && receiver_slot < (program.inst_count as u64) && receiver_is_immutable_record(
+                        program,
+                        facts,
+                        receiver_id,
+                        8u8
+                    ) {
+                    false -> RecordFieldOrigin { .. },
+                    true -> {
+                        let receiver_type: u32 = |lowered_program|::insts_at(program, receiver_slot).type_id as u32;
+                        let carrier_type: u32 = |lowered_types|::reference_carrier(@facts.pool, receiver_type);
+                        let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_type);
+                        let owner_sym: u32 = match carrier_kind == |lowered_types|::TY_KIND_DATA || carrier_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                            true -> |lowered_types|::type_data_a(@facts.pool, carrier_type),
+                            false -> 0u32
+                        };
+                        match owner_sym != 0u32 {
+                            true -> RecordFieldOrigin {
+                                    valid: true,
+                                    owner_sym: owner_sym,
+                                    field_offset: field_offset
+                                },
+                            false -> RecordFieldOrigin { .. }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine field_bound_satisfies(
+        candidate: |lowered_program|::FieldBound,
+        owner_sym: u32,
+        field_offset: u32,
+        element_index: u64,
+        req: |lowered_program|::ParameterFieldBound
+    ) -> bool8 {
+        candidate.owner == owner_sym && candidate.array_field != 0u32 && candidate.array_field - 1u32 == field_offset && candidate.element_index == element_index
+            && candidate.depth == 0u64 && candidate.sufficient_case == 0u32 && !candidate.endpoint_negative && (candidate.lower || candidate.upper)
+            && |field_bounds|::field_bound_implies(
+            candidate.lower,
+            candidate.upper,
+            candidate.strict,
+            candidate.endpoint,
+            req.lower,
+            req.upper,
+            req.strict,
+            req.endpoint
+        )
+    }
+
+    machine scan_record_field_bounds(
+        program: @|lowered_program|::LoweredProgram,
+        owner_sym: u32,
+        field_offset: u32,
+        element_index: u64,
+        req: |lowered_program|::ParameterFieldBound
+    ) -> bool8
+        requires program.field_bound_count <= program.field_bounds.length
+    {
+        let outcome: bool8 = match |lowered_program|::field_bound_index_ready(program) {
+            true ->
+                scan_indexed(
+                    program,
+                    owner_sym,
+                    field_offset,
+                    element_index,
+                    req,
+                    |lowered_program|::first_field_bound_for_owner(program, owner_sym),
+                    program.field_bound_count
+                ),
+            false -> scan_linear(program, owner_sym, field_offset, element_index, req, program.field_bound_count)
+        };
+        outcome
+
+        machine scan_indexed(
+            program: @|lowered_program|::LoweredProgram,
+            owner_sym: u32,
+            field_offset: u32,
+            element_index: u64,
+            req: |lowered_program|::ParameterFieldBound,
+            slot_one_based: u64,
+            budget: u64
+        ) -> bool8
+            terminates by budget
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
+                true -> false,
+                false -> {
+                    let candidate: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, slot_one_based - 1u64);
+                    match field_bound_satisfies(candidate, owner_sym, field_offset, element_index, req) {
+                        true -> true,
+                        false ->
+                            scan_indexed(
+                                program,
+                                owner_sym,
+                                field_offset,
+                                element_index,
+                                req,
+                                |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
+                                budget - 1u64
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_linear(
+            program: @|lowered_program|::LoweredProgram,
+            owner_sym: u32,
+            field_offset: u32,
+            element_index: u64,
+            req: |lowered_program|::ParameterFieldBound,
+            remaining: u64
+        ) -> bool8
+            requires remaining <= program.field_bounds.length
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let candidate: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1u64);
+                    match field_bound_satisfies(candidate, owner_sym, field_offset, element_index, req) {
+                        true -> true,
+                        false -> scan_linear(program, owner_sym, field_offset, element_index, req, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
     }
 }

@@ -96,9 +96,20 @@ machine scalar_range_extra_holds(
                         @incoming_dominators.positive,
                         true,
                         actual,
+                        param_ty,
                         call_postcondition_interval
                     );
-                    tighten_from_branch_set(program, facts, workspace, verdict, @incoming_dominators.negative, false, actual, positive_branch_interval)
+                    tighten_from_branch_set(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        @incoming_dominators.negative,
+                        false,
+                        actual,
+                        param_ty,
+                        positive_branch_interval
+                    )
                 },
                 false -> call_postcondition_interval
             };
@@ -385,6 +396,55 @@ machine scalar_range_extra_holds(
         outcome
     }
 
+    machine tighten_bool_branch(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        right: |branch_bounds|::Branch,
+        truth: bool8,
+        actual: u32,
+        param_ty: u32,
+        accumulator: |cp_shared|::CpInterval
+    ) -> |cp_shared|::CpInterval {
+        let is_bool_param: bool8 = |lowered_types|::is_boolean_type(@facts.pool, param_ty);
+        let outcome: |cp_shared|::CpInterval = match !is_bool_param {
+            true -> accumulator,
+            false -> {
+                let actual_init: u32 = |branch_bounds|::unique_immutable_init(program, actual);
+                let actual_inst: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, actual_init);
+                let bare_bool_match: bool8 = right.op == |lowered_program|::OP_EQ && right.right_value == 0u32 && right.left_value != 0u32 && right.right.range.known
+                    && right.right.range.minimum == 1i128 && right.right.range.maximum == 1i128 && (|cp_shared|::cp_same_leaf(
+                    program,
+                    facts,
+                    workspace,
+                    right.left_value,
+                    actual
+                ) || (actual_init != 0u32 && |branch_bounds|::unique_immutable_init(program, right.left_value) == actual_init));
+                let is_rel_op: bool8 = actual_inst.op == |lowered_program|::OP_EQ || actual_inst.op == |lowered_program|::OP_NE || actual_inst.op == |lowered_program|::OP_LT
+                    || actual_inst.op == |lowered_program|::OP_LE || actual_inst.op == |lowered_program|::OP_GT || actual_inst.op == |lowered_program|::OP_GE;
+                let unwrapped_rel_match: bool8 = !bare_bool_match && actual_init != 0u32 && is_rel_op && right.op == actual_inst.op && actual_inst.arg_a != 0u32
+                    && actual_inst.arg_b != 0u32 && ((right.left_value == actual_inst.arg_a && right.right_value == actual_inst.arg_b) || ((actual_inst.op == |lowered_program|::OP_EQ
+                    || actual_inst.op == |lowered_program|::OP_NE) && right.left_value == actual_inst.arg_b && right.right_value == actual_inst.arg_a));
+                let call_match: bool8 = !bare_bool_match && !unwrapped_rel_match && right.op == |lowered_program|::OP_CALL && right.left_value != 0u32
+                    && (|cp_shared|::cp_same_leaf(program, facts, workspace, right.left_value, actual) || (actual_init != 0u32 && |branch_bounds|::unique_immutable_init(
+                    program,
+                    right.left_value
+                ) == actual_init));
+                match bare_bool_match || unwrapped_rel_match || call_match {
+                    false -> accumulator,
+                    true -> {
+                        let truth_val: i128 = match truth {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        |cp_shared|::cp_merge_interval(accumulator, true, truth_val, true, truth_val)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
     machine tighten_from_branch_set(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -393,9 +453,10 @@ machine scalar_range_extra_holds(
         set: @|branch_bounds|::BlockSet,
         truth: bool8,
         actual: u32,
+        param_ty: u32,
         accumulator: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval {
-        loop_set(program, facts, workspace, verdict, set, 0u64, set.limit, truth, actual, accumulator)
+        loop_set(program, facts, workspace, verdict, set, 0u64, set.limit, truth, actual, param_ty, accumulator)
     }
 
     machine loop_set(
@@ -408,6 +469,7 @@ machine scalar_range_extra_holds(
         limit: u64,
         truth: bool8,
         actual: u32,
+        param_ty: u32,
         accumulator: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval
         requires slot <= limit
@@ -419,6 +481,16 @@ machine scalar_range_extra_holds(
                 let right: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
                 let next_acc: |cp_shared|::CpInterval = match |branch_bounds|::has_block(set, slot) {
                     true -> {
+                        let bool_tightened: |cp_shared|::CpInterval = tighten_bool_branch(
+                            program,
+                            facts,
+                            workspace,
+                            right,
+                            truth,
+                            actual,
+                            param_ty,
+                            accumulator
+                        );
                         let tightened_interval: |cp_shared|::CpInterval = tighten_atom(
                             program,
                             facts,
@@ -429,13 +501,13 @@ machine scalar_range_extra_holds(
                             right.right_value,
                             truth,
                             actual,
-                            accumulator
+                            bool_tightened
                         );
-                        walk_tighten(program, facts, workspace, verdict, right, truth, actual, tightened_interval)
+                        walk_tighten(program, facts, workspace, verdict, right, truth, actual, param_ty, tightened_interval)
                     },
                     false -> accumulator
                 };
-                loop_set(program, facts, workspace, verdict, set, slot + 1u64, limit, truth, actual, next_acc)
+                loop_set(program, facts, workspace, verdict, set, slot + 1u64, limit, truth, actual, param_ty, next_acc)
             }
         };
         outcome
@@ -449,12 +521,13 @@ machine scalar_range_extra_holds(
         right: |branch_bounds|::Branch,
         truth: bool8,
         actual: u32,
+        param_ty: u32,
         accumulator: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval {
         mutable stack: [|cp_shared|::CpConjItem; 16];
         let count: u64 = |cp_shared|::cp_seed_branch(right, truth, @mutable stack[..]);
         transition count > 0u64 {
-            true -> drain_t(program, facts, workspace, verdict, @mutable stack[..], count, 32u64, actual, accumulator),
+            true -> drain_t(program, facts, workspace, verdict, @mutable stack[..], count, 32u64, actual, param_ty, accumulator),
             false -> accumulator
         }
     }
@@ -468,6 +541,7 @@ machine scalar_range_extra_holds(
         count: u64,
         fuel: u64,
         actual: u32,
+        param_ty: u32,
         accumulator: |cp_shared|::CpInterval
     ) -> |cp_shared|::CpInterval
         terminates by fuel
@@ -479,15 +553,33 @@ machine scalar_range_extra_holds(
                 let rest: u64 = count - 1u64;
                 let immutable_initializer: u32 = |branch_bounds|::unique_immutable_init(program, item.expr_id);
                 let instruction: |lowered_program|::LoweredInst = |cp_shared|::cp_inst(program, immutable_initializer);
+                let actual_init: u32 = |branch_bounds|::unique_immutable_init(program, actual);
+                let bool_item_match: bool8 = |lowered_types|::is_boolean_type(@facts.pool, param_ty) && (|cp_shared|::cp_same_leaf(
+                    program,
+                    facts,
+                    workspace,
+                    item.expr_id,
+                    actual
+                ) || (actual_init != 0u32 && immutable_initializer == actual_init));
+                let bool_acc: |cp_shared|::CpInterval = match bool_item_match {
+                    true -> {
+                        let truth_val: i128 = match item.truth {
+                            true -> 1i128,
+                            false -> 0i128
+                        };
+                        |cp_shared|::cp_merge_interval(accumulator, true, truth_val, true, truth_val)
+                    },
+                    false -> accumulator
+                };
                 match {
                     instruction.op == |lowered_program|::OP_LOG_NOT && instruction.arg_a != 0u32 && rest < stack.length -> {
                         stack[rest] = |cp_shared|::CpConjItem { expr_id: instruction.arg_a, truth: !item.truth };
-                        drain_t(program, facts, workspace, verdict, stack, rest + 1u64, fuel - 1u64, actual, accumulator)
+                        drain_t(program, facts, workspace, verdict, stack, rest + 1u64, fuel - 1u64, actual, param_ty, bool_acc)
                     },
                     ((item.truth && instruction.op == |lowered_program|::OP_LOG_AND) || (!item.truth && instruction.op == |lowered_program|::OP_LOG_OR)) && instruction.arg_a != 0u32 && instruction.arg_b != 0u32 && rest + 1u64 < stack.length -> {
                         stack[rest] = |cp_shared|::CpConjItem { expr_id: instruction.arg_a, truth: item.truth };
                         stack[rest + 1u64] = |cp_shared|::CpConjItem { expr_id: instruction.arg_b, truth: item.truth };
-                        drain_t(program, facts, workspace, verdict, stack, rest + 2u64, fuel - 1u64, actual, accumulator)
+                        drain_t(program, facts, workspace, verdict, stack, rest + 2u64, fuel - 1u64, actual, param_ty, bool_acc)
                     },
                     _ -> {
                         let next_acc: |cp_shared|::CpInterval = tighten_atom(
@@ -500,9 +592,9 @@ machine scalar_range_extra_holds(
                             instruction.arg_b,
                             item.truth,
                             actual,
-                            accumulator
+                            bool_acc
                         );
-                        drain_t(program, facts, workspace, verdict, stack, rest, fuel - 1u64, actual, next_acc)
+                        drain_t(program, facts, workspace, verdict, stack, rest, fuel - 1u64, actual, param_ty, next_acc)
                     }
                 }
             }
