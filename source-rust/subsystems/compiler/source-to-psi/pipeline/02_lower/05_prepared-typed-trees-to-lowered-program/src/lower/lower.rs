@@ -1360,7 +1360,7 @@ impl<'a> Lowering<'a> {
             // loop-head invariants can reference entry inputs.
             for formal in &formals.records {
                 let actual = self.exact_root(formal.place)?;
-                self.name_contents(actual, ValueType::record(formal.structural_type))?;
+                self.name_record_field_contents(actual, ValueType::record(formal.structural_type))?;
             }
             let entered = formals.scalars.iter().map(|formal| formal.id).collect();
             let erased = formals
