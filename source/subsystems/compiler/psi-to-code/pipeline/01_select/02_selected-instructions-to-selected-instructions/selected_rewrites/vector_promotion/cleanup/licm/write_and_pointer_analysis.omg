@@ -557,7 +557,7 @@ machine licm_intern_literal(
     }
 }
 
-machine seed_inst_origins_with_literals_loop(
+machine seed_literal_origins_loop(
     instructions: @[PtrAnalysisInst],
     instruction_index: u64,
     multi_definition_mask: u64,
@@ -633,7 +633,7 @@ machine seed_inst_origins_with_literals_loop(
                     intern_length
                 }
             };
-            seed_inst_origins_with_literals_loop(
+            seed_literal_origins_loop(
                 instructions,
                 instruction_index + 1u64,
                 multi_definition_mask,
@@ -666,7 +666,7 @@ machine clear_alignments_loop(
     };
 }
 
-public machine build_pointer_origins_with_literals_into(
+public machine build_pointer_origins_into(
     initial_origins: @[PtrOrigin],
     insts: @[PtrAnalysisInst],
     multi_def_mask: u64,
@@ -688,7 +688,7 @@ public machine build_pointer_origins_with_literals_into(
     seed_inst_origins_loop(insts, 0u64, multi_def_mask, origins_out, @mutable escapes);
     match published_literals.length > 0u64 {
         true -> {
-            _ = seed_inst_origins_with_literals_loop(
+            _ = seed_literal_origins_loop(
                 insts,
                 0u64,
                 multi_def_mask,
@@ -706,28 +706,6 @@ public machine build_pointer_origins_with_literals_into(
     propagate_origins_rounds(insts, multi_def_mask, origins_out, insts.length);
     scan_escapes_loop(insts, 0u64, origins_out, @mutable escapes);
     escapes
-}
-
-public machine build_pointer_origins_into(
-    initial_origins: @[PtrOrigin],
-    insts: @[PtrAnalysisInst],
-    multi_def_mask: u64,
-    origins_out: @mutable [PtrOrigin]
-) -> PtrEscapeMasks {
-    let empty_literals: [PublishedLiteralFact; 0] = [];
-    let empty_pool: [u8; 0] = [];
-    mutable empty_interner: [LiteralInternerEntry; 0];
-    mutable empty_alignments: [u8; 0];
-    build_pointer_origins_with_literals_into(
-        initial_origins,
-        insts,
-        multi_def_mask,
-        @empty_literals[..],
-        @empty_pool[..],
-        @mutable empty_interner[..],
-        @mutable empty_alignments[..],
-        origins_out
-    )
 }
 
 // =========================================================================

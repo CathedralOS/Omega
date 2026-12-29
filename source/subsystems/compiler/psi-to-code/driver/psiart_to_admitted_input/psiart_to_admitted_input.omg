@@ -13,7 +13,6 @@ use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {function_identity}/function_identity.omg;
 use {native_machine_forms}/entry.omg as publication;
-use {native_machine_forms}/literals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -3627,23 +3626,6 @@ machine translate_with_buffers(
     result
 }
 
-machine copy_alpha_literal_bytes(
-    destination: @mutable [u8],
-    source: @[u8],
-    index: u64
-)
-    requires index <= source.length && source.length <= destination.length
-    terminates by source.length - index
-{
-    match index < source.length {
-        true -> {
-            destination[index] = source[index];
-            copy_alpha_literal_bytes(destination, source, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
 public machine translate_input_with_buffers(
     buffers: @mutable TranslateMachineBuffers,
     has_recursive: @mutable bool8,
@@ -3687,95 +3669,10 @@ public machine translate_input_with_buffers(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
 {
-    mutable empty_literals: [u8; 0] = [];
-    translate_input_with_buffers_and_literals(
-        buffers,
-        has_recursive,
-        selected_profile,
-        program,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        machines,
-        external_imports,
-        import_entries,
-        import_params,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops,
-        @mutable empty_literals[..],
-        false
-    )
-}
-
-public machine translate_input_with_buffers_and_literals(
-    buffers: @mutable TranslateMachineBuffers,
-    has_recursive: @mutable bool8,
-    selected_profile: u8,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    rl_places: @[|retained|::Place],
-    rl_fields: @[|retained|::Field],
-    rl_key_segments: @[u64],
-    rl_domains: @[|retained|::DomainRow],
-    rl_clauses: @[|conditions|::Comparison],
-    machines: @[|scalar_inspection|::MachineSummary],
-    external_imports: |publication|::ExternalImportTable,
-    import_entries: @[|publication|::ExternalImportEntry],
-    import_params: @[u8],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u32],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable [u8],
-    use_external_literals: bool8
-) -> BlockTranslationStatus
-    reaches |virtual_memory|::OsPageMemory
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
-{
     let target_arch: u8 = arch_for_profile(selected_profile);
     let machine_count: u64 = program.count;
     let literal_count: u64 = program.blocks.literal_count;
     input_program.literals.count = 0;
-    input_program.literals.external_count = 0;
     let entry: |semantic_prefix|::CallableEntry = program.entry;
     let outcome: BlockTranslationStatus = match {
         (target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && external_imports.count != 0) || target_arch == 255 || (target_arch != |abstract_ir|::TARGET_ARCH_WASM && !profile_has_register_abi(selected_profile)) ->
@@ -3797,26 +3694,14 @@ public machine translate_input_with_buffers_and_literals(
                         !contains_machine(machines, id, machine_count) -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
                         // ScalarBlocks assigns one immutable byte range per literal across
                         // all functions. Alpha addresses those ranges in the final image.
-                        target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && use_external_literals && (literal_count > block_literals.length || literal_count > ad_literals.length || literal_count > 4294967295u64) ->
-                            BlockTranslationStatus {
-                                error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                                error_site: literal_count,
-                                ..
-                            },
-                        target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && !use_external_literals && (literal_count > block_literals.length || !|literals|::append(@mutable input_program.literals, @block_literals[..literal_count])) ->
+                        literal_count > block_literals.length || literal_count > 4294967295u64 ->
                             BlockTranslationStatus {
                                 error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                                 error_site: literal_count,
                                 ..
                             },
                         _ -> {
-                            match target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && use_external_literals {
-                                true -> {
-                                    copy_alpha_literal_bytes(ad_literals, @block_literals[..literal_count], 0u64);
-                                    input_program.literals.external_count = literal_count;
-                                },
-                                false -> {}
-                            };
+                            input_program.literals.count = literal_count;
                             input_program.bindings.count = 0;
                             input_program.arguments.count = 0;
                             input_program.scalar_types.count = 0;
@@ -4267,7 +4152,30 @@ machine alloc_direct_decode_buffers(
     outcome
 }
 
+// Persist the active prefix only when decode scratch retires before emission.
+public machine retain_literals(
+    lowered: BlockTranslationStatus,
+    count: u64,
+    source: @[u8],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> BlockTranslationStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(destination);
+    let outcome: BlockTranslationStatus = match {
+        !lowered.ok -> lowered,
+        count <= source.length && |dynamic_buffer|::extend_bytes_in_place(destination, @source[..count]) -> lowered,
+        _ -> BlockTranslationStatus {
+                error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                error_site: count,
+                ..
+            }
+    };
+    outcome
+}
+
 public machine inspect_and_lower_to_admitted(
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
@@ -4322,6 +4230,7 @@ public machine inspect_and_lower_to_admitted(
         DirectDecodeOutcome::Ok { bufs as raw } -> {
             mutable buffers: DirectDecodeBuffers = move raw;
             let outcome: BlockTranslationStatus = run_direct_decode(
+                admitted_literals,
                 artifact_bytes,
                 load_limits,
                 selected_profile,
@@ -4357,6 +4266,7 @@ public machine inspect_and_lower_to_admitted(
     selected_outcome
 
     machine run_direct_decode(
+        admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         artifact_bytes: @[u8],
         load_limits: |closed_module|::PsiLoadLimits,
         selected_profile: u8,
@@ -4436,7 +4346,7 @@ public machine inspect_and_lower_to_admitted(
             rl_domains,
             rl_clauses
         );
-        transition status.ok {
+        let lowered: BlockTranslationStatus = match status.ok {
             true ->
                 lower_input(
                     selected_profile,
@@ -4471,7 +4381,8 @@ public machine inspect_and_lower_to_admitted(
                     admitted_operations
                 ),
             false -> status
-        }
+        };
+        retain_literals(lowered, input_program.literals.count, @block_literals_slice[..], admitted_literals)
     }
 }
 

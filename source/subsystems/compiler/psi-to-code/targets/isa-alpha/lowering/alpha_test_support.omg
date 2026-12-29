@@ -417,12 +417,14 @@ machine saturating_form(
 }
 
 machine encode_program(
+    literal_bytes: @[u8],
     fixture: @BoundProgramFixture,
     output_bytes: @mutable [u8]
 ) -> |encoding|::Outcome {
     mutable block_labels: [u64; 2048];
     mutable function_offsets: [u64; 128];
     |encoding|::encode(
+        literal_bytes,
         @fixture.program,
         @fixture.functions[..],
         @fixture.parameter_moves[..],
@@ -438,6 +440,7 @@ machine encode_program(
 }
 
 machine encode_package(
+    literal_bytes: @[u8],
     fixture: @BoundProgramFixture,
     base_address: u64,
     imports: @[|encoding|::AlphaPackageSymbol],
@@ -447,6 +450,7 @@ machine encode_package(
     mutable block_labels: [u64; 2048];
     mutable function_offsets: [u64; 128];
     |encoding|::encode_package(
+        literal_bytes,
         @fixture.program,
         @fixture.functions[..],
         @fixture.parameter_moves[..],
@@ -494,6 +498,7 @@ machine encode_package_relocatable(
 }
 
 machine link_append(
+    literal_bytes: @[u8],
     fixture: @BoundProgramFixture,
     first_function: u64,
     total_functions: u64,
@@ -513,6 +518,7 @@ machine link_append(
         @fixture.terminators[..],
         @fixture.trapping[..],
         @fixture.arguments[..],
+        literal_bytes,
         first_function,
         total_functions,
         prior_progress,
@@ -525,13 +531,14 @@ machine link_append(
 }
 
 machine encode_program_ready_length(
+    literal_bytes: @[u8],
     fixture: @BoundProgramFixture,
     output_bytes: @mutable [u8]
 ) -> u64
     crashes? Trap
     ensures result <= output_bytes.length
 {
-    let encoded_length: u64 = match encode_program(fixture, output_bytes) {
+    let encoded_length: u64 = match encode_program(literal_bytes, fixture, output_bytes) {
         |encoding|::Outcome::Ready { length } -> length,
         |encoding|::Outcome::BufferTooSmall -> {
             crash Trap;
@@ -545,12 +552,13 @@ machine encode_program_ready_length(
 }
 
 machine assert_encode_unsupported(
+    literal_bytes: @[u8],
     fixture: @BoundProgramFixture,
     output_bytes: @mutable [u8]
 )
     crashes? Trap
 {
-    require_true((encode_program(fixture, output_bytes) in |encoding|::Outcome::Unsupported) == true);
+    require_true((encode_program(literal_bytes, fixture, output_bytes) in |encoding|::Outcome::Unsupported) == true);
 }
 
 machine assert_encode_and_run_tape(
@@ -560,7 +568,7 @@ machine assert_encode_and_run_tape(
 )
     crashes? Trap
 {
-    let encoded_length: u64 = encode_program_ready_length(fixture, output_bytes);
+    let encoded_length: u64 = encode_program_ready_length("", fixture, output_bytes);
     assert_tape_register_equals(@output_bytes[..], encoded_length, 0u64, 0u64, 0u8, expected_value);
 }
 
@@ -572,7 +580,7 @@ machine assert_encode_and_run_full_tape(
 )
     crashes? Trap
 {
-    let encoded_length: u64 = encode_program_ready_length(fixture, output_bytes);
+    let encoded_length: u64 = encode_program_ready_length("", fixture, output_bytes);
     assert_full_tape_halts_with_exit(@output_bytes[..], encoded_length, stdin_bytes, expected_exit_code);
 }
 

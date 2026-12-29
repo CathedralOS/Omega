@@ -1,3 +1,4 @@
+use literals_test.omg as literal_tests;
 use {omega}/build/dependency.omg;
 
 machine build(
@@ -6,4 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "native_machine_forms" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/runtime-abi" }));
+    _ = builder.tests.group::<|literal_tests|::LiteralTests::run, |literal_tests|::run_literal_test>();
 }

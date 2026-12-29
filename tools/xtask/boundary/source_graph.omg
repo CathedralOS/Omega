@@ -2142,6 +2142,41 @@ machine extract_registrations(
 
 // --- Shared module parser and public tree reader ---
 
+// Inspect lexer tokens so examples in comments and strings cannot trip the guard.
+machine retired_literal_storage(
+    pool_definition: bool8,
+    source: @[u8],
+    tokens: @[SourceToken],
+    index: u64
+) -> bool8
+    requires index <= tokens.length
+    terminates by tokens.length - index
+    reaches none
+{
+    let outcome: bool8 = match {
+        index >= tokens.length -> false,
+        token_equals(source, tokens, index, "use_external_literals") -> true,
+        pool_definition && token_equals(source, tokens, index +| 1u64, ":") && (token_equals(source, tokens, index, "external_count") || token_equals(source, tokens, index, "bytes")) ->
+            true,
+        token_equals(source, tokens, index, "literals") && token_equals(source, tokens, index +| 1u64, ".") && (token_equals(source, tokens, index +| 2u64, "external_count") || token_equals(source, tokens, index +| 2u64, "bytes")) ->
+            true,
+        token_equals(source, tokens, index, "machine") && literal_wrapper_name(token_spelling(source, tokens, index +| 1u64)) -> true,
+        _ -> retired_literal_storage(pool_definition, source, tokens, index + 1u64)
+    };
+    outcome
+}
+
+machine literal_wrapper_name(
+    name: @[u8]
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::bytes_contains(name, "_with_literals") || |byte_buffer|::bytes_contains(name, "_and_literals") || |byte_buffer|::bytes_contains(
+        name,
+        "_with_external_literals"
+    )
+}
+
 machine parse_module_with_scratch(
     graph: @mutable SourceGraph,
     violations: @mutable |text_list|::TextList,
@@ -2164,6 +2199,23 @@ machine parse_module_with_scratch(
             |support|::push_violation_parts(violations, @parts[..]);
         },
         false -> {
+            let pool_definition: bool8 = |byte_buffer|::bytes_equal(
+                repo_relative_file,
+                "source/subsystems/compiler/psi-to-code/representations/machine-forms/literals.omg"
+            );
+            match |byte_buffer|::bytes_starts_with(repo_relative_file, "source/subsystems/compiler/psi-to-code/") && (pool_definition || |byte_buffer|::bytes_contains(
+                    source_bytes,
+                    "literals"
+                )) && retired_literal_storage(pool_definition, source_bytes, |dynamic_buffer|::as_slice::<SourceToken>(@scratch.tokens), 0u64) {
+                true -> {
+                    let parts: [@[u8]; 2] = [
+                        repo_relative_file,
+                        ": use one program-relative literal pool across native stages"
+                    ];
+                    |support|::push_violation_parts(violations, @parts[..]);
+                },
+                false -> {}
+            };
             let import_start: u64 = |dynamic_buffer|::len::<ImportRecord>(@graph.imports);
             let import_count_signed: i64 = parse_root_imports(
                 source_bytes,

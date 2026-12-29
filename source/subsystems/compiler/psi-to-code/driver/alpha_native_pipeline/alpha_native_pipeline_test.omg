@@ -104,43 +104,53 @@ machine compile_with_test_bufs(
 ) -> |driver|::AlphaNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
-    |driver|::compile_psiart_v4_to_alpha_with_bufs(
-        artifact_bytes,
-        @mutable buffers.workspace,
-        @mutable buffers.input_types[..],
-        @mutable buffers.input_bindings[..],
-        @mutable buffers.input_arguments[..],
-        @mutable buffers.evidence_indices[..],
-        @mutable buffers.evidence_rows[..],
-        @mutable buffers.input_functions[..],
-        @mutable buffers.input_blocks[..],
-        @mutable buffers.input_operations[..],
-        @mutable buffers.batch_functions[..],
-        @mutable buffers.batch_blocks[..],
-        @mutable buffers.batch_terminators[..],
-        @mutable buffers.batch_operations[..],
-        @mutable buffers.batch_arguments[..],
-        @mutable buffers.batch_bindings[..],
-        @mutable buffers.batch_facts[..],
-        @mutable buffers.batch_types[..],
-        @mutable buffers.selected_functions[..],
-        @mutable buffers.selected_blocks[..],
-        @mutable buffers.selected_instructions[..],
-        @mutable buffers.selected_terminators[..],
-        @mutable buffers.selected_traps[..],
-        @mutable buffers.argument_registers[..],
-        @mutable buffers.argument_widths[..],
-        @mutable buffers.bound_functions[..],
-        @mutable buffers.parameter_moves[..],
-        @mutable buffers.bound_blocks[..],
-        @mutable buffers.bound_instructions[..],
-        @mutable buffers.bound_terminators[..],
-        @mutable buffers.bound_traps[..],
-        @mutable buffers.call_arguments[..],
-        @mutable buffers.alpha_labels[..],
-        @mutable buffers.inspection,
-        image_output
-    )
+    let outcome: |driver|::AlphaNativeResult = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |driver|::AlphaNativeResult { .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw } -> {
+            mutable literal_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move raw;
+            let result: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha_with_bufs(
+                artifact_bytes,
+                @mutable buffers.workspace,
+                @mutable buffers.input_types[..],
+                @mutable buffers.input_bindings[..],
+                @mutable buffers.input_arguments[..],
+                @mutable buffers.evidence_indices[..],
+                @mutable buffers.evidence_rows[..],
+                @mutable buffers.input_functions[..],
+                @mutable buffers.input_blocks[..],
+                @mutable buffers.input_operations[..],
+                @mutable literal_bytes,
+                @mutable buffers.batch_functions[..],
+                @mutable buffers.batch_blocks[..],
+                @mutable buffers.batch_terminators[..],
+                @mutable buffers.batch_operations[..],
+                @mutable buffers.batch_arguments[..],
+                @mutable buffers.batch_bindings[..],
+                @mutable buffers.batch_facts[..],
+                @mutable buffers.batch_types[..],
+                @mutable buffers.selected_functions[..],
+                @mutable buffers.selected_blocks[..],
+                @mutable buffers.selected_instructions[..],
+                @mutable buffers.selected_terminators[..],
+                @mutable buffers.selected_traps[..],
+                @mutable buffers.argument_registers[..],
+                @mutable buffers.argument_widths[..],
+                @mutable buffers.bound_functions[..],
+                @mutable buffers.parameter_moves[..],
+                @mutable buffers.bound_blocks[..],
+                @mutable buffers.bound_instructions[..],
+                @mutable buffers.bound_terminators[..],
+                @mutable buffers.bound_traps[..],
+                @mutable buffers.call_arguments[..],
+                @mutable buffers.alpha_labels[..],
+                @mutable buffers.inspection,
+                image_output
+            );
+            |dynamic_buffer|::release::<u8>(move literal_bytes);
+            result
+        }
+    };
+    outcome
 }
 
 machine check(

@@ -143,9 +143,9 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     fixture.terminators[8].taken_target_block = 513;
     mutable output_bytes: [u8; 6144];
     output_bytes[0] = 77;
-    |support|::require_true((|support|::encode_program(@fixture, @mutable output_bytes[..512]) in |encoding|::Outcome::BufferTooSmall) == true);
+    |support|::require_true((|support|::encode_program("", @fixture, @mutable output_bytes[..512]) in |encoding|::Outcome::BufferTooSmall) == true);
     |support|::require_true(output_bytes[0] == 77);
-    |support|::require_true((|support|::encode_program(@fixture, @mutable output_bytes[..]) in |encoding|::Outcome::Ready) == true);
+    |support|::require_true((|support|::encode_program("", @fixture, @mutable output_bytes[..]) in |encoding|::Outcome::Ready) == true);
     // The tail call skips seven unit returns. The local jump targets
     // byte 5659, the entry of the final block in the ninth function.
     |support|::require_true(output_bytes[31] == |tape|::JMP && output_bytes[32] == 117);
@@ -153,7 +153,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     |support|::require_true(output_bytes[5659] == |tape|::IMM && output_bytes[5669] == |tape|::RET);
     fixture.instructions[0].call_target_id = 10;
     output_bytes[0] = 77;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
     |support|::require_true(output_bytes[0] == 77);
 
     machine populate(
@@ -1213,7 +1213,7 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
 
     // Negative twin: branch_condition_kind >= 128 fails closed with Outcome::Unsupported.
     seed_bit_program(@mutable fixture, 1u64, 128u64);
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
 
     machine seed_bit_program(
         fixture: @mutable |support|::BoundProgramFixture,
@@ -1286,11 +1286,11 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
 
     // Missing block ID between sparse entries fails closed.
     fixture.terminators[2].taken_target_block = 51u64;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
     fixture.terminators[2].taken_target_block = 500u64;
     // Missing function ID between sparse entries fails closed.
     fixture.instructions[0].call_target_id = 41u64;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
 
     // 2. Unsorted machine IDs (30, 10, 20) and unsorted block IDs (300, 100, 200)
     // with non-first entry block 100 -> jumps to 300 -> returns 99.
@@ -1317,10 +1317,10 @@ public machine test_indexed_function_and_block_lookup_dense_sparse_and_unsorted(
 
     // Missing targets in unsorted mode fail closed.
     fixture.terminators[3].taken_target_block = 400u64;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
     fixture.terminators[3].taken_target_block = 300u64;
     fixture.instructions[0].call_target_id = 99u64;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
 }
 
 public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
@@ -1453,7 +1453,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
 
     // Negative twin: outgoing_bytes too small for offset 8 fails closed.
     fixture.instructions[10].outgoing_bytes = 0u16;
-    |support|::assert_encode_unsupported(@fixture, @mutable output_bytes[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
 
     machine register_argument(
         register: u8
@@ -6042,26 +6042,26 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     // Negative controls (all must fail closed with Outcome::Unsupported):
     // 1. Unaligned SEL_OP_FRAME_ADDRESS offset
     fixture.instructions[2u64].memory_offset = 4u32;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     // 2. Out-of-range SEL_OP_FRAME_ADDRESS offset
     fixture.instructions[2u64].memory_offset = 32u32;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[2u64].memory_offset = 8u32;
     // 3. SEL_OP_RESULT_POINTER in a non-indirect function
     fixture.functions[2u64].indirect_result = false;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.functions[2u64].indirect_result = true;
     // 4. Direct call to indirect callee without result_storage_bytes
     fixture.instructions[4u64].result_storage_bytes = 0u16;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[4u64].result_storage_bytes = 24u16;
     // 5. Direct call with both high_result and result_storage_bytes
     fixture.instructions[4u64].high_result = |bound|::ResultHome { present: true, preg: 22u8, spill_slot: 0u16 };
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[4u64].high_result = |bound|::ResultHome { .. };
     // 6. High result aliasing low destination
     fixture.instructions[1u64].high_result.preg = 24u8;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[1u64].high_result.preg = 25u8;
     // 7a. Positive: allocated indirect-result function (SEL_OP_COPY_I64 from R0 + SEL_TERM_RETURN_VALUE returning sret ptr)
     fixture.instructions[17u64].opcode = |machine_forms|::OP_COPY_I64;
@@ -6071,14 +6071,14 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     |support|::assert_encode_and_run_full_tape(@fixture, @mutable code[..], @empty_stdin[..], 253u64);
     // 7b. Negative: Return value with high_result in indirect-result function fails closed
     fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.terminators[2u64].high_result = |bound|::ResultHome { .. };
     fixture.instructions[17u64].opcode = |machine_forms|::OP_RESULT_POINTER;
     fixture.instructions[17u64].source_left_preg = 0u8;
     fixture.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
     fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
 }
 
 public machine test_alpha_runtime_services_and_rejections()
@@ -6142,40 +6142,40 @@ public machine test_alpha_runtime_services_and_rejections()
 
     mutable code: [u8; 4096];
     let stdin_data: [u8; 1] = [65u8];
-    let ok_length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let ok_length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     let run: |support|::AlphaFullRunOutcome = |support|::eval_alpha_full_tape(@code[..], ok_length, @stdin_data[..]);
     |support|::require_true(run.halted && !run.trapped && run.exit_code == 9u64);
     |support|::require_true(run.stdout_length == 3u64 && run.stdout[0u64] == 65u8 && run.stdout[1u64] == 79u8 && run.stdout[2u64] == 75u8);
 
     // Negative runtime check: negative HEAP_ALLOC traps.
     fixture.instructions[3u64].immediate_value = 18446744073709551615u64;
-    let negative_length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let negative_length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     |support|::assert_full_tape_traps(@code[..], negative_length, @stdin_data[..]);
     fixture.instructions[3u64].immediate_value = 5u64;
 
     // Stop after the two five-byte requests. Both round to eight bytes.
     // The last pair can reach the end exactly, but cannot straddle it.
     fixture.blocks[0u64].instructions_len = 6u64;
-    let pair_length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let pair_length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     |support|::require_true(|support|::eval_alpha_with_heap(@code[..], pair_length, @stdin_data[..], |tape|::MEMORY_BYTES - 16u64).halted);
     |support|::require_true(|support|::eval_alpha_with_heap(@code[..], pair_length, @stdin_data[..], |tape|::MEMORY_BYTES - 8u64).trapped);
 
     // Explicit ABORT service traps cleanly.
     fixture.blocks[0u64].instructions_len = 1u64;
     fixture.instructions[0u64] = |support|::instruction_call_no_args(|machine_forms|::OP_CALL_EXTERNAL, |encoding|::ALPHA_SERVICE_ABORT, |bound|::PHYS_REG_NONE);
-    let abort_length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let abort_length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     |support|::assert_full_tape_traps(@code[..], abort_length, @stdin_data[..]);
 
     // Negative encoder checks: unknown service ID and wrong arities fail closed.
     fixture.instructions[0u64].call_target_id = 99u64;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[0u64].call_target_id = |encoding|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE;
     fixture.instructions[0u64].call_arg_count = 0u16;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[0u64].call_target_id = |encoding|::ALPHA_SERVICE_HEAP_ALLOC;
     fixture.instructions[0u64].call_arg_count = 1u16;
     fixture.instructions[0u64].destination_preg = |bound|::PHYS_REG_NONE;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
 }
 
 machine test_returned_literal_addresses()
@@ -6186,9 +6186,7 @@ machine test_returned_literal_addresses()
     mutable fixture: |support|::BoundProgramFixture;
     |support|::init_alpha_fixture(@mutable fixture, 1u64, 3u64, 3u64, 7u64);
     fixture.program.literals.count = 3;
-    fixture.program.literals.bytes[0] = |tape|::TRAP;
-    fixture.program.literals.bytes[1] = 35;
-    fixture.program.literals.bytes[2] = 7;
+    let literal_bytes: [u8; 3] = [|tape|::TRAP, 35u8, 7u8];
     fixture.functions[0] = |bound|::BoundFunctionEntry {
         machine_id: 1,
         entry_block_id: 1,
@@ -6238,39 +6236,47 @@ machine test_returned_literal_addresses()
     fixture.terminators[2] = fixture.terminators[1];
 
     mutable output: [u8; 1024];
-    let size: u64 = |support|::encode_program_ready_length(@fixture, @mutable output[..]);
+    let size: u64 = |support|::encode_program_ready_length(@literal_bytes[..], @fixture, @mutable output[..]);
     |support|::require_true(size > |tape|::ENTRY_STUB_BYTES);
     output[|tape|::ENTRY_STUB_BYTES] = 0;
-    |support|::require_true((|support|::encode_program(@fixture, @mutable output[..size - 1]) in |encoding|::Outcome::BufferTooSmall) == true);
+    |support|::require_true((|support|::encode_program(@literal_bytes[..], @fixture, @mutable output[..size - 1]) in |encoding|::Outcome::BufferTooSmall) == true);
     |support|::require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
-    |support|::require_true((|support|::encode_program(@fixture, @mutable output[..size]) in |encoding|::Outcome::Ready) == true);
+    |support|::require_true((|support|::encode_program(@literal_bytes[..], @fixture, @mutable output[..size]) in |encoding|::Outcome::Ready) == true);
     |support|::require_true(output[|tape|::ENTRY_STUB_BYTES] == |tape|::TRAP);
     check_result(@output[..size]);
 
     // An empty span can start at the pool end. A nonempty or wrapping
     // span there must be refused during sizing, before touching output.
     fixture.instructions[6].literal = |literals|::Span { start: 3, length: 0 };
-    |support|::require_true((|support|::encode_program(@fixture, @mutable output[..]) in |encoding|::Outcome::Ready) == true);
+    |support|::require_true((|support|::encode_program(@literal_bytes[..], @fixture, @mutable output[..]) in |encoding|::Outcome::Ready) == true);
     fixture.instructions[6].literal.length = 1;
     output[|tape|::ENTRY_STUB_BYTES] = 0;
-    |support|::assert_encode_unsupported(@fixture, @mutable output[..]);
+    |support|::assert_encode_unsupported(@literal_bytes[..], @fixture, @mutable output[..]);
     fixture.instructions[6].literal.start = 4294967295u32;
-    |support|::assert_encode_unsupported(@fixture, @mutable output[..]);
+    |support|::assert_encode_unsupported(@literal_bytes[..], @fixture, @mutable output[..]);
     fixture.instructions[6].literal.start = 2;
-    fixture.program.literals.count = fixture.program.literals.bytes.length + 1;
-    |support|::assert_encode_unsupported(@fixture, @mutable output[..]);
+    fixture.program.literals.count = literal_bytes.length + 1;
+    |support|::assert_encode_unsupported(@literal_bytes[..], @fixture, @mutable output[..]);
     |support|::require_true(output[|tape|::ENTRY_STUB_BYTES] == 0);
 
-    // Split off the last helper. Its pool now starts at the end of the
-    // first batch, and the pending call must jump past its own data.
+    // Both batches address the same pool immediately after the entry stub.
     fixture.program.function_count = 2;
     fixture.program.block_count = 2;
     fixture.program.instruction_count = 6;
-    fixture.program.literals.count = 2;
+    fixture.program.literals.count = 3;
     mutable symbols: [|encoding|::AlphaPackageSymbol; 3];
     mutable patches: [|encoding|::AlphaCallPatch; 1];
     let start: |link|::Progress = |link|::Progress { .. };
-    let prior: |link|::Progress = match |support|::link_append(@fixture, 0, 3, start, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+    let prior: |link|::Progress = match |support|::link_append(
+            @literal_bytes[..],
+            @fixture,
+            0,
+            3,
+            start,
+            @mutable output[..],
+            @mutable symbols[..],
+            @mutable patches[..]
+        ) {
         |link|::Outcome::Pending { progress,.. } -> progress,
         |link|::Outcome::Ready { .. } -> {
             crash Trap;
@@ -6291,7 +6297,7 @@ machine test_returned_literal_addresses()
             crash Trap;
         }
     };
-    |support|::require_true(prior.patches == 1 && symbols[0].address == |tape|::ENTRY_STUB_BYTES + 2);
+    |support|::require_true(prior.patches == 1 && symbols[0].address == |tape|::ENTRY_STUB_BYTES + 3);
     fixture.program.function_count = 1;
     fixture.program.block_count = 1;
     fixture.program.instruction_count = 1;
@@ -6300,15 +6306,14 @@ machine test_returned_literal_addresses()
     fixture.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 1, .. };
     fixture.instructions[0] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_LITERAL_ADDRESS,
-        literal: |literals|::Span { start: 1, length: 1 },
+        literal: |literals|::Span { start: 2, length: 1 },
         destination_preg: 16,
         ..
     };
     fixture.terminators[0] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 16);
-    fixture.program.literals.bytes[1] = 7;
-    match |support|::link_append(@fixture, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+    match |support|::link_append(@literal_bytes[..], @fixture, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
         |link|::Outcome::Ready { progress } -> {
-            |support|::require_true(symbols[2].address == prior.length +| 2);
+            |support|::require_true(symbols[2].address == prior.length);
             match progress.length <= output.length {
                 true -> check_result(@output[..progress.length]),
                 false -> {
@@ -6337,7 +6342,14 @@ machine test_returned_literal_addresses()
     };
 
     let imports: [|encoding|::AlphaPackageSymbol; 0] = [];
-    |support|::require_true((|support|::encode_package(@fixture, |tape|::TAPE_CODE_REGION_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]) in |encoding|::PackageOutcome::BufferTooSmall) == true);
+    |support|::require_true((|support|::encode_package(
+        @literal_bytes[..],
+        @fixture,
+        |tape|::TAPE_CODE_REGION_BYTES - 1,
+        @imports[..],
+        @mutable output[..],
+        @mutable symbols[..]
+    ) in |encoding|::PackageOutcome::BufferTooSmall) == true);
 
     machine check_result(
         code: @[u8]
@@ -6396,6 +6408,7 @@ public machine test_alpha_package_builds_and_linking()
     // Negative package checks: SymbolBufferTooSmall and BufferTooSmall
     mutable tiny_symbols: [|encoding|::AlphaPackageSymbol; 1];
     |support|::require_true((|support|::encode_package(
+        "",
         @library_fixture,
         |tape|::ENTRY_STUB_BYTES,
         @empty_imports[..],
@@ -6403,6 +6416,7 @@ public machine test_alpha_package_builds_and_linking()
         @mutable tiny_symbols[..]
     ) in |encoding|::PackageOutcome::SymbolBufferTooSmall) == true);
     |support|::require_true((|support|::encode_package(
+        "",
         @library_fixture,
         |tape|::ENTRY_STUB_BYTES,
         @empty_imports[..],
@@ -6412,6 +6426,7 @@ public machine test_alpha_package_builds_and_linking()
 
     // Emit Package A at offset 31 (immediately after the 31-byte entry stub).
     let library_length: u64 = match |support|::encode_package(
+            "",
             @library_fixture,
             |tape|::ENTRY_STUB_BYTES,
             @empty_imports[..],
@@ -6505,6 +6520,7 @@ public machine test_alpha_package_builds_and_linking()
             let application_base: u64 = |tape|::ENTRY_STUB_BYTES + library_length;
             mutable application_symbols: [|encoding|::AlphaPackageSymbol; 1];
             let application_length: u64 = match |support|::encode_package(
+                    "",
                     @application_fixture,
                     application_base,
                     @library_symbols[..],
@@ -6539,6 +6555,7 @@ public machine test_alpha_package_builds_and_linking()
             // Negative import validation: duplicate import ID, local collision, and arity/sret mismatch.
             let duplicate_imports: [|encoding|::AlphaPackageSymbol; 2] = [library_symbols[0u64], library_symbols[0u64]];
             |support|::require_true((|support|::encode_package(
+                "",
                 @application_fixture,
                 application_base,
                 @duplicate_imports[..],
@@ -6547,6 +6564,7 @@ public machine test_alpha_package_builds_and_linking()
             ) in |encoding|::PackageOutcome::Unsupported) == true);
             let colliding_imports: [|encoding|::AlphaPackageSymbol; 1] = [|encoding|::AlphaPackageSymbol { machine_id: 1u64, parameter_count: 0u8, indirect_result: false, address: 31u64 }];
             |support|::require_true((|support|::encode_package(
+                "",
                 @application_fixture,
                 application_base,
                 @colliding_imports[..],
@@ -6563,6 +6581,7 @@ public machine test_alpha_package_builds_and_linking()
                 }
             ];
             |support|::require_true((|support|::encode_package(
+                "",
                 @application_fixture,
                 application_base,
                 @bad_sret_imports[..],
@@ -6867,7 +6886,7 @@ public machine test_alpha_console_read_slice_service()
     fixture.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     mutable code: [u8; 2048];
-    let length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     let stdin_bytes: [u8; 4] = [79u8, 77u8, 69u8, 71u8];
     let run: |support|::AlphaFullRunOutcome = |support|::eval_alpha_full_tape(@code[..], length, @stdin_bytes[..]);
     |support|::require_true(run.halted && !run.trapped && run.exit_code == 4u64 && run.stdout_length == 4u64);
@@ -6877,10 +6896,10 @@ public machine test_alpha_console_read_slice_service()
     |support|::require_true(empty_run.halted && !empty_run.trapped && empty_run.exit_code == 0u64 && empty_run.stdout_length == 0u64);
     // Negative check: unit destination or wrong arity fails closed.
     fixture.instructions[3u64].destination_preg = |bound|::PHYS_REG_NONE;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[3u64].destination_preg = 25u8;
     fixture.instructions[3u64].call_arg_count = 1u16;
-    |support|::assert_encode_unsupported(@fixture, @mutable code[..]);
+    |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
 }
 
 public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
@@ -7334,7 +7353,7 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     fixture.terminators[2u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 16u8);
 
     mutable code: [u8; 1024];
-    let length: u64 = |support|::encode_program_ready_length(@fixture, @mutable code[..]);
+    let length: u64 = |support|::encode_program_ready_length("", @fixture, @mutable code[..]);
     // Compact tape: R2=8 stepping + const reuse + direct cond-branch keeps total well under 360 B.
     |support|::require_true(length > 31u64 && length < 360u64);
     let empty_stdin: [u8; 0] = [];
@@ -9548,7 +9567,7 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         fixture.terminators[0u64] = |support|::terminator_bit_branch(|machine_forms|::TERM_TEST_BIT_BRANCH, condition_register, condition_kind, 2u64, 3u64);
         fixture.terminators[1u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 17u8);
         fixture.terminators[2u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 17u8);
-        |support|::encode_program(@fixture, code_buffer)
+        |support|::encode_program("", @fixture, code_buffer)
     }
 
     machine run_bit_branch_ok(
@@ -10070,7 +10089,7 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
         crashes? Trap
     {
         fixture.instructions[2] = bad_instruction;
-        |support|::assert_encode_unsupported(fixture, code_buffer);
+        |support|::assert_encode_unsupported("", fixture, code_buffer);
     }
 
     machine check_no_halt_on_unsupported(

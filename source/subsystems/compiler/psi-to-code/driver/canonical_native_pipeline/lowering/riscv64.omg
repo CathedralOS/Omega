@@ -5068,7 +5068,7 @@ machine apply_literal_fixups(
 ) -> bool8 {
     transition {
         state.literal_fixup_count == 0u64 -> true,
-        state.word_count > RV64_TEXT_WORDS_U64_SAFE || state.word_count > state.words.count || literals_pool.count > literals_pool.bytes.length ->
+        state.word_count > RV64_TEXT_WORDS_U64_SAFE || state.word_count > state.words.count || literals_pool.count > 4294967295u64 ->
             fail_literal_patch(state, 0u64),
         _ -> plan_and_patch_literal_fixups(state, literals_pool.count)
     }
@@ -5561,6 +5561,7 @@ machine encode_text_page_words(
 }
 
 machine emit_encoded_text_rv64(
+    literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
@@ -5578,7 +5579,7 @@ machine emit_encoded_text_rv64(
     let emitted: |elf|::StaticEmitResult = match has_literals {
         false -> |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]),
         true ->
-            match input.literals.count <= input.literals.bytes.length {
+            match input.literals.count <= literal_bytes.length {
                 false ->
                     |elf|::StaticEmitResult {
                         status: |elf|::ELF_ERR_OVERFLOW,
@@ -5591,7 +5592,7 @@ machine emit_encoded_text_rv64(
                         image_output,
                         |target_profile_mod|::ARCH_RISCV64,
                         @text_bytes[..text_len],
-                        @input.literals.bytes[..input.literals.count],
+                        @literal_bytes[..input.literals.count],
                         0u64,
                         0u64,
                         1u64
@@ -5633,6 +5634,7 @@ machine emit_encoded_text_rv64(
 }
 
 machine emit_encoded_text_page_rv64(
+    literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
@@ -5646,11 +5648,20 @@ machine emit_encoded_text_page_rv64(
     requires text_page.count >= state.word_count * 4u64
 {
     let text_slice: @[u8] = |vm_pages|::as_slice::<u8>(text_page);
-    let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_rv64(state, input, selected_profile, fingerprint, text_slice, image_output);
+    let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_rv64(
+        literal_bytes,
+        state,
+        input,
+        selected_profile,
+        fingerprint,
+        text_slice,
+        image_output
+    );
     emitted
 }
 
 machine finish_elf_rv64(
+    literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
     selected_profile: u8,
@@ -5670,10 +5681,11 @@ machine finish_elf_rv64(
                 |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
                 0u64
             ),
-        false -> emit_static_elf_rv64(state, input, selected_profile, fingerprint, image_output)
+        false -> emit_static_elf_rv64(literal_bytes, state, input, selected_profile, fingerprint, image_output)
     }
 
     machine emit_static_elf_rv64(
+        literal_bytes: @[u8],
         state: @RvState,
         input: @|ir|::AdmittedNativeInputProgram,
         selected_profile: u8,
@@ -5703,11 +5715,12 @@ machine finish_elf_rv64(
                     0u64
                 ),
             |vm_pages|::ZeroedAllocation::Ready { storage as raw_text } ->
-                finish_with_text_page(move raw_text, text_len, state, input, selected_profile, fingerprint, image_output)
+                finish_with_text_page(literal_bytes, move raw_text, text_len, state, input, selected_profile, fingerprint, image_output)
         }
     }
 
     machine finish_with_text_page(
+        literal_bytes: @[u8],
         raw_text: |vm_pages|::PageBuffer<u8>,
         text_len: u64,
         state: @RvState,
@@ -5726,7 +5739,7 @@ machine finish_elf_rv64(
         let encoded_ok: bool8 = encode_text_page_words(state, @mutable text_page);
         transition !encoded_ok || text_page.count < text_len {
             true -> release_text_and_fail(move text_page, selected_profile, input.entry_machine_id, input.function_count, fingerprint),
-            false -> emit_and_release_text(move text_page, state, input, selected_profile, fingerprint, image_output)
+            false -> emit_and_release_text(literal_bytes, move text_page, state, input, selected_profile, fingerprint, image_output)
         }
     }
 
@@ -5744,6 +5757,7 @@ machine finish_elf_rv64(
     }
 
     machine emit_and_release_text(
+        literal_bytes: @[u8],
         text_page: |vm_pages|::PageBuffer<u8>,
         state: @RvState,
         input: @|ir|::AdmittedNativeInputProgram,
@@ -5757,13 +5771,22 @@ machine finish_elf_rv64(
         requires text_page.count >= state.word_count * 4u64
         reaches |virtual_memory|::OsPageMemory
     {
-        let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_page_rv64(state, input, selected_profile, fingerprint, @text_page, image_output);
+        let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_page_rv64(
+            literal_bytes,
+            state,
+            input,
+            selected_profile,
+            fingerprint,
+            @text_page,
+            image_output
+        );
         |vm_pages|::release_plain::<u8>(move text_page);
         emitted
     }
 }
 
 machine run_single_rv64_attempt(
+    literal_bytes: @[u8],
     input: @|ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|ir|::ScalarBinding],
@@ -5804,6 +5827,7 @@ machine run_single_rv64_attempt(
         RvStateAllocation::Failed -> fail_alloc_attempt(selected_profile, input.entry_machine_id, fn_count, fingerprint),
         RvStateAllocation::Ready { state as raw_state } ->
             execute_with_state(
+                literal_bytes,
                 move raw_state,
                 input,
                 ad_types,
@@ -5888,6 +5912,7 @@ machine run_single_rv64_attempt(
     }
 
     machine execute_with_state(
+        literal_bytes: @[u8],
         raw_state: RvState,
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
@@ -5918,7 +5943,7 @@ machine run_single_rv64_attempt(
         let grow_literal_fixups: bool8 = state.grow_literal_fixups;
         let final_status: RvStatus = state.status;
         transition lits_ok {
-            true -> finish_and_release_ok(move state, input, selected_profile, fingerprint, image_output),
+            true -> finish_and_release_ok(literal_bytes, move state, input, selected_profile, fingerprint, image_output),
             false ->
                 release_and_fail(
                     move state,
@@ -5940,6 +5965,7 @@ machine run_single_rv64_attempt(
     }
 
     machine finish_and_release_ok(
+        literal_bytes: @[u8],
         state: RvState,
         input: @|ir|::AdmittedNativeInputProgram,
         selected_profile: u8,
@@ -5948,7 +5974,7 @@ machine run_single_rv64_attempt(
     ) -> RvAttemptOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let attempt_result: |pipeline|::CanonicalNativeResult = finish_elf_rv64(@state, input, selected_profile, fingerprint, image_output);
+        let attempt_result: |pipeline|::CanonicalNativeResult = finish_elf_rv64(literal_bytes, @state, input, selected_profile, fingerprint, image_output);
         release_rv_state(move state);
         RvAttemptOutcome {
             result: attempt_result,
@@ -5997,6 +6023,7 @@ machine run_single_rv64_attempt(
 }
 
 machine compile_riscv64(
+    literal_bytes: @[u8],
     input: @|ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|ir|::ScalarBinding],
@@ -6020,14 +6047,31 @@ machine compile_riscv64(
     transition {
         target_mismatch ->
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
+        input.literals.count != literal_bytes.length ->
+            fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, 0u64),
         input.external_imports.count != 0u64 ->
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_CALLING_POLICY, 0u64),
         fn_count == 0u64 || fn_count > ad_fns.length || input.entry_machine_id == 0u64 ->
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0u64),
-        _ -> validate_and_lower(input, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, selected_profile, fingerprint, image_output)
+        _ ->
+            validate_and_lower(
+                literal_bytes,
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_fns,
+                fn_count,
+                ad_blks,
+                ad_ops,
+                selected_profile,
+                fingerprint,
+                image_output
+            )
     }
 
     machine validate_and_lower(
+        literal_bytes: @[u8],
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -6051,6 +6095,7 @@ machine compile_riscv64(
                 fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0u64),
             _ ->
                 check_entry_and_emit(
+                    literal_bytes,
                     input,
                     ad_types,
                     ad_bindings,
@@ -6068,6 +6113,7 @@ machine compile_riscv64(
     }
 
     machine check_entry_and_emit(
+        literal_bytes: @[u8],
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -6098,6 +6144,7 @@ machine compile_riscv64(
                 ),
             false ->
                 emit_program(
+                    literal_bytes,
                     input,
                     ad_types,
                     ad_bindings,
@@ -6157,6 +6204,7 @@ machine compile_riscv64(
     }
 
     machine emit_program(
+        literal_bytes: @[u8],
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -6180,6 +6228,7 @@ machine compile_riscv64(
             false -> RV64_SEED_FIXUPS
         };
         emit_program_attempt(
+            literal_bytes,
             input,
             ad_types,
             ad_bindings,
@@ -6205,6 +6254,7 @@ machine compile_riscv64(
     }
 
     machine emit_program_attempt(
+        literal_bytes: @[u8],
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|ir|::ScalarBinding],
@@ -6233,6 +6283,7 @@ machine compile_riscv64(
         reaches |virtual_memory|::OsPageMemory
     {
         let attempt: RvAttemptOutcome = run_single_rv64_attempt(
+            literal_bytes,
             input,
             ad_types,
             ad_bindings,
@@ -6266,6 +6317,7 @@ machine compile_riscv64(
         transition attempt.retry_grow && remaining_attempts > 0u64 && caps_ok {
             true ->
                 emit_program_attempt(
+                    literal_bytes,
                     input,
                     ad_types,
                     ad_bindings,

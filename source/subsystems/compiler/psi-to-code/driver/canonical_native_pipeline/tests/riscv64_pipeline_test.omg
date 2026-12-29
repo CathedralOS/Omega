@@ -377,6 +377,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
         |target_profile_mod|::ARCH_RISCV64
     );
     let rv_ok: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -469,6 +470,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
         ..
     };
     let rv_cfg: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -492,6 +494,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     // Negative 1: tiny buffer fails closed without clobbering sentinel byte.
     bufs.image_output[0u64] = 77u8;
     let rv_short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -512,6 +515,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     // Negative 2: unsupported op fails closed at STAGE_SELECT.
     bufs.ad_ops[2u64].operation_kind = 255u8;
     let rv_unsup: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -532,6 +536,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     // Negative 3: external imports refused for standalone linux_riscv64.
     bufs.input_program.external_imports.count = 1u64;
     let rv_ext: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -553,6 +558,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     bufs.input_program.external_imports.count = 0u64;
     bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
     let rv_mismatch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -576,6 +582,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
         entry: |publication|::PublishedEntry { target_profile: |target_profile_mod|::PROFILE_LINUX_X64, .. }
     };
     let rv_pub_mismatch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -596,6 +603,7 @@ public machine test_riscv64_static_elf_emission_and_refusals(
     // Negative 6: ARCH_RISCV64 input rejected by non-RISC-V profile (PROFILE_LINUX_X64).
     bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { .. };
     let x64_with_rv: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -623,6 +631,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     // Positive 1: Golden ratio RV64FD scalar float lowering (`(610.0 / 377.0) * 100.0 -> i32`).
     seed_golden_float_input(bufs, |target_profile_mod|::ARCH_RISCV64);
     let rv_golden: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -809,6 +818,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
         ..
     };
     let rv_fp_all: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -909,6 +919,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
         ..
     };
     let rv_mem: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -932,6 +943,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     // Negative 1: unsupported field width (3 bytes) fails closed.
     bufs.ad_ops[9u64].storage_access_bytes = 3u8;
     let rv_bad_width: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -953,6 +965,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     bufs.ad_ops[9u64].storage_access_bytes = 8u8;
     bufs.ad_ops[9u64].result_value_id = 0u64;
     let rv_bad_load_dst: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -973,6 +986,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     // Negative 3: STORE_FIELD offset exceeding signed 12-bit max (2048 > 2047) fails closed.
     bufs.ad_ops[5u64].storage_byte_offset = 2048u32;
     let rv_bad_off: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -994,6 +1008,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     seed_golden_float_input(bufs, |target_profile_mod|::ARCH_RISCV64);
     bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
     let rv_bad_fp: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1015,6 +1030,7 @@ public machine test_riscv64_float_and_field_ops_and_refusals(
     bufs.ad_ops[4u64].immediate_magnitude = |abstract_ir|::FLOAT_OP_DIV_F64 as u64;
     bufs.ad_ops[4u64].has_immediate = true;
     let rv_bad_fp_imm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1104,9 +1120,11 @@ machine decode_jal_ra_positive_offset(
 }
 
 machine run_rv64(
+    literal_bytes: @[u8],
     bufs: @mutable Riscv64TestBufs
 ) -> |driver|::CanonicalNativeResult {
     |driver|::run_canonical_native_pipeline(
+        literal_bytes,
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1291,7 +1309,7 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
 {
     // Positive 1: 3-function nested call with entry_machine_id at index 2 (not index 0).
     seed_nested_three_fn_program(bufs);
-    let nested: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let nested: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(nested.admitted && nested.failed_stage == |driver|::STAGE_NONE && nested.status_code == |driver|::EMIT_OK);
     require_ok(nested.machine_count == 3u64 && nested.entry_machine_id == 1u64);
     require_ok(nested.text_byte_length >= 16u64 && (nested.text_byte_length % 4u64) == 0u64);
@@ -1411,7 +1429,7 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
         immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_F64 as u64,
         ..
     };
-    let fp_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let fp_call: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(fp_call.admitted && fp_call.failed_stage == |driver|::STAGE_NONE && fp_call.machine_count == 2u64);
     require_ok(fp_call.text_file_offset <= bufs.image_output.length && fp_call.text_byte_length <= bufs.image_output.length - fp_call.text_file_offset);
     let fp_call_end: u64 = fp_call.text_file_offset + fp_call.text_byte_length;
@@ -1428,62 +1446,62 @@ public machine test_riscv64_multifunc_params_calls_and_refusals(
     bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
     bufs.ad_blks[0u64].operations_len = 3u32;
     bufs.ad_blks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
-    let unit_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let unit_call: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(unit_call.admitted && unit_call.failed_stage == |driver|::STAGE_NONE);
 
     // Negative 1: unknown callee `machine_id` fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].call_target_id = 999u64;
-    let bad_callee: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_callee: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_callee.admitted && bad_callee.failed_stage == |driver|::STAGE_ADMIT && bad_callee.status_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 
     // Negative 2: arity mismatch (calling 2-param `outer` with 1 arg) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].arguments = |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 };
-    let bad_arity: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_arity: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_arity.admitted && bad_arity.failed_stage == |driver|::STAGE_ADMIT && bad_arity.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     // Negative 3: unsupported param count (9 params > 8) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.input_program.scalar_types.count = 14u64;
     bufs.ad_fns[0u64].parameter_types = |abstract_ir|::scalar_type_span(0u32, 9u32);
-    let bad_param_count: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_param_count: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_param_count.admitted && bad_param_count.failed_stage == |driver|::STAGE_SELECT && bad_param_count.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative 4: unsupported param type (`SCALAR_TYPE_UNIT`) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_UNIT;
-    let bad_param_type: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_param_type: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_param_type.admitted && bad_param_type.failed_stage == |driver|::STAGE_SELECT && bad_param_type.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // Negative 5: entry function with parameters fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_fns[2u64].parameter_types = |abstract_ir|::scalar_type_span(3u32, 1u32);
-    let bad_entry_params: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_entry_params: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_entry_params.admitted && bad_entry_params.failed_stage == |driver|::STAGE_ADMIT && bad_entry_params.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     // Negative 6: `ADMIT_OP_CALL_EXTERNAL` fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].operation_kind = |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
-    let bad_ext_call: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_ext_call: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_ext_call.admitted && bad_ext_call.failed_stage == |driver|::STAGE_ADMIT && bad_ext_call.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     // Negative 7: return scalar type mismatch on call fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_ret_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_ret_ty: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_ret_ty.admitted && bad_ret_ty.failed_stage == |driver|::STAGE_ADMIT && bad_ret_ty.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 
     // Negative 8: duplicate callee `machine_id` fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_fns[1u64].machine_id = 10u64;
-    let bad_dup_fn: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_dup_fn: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_dup_fn.admitted && bad_dup_fn.failed_stage == |driver|::STAGE_ADMIT && bad_dup_fn.status_code == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 
     // Negative 9: structural multi-field call return (`result_field_count != 0`) fails closed.
     seed_nested_three_fn_program(bufs);
     bufs.ad_ops[6u64].result_field_count = 2u32;
-    let bad_struct_ret: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_struct_ret: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_struct_ret.admitted && bad_struct_ret.failed_stage == |driver|::STAGE_ADMIT && bad_struct_ret.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
 
@@ -1785,7 +1803,7 @@ public machine test_riscv64_frame_address_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let frame_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let frame_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let frame_end: u64 = verify_rv64_elf(@bufs.image_output[..], frame_res);
     require_ok(frame_res.total_frame_bytes >= 64u64 && frame_res.total_frame_bytes <= 2032u64);
     require_ok(count_addi_t2_sp(@bufs.image_output[..], frame_res.text_file_offset, frame_end, 0u64) == 2u64);
@@ -1800,25 +1818,25 @@ public machine test_riscv64_frame_address_and_refusals(
         local_storage_bytes: 0u32,
         ..
     };
-    let bad_frame_zero: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_frame_zero: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_frame_zero.admitted && bad_frame_zero.failed_stage == |driver|::STAGE_SELECT && bad_frame_zero.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 2: FRAME_ADDRESS with non-u64 result type fails closed.
     bufs.ad_ops[0u64].local_storage_bytes = 8u32;
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_frame_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_frame_ty: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_frame_ty.admitted && bad_frame_ty.failed_stage == |driver|::STAGE_SELECT && bad_frame_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 3: FRAME_ADDRESS with non-zero left operand fails closed.
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[0u64].left_value_id = 9u64;
-    let bad_frame_lhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_frame_lhs: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_frame_lhs.admitted && bad_frame_lhs.failed_stage == |driver|::STAGE_SELECT && bad_frame_lhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 4: FRAME_ADDRESS exceeding MAX_RV_FRAME_BYTES fails closed.
     bufs.ad_ops[0u64].left_value_id = 0u64;
     bufs.ad_ops[0u64].local_storage_bytes = 2048u32;
-    let bad_frame_big: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_frame_big: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_frame_big.admitted && bad_frame_big.failed_stage == |driver|::STAGE_SELECT && bad_frame_big.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY);
 
     // Negative 5: Cumulative local frame allocations overflowing MAX_RV_FRAME_BYTES fail closed.
@@ -1839,7 +1857,7 @@ public machine test_riscv64_frame_address_and_refusals(
         local_storage_bytes: 1024u32,
         ..
     };
-    let bad_frame_sum: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_frame_sum: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_frame_sum.admitted && bad_frame_sum.failed_stage == |driver|::STAGE_SELECT && bad_frame_sum.status_code == |selected_ir|::SELECT_REFUSAL_CAPACITY);
 }
 
@@ -1940,7 +1958,7 @@ public machine test_riscv64_integer_casts_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let cast_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let cast_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let cast_end: u64 = verify_rv64_elf(@bufs.image_output[..], cast_res);
     // 1 (`_start`) + 5 exact casts = 6 `ebreak` words (`0x0010_0073` = 1048691).
     require_ok(count_matching_word(@bufs.image_output[..], cast_res.text_file_offset, cast_end, 1048691u32, 0u64) == 6u64);
@@ -1959,7 +1977,7 @@ public machine test_riscv64_integer_casts_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let bad_exact_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_exact_obl: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_exact_obl.admitted && bad_exact_obl.failed_stage == |driver|::STAGE_SELECT && bad_exact_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 7: INTEGER_WIDEN narrowing fails closed.
@@ -1974,14 +1992,14 @@ public machine test_riscv64_integer_casts_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let bad_widen_narrow: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_widen_narrow: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_widen_narrow.admitted && bad_widen_narrow.failed_stage == |driver|::STAGE_SELECT && bad_widen_narrow.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Negative 8: INTEGER_WIDEN with non-standard width (u12) fails closed.
     let u12_ty: u8 = |abstract_ir|::integer_type(12u16, false);
     bufs.ad_ops[1u64].conversion_source_type = u12_ty;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_widen_width: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_widen_width: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_widen_width.admitted && bad_widen_width.failed_stage == |driver|::STAGE_SELECT && bad_widen_width.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
@@ -2060,7 +2078,7 @@ public machine test_riscv64_scalar_bitops_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let bit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bit_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let bit_end: u64 = verify_rv64_elf(@bufs.image_output[..], bit_res);
     // Zero Zbb instructions emitted; 2 backward `jal x0, -16` (0xFF1F_F06F = 4280283247) from u32/u64 COUNT_ONES loops.
     require_ok(count_zbb_words(@bufs.image_output[..], bit_res.text_file_offset, bit_end, 0u64) == 0u64);
@@ -2077,23 +2095,23 @@ public machine test_riscv64_scalar_bitops_and_refusals(
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    let bad_bit_signed: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_bit_signed: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_bit_signed.admitted && bad_bit_signed.failed_stage == |driver|::STAGE_SELECT && bad_bit_signed.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SWAP_BYTES;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-    let bad_bit_u8: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_bit_u8: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_bit_u8.admitted && bad_bit_u8.failed_stage == |driver|::STAGE_SELECT && bad_bit_u8.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_TRAILING_ZEROS;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
-    let bad_bit_u16: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_bit_u16: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_bit_u16.admitted && bad_bit_u16.failed_stage == |driver|::STAGE_SELECT && bad_bit_u16.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     bufs.ad_ops[1u64].operation_kind = |abstract_ir|::ADMIT_OP_LEADING_ZEROS;
     bufs.ad_ops[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[1u64].has_immediate = true;
-    let bad_bit_imm: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_bit_imm: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_bit_imm.admitted && bad_bit_imm.failed_stage == |driver|::STAGE_SELECT && bad_bit_imm.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
@@ -2213,7 +2231,7 @@ public machine test_riscv64_trapping_integer_and_refusals(
         22u64,
         0u64
     );
-    let trap_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let trap_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let trap_end: u64 = verify_rv64_elf(@bufs.image_output[..], trap_res);
     // 1 (`_start`) + 9 (add/sub/mul) + 3 (div) + 3 (rem) + 4 (shift) + 2 (convert) = 22 `ebreak` words.
     require_ok(count_matching_word(@bufs.image_output[..], trap_res.text_file_offset, trap_end, 1048691u32, 0u64) == 22u64);
@@ -2224,28 +2242,28 @@ public machine test_riscv64_trapping_integer_and_refusals(
     bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_I64, 10u64, false);
     bufs.ad_ops[1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_I64, 2u64, false);
     bufs.ad_ops[2u64] = make_trap_op(1u64, 0u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_zero: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_zero: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_zero.admitted && bad_trap_zero.failed_stage == |driver|::STAGE_SELECT && bad_trap_zero.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64] = make_trap_op(1u64, 9u8, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_nine: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_nine: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_nine.admitted && bad_trap_nine.failed_stage == |driver|::STAGE_SELECT && bad_trap_nine.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_CONVERT, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_U8, 1u64, 2u64);
-    let bad_trap_cvt_rhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_cvt_rhs: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_cvt_rhs.admitted && bad_trap_cvt_rhs.failed_stage == |driver|::STAGE_SELECT && bad_trap_cvt_rhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_U32, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
-    let bad_trap_mismatch: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_mismatch: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_mismatch.admitted && bad_trap_mismatch.failed_stage == |driver|::STAGE_SELECT && bad_trap_mismatch.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, |abstract_ir|::SCALAR_TYPE_I64, 3u64, |abstract_ir|::SCALAR_TYPE_I64, 1u64, 2u64);
     bufs.ad_ops[2u64].obligation = 1u64;
-    let bad_trap_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_obl: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_obl.admitted && bad_trap_obl.failed_stage == |driver|::STAGE_SELECT && bad_trap_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64] = make_trap_op(1u64, |abstract_ir|::TRAPPING_ADD, u12_ty, 3u64, u12_ty, 1u64, 2u64);
-    let bad_trap_width: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_trap_width: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_trap_width.admitted && bad_trap_width.failed_stage == |driver|::STAGE_SELECT && bad_trap_width.status_code == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
@@ -2560,20 +2578,20 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         immediate_magnitude: |abstract_ir|::SCAN_PRED_NON_EMPTY as u64,
         ..
     };
-    let scan_ne: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_ne: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let scan_ne_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_ne);
     // sltu t2 (7), zero (0), t1 (6) = 0x006033b3 (6304691)
     require_ok(count_matching_word(@bufs.image_output[..], scan_ne.text_file_offset, scan_ne_end, 6304691u32, 0u64) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_NO_NUL as u64;
-    let scan_nul: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_nul: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let scan_nul_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_nul);
     require_ok(count_opcode_funct3(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 3u32, 4u32, 0u64) == 1u64);
     require_ok(count_opcode_funct3(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 99u32, 0u32, 0u64) == 2u64);
     require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_nul.text_file_offset, scan_nul_end, 0u64) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_ASCII_ONLY as u64;
-    let scan_ascii: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_ascii: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let scan_ascii_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_ascii);
     // andi t3 (28), t3 (28), 128 = 0x080e7e13 (135167507)
     require_ok(count_matching_word(@bufs.image_output[..], scan_ascii.text_file_offset, scan_ascii_end, 135167507u32, 0u64) == 1u64);
@@ -2581,7 +2599,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
     require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_ascii.text_file_offset, scan_ascii_end, 0u64) == 1u64);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_VALID_UTF8 as u64;
-    let scan_utf8: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let scan_utf8: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let scan_utf8_end: u64 = verify_rv64_elf(@bufs.image_output[..], scan_utf8);
     require_ok(count_opcode_funct3(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 3u32, 4u32, 0u64) == 7u64);
     require_ok(count_backward_jal_zero(@bufs.image_output[..], scan_utf8.text_file_offset, scan_utf8_end, 0u64) == 3u64);
@@ -2602,17 +2620,17 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
 
     // Negative 1: SCAN_BYTE_SEQUENCE invalid predicate (4), non-bool result, and non-zero obligation.
     bufs.ad_ops[2u64].immediate_magnitude = 4u64;
-    let bad_scan_pred: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_scan_pred: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_scan_pred.admitted && bad_scan_pred.failed_stage == |driver|::STAGE_SELECT && bad_scan_pred.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64].immediate_magnitude = |abstract_ir|::SCAN_PRED_NON_EMPTY as u64;
     bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_scan_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_scan_ty: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_scan_ty.admitted && bad_scan_ty.failed_stage == |driver|::STAGE_SELECT && bad_scan_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[2u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     bufs.ad_ops[2u64].obligation = 1u64;
-    let bad_scan_obl: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_scan_obl: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_scan_obl.admitted && bad_scan_obl.failed_stage == |driver|::STAGE_SELECT && bad_scan_obl.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Positive 2: ADMIT_OP_BYTE_SEQUENCE_EQUAL emits length check + byte-by-byte lbu loop.
@@ -2634,7 +2652,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 },
         ..
     };
-    let eq_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let eq_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let eq_end: u64 = verify_rv64_elf(@bufs.image_output[..], eq_res);
     require_ok(count_opcode_funct3(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 3u32, 4u32, 0u64) == 2u64);
     require_ok(count_opcode_funct3(@bufs.image_output[..], eq_res.text_file_offset, eq_end, 99u32, 1u32, 0u64) == 2u64);
@@ -2643,16 +2661,16 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
 
     // Negative 2: BYTE_SEQUENCE_EQUAL bad argument count, out-of-range span, and non-bool result.
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 };
-    let bad_eq_cnt: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_eq_cnt: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_eq_cnt.admitted && bad_eq_cnt.failed_stage == |driver|::STAGE_SELECT && bad_eq_cnt.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 5u32, count: 2u32 };
-    let bad_eq_span: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_eq_span: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_eq_span.admitted && bad_eq_span.failed_stage == |driver|::STAGE_ADMIT && bad_eq_span.status_code == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
 
     bufs.ad_ops[4u64].arguments = |abstract_ir|::CallArgumentSpan { start: 0u32, count: 2u32 };
     bufs.ad_ops[4u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    let bad_eq_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_eq_ty: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     require_ok(!bad_eq_ty.admitted && bad_eq_ty.failed_stage == |driver|::STAGE_SELECT && bad_eq_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Positive 3: ADMIT_OP_LITERAL_ADDRESS emits .rodata and patches auipc + addi to data_address + literal.start.
@@ -2661,20 +2679,6 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         97u8, 98u8, 99u8, 100u8, 111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 114u8, 118u8, 54u8, 52u8
     ];
     bufs.input_program.literals.count = 14u64;
-    bufs.input_program.literals.bytes[0u64] = sample_lit[0u64];
-    bufs.input_program.literals.bytes[1u64] = sample_lit[1u64];
-    bufs.input_program.literals.bytes[2u64] = sample_lit[2u64];
-    bufs.input_program.literals.bytes[3u64] = sample_lit[3u64];
-    bufs.input_program.literals.bytes[4u64] = sample_lit[4u64];
-    bufs.input_program.literals.bytes[5u64] = sample_lit[5u64];
-    bufs.input_program.literals.bytes[6u64] = sample_lit[6u64];
-    bufs.input_program.literals.bytes[7u64] = sample_lit[7u64];
-    bufs.input_program.literals.bytes[8u64] = sample_lit[8u64];
-    bufs.input_program.literals.bytes[9u64] = sample_lit[9u64];
-    bufs.input_program.literals.bytes[10u64] = sample_lit[10u64];
-    bufs.input_program.literals.bytes[11u64] = sample_lit[11u64];
-    bufs.input_program.literals.bytes[12u64] = sample_lit[12u64];
-    bufs.input_program.literals.bytes[13u64] = sample_lit[13u64];
     bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS,
         result_value_id: 1u64,
@@ -2683,7 +2687,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
         literal: |literals|::Span { start: 4u32, length: 10u32 },
         ..
     };
-    let lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let lit_res: |driver|::CanonicalNativeResult = run_rv64(@sample_lit[..], bufs);
     let lit_end: u64 = verify_rv64_elf(@bufs.image_output[..], lit_res);
     let data_offset: u64 = 131072u64;
     let data_vaddr: u64 = 4194304u64 + data_offset;
@@ -2697,7 +2701,7 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
     // Positive 4: empty literal span in empty pool still emits valid ELF and targets aligned data_address.
     bufs.input_program.literals.count = 0u64;
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 0u32, length: 0u32 };
-    let empty_lit_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let empty_lit_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let empty_lit_end: u64 = verify_rv64_elf(@bufs.image_output[..], empty_lit_res);
     require_ok(empty_lit_res.image_byte_length == empty_lit_end);
     require_ok(verify_auipc_addi_t0_target(@bufs.image_output[..], empty_lit_res.text_file_offset, empty_lit_end, data_vaddr));
@@ -2705,17 +2709,17 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
     // Negative 3: LITERAL_ADDRESS invalid span, non-u64 result, and non-zero left operand.
     bufs.input_program.literals.count = 14u64;
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 10u32, length: 8u32 };
-    let bad_lit_span: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_lit_span: |driver|::CanonicalNativeResult = run_rv64(@sample_lit[..], bufs);
     require_ok(!bad_lit_span.admitted && bad_lit_span.failed_stage == |driver|::STAGE_SELECT && bad_lit_span.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[0u64].literal = |literals|::Span { start: 4u32, length: 10u32 };
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
-    let bad_lit_ty: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_lit_ty: |driver|::CanonicalNativeResult = run_rv64(@sample_lit[..], bufs);
     require_ok(!bad_lit_ty.admitted && bad_lit_ty.failed_stage == |driver|::STAGE_SELECT && bad_lit_ty.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     bufs.ad_ops[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_ops[0u64].left_value_id = 1u64;
-    let bad_lit_lhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let bad_lit_lhs: |driver|::CanonicalNativeResult = run_rv64(@sample_lit[..], bufs);
     require_ok(!bad_lit_lhs.admitted && bad_lit_lhs.failed_stage == |driver|::STAGE_SELECT && bad_lit_lhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
@@ -2745,7 +2749,7 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     bufs.input_program.scalar_types.count = 0u64;
     bufs.input_program.arguments.count = 0u64;
     seed_forty_function_chain(bufs, 0u64);
-    let large_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let large_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let _large_end: u64 = verify_rv64_elf(@bufs.image_output[..], large_res);
     require_ok(large_res.machine_count == function_total);
     require_ok(large_res.encoded_instruction_count > 1024u64);
@@ -2754,6 +2758,7 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     // 2. Negative twin: same 40-function / >4,096B text program refuses fail-closed
     //    when caller's `image_output` slice is undersized.
     let short_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2798,7 +2803,7 @@ public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
     };
     bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
     seed_seventy_block_chain(bufs, 0u64);
-    let blk_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let blk_res: |driver|::CanonicalNativeResult = run_rv64("", bufs);
     let _blk_end: u64 = verify_rv64_elf(@bufs.image_output[..], blk_res);
 
     machine seed_forty_function_chain(

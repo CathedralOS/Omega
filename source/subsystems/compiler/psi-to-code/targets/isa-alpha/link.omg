@@ -20,46 +20,6 @@ public data Outcome [copy] {
     case EncodingFailure(site: u64);
 }
 
-public machine append(
-    bound: @|bound_ir|::BoundFramedMachineProgram,
-    bf_functions: @[|bound_ir|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound_ir|::ParameterMove],
-    bf_blocks: @[|bound_ir|::BoundBlockEntry],
-    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
-    bf_trapping: @[|bound_ir|::TrappingInteger],
-    bf_arg_rows: @[|bound_ir|::CallArgument],
-    first: u64,
-    total: u64,
-    prior: Progress,
-    output: @mutable [u8],
-    symbols: @mutable [|alpha|::AlphaPackageSymbol],
-    patches: @mutable [|alpha|::AlphaCallPatch],
-    labels: @mutable [u64],
-    functions: @mutable [u64]
-) -> Outcome {
-    let empty_literals: [u8; 0] = [];
-    append_with_literals(
-        bound,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        @empty_literals[..],
-        first,
-        total,
-        prior,
-        output,
-        symbols,
-        patches,
-        labels,
-        functions
-    )
-}
-
 machine copy_literal_bytes(
     destination: @mutable [u8],
     source: @[u8],
@@ -77,7 +37,7 @@ machine copy_literal_bytes(
     };
 }
 
-public machine append_with_literals(
+public machine append(
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -86,7 +46,7 @@ public machine append_with_literals(
     bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
     bf_trapping: @[|bound_ir|::TrappingInteger],
     bf_arg_rows: @[|bound_ir|::CallArgument],
-    external_literals: @[u8],
+    literal_bytes: @[u8],
     first: u64,
     total: u64,
     prior: Progress,
@@ -96,14 +56,9 @@ public machine append_with_literals(
     labels: @mutable [u64],
     functions: @mutable [u64]
 ) -> Outcome {
-    let has_external_literals: bool8 = external_literals.length > 0u64;
-    let external_literal_base: u64 = match has_external_literals {
-        true -> |tape|::ENTRY_STUB_BYTES,
-        false -> 0u64
-    };
-    let literals_fit_tape: bool8 = external_literals.length <= |tape|::TAPE_CODE_REGION_BYTES - |tape|::ENTRY_STUB_BYTES;
+    let literals_fit_tape: bool8 = literal_bytes.length <= |tape|::TAPE_CODE_REGION_BYTES - |tape|::ENTRY_STUB_BYTES;
     let initial_base: u64 = match literals_fit_tape {
-        true -> |tape|::ENTRY_STUB_BYTES + external_literals.length,
+        true -> |tape|::ENTRY_STUB_BYTES + literal_bytes.length,
         false -> |tape|::TAPE_CODE_REGION_BYTES
     };
     let cursor: Progress = match first == 0 {
@@ -115,20 +70,19 @@ public machine append_with_literals(
     let outcome: Outcome = match {
         total == 0 || total > symbols.length || first > total || bound.function_count == 0 || bound.function_count > total - first || bound.function_count > bf_functions.length || bound.block_count == 0 || bound.block_count > bf_blocks.length || bound.block_count > bf_terminators.length || bound.instruction_count > bf_instructions.length ->
             Outcome::EmptyProgram,
-        bound.literals.external_count != external_literals.length || (has_external_literals && bound.literals.count != 0u64) ->
-            Outcome::InvalidSpan { site: first },
+        bound.literals.count != literal_bytes.length -> Outcome::InvalidSpan { site: first },
         !literals_fit_tape -> Outcome::BufferTooSmall { site: 0, required: |tape|::TAPE_CODE_REGION_BYTES },
         base < initial_base -> Outcome::InvalidSpan { site: base },
         base > output.length -> Outcome::BufferTooSmall { site: 0, required: base },
         patch_base > patches.length -> Outcome::EncodingFailure { site: patch_base },
         _ -> {
-            match first == 0 && has_external_literals {
-                true -> copy_literal_bytes(@mutable output[|tape|::ENTRY_STUB_BYTES..initial_base], external_literals, 0u64),
+            match first == 0 {
+                true -> copy_literal_bytes(@mutable output[|tape|::ENTRY_STUB_BYTES..initial_base], literal_bytes, 0u64),
                 false -> {}
             };
             let end: u64 = first + bound.function_count;
             let empty: [|alpha|::AlphaPackageSymbol; 0] = [];
-            let encoded: |alpha|::RelocatablePackageOutcome = |alpha|::encode_package_relocatable_with_external_literals(
+            let encoded: |alpha|::RelocatablePackageOutcome = |alpha|::encode_package_relocatable(
                 bound,
                 bf_functions,
                 bf_parameter_moves,
@@ -138,7 +92,6 @@ public machine append_with_literals(
                 bf_trapping,
                 bf_arg_rows,
                 base,
-                external_literal_base,
                 @empty[..],
                 @mutable output[base..],
                 @mutable symbols[first..end],

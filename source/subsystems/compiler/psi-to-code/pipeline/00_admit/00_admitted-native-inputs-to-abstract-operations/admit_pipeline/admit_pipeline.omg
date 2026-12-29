@@ -73,7 +73,6 @@ data AdmitState {
     binding_count: u64;
     argument_count: u64;
     literal_count: u64;
-    external_literal_count: u64;
     has_direct_call: bool8;
     entry: |publication|::AdmittedEntry;
 }
@@ -93,7 +92,6 @@ machine fail_state(
     state.binding_count = 0u64;
     state.argument_count = 0u64;
     state.literal_count = 0u64;
-    state.external_literal_count = 0u64;
     refusal_code
 }
 
@@ -111,7 +109,6 @@ machine sync_to_full(
     output_program.bindings.count = state.binding_count;
     output_program.arguments.count = state.argument_count;
     output_program.literals.count = state.literal_count;
-    output_program.literals.external_count = state.external_literal_count;
     output_program.entry = state.entry;
 }
 
@@ -129,7 +126,6 @@ machine sync_to_batch(
     output_batch.binding_count = state.binding_count;
     output_batch.argument_count = state.argument_count;
     output_batch.literals.count = state.literal_count;
-    output_batch.literals.external_count = state.external_literal_count;
     output_batch.entry = state.entry;
 }
 
@@ -3336,7 +3332,7 @@ public machine validate_input_for_batches(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length || (input.literals.external_count > 0u64 && (input.literals.count != 0u64 || input.literals.external_count > 4294967295u64)) ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > 4294967295u64 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
@@ -3365,9 +3361,7 @@ public machine validate_input_for_batches(
                 true -> {
                     out_batch.target_arch = input.target_arch;
                     out_batch.entry_machine_id = input.entry_machine_id;
-                    |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
-                    state.literal_count = out_batch.literals.count;
-                    state.external_literal_count = out_batch.literals.external_count;
+                    state.literal_count = input.literals.count;
                     |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                     out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                 },
@@ -3418,14 +3412,14 @@ public machine admit_batch(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length || (input.literals.external_count > 0u64 && (input.literals.count != 0u64 || input.literals.external_count > 4294967295u64)) ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > 4294967295u64 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 first >= limit || limit > function_limit || limit - first > out_functions.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
                 scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
                 _ -> {
                     let header_ready: bool8 = first > 0u64 && out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
-                        && out_batch.literals.count == input.literals.count && out_batch.literals.external_count == input.literals.external_count;
+                        && out_batch.literals.count == input.literals.count;
                     let entry_status: u32 = match header_ready {
                         true -> {
                             out_batch.scalar_types.count = 0u64;
@@ -3496,14 +3490,12 @@ public machine admit_batch(
                                         false -> {
                                             out_batch.target_arch = input.target_arch;
                                             out_batch.entry_machine_id = input.entry_machine_id;
-                                            |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
                                             |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                                             out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                         }
                                     };
                                     state.function_count = limit - first;
-                                    state.literal_count = out_batch.literals.count;
-                                    state.external_literal_count = out_batch.literals.external_count;
+                                    state.literal_count = input.literals.count;
                                     |abstract_ir|::ADMIT_OK
                                 }
                             }
@@ -3551,7 +3543,7 @@ public machine admit_native_inputs_to_abstract_operations(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let status: u32 = match {
-                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length || (input.literals.external_count > 0u64 && (input.literals.count != 0u64 || input.literals.external_count > 4294967295u64)) ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > 4294967295u64 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
@@ -3622,14 +3614,12 @@ public machine admit_native_inputs_to_abstract_operations(
                                     state.refusal_site = 0;
                                     out_program.target_arch = input.target_arch;
                                     out_program.entry_machine_id = input.entry_machine_id;
-                                    |literals|::copy_pool(@mutable out_program.literals, @input.literals);
                                     |publication|::copy_external_imports(@mutable out_program.external_imports, @input.external_imports);
                                     out_program.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                     state.function_count = function_limit;
                                     state.block_count = block_limit;
                                     state.operation_count = operation_limit;
-                                    state.literal_count = out_program.literals.count;
-                                    state.external_literal_count = out_program.literals.external_count;
+                                    state.literal_count = input.literals.count;
                                     |abstract_ir|::ADMIT_OK
                                 }
                             }
@@ -4203,7 +4193,7 @@ public machine admit_single_function_with_inlines(
             let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
             let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
             let result: SingleFunctionAdmitResult = match {
-                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > input.literals.bytes.length || (input.literals.external_count > 0u64 && (input.literals.count != 0u64 || input.literals.external_count > 4294967295u64)) ->
+                function_limit > ad_fns.length || block_limit > ad_blks.length || operation_limit > ad_ops.length || input.literals.count > 4294967295u64 ->
                     SingleFunctionAdmitResult {
                         status: fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
                         target_operation_count: 0u64,
@@ -4223,7 +4213,7 @@ public machine admit_single_function_with_inlines(
                     },
                 _ -> {
                     let header_ready: bool8 = out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
-                        && out_batch.literals.count == input.literals.count && out_batch.literals.external_count == input.literals.external_count;
+                        && out_batch.literals.count == input.literals.count;
                     let entry_status: u32 = match header_ready {
                         true -> {
                             out_batch.scalar_types.count = 0u64;
@@ -4358,14 +4348,12 @@ public machine admit_single_function_with_inlines(
                                                 false -> {
                                                     out_batch.target_arch = input.target_arch;
                                                     out_batch.entry_machine_id = input.entry_machine_id;
-                                                    |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
                                                     |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
                                                     out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
                                                 }
                                             };
                                             state.function_count = admitted_count;
-                                            state.literal_count = out_batch.literals.count;
-                                            state.external_literal_count = out_batch.literals.external_count;
+                                            state.literal_count = input.literals.count;
                                             SingleFunctionAdmitResult {
                                                 status: |abstract_ir|::ADMIT_OK,
                                                 target_operation_count: target_op_count,

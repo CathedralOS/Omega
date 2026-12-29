@@ -27,6 +27,7 @@ const ALPHA_LABELS_SMALL: u64 = 64u64;
 const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
 
 machine append_alpha_small(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -53,6 +54,7 @@ machine append_alpha_small(
         bound_terminators,
         bf_trapping,
         bound_argument_rows,
+        literal_bytes,
         first,
         total,
         prior,
@@ -65,6 +67,7 @@ machine append_alpha_small(
 }
 
 machine append_alpha_large(
+    literal_bytes: @[u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bound_functions: @[|bound_ir|::BoundFunctionEntry],
     bound_parameter_moves: @[|bound_ir|::ParameterMove],
@@ -102,6 +105,7 @@ machine append_alpha_large(
                         bound_terminators,
                         bf_trapping,
                         bound_argument_rows,
+                        literal_bytes,
                         first,
                         total,
                         prior,
@@ -121,6 +125,7 @@ machine append_alpha_large(
 }
 
 public machine emit_alpha_batched_image(
+    literal_bytes: @[u8],
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
@@ -152,6 +157,7 @@ public machine emit_alpha_batched_image(
             |link|::Outcome::InvalidSpan { site: first },
         bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
             append_alpha_small(
+                literal_bytes,
                 bound,
                 bf_functions,
                 bf_parameter_moves,
@@ -169,6 +175,7 @@ public machine emit_alpha_batched_image(
             ),
         _ ->
             append_alpha_large(
+                literal_bytes,
                 bound,
                 bf_functions,
                 bf_parameter_moves,

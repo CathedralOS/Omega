@@ -133,6 +133,7 @@ machine compute_admitted_capacities(
 }
 
 data AdmittedInputBuffers [linear] {
+    literals: |dynamic_buffer|::DynamicBuffer<u8>;
     types: |dynamic_buffer|::DynamicBuffer<u8>;
     bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
     arguments: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -154,6 +155,7 @@ machine ad_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let AdmittedInputBuffers {
+        literals,
         types,
         bindings,
         arguments,
@@ -163,6 +165,7 @@ machine ad_release(
         blocks,
         operations
     } = move buffers;
+    |dynamic_buffer|::release::<u8>(move literals);
     |dynamic_buffer|::release::<u8>(move types);
     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
     |dynamic_buffer|::release::<u32>(move arguments);
@@ -260,17 +263,32 @@ machine ad_alloc(
                                         AdmittedInputBuffersOutcome::Failed
                                     },
                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as operations } ->
-                                        AdmittedInputBuffersOutcome::Ok {
-                                            bufs: AdmittedInputBuffers {
-                                                types: move types,
-                                                bindings: move bindings,
-                                                arguments: move arguments,
-                                                evidence_index: move evidence_index,
-                                                evidence_rows: move evidence_rows,
-                                                functions: move functions,
-                                                blocks: move blocks,
-                                                operations: move operations
-                                            }
+                                        match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u8>(move types);
+                                                |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move bindings);
+                                                |dynamic_buffer|::release::<u32>(move arguments);
+                                                |dynamic_buffer|::release::<u32>(move evidence_index);
+                                                |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move evidence_rows);
+                                                |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move functions);
+                                                |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blocks);
+                                                |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move operations);
+                                                AdmittedInputBuffersOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as literals } ->
+                                                AdmittedInputBuffersOutcome::Ok {
+                                                    bufs: AdmittedInputBuffers {
+                                                        literals: move literals,
+                                                        types: move types,
+                                                        bindings: move bindings,
+                                                        arguments: move arguments,
+                                                        evidence_index: move evidence_index,
+                                                        evidence_rows: move evidence_rows,
+                                                        functions: move functions,
+                                                        blocks: move blocks,
+                                                        operations: move operations
+                                                    }
+                                                }
                                         }
                                 }
                         }
@@ -797,6 +815,7 @@ machine load_rows(
 }
 
 machine lower_loaded_rows_into_ad(
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     profile: u8,
     completed_imports: @|admission|::ExternalImportStorage,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -825,7 +844,7 @@ machine lower_loaded_rows_into_ad(
     let record_rows: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable rows.blocks.slab.tree.lo.hi.a);
     let proof_rows: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable rows.blocks.slab.tree.lo.hi.b);
     let rr_rows: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable rows.blocks.slab.tree.hi.lo.b);
-    |psiart_storage|::lower_input(
+    let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
         profile,
         program,
         |dynamic_buffer|::as_slice::<|retained|::Place>(@rows.dyn_bufs.rl_places),
@@ -856,7 +875,8 @@ machine lower_loaded_rows_into_ad(
         admitted_functions,
         admitted_blocks,
         admitted_operations
-    )
+    );
+    |admitted_bridge|::retain_literals(lowered, input.literals.count, @block_literals[..], admitted_literals)
 }
 
 machine extract_saved_rows_psi_index(
@@ -1022,6 +1042,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                             let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
                                             let admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_buffers.blocks);
                                             let admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_buffers.operations);
+                                            let admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8> = @mutable admitted_buffers.literals;
                                             let ad_ok: bool8 = admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
                                                 && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT
                                                 && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
@@ -1036,6 +1057,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                     },
                                                 true ->
                                                     lower_loaded_rows_into_ad(
+                                                        admitted_literals,
                                                         request.selected_profile,
                                                         @completed_imports,
                                                         @mutable scratch.summary,
@@ -1063,6 +1085,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                         false -> {
                                                             release_rows(move rows);
                                                             |driver|::run_canonical_native_pipeline_with_imports(
+                                                                |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                 @workspace.input_program,
                                                                 |admission|::storage_entries(@completed_imports),
                                                                 |admission|::storage_names(@completed_imports),
@@ -1100,6 +1123,7 @@ public machine compile_saved_psi_with_imports_capture_pcc(
                                                                     },
                                                                 |pcc_psi|::PsiExtractOutcome::Ok { index as checked_psi } -> {
                                                                     let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                                        |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                         @workspace.input_program,
                                                                         |admission|::storage_entries(@completed_imports),
                                                                         |admission|::storage_names(@completed_imports),
@@ -1218,6 +1242,7 @@ public machine compile_saved_psi_with_ad(
                                                     let admitted_evidence_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable admitted_buffers.evidence_index);
                                                     let admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable admitted_buffers.evidence_rows);
                                                     let admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_buffers.functions);
+                                                    let admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8> = @mutable admitted_buffers.literals;
                                                     let ad_ok: bool8 = admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
                                                         && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT;
                                                     let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
@@ -1230,6 +1255,7 @@ public machine compile_saved_psi_with_ad(
                                                             },
                                                         true ->
                                                             lower_loaded_rows_into_ad(
+                                                                admitted_literals,
                                                                 request.selected_profile,
                                                                 @completed_imports,
                                                                 @mutable scratch.summary,
@@ -1255,6 +1281,7 @@ public machine compile_saved_psi_with_ad(
                                                                 false -> {
                                                                     release_rows(move rows);
                                                                     |driver|::run_canonical_native_pipeline_with_imports(
+                                                                        |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                         @workspace.input_program,
                                                                         |admission|::storage_entries(@completed_imports),
                                                                         |admission|::storage_names(@completed_imports),
@@ -1294,6 +1321,7 @@ public machine compile_saved_psi_with_ad(
                                                                             mutable empty_t: [u8; 0];
                                                                             mutable empty_w: [u8; 0];
                                                                             let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                                                |dynamic_buffer|::as_slice::<u8>(admitted_literals),
                                                                                 @workspace.input_program,
                                                                                 |admission|::storage_entries(@completed_imports),
                                                                                 |admission|::storage_names(@completed_imports),
@@ -1701,12 +1729,15 @@ machine emit_inspected_program_with_ad(
                         admitted_blocks,
                         admitted_operations
                     );
-                    let compiled: |driver|::CanonicalNativeResult = match lowered.ok {
-                        false -> failed_bridge(lowered.error_code, lowered.error_site, profile),
-                        true ->
+                    let literal_count: u64 = input.literals.count;
+                    let compiled: |driver|::CanonicalNativeResult = match {
+                        !lowered.ok -> failed_bridge(lowered.error_code, lowered.error_site, profile),
+                        literal_count > block_literals.length -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, literal_count, profile),
+                        _ ->
                             match |pcc_gate|::profile_requires_native_pcc(profile) {
                                 false ->
                                     |driver|::run_canonical_native_pipeline_with_imports(
+                                        @block_literals[..literal_count],
                                         input,
                                         |admission|::storage_entries(@completed_imports),
                                         |admission|::storage_names(@completed_imports),
@@ -1748,6 +1779,7 @@ machine emit_inspected_program_with_ad(
                                             mutable empty_text: [u8; 0];
                                             mutable empty_wit: [u8; 0];
                                             let pcc_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                                                @block_literals[..literal_count],
                                                 input,
                                                 |admission|::storage_entries(@completed_imports),
                                                 |admission|::storage_names(@completed_imports),

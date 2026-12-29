@@ -50,10 +50,11 @@ writes the products into separate target directories.
 
 The VM starts at byte zero. The entry stub calls the selected unit entry,
 halts with status zero on return and traps on an explicit Trap exit.
-Each batch places its literal bytes before its first function. The stub and
-linked calls jump directly to function addresses, so they skip the data.
-An `OP_LITERAL_ADDRESS` instruction reads the absolute address of a span in
-that batch's pool. Borrowed views remain valid after the callee returns.
+The linker places the program's literal bytes once after the entry stub.
+All batches keep the same byte offsets through selection and allocation.
+The stub and linked calls jump past the data to function addresses.
+An `OP_LITERAL_ADDRESS` instruction addresses a span relative to the start
+of this pool. Borrowed views remain valid after the callee returns.
 The [seed tooling](../../../../../../tools/bootstrap/alpha/seed_env.sh) adds
 the length when stamping a seed.
 

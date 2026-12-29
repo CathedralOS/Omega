@@ -19,6 +19,7 @@ machine encode_via_facade(
     mutable block_labels: [u64; 2048];
     mutable function_offsets: [u64; 128];
     |isa_alpha|::alpha_encode(
+        "",
         @fixture.program,
         @fixture.functions[..],
         @fixture.parameter_moves[..],
@@ -501,6 +502,7 @@ machine test_alpha_link_bounds()
     mutable pending_patches: [|encoding|::AlphaCallPatch; 0];
     let prior_progress: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
     let short_outcome: |link|::Outcome = |support|::link_append(
+        "",
         @fixture,
         0u64,
         1u64,
@@ -517,6 +519,7 @@ machine test_alpha_link_bounds()
         _ -> 0u64
     };
     let full_outcome: |link|::Outcome = |support|::link_append(
+        "",
         @fixture,
         0u64,
         1u64,
@@ -537,6 +540,7 @@ machine test_alpha_link_bounds()
     };
     fixture.program.entry_machine_id = 8;
     let missing_entry_outcome: |link|::Outcome = |support|::link_append(
+        "",
         @fixture,
         0u64,
         1u64,

@@ -112,12 +112,6 @@ public data CseResult [copy] {
     changed: bool8;
     kept_len: u64;
     prov_move_count: u64;
-}
-
-public data CseWithLiteralsResult [copy] {
-    changed: bool8;
-    kept_len: u64;
-    prov_move_count: u64;
     preserved_owner_count: u64;
 }
 
@@ -274,7 +268,7 @@ data ExtractedKey [copy] {
     next_intern_len: u64;
 }
 
-machine extract_pure_key_with_literals(
+machine extract_pure_key(
     instruction_index: u64,
     instruction: |register_facts|::InstRec,
     facts: @[|register_facts|::RegisterFacts],
@@ -660,7 +654,7 @@ machine cse_scan_block_loop(
                         }
                     ),
                 false -> {
-                    let ext: ExtractedKey = extract_pure_key_with_literals(
+                    let ext: ExtractedKey = extract_pure_key(
                         instruction_index,
                         instruction,
                         facts,
@@ -914,7 +908,7 @@ machine write_inst_if(
 
 // Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates_with_scratch`
 // including content-keyed `ImageAddress` byte-literal CSE and surviving owner recording.
-public machine cse_same_block_with_literals(
+public machine cse_same_block(
     block_idx: u64,
     insts: @mutable [|register_facts|::InstRec],
     inst_count: u64,
@@ -929,9 +923,9 @@ public machine cse_same_block_with_literals(
     delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove],
     preserved_owners: @mutable [PreservedImageOwner]
-) -> CseWithLiteralsResult {
-    let outcome: CseWithLiteralsResult = match block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
-        true -> CseWithLiteralsResult {
+) -> CseResult {
+    let outcome: CseResult = match block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
+        true -> CseResult {
                 changed: false,
                 kept_len: inst_count,
                 prov_move_count: 0u64,
@@ -964,7 +958,7 @@ public machine cse_same_block_with_literals(
                 }
             );
             match scan_block_state.repl_count == 0u64 {
-                true -> CseWithLiteralsResult {
+                true -> CseResult {
                         changed: false,
                         kept_len: inst_count,
                         prov_move_count: 0u64,
@@ -972,7 +966,7 @@ public machine cse_same_block_with_literals(
                     },
                 false -> {
                     let kept: u64 = rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, 0u64, 0u64);
-                    CseWithLiteralsResult {
+                    CseResult {
                         changed: true,
                         kept_len: kept,
                         prov_move_count: scan_block_state.prov_count,
@@ -983,46 +977,4 @@ public machine cse_same_block_with_literals(
         }
     };
     outcome
-}
-
-// Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates` (`#19184`):
-// skips blocks with `boundary_settlements` so instruction deletion cannot shift
-// settlement instruction indices.
-public machine cse_same_block(
-    block_idx: u64,
-    insts: @mutable [|register_facts|::InstRec],
-    inst_count: u64,
-    facts: @[|register_facts|::RegisterFacts],
-    vreg_meta: @[VregMeta],
-    block_has_settlement: bool8,
-    seen: @mutable [SeenEntry],
-    repl_map: @mutable [u64],
-    delete_flags: @mutable [bool8],
-    prov_moves: @mutable [ProvMove]
-) -> CseResult {
-    let empty_literals: [ImageAddrLiteralFact; 0] = [];
-    let empty_pool: [u8; 0] = [];
-    mutable empty_interner: [LiteralContentInternerEntry; 0];
-    mutable empty_preserved: [PreservedImageOwner; 0];
-    let cse_with_literals_result: CseWithLiteralsResult = cse_same_block_with_literals(
-        block_idx,
-        insts,
-        inst_count,
-        facts,
-        vreg_meta,
-        @empty_literals[..],
-        @empty_pool[..],
-        @mutable empty_interner[..],
-        block_has_settlement,
-        seen,
-        repl_map,
-        delete_flags,
-        prov_moves,
-        @mutable empty_preserved[..]
-    );
-    CseResult {
-        changed: cse_with_literals_result.changed,
-        kept_len: cse_with_literals_result.kept_len,
-        prov_move_count: cse_with_literals_result.prov_move_count
-    }
 }

@@ -1,0 +1,33 @@
+use literals.omg;
+
+public trait LiteralTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data LiteralTest = machine() crashes? Trap;
+
+public machine run_literal_test<const Test: LiteralTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+public machine test_program_relative_literal_bounds()
+    satisfies LiteralTests::run
+    crashes? Trap
+{
+    let pool: |literals|::Pool = |literals|::Pool { count: 70000u64 };
+    let oversized: |literals|::Pool = |literals|::Pool { count: 4294967296u64 };
+    let end: |literals|::Span = |literals|::Span { start: 70000u32, length: 0u32 };
+    let valid: bool8 = |literals|::valid(@pool, end) && |literals|::valid(@pool, |literals|::Span { start: 65536u32, length: 4464u32 }) && !|literals|::valid(
+        @pool,
+        |literals|::Span { start: 70000u32, length: 1u32 }
+    ) && !|literals|::valid(@pool, |literals|::Span { start: 4294967295u32, length: 2u32 }) && !|literals|::valid(@oversized, end);
+    transition valid {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

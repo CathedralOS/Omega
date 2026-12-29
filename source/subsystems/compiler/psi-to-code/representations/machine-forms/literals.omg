@@ -1,5 +1,3 @@
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-
 // Image bytes travel with their owning program. A span is always relative
 // to that program, even when selection splits the functions into batches.
 public data Span [copy] {
@@ -7,98 +5,15 @@ public data Span [copy] {
     length: u32;
 }
 
-// Inline literal pool (`count <= bytes.length`, `external_count == 0`) or
-// metadata for a caller-owned whole-program `DynamicBuffer<u8>` literal pool
-// (`external_count > 0`, `count == 0`, placed once in the Alpha tape).
+// The owner retains one immutable byte slice for the entire program.
+// Every stage carries its extent and preserves program-relative spans.
 public data Pool [copy] {
     count: u64;
-    external_count: u64;
-    bytes: [u8; 8192];
-}
-
-public machine copy_pool(
-    destination: @mutable Pool,
-    source: @Pool
-) {
-    let length: u64 = source.count;
-    destination.count = length;
-    destination.external_count = source.external_count;
-    transition length <= source.bytes.length && length <= destination.bytes.length {
-        true -> copy_bytes(@mutable destination.bytes[..length], @source.bytes[..length], 0u64),
-        false -> {}
-    }
-
-    machine copy_bytes(
-        destination: @mutable [u8],
-        source: @[u8],
-        index: u64
-    )
-        requires index <= source.length && source.length == destination.length
-        terminates by source.length - index
-    {
-        match source.length >= 8u64 && index <= source.length - 8u64 {
-            true -> {
-                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-                copy_bytes(destination, source, index + 8u64)
-            },
-            false ->
-                match index < source.length {
-                    true -> {
-                        destination[index] = source[index];
-                        copy_bytes(destination, source, index + 1u64)
-                    },
-                    false -> {}
-                }
-        };
-    }
 }
 
 public machine valid(
     pool: @Pool,
     span: Span
 ) -> bool8 {
-    let external: bool8 = pool.external_count > 0u64;
-    let limit: u64 = match external {
-        true -> pool.external_count,
-        false -> pool.count
-    };
-    let pool_ok: bool8 = match external {
-        true -> pool.count == 0u64 && pool.external_count <= 4294967295u64,
-        false -> pool.count <= pool.bytes.length
-    };
-    pool_ok && (span.start as u64) <= limit && (span.length as u64) <= limit - (span.start as u64)
-}
-
-public machine append(
-    pool: @mutable Pool,
-    bytes: @[u8]
-) -> bool8 {
-    let start: u64 = pool.count;
-    let outcome: bool8 = match pool.external_count != 0u64 || start > pool.bytes.length || bytes.length > pool.bytes.length - start {
-        true -> false,
-        false -> {
-            write(@mutable pool.bytes[..], bytes, start, 0);
-            pool.count = start + bytes.length;
-            true
-        }
-    };
-    outcome
-
-    machine write(
-        destination: @mutable [u8],
-        source: @[u8],
-        base: u64,
-        index: u64
-    )
-        requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-        terminates by source.length - index
-    {
-        match index < source.length {
-            true -> {
-                destination[base + index] = source[index];
-                write(destination, source, base, index + 1)
-            },
-            false -> {}
-        };
-    }
+    pool.count <= 4294967295u64 && (span.start as u64) <= pool.count && (span.length as u64) <= pool.count - (span.start as u64)
 }

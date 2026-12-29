@@ -1355,6 +1355,7 @@ machine apply_block_cse_changes(
 }
 
 machine run_cse_on_blocks(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -1387,14 +1388,14 @@ machine run_cse_on_blocks(
             match count <= func_inst_count - flat_offset && count >= 2u64 && inst_start <= si_instructions.length && count <= si_instructions.length - inst_start
                     && count <= delete_flags.length {
                 true -> {
-                    let res: |cse|::CseWithLiteralsResult = |cse|::cse_same_block_with_literals(
+                    let res: |cse|::CseResult = |cse|::cse_same_block(
                         blk_rel,
                         @mutable insts[flat_offset..flat_offset + count],
                         count,
                         facts,
                         vreg_meta,
                         @lit_facts[flat_offset..flat_offset + count],
-                        @program.literals.bytes[..],
+                        literal_bytes,
                         interner,
                         false,
                         seen,
@@ -1427,6 +1428,7 @@ machine run_cse_on_blocks(
                 false -> func_inst_count
             };
             run_cse_on_blocks(
+                literal_bytes,
                 program,
                 si_blocks,
                 si_instructions,
@@ -1451,6 +1453,7 @@ machine run_cse_on_blocks(
 }
 
 machine run_address_cse_on_function_with_scratch(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -1559,6 +1562,7 @@ machine run_address_cse_on_function_with_scratch(
                                 false -> {}
                             };
                             run_cse_on_blocks(
+                                literal_bytes,
                                 program,
                                 si_blocks,
                                 si_instructions,
@@ -1587,6 +1591,7 @@ machine run_address_cse_on_function_with_scratch(
 }
 
 machine run_address_cse_on_function(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     func: @|selected_ir|::SelectedFunctionEntry,
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -1644,6 +1649,7 @@ machine run_address_cse_on_function(
                         false -> {},
                         true ->
                             run_address_cse_on_function_with_scratch(
+                                literal_bytes,
                                 program,
                                 si_blocks,
                                 si_instructions,
@@ -1669,6 +1675,7 @@ machine run_address_cse_on_function(
 }
 
 public machine run_address_cse_functions(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -1693,6 +1700,7 @@ public machine run_address_cse_functions(
                 true -> {},
                 false ->
                     run_address_cse_on_function(
+                        literal_bytes,
                         program,
                         @si_functions[function_index],
                         si_blocks,
@@ -1705,6 +1713,7 @@ public machine run_address_cse_functions(
                     )
             };
             run_address_cse_functions(
+                literal_bytes,
                 program,
                 si_functions,
                 si_blocks,

@@ -149,6 +149,7 @@ public machine validate_input_for_batches(
 // function at slot 0 plus its bounded small inlineable callees, selects slot 0,
 // and rewrites the single selected function in place.
 public machine run_streamed_function_with_buffers(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -271,6 +272,7 @@ public machine run_streamed_function_with_buffers(
                 false -> {
                     let selected_count: u64 = selected_out.instruction_count;
                     let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_buffers(
+                        literal_bytes,
                         selected_out,
                         si_functions,
                         si_blocks,
@@ -329,6 +331,7 @@ public machine run_streamed_function_with_buffers(
 }
 
 public machine run_batch_with_buffers(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -447,6 +450,7 @@ public machine run_batch_with_buffers(
                 false -> {
                     let selected_count: u64 = selected_out.instruction_count;
                     let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_buffers(
+                        literal_bytes,
                         selected_out,
                         si_functions,
                         si_blocks,
@@ -505,6 +509,7 @@ public machine run_batch_with_buffers(
 }
 
 public machine run_batch_with_workspace(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -550,6 +555,7 @@ public machine run_batch_with_workspace(
         FrontHalfBuffersOutcome::Ok { buffers as raw_bufs } -> {
             mutable buffers: FrontHalfBuffers = move raw_bufs;
             let result: FrontHalfPipelineResult = run_batch_with_buffers(
+                literal_bytes,
                 carriers,
                 input,
                 ad_types,
@@ -591,6 +597,7 @@ public machine run_batch_with_workspace(
 }
 
 public machine run_front_half_pipeline(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -623,6 +630,7 @@ public machine run_front_half_pipeline(
     reaches |virtual_memory|::OsPageMemory
 {
     run_first_batch(
+        literal_bytes,
         carriers,
         input,
         ad_types,
@@ -656,6 +664,7 @@ public machine run_front_half_pipeline(
 }
 
 public machine run_first_batch(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -690,6 +699,7 @@ public machine run_first_batch(
 {
     mutable workspace: FrontHalfWorkspace;
     run_first_batch_with_workspace(
+        literal_bytes,
         carriers,
         input,
         ad_types,
@@ -724,6 +734,7 @@ public machine run_first_batch(
 }
 
 public machine run_first_batch_with_workspace(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -804,6 +815,7 @@ public machine run_first_batch_with_workspace(
         },
         false ->
             select_batch_with_workspace(
+                literal_bytes,
                 carriers,
                 abstract_out,
                 ab_functions,
@@ -832,6 +844,7 @@ public machine run_first_batch_with_workspace(
 }
 
 public machine select_batch(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     abstract_out: @|abstract_ir|::AbstractOperationProgram,
     ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -858,6 +871,7 @@ public machine select_batch(
 {
     mutable workspace: FrontHalfWorkspace;
     select_batch_with_workspace(
+        literal_bytes,
         carriers,
         abstract_out,
         ab_functions,
@@ -884,6 +898,7 @@ public machine select_batch(
 }
 
 public machine select_batch_with_workspace(
+    literal_bytes: @[u8],
     carriers: @mutable [|selected_ir|::ParameterCarrier],
     abstract_out: @|abstract_ir|::AbstractOperationProgram,
     ab_functions: @[|abstract_ir|::AbstractFunctionEntry],
@@ -958,6 +973,7 @@ public machine select_batch_with_workspace(
             // publishes its own live count for allocation.
             let selected_count: u64 = selected_out.instruction_count;
             let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_workspace(
+                literal_bytes,
                 selected_out,
                 si_functions,
                 si_blocks,

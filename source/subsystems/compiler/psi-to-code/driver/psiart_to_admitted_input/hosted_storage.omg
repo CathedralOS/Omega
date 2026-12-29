@@ -494,86 +494,6 @@ public machine lower_input(
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
 {
-    mutable empty_literals: [u8; 0] = [];
-    lower_input_with_literals(
-        selected_profile,
-        program,
-        rl_places,
-        rl_fields,
-        rl_key_segments,
-        rl_domains,
-        rl_clauses,
-        machines,
-        external_imports,
-        import_entries,
-        import_params,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops,
-        @mutable empty_literals[..],
-        false
-    )
-}
-
-public machine lower_input_with_literals(
-    selected_profile: u8,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    rl_places: @[|retained|::Place],
-    rl_fields: @[|retained|::Field],
-    rl_key_segments: @[u64],
-    rl_domains: @[|retained|::DomainRow],
-    rl_clauses: @[|conditions|::Comparison],
-    machines: @[|scalar_inspection|::MachineSummary],
-    external_imports: |publication|::ExternalImportTable,
-    import_entries: @[|publication|::ExternalImportEntry],
-    import_params: @[u8],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u32],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable [u8],
-    use_external_literals: bool8
-) -> |bridge|::BlockTranslationStatus
-    reaches |virtual_memory|::OsPageMemory
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
-{
     let outcome: |bridge|::BlockTranslationStatus = match |pages|::allocate_zeroed::<|bridge|::TranslateMachineBuffers>(1u64) {
         |pages|::ZeroedAllocation::Failed -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         |pages|::ZeroedAllocation::Ready { storage as buf_raw } -> {
@@ -583,7 +503,7 @@ public machine lower_input_with_literals(
             let translated: |bridge|::BlockTranslationStatus = match buf_slice.length == 0u64 {
                 true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
                 false ->
-                    |bridge|::translate_input_with_buffers_and_literals(
+                    |bridge|::translate_input_with_buffers(
                         @mutable buf_slice[0u64],
                         @mutable has_recursive,
                         selected_profile,
@@ -615,9 +535,7 @@ public machine lower_input_with_literals(
                         ad_ev_rows,
                         ad_fns,
                         ad_blks,
-                        ad_ops,
-                        ad_literals,
-                        use_external_literals
+                        ad_ops
                     )
             };
             |pages|::release_plain::<|bridge|::TranslateMachineBuffers>(move buf_page);
@@ -2617,8 +2535,7 @@ machine inspect_with_growing_storage(
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable [u8],
-    use_external_literals: bool8,
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     remaining: u64
 ) -> HostedAttemptOutcome
@@ -2671,7 +2588,6 @@ machine inspect_with_growing_storage(
                         admitted_blocks,
                         admitted_operations,
                         admitted_literals,
-                        use_external_literals,
                         scratch
                     );
                     |dynamic_buffer|::release::<|predicates|::Field>(move changes);
@@ -2708,7 +2624,6 @@ machine inspect_with_growing_storage(
                 admitted_blocks,
                 admitted_operations,
                 admitted_literals,
-                use_external_literals,
                 scratch,
                 remaining - 1
             )
@@ -2737,8 +2652,7 @@ machine run_hosted_attempt(
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable [u8],
-    use_external_literals: bool8,
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -2859,41 +2773,40 @@ machine run_hosted_attempt(
                             mutable empty_imports: |publication|::ExternalImportTable;
                             let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
                             let no_import_params: [u8; 0] = [];
+                            let lowered: |bridge|::BlockTranslationStatus = lower_input(
+                                selected_profile,
+                                @mutable scratch.summary,
+                                |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
+                                |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
+                                |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
+                                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
+                                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
+                                @machines_slice[..],
+                                empty_imports,
+                                @no_import_entries[..],
+                                @no_import_params[..],
+                                parameters_slice,
+                                operations_slice,
+                                arguments_slice,
+                                block_rows_slice,
+                                block_parameters_slice,
+                                @block_literals_slice[..],
+                                @record_rows_slice[..],
+                                @proof_rows_slice[..],
+                                rt_rows_slice,
+                                @rr_rows_slice[..],
+                                input_program,
+                                admitted_types,
+                                admitted_bindings,
+                                admitted_arguments,
+                                admitted_evidence_index,
+                                admitted_evidence_rows,
+                                admitted_functions,
+                                admitted_blocks,
+                                admitted_operations
+                            );
                             HostedAttemptOutcome::Done {
-                                status: lower_input_with_literals(
-                                    selected_profile,
-                                    @mutable scratch.summary,
-                                    |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
-                                    |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
-                                    |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
-                                    |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
-                                    |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
-                                    @machines_slice[..],
-                                    empty_imports,
-                                    @no_import_entries[..],
-                                    @no_import_params[..],
-                                    parameters_slice,
-                                    operations_slice,
-                                    arguments_slice,
-                                    block_rows_slice,
-                                    block_parameters_slice,
-                                    @block_literals_slice[..],
-                                    @record_rows_slice[..],
-                                    @proof_rows_slice[..],
-                                    rt_rows_slice,
-                                    @rr_rows_slice[..],
-                                    input_program,
-                                    admitted_types,
-                                    admitted_bindings,
-                                    admitted_arguments,
-                                    admitted_evidence_index,
-                                    admitted_evidence_rows,
-                                    admitted_functions,
-                                    admitted_blocks,
-                                    admitted_operations,
-                                    admitted_literals,
-                                    use_external_literals
-                                )
+                                status: |bridge|::retain_literals(lowered, input_program.literals.count, @block_literals_slice[..], admitted_literals)
                             }
                         },
                         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
@@ -2952,8 +2865,7 @@ machine run_with_dyn_insp(
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable [u8],
-    use_external_literals: bool8,
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -3011,7 +2923,6 @@ machine run_with_dyn_insp(
                 admitted_blocks,
                 admitted_operations,
                 admitted_literals,
-                use_external_literals,
                 scratch,
                 INSPECTION_GROWTH_STEPS
             );
@@ -3036,8 +2947,7 @@ machine inspect_and_lower_with_caps(
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable [u8],
-    use_external_literals: bool8,
+    ad_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> HostedAttemptOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -3093,7 +3003,6 @@ machine inspect_and_lower_with_caps(
                                 ad_blks,
                                 ad_ops,
                                 ad_literals,
-                                use_external_literals,
                                 scratch
                             );
                             release_catalog_b(move cat_b);
@@ -3125,8 +3034,7 @@ machine inspect_and_lower_with_caps(
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
         admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-        admitted_literals: @mutable [u8],
-        use_external_literals: bool8,
+        admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         scratch: @mutable |scalar_inspection|::InspectionWorkspace
     ) -> HostedAttemptOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -3174,7 +3082,6 @@ machine inspect_and_lower_with_caps(
                             admitted_blocks,
                             admitted_operations,
                             admitted_literals,
-                            use_external_literals,
                             scratch
                         );
                         release_flow_scratch(move flow);
@@ -3203,8 +3110,7 @@ machine inspect_and_lower_grow(
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-    admitted_literals: @mutable [u8],
-    use_external_literals: bool8,
+    admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
@@ -3232,7 +3138,6 @@ machine inspect_and_lower_grow(
         admitted_blocks,
         admitted_operations,
         admitted_literals,
-        use_external_literals,
         scratch
     );
     let outcome: |bridge|::BlockTranslationStatus = match attempt {
@@ -3257,7 +3162,6 @@ machine inspect_and_lower_grow(
                         admitted_blocks,
                         admitted_operations,
                         admitted_literals,
-                        use_external_literals,
                         scratch
                     )
             }
@@ -3345,52 +3249,7 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |bridge|::BlockTranslationStatus
-    reaches |virtual_memory|::OsPageMemory
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
-{
-    mutable empty_literals: [u8; 0] = [];
-    inspect_and_lower_to_admitted_hosted_with_scratch_and_literals(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops,
-        @mutable empty_literals[..],
-        false,
-        scratch
-    )
-}
-
-public machine inspect_and_lower_to_admitted_hosted_with_scratch_and_literals(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u32],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable [u8],
-    use_external_literals: bool8,
+    ad_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
@@ -3421,7 +3280,6 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch_and_literals(
                 ad_blks,
                 ad_ops,
                 ad_literals,
-                use_external_literals,
                 scratch
             )
     };
@@ -3442,51 +3300,8 @@ public machine inspect_and_lower_to_admitted_hosted(
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
-) -> |bridge|::BlockTranslationStatus
-    reaches |virtual_memory|::OsPageMemory
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
-{
-    mutable empty_literals: [u8; 0] = [];
-    inspect_and_lower_to_admitted_hosted_with_literals(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops,
-        @mutable empty_literals[..],
-        false
-    )
-}
-
-public machine inspect_and_lower_to_admitted_hosted_with_literals(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u32],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-    ad_literals: @mutable [u8],
-    use_external_literals: bool8
+    ad_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> |bridge|::BlockTranslationStatus
     reaches |virtual_memory|::OsPageMemory
     requires ad_ops.length <= 4294967295u64
@@ -3518,7 +3333,6 @@ public machine inspect_and_lower_to_admitted_hosted_with_literals(
                         ad_blks,
                         ad_ops,
                         ad_literals,
-                        use_external_literals,
                         @mutable scratch_buffer
                     );
                     |pages|::release_plain::<|scalar_inspection|::InspectionWorkspace>(move scratch_buffer);
@@ -3541,8 +3355,7 @@ public machine inspect_and_lower_to_admitted_hosted_with_literals(
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
         admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput],
-        admitted_literals: @mutable [u8],
-        use_external_literals: bool8,
+        admitted_literals: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         scratch_buffer: @mutable |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
     ) -> |bridge|::BlockTranslationStatus
         reaches |virtual_memory|::OsPageMemory
@@ -3558,7 +3371,7 @@ public machine inspect_and_lower_to_admitted_hosted_with_literals(
         transition scratch_slice.length == 0u64 {
             true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
             false ->
-                inspect_and_lower_to_admitted_hosted_with_scratch_and_literals(
+                inspect_and_lower_to_admitted_hosted_with_scratch(
                     artifact_bytes,
                     load_limits,
                     selected_profile,
@@ -3572,7 +3385,6 @@ public machine inspect_and_lower_to_admitted_hosted_with_literals(
                     admitted_blocks,
                     admitted_operations,
                     admitted_literals,
-                    use_external_literals,
                     @mutable scratch_slice[0u64]
                 )
         }

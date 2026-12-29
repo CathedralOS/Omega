@@ -444,6 +444,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         reaches |virtual_memory|::OsPageMemory
     {
         |driver|::run_canonical_native_pipeline(
+            "",
             @buffers.bridge_workspace.input_program,
             @buffers.ad_types[..],
             @buffers.ad_bindings[..],
@@ -532,6 +533,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.operation_count = count;
     fill(@mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0u64, blocks, per_block);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -554,6 +556,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.ad_blks[blocks - 1u64].operations_len = (per_block + 1u64) as u32;
     bufs.bridge_workspace.input_program.operation_count = count + 1u64;
     let over_batch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -573,6 +576,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     // A declared operation past the supplied slice must still fail at admission.
     bufs.bridge_workspace.input_program.operation_count = |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -688,6 +692,7 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs.ad_fns[0].blocks_len = count + 1u64;
     bufs.bridge_workspace.input_program.block_count = count + 1u64;
     let over_batch: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -707,6 +712,7 @@ public machine test_full_block_span_and_capacity_refusal(
     // The admitted input still needs a real backing row for every block.
     bufs.bridge_workspace.input_program.block_count = |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -746,6 +752,7 @@ machine check_span(
     buffers.ad_fns[0].blocks_len = count;
     link(@mutable buffers.ad_blks[..count], 0u64);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @buffers.bridge_workspace.input_program,
         @buffers.ad_types[..],
         @buffers.ad_bindings[..],
@@ -818,6 +825,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs.ad_ops[2].shift_site = |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_I64, right: true };
     bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -845,6 +853,7 @@ public machine test_linux_dying_copy_adds_no_code(
         ..
     };
     let copied: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -883,6 +892,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 
     // 1. Linux x86-64 ELF64 through all 5 stages.
     let linux_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -909,6 +919,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 
     // 2. Windows x86-64 PE64 through all 5 stages.
     let win_result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -927,6 +938,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 
     let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -963,6 +975,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 
     // 1. Linux ARM64 ELF64 through all 5 stages.
     let linux_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -982,6 +995,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 
     // 2. macOS ARM64 ad-hoc signed Mach-O through all 5 stages.
     let macos_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1000,6 +1014,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     let windows_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1034,6 +1049,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
         |abstract_ir|::TARGET_ARCH_X86_64
     );
     let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1061,6 +1077,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
         }
     };
     let wrong_abi: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1899,6 +1916,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     };
     bufs.image_output[0] = 77;
     let short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1916,6 +1934,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     require_ok(short.failed_stage == |driver|::STAGE_EMIT && short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
     require_ok(bufs.image_output[0] == 77);
     let tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -1939,6 +1958,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
 
     // Empty selections also compile cleanly end-to-end.
     let empty_tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2213,6 +2233,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     // Positive 1: Linux ELF64 x86-64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let linux_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2232,6 +2253,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     // Positive 2: macOS Mach-O AArch64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     let mac_a64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2251,6 +2273,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     // Positive 3: macOS Mach-O x86-64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let mac_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2270,6 +2293,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     // Positive 4: Windows PE64 x86-64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let win_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],
@@ -2290,6 +2314,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     // Negative twin: invalid float sub-op fails closed at Stage 00.
     bufs.ad_ops[4].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
     let bad_float: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
         @bufs.bridge_workspace.input_program,
         @bufs.ad_types[..],
         @bufs.ad_bindings[..],

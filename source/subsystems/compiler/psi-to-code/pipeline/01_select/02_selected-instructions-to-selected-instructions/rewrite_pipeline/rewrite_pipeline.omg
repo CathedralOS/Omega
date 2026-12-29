@@ -5035,6 +5035,7 @@ machine finish_rewrite_packed(
 }
 
 public machine rewrite_selected_instructions(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5049,6 +5050,7 @@ public machine rewrite_selected_instructions(
 {
     mutable workspace: RewriteWorkspace;
     rewrite_with_workspace(
+        literal_bytes,
         program,
         si_functions,
         si_blocks,
@@ -5828,6 +5830,7 @@ machine clear_threaded_flags(
 }
 
 public machine rewrite_with_buffers(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5879,7 +5882,7 @@ public machine rewrite_with_buffers(
                 |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET,
                 arch as u64
             ),
-        blocks > si_blocks.length || blocks > si_terminators.length || blocks > 4294967295u64 || functions > si_functions.length || program.instruction_count > si_instructions.length || program.trapping_count > si_trapping.length || program.arguments.count > si_arg_vregs.length || program.arguments.count > si_arg_param_bits.length || program.vreg_count > |selected_ir|::VREG_ID_END || !|dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable bufs.tables.flow.fw_reach, blocks) || !|branch_cfg|::valid_function_ranges(program, si_functions, @si_blocks[..blocks], si_instructions, @si_terminators[..blocks], si_trapping, si_arg_vregs, si_arg_param_bits, blocks, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.tables.flow.fw_reach)) ->
+        program.literals.count != literal_bytes.length || blocks > si_blocks.length || blocks > si_terminators.length || blocks > 4294967295u64 || functions > si_functions.length || program.instruction_count > si_instructions.length || program.trapping_count > si_trapping.length || program.arguments.count > si_arg_vregs.length || program.arguments.count > si_arg_param_bits.length || program.vreg_count > |selected_ir|::VREG_ID_END || !|dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable bufs.tables.flow.fw_reach, blocks) || !|branch_cfg|::valid_function_ranges(program, si_functions, @si_blocks[..blocks], si_instructions, @si_terminators[..blocks], si_trapping, si_arg_vregs, si_arg_param_bits, blocks, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.tables.flow.fw_reach)) ->
             |ctrack|::record_rewrite_refusal(
                 program,
                 si_functions,
@@ -5898,6 +5901,7 @@ public machine rewrite_with_buffers(
             finish_rewrite_packed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, true),
         _ ->
             run_rewrite_bound_borrowed(
+                literal_bytes,
                 program,
                 @mutable si_functions[..functions],
                 @mutable si_blocks[..blocks],
@@ -5919,6 +5923,7 @@ public machine rewrite_with_buffers(
 }
 
 public machine rewrite_with_workspace(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -5949,6 +5954,7 @@ public machine rewrite_with_workspace(
         RewriteBuffersOutcome::Ok { buffers as raw_bufs } -> {
             mutable buffers: RewriteBuffers = move raw_bufs;
             let status: u32 = rewrite_with_buffers(
+                literal_bytes,
                 program,
                 si_functions,
                 si_blocks,
@@ -5969,6 +5975,7 @@ public machine rewrite_with_workspace(
 }
 
 machine run_rewrite_bound_borrowed(
+    literal_bytes: @[u8],
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     selected_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
     selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
@@ -6163,6 +6170,7 @@ machine run_rewrite_bound_borrowed(
             match after_local == |selected_ir|::REWRITE_OK && program.admitted && !alpha && (rules.addresses || rules.scalar) {
                 true ->
                     |addr_cse_pass|::run_address_cse_functions(
+                        literal_bytes,
                         program,
                         selected_functions,
                         selected_blocks,
