@@ -13,8 +13,11 @@ machine write_structural_types(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-            && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES && input.requirement_list_count <= input.structural_type_count {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= input.structural_types.length && input.structural_type_count <= scratch.structural_type_id_idx.length
+            && input.structural_type_count <= scratch.layouts.by_type.length && input.structural_field_count <= input.structural_fields.length
+            && input.structural_field_count <= scratch.structural_field_id_idx.length && input.structural_field_count <= scratch.structural_field_erased_type_id_idx.length
+            && input.structural_case_count <= input.structural_cases.length && input.structural_case_count <= scratch.structural_case_id_idx.length
+            && input.requirement_list_count <= input.structural_type_count {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -37,7 +40,8 @@ machine write_structural_types(
         count: u64,
         offset: u64
     ) -> u8
-        requires offset <= count, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+        requires offset <= count, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= input.structural_fields.length
+        requires input.structural_field_count <= scratch.structural_field_id_idx.length, input.structural_field_count <= scratch.structural_field_erased_type_id_idx.length
         terminates by count - offset
     {
         let outcome: u8 = match offset == count {
@@ -82,7 +86,8 @@ machine write_structural_types(
         count: u64,
         offset: u64
     ) -> u8
-        requires offset <= count, first <= input.structural_case_count, count <= input.structural_case_count - first, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+        requires offset <= count, first <= input.structural_case_count, count <= input.structural_case_count - first, input.structural_case_count <= input.structural_cases.length, input.structural_case_count <= scratch.structural_case_id_idx.length, input.structural_field_count <= input.structural_fields.length
+        requires input.structural_field_count <= scratch.structural_field_id_idx.length, input.structural_field_count <= scratch.structural_field_erased_type_id_idx.length
         terminates by count - offset
     {
         let outcome: u8 = match offset == count {
@@ -119,7 +124,7 @@ machine write_structural_types(
         spec: |canon|::PublishedStructuralTypeSpec,
         application: u32
     ) -> u8
-        requires input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+        requires input.structural_field_count <= input.structural_fields.length, input.structural_field_count <= scratch.structural_field_id_idx.length, input.structural_field_count <= scratch.structural_field_erased_type_id_idx.length
     {
         let outcome: u8 = match {
             spec.first_field > input.structural_field_count || spec.field_count > input.structural_field_count - spec.first_field ->
@@ -178,7 +183,9 @@ machine write_structural_types(
         type_index: u64,
         list: u64
     ) -> u8
-        requires type_index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
+        requires type_index <= input.structural_type_count, input.structural_type_count <= input.structural_types.length, input.structural_type_count <= scratch.structural_type_id_idx.length, input.structural_type_count <= scratch.layouts.by_type.length
+        requires input.structural_field_count <= input.structural_fields.length, input.structural_field_count <= scratch.structural_field_id_idx.length, input.structural_field_count <= scratch.structural_field_erased_type_id_idx.length
+        requires input.structural_case_count <= input.structural_cases.length, input.structural_case_count <= scratch.structural_case_id_idx.length
         terminates by input.structural_type_count - type_index
     {
         let outcome: u8 = match {
@@ -285,7 +292,8 @@ machine write_structural_referents(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_referent_count <= input.structural_referents.length && input.structural_referent_count <= scratch.structural_referent_id_idx.length
+            && offset <= scratch.encode_arena.length {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -313,7 +321,7 @@ machine write_structural_referents(
         writer: @mutable |decl_wire|::WireWriter,
         ref_index: u64
     ) -> u8
-        requires ref_index <= input.structural_referent_count, input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS
+        requires ref_index <= input.structural_referent_count, input.structural_referent_count <= input.structural_referents.length, input.structural_referent_count <= scratch.structural_referent_id_idx.length
         terminates by input.structural_referent_count - ref_index
     {
         let outcome: u8 = match ref_index == input.structural_referent_count {
@@ -344,8 +352,8 @@ machine write_structural_domains(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
-            && input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_domain_count <= input.structural_domains.length && input.domain_prereq_count <= input.domain_prereqs.length
+            && input.domain_route_count <= input.domain_routes.length && offset <= scratch.encode_arena.length {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -369,13 +377,16 @@ machine write_structural_domains(
 
     machine collect_domain_routes(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        domain_route_decl_idx: @[u32],
+        domain_route_target_idx: @[u32],
         first: u64,
         count: u64,
         offset: u64,
         out: @mutable [|sdomain|::EstablishmentRouteWire]
     )
-        requires offset <= count, count <= out.length, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES
+        requires offset <= count, count <= out.length, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= input.domain_routes.length
+        requires first <= domain_route_decl_idx.length, count <= domain_route_decl_idx.length - first
+        requires first <= domain_route_target_idx.length, count <= domain_route_target_idx.length - first
         terminates by count - offset
     {
         match offset == count {
@@ -384,10 +395,10 @@ machine write_structural_domains(
                 let index: u64 = first + offset;
                 out[offset] = |sdomain|::EstablishmentRouteWire {
                     tag: input.domain_routes[index].tag,
-                    declaration_identity: scratch.domain_route_decl_idx[index],
-                    target_identity: scratch.domain_route_target_idx[index]
+                    declaration_identity: domain_route_decl_idx[index],
+                    target_identity: domain_route_target_idx[index]
                 };
-                collect_domain_routes(input, scratch, first, count, offset + 1u64, out)
+                collect_domain_routes(input, domain_route_decl_idx, domain_route_target_idx, first, count, offset + 1u64, out)
             }
         };
     }
@@ -398,7 +409,7 @@ machine write_structural_domains(
         writer: @mutable |decl_wire|::WireWriter,
         domain_index: u64
     ) -> u8
-        requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES
+        requires domain_index <= input.structural_domain_count, input.structural_domain_count <= input.structural_domains.length, input.domain_prereq_count <= input.domain_prereqs.length, input.domain_route_count <= input.domain_routes.length
         terminates by input.structural_domain_count - domain_index
     {
         let outcome: u8 = match domain_index < input.structural_domain_count {
@@ -422,11 +433,20 @@ machine write_structural_domains(
                     false -> 0u64
                 };
                 match p_start <= input.domain_prereq_count && p_count <= input.domain_prereq_count - p_start && r_start <= input.domain_route_count
-                        && r_count <= input.domain_route_count - r_start && r_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES {
+                        && r_count <= input.domain_route_count - r_start && r_count <= scratch.wire_routes.length && r_start <= scratch.domain_route_decl_idx.length
+                        && r_count <= scratch.domain_route_decl_idx.length - r_start && r_start <= scratch.domain_route_target_idx.length && r_count <= scratch.domain_route_target_idx.length - r_start
+                        && domain_index < scratch.structural_domain_id_idx.length && domain_index < scratch.structural_domain_subject_idx.length {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
-                        mutable wire_routes: [|sdomain|::EstablishmentRouteWire; |canon|::CANONICAL_MAX_DOMAIN_ROUTES];
-                        collect_domain_routes(input, scratch, r_start, r_count, 0u64, @mutable wire_routes[..]);
+                        collect_domain_routes(
+                            input,
+                            @scratch.domain_route_decl_idx[..],
+                            @scratch.domain_route_target_idx[..],
+                            r_start,
+                            r_count,
+                            0u64,
+                            @mutable scratch.wire_routes[..]
+                        );
                         let wire_routes_write_status: u8 = |sdomain|::encode_structural_domain_minimal(
                             writer,
                             @mutable scratch.encode_arena[..],
@@ -439,7 +459,7 @@ machine write_structural_domains(
                             scratch.structural_domain_subject_idx[domain_index],
                             spec.byte_predicate_mask,
                             spec.has_establishment_routes,
-                            @wire_routes[0u64..r_count]
+                            @scratch.wire_routes[0u64..r_count]
                         );
                         match wire_routes_write_status == |decl_err|::CODEC_OK {
                             true -> walk_domains(input, scratch, writer, domain_index + 1u64),
@@ -458,7 +478,7 @@ machine write_native_layouts(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= input.structural_types.length && input.structural_field_count <= input.structural_fields.length {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -484,13 +504,14 @@ machine write_native_layouts(
     // fields. The layout encoder decides which fields need storage.
     machine collect_record_fields(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        structural_field_id_idx: @[u32],
         first: u64,
         count: u64,
         offset: u64,
         out: @mutable [|layout|::NativeNominalField]
     )
-        requires offset <= count, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+        requires offset <= count, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= input.structural_fields.length
+        requires first <= structural_field_id_idx.length, count <= structural_field_id_idx.length - first
         terminates by count - offset
     {
         match offset == count {
@@ -499,9 +520,9 @@ machine write_native_layouts(
                 let index: u64 = first + offset;
                 out[offset] = |layout|::NativeNominalField {
                     field_id: input.structural_fields[index].id,
-                    declaration_identity: scratch.structural_field_id_idx[index]
+                    declaration_identity: structural_field_id_idx[index]
                 };
-                collect_record_fields(input, scratch, first, count, offset + 1u64, out)
+                collect_record_fields(input, structural_field_id_idx, first, count, offset + 1u64, out)
             }
         };
     }
@@ -512,7 +533,7 @@ machine write_native_layouts(
         writer: @mutable |decl_wire|::WireWriter,
         type_index: u64
     ) -> u8
-        requires type_index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+        requires type_index <= input.structural_type_count, input.structural_type_count <= input.structural_types.length, input.structural_field_count <= input.structural_fields.length
         terminates by input.structural_type_count - type_index
     {
         let outcome: u8 = match type_index == input.structural_type_count {
@@ -523,17 +544,24 @@ machine write_native_layouts(
                     false -> walk_records(input, scratch, writer, type_index + 1u64),
                     true ->
                         match spec.first_field <= input.structural_field_count && spec.field_count <= input.structural_field_count - spec.first_field
-                                && spec.field_count <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
+                                && spec.field_count <= scratch.nominal_fields.length && spec.first_field <= scratch.structural_field_id_idx.length
+                                && spec.field_count <= scratch.structural_field_id_idx.length - spec.first_field && type_index < scratch.structural_type_id_idx.length {
                             false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
-                                mutable nominal_fields: [|layout|::NativeNominalField; |canon|::CANONICAL_MAX_RECORD_FIELDS];
-                                collect_record_fields(input, scratch, spec.first_field, spec.field_count, 0u64, @mutable nominal_fields[..]);
+                                collect_record_fields(
+                                    input,
+                                    @scratch.structural_field_id_idx[..],
+                                    spec.first_field,
+                                    spec.field_count,
+                                    0u64,
+                                    @mutable scratch.nominal_fields[..]
+                                );
                                 let nominal_fields_write_status: u8 = |layout|::encode_natural_native_layout_record(
                                     writer,
                                     @mutable scratch.encode_arena[..],
                                     spec.id,
                                     scratch.structural_type_id_idx[type_index],
-                                    @nominal_fields[0u64..spec.field_count]
+                                    @scratch.nominal_fields[0u64..spec.field_count]
                                 );
                                 match nominal_fields_write_status == |decl_err|::CODEC_OK {
                                     true -> walk_records(input, scratch, writer, type_index + 1u64),

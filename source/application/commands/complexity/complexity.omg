@@ -63,7 +63,6 @@ data ComplexityWorkspace {
     build_inputs: |build_sources|::Workspace;
     owner: |source_owner|::Workspace;
     roots: |planner|::EntryDeclarations;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
 }
 
@@ -363,13 +362,15 @@ machine analyze_checked_workspace(
 ) -> SingleAnalysisOutcome
     reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError
 {
-    let publication: AnalysisPublication = publish_for_analysis(
-        checked_ref,
-        publication_request,
-        request,
-        @mutable workspace.publication_workspace,
-        artifact_bytes
-    );
+    let publication: AnalysisPublication = match |frontend|::application_publication_workspace_create() {
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> AnalysisPublication::Refused,
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+            mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+            let published: AnalysisPublication = publish_for_analysis(checked_ref, publication_request, request, @mutable pub_ws, artifact_bytes);
+            |frontend|::application_publication_workspace_release(move pub_ws);
+            published
+        }
+    };
     let outcome: SingleAnalysisOutcome = match publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint, optimizations } -> {
@@ -684,57 +685,65 @@ machine analyze_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> fail_analysis(),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
-            |bundled|::reset(@mutable workspace.children, @mutable build_buffers.bundled_buffers);
-            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable workspace.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable workspace.publication_workspace,
-                artifact_bytes,
-                @mutable workspace.runtime,
-                command,
-                display_path,
-                root,
-                @mutable workspace.children,
-                library_bytes,
-                @mutable workspace.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable build_buffers
-            );
-            let ready: bool8 = match |frontend|::request_complexity(@mutable slabs.bound_checked) {
-                false -> {
-                    |diagnostics|::report_error("could not allocate complexity paths", request.verbose);
-                    false
-                },
-                true ->
-                    blocks? |project|::prepare_application(
+            let ready: bool8 = match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> false,
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    |bundled|::reset(@mutable workspace.children, @mutable build_buffers.bundled_buffers);
+                    let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                        plan,
+                        logical_path,
+                        inventory,
+                        @mutable workspace.build_inputs,
+                        @mutable slabs.root,
+                        frontend_workspace,
+                        @mutable pub_ws,
+                        artifact_bytes,
+                        @mutable workspace.runtime,
                         command,
                         display_path,
-                        logical_path,
-                        plan_request,
-                        build_res,
-                        @workspace.build_inputs,
-                        @mutable slabs.root,
-                        @frontend_workspace.parsed,
-                        @mutable workspace.runtime,
-                        @workspace.publication_workspace,
-                        inventory,
-                        prefix,
-                        target,
+                        root,
                         @mutable workspace.children,
                         library_bytes,
-                        root,
                         @mutable workspace.child,
                         @mutable slabs.child,
                         @mutable slabs.query,
-                        @mutable workspace.bound,
-                        @mutable build_buffers,
-                        @mutable slabs.bound_checked
-                    )
+                        @mutable build_buffers
+                    );
+                    let prepared: bool8 = match |frontend|::request_complexity(@mutable slabs.bound_checked) {
+                        false -> {
+                            |diagnostics|::report_error("could not allocate complexity paths", request.verbose);
+                            false
+                        },
+                        true ->
+                            blocks? |project|::prepare_application(
+                                command,
+                                display_path,
+                                logical_path,
+                                plan_request,
+                                build_res,
+                                @workspace.build_inputs,
+                                @mutable slabs.root,
+                                @frontend_workspace.parsed,
+                                @mutable workspace.runtime,
+                                @pub_ws,
+                                inventory,
+                                prefix,
+                                target,
+                                @mutable workspace.children,
+                                library_bytes,
+                                root,
+                                @mutable workspace.child,
+                                @mutable slabs.child,
+                                @mutable slabs.query,
+                                @mutable workspace.bound,
+                                @mutable build_buffers,
+                                @mutable slabs.bound_checked
+                            )
+                    };
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    prepared
+                }
             };
             |project|::release_build_buffers(move build_buffers);
             match ready {

@@ -1,3 +1,5 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use activation/schema_publication_test.omg as fixture;
 use {compiler_foundation}/optimization-selections/catalog.omg as rules;
 use {compiler_build_inputs_build_value}/optimization.omg;
@@ -27,12 +29,72 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/record_views.omg as views;
 
-public data Buffers [linear] {
+data PubTestStoragePair {
+    input: |pub_test_storage|::TestPublishInputStorage;
+    scratch: |pub_test_storage|::TestPublishScratchStorage;
+}
+
+public data Buffers<'storage> [linear]
+    requires self.input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
+    requires self.input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
+    requires self.input.machines.length == |pub_test_storage|::TEST_MACHINES
+    requires self.input.params.length == |pub_test_storage|::TEST_PARAMS
+    requires self.input.ops.length == |pub_test_storage|::TEST_OPS
+    requires self.input.args.length == |pub_test_storage|::TEST_ARGS
+    requires self.input.name_pool.length == |pub_test_storage|::TEST_NAMES
+    requires self.input.structural_types.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.input.requirement_lists.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.input.requirement_bytes.length == |pub_test_storage|::TEST_STRUCTURAL_REQ_BYTES
+    requires self.input.structural_fields.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.input.structural_field_erased_type_starts.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.input.structural_field_erased_type_lens.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.input.structural_cases.length == |pub_test_storage|::TEST_STRUCTURAL_CASES
+    requires self.input.structural_referents.length == |pub_test_storage|::TEST_STRUCTURAL_REFERENTS
+    requires self.input.structural_domains.length == |pub_test_storage|::TEST_STRUCTURAL_DOMAINS
+    requires self.input.domain_prereqs.length == |pub_test_storage|::TEST_DOMAIN_PREREQS
+    requires self.input.domain_routes.length == |pub_test_storage|::TEST_DOMAIN_ROUTES
+    requires self.input.services.length == |pub_test_storage|::TEST_SERVICES
+    requires self.input.service_parents.length == |pub_test_storage|::TEST_SERVICE_PARENTS
+    requires self.input.root_service_reach_concrete.length == |pub_test_storage|::TEST_ROOT_REACH
+    requires self.input.boundary_machines.length == |pub_test_storage|::TEST_BOUNDARY_MACHINES
+    requires self.input.boundary_parameter_types.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.input.boundary_param_order.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.input.boundary_scalar_params.length == |pub_test_storage|::TEST_BOUNDARY_SCALAR_PARAMS
+    requires self.input.boundary_struct_params.length == |pub_test_storage|::TEST_BOUNDARY_STRUCT_PARAMS
+    requires self.input.boundary_requires.length == |pub_test_storage|::TEST_BOUNDARY_REQUIRES
+    requires self.input.boundary_service_ids.length == |pub_test_storage|::TEST_BOUNDARY_SERVICE_IDS
+    requires self.input.machine_service_ids.length == |pub_test_storage|::TEST_MACHINE_SERVICE_IDS
+    requires self.input.ranked_components.length == |pub_test_storage|::TEST_RANKED_COMPONENTS
+    requires self.input.ranked_blocks.length == |pub_test_storage|::TEST_RANKED_BLOCKS
+    requires self.input.ranked_edges.length == |pub_test_storage|::TEST_RANKED_EDGES
+    requires self.input.rank_values.length == |pub_test_storage|::TEST_RANK_VALUES
+    requires self.input.external_exits.length == |pub_test_storage|::TEST_EXTERNAL_EXITS
+    requires self.input.machine_param_order.length == |pub_test_storage|::TEST_MACHINE_PARAM_ORDER
+    requires self.input.structural_places.length == |pub_test_storage|::TEST_STRUCTURAL_PLACES
+    requires self.input.structural_params.length == |pub_test_storage|::TEST_STRUCTURAL_PARAMS
+    requires self.input.struct_ids.length == |pub_test_storage|::TEST_STRUCT_IDS
+    requires self.input.index_proofs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.input.index_uses.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.input.path_segs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.input.path_quals.length == |pub_test_storage|::TEST_PATH_QUALS
+    requires self.input.struct_args.length == |pub_test_storage|::TEST_STRUCT_ARGS
+    requires self.input.record_field_inits.length == |pub_test_storage|::TEST_RECORD_FIELD_INITS
+    requires self.input.cleanup_actions.length == |pub_test_storage|::TEST_CLEANUP_ACTIONS
+    requires self.input.struct_op_results.length == |pub_test_storage|::TEST_STRUCT_OP_RESULTS
+    requires self.input.struct_ops.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.input.block_exts.length == |pub_test_storage|::TEST_BLOCK_EXTS
+    requires self.input.case_succs.length == |pub_test_storage|::TEST_CASE_SUCCS
+    requires self.input.evidence_seals.length == |pub_test_storage|::TEST_SEAL_RECORDS
+    requires self.input.evidence_payload_bytes.length == |pub_test_storage|::TEST_EVIDENCE_PAYLOAD
+    requires self.input.contract_requires.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.input.contract_ensures.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.scratch.structural_field_id_idx.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+{
     session: |installed|::Session;
     session_buffers: |installed|::SessionBuffers;
     companion: |source|::Companions;
-    input: |publish|::CanonicalPublishInput;
-    scratch: |publish|::CanonicalPublishScratch;
+    input: |publish|::CanonicalPublishInput<'storage>;
+    scratch: |publish|::CanonicalPublishScratch<'storage>;
     artifact: [u8; 16384];
     identities: [|prefix|::IdentitySlot; 128];
     declarations: [u8; 65536];
@@ -60,24 +122,52 @@ public machine with_buffers<const Test: TestFunction>()
                     crash Trap;
                 },
                 |installed|::SessionBuffersOutcome::Ok { buffers as session_buffers } -> {
-                    mutable buffers: Buffers = Buffers { vm: move vm, session_buffers: move session_buffers, .. };
-                    Test(@mutable buffers);
-                    let {
-                        session as _,
-                        session_buffers as done_sb,
-                        companion as _,
-                        input as _,
-                        scratch as _,
-                        artifact as _,
-                        identities as _,
-                        declarations as _,
-                        metadata as _,
-                        tables as _,
-                        vm as done_vm,
-                        product_text as _
-                    } = move buffers;
-                    |installed|::release_session_buffers(move done_sb);
-                    |storage|::release_interpreter_state(move done_vm);
+                    match |vm_pages|::allocate_zeroed::<PubTestStoragePair>(1u64) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            |installed|::release_session_buffers(move session_buffers);
+                            |storage|::release_interpreter_state(move vm);
+                            crash Trap;
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as pub_raw } -> {
+                            mutable pub_page: |vm_pages|::PageBuffer<PubTestStoragePair> = move pub_raw;
+                            let pub_slots: @mutable [PubTestStoragePair] = |vm_pages|::as_mut_slice::<PubTestStoragePair>(@mutable pub_page);
+                            match pub_slots.length >= 1u64 {
+                                false -> {
+                                    |vm_pages|::release_plain::<PubTestStoragePair>(move pub_page);
+                                    |installed|::release_session_buffers(move session_buffers);
+                                    |storage|::release_interpreter_state(move vm);
+                                    crash Trap;
+                                },
+                                true -> {
+                                    mutable buffers: Buffers = Buffers {
+                                        vm: move vm,
+                                        session_buffers: move session_buffers,
+                                        input: |pub_test_storage|::bind_test_input(@mutable pub_slots[0u64].input),
+                                        scratch: |pub_test_storage|::bind_test_scratch(@mutable pub_slots[0u64].scratch),
+                                        ..
+                                    };
+                                    Test(@mutable buffers);
+                                    let {
+                                        session as _,
+                                        session_buffers as done_sb,
+                                        companion as _,
+                                        input as _,
+                                        scratch as _,
+                                        artifact as _,
+                                        identities as _,
+                                        declarations as _,
+                                        metadata as _,
+                                        tables as _,
+                                        vm as done_vm,
+                                        product_text as _
+                                    } = move buffers;
+                                    |vm_pages|::release_plain::<PubTestStoragePair>(move pub_page);
+                                    |installed|::release_session_buffers(move done_sb);
+                                    |storage|::release_interpreter_state(move done_vm);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

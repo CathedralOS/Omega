@@ -1746,12 +1746,8 @@ machine prepare_saved_snapshot(
             false
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission);
-            let ok: bool8 = match emissions.length > 0 {
-                true -> |saved|::check(artifact, identity_slots, request.input, @mutable emissions[0]),
-                false -> false
-            };
+            mutable emission: |executable|::Workspace = move owned_emission;
+            let ok: bool8 = |saved|::check(artifact, identity_slots, request.input, @mutable emission);
             |page_slabs|::release_emission(move emission);
             ok
         }

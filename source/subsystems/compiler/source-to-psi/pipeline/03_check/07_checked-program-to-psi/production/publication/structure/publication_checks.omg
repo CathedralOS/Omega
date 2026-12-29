@@ -1,3 +1,5 @@
+use {compiler_foundation}/native_bindings.omg as build_bindings;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use publish_canonical_psiart.omg as publisher;
@@ -78,18 +80,25 @@ machine owns_publication(
     outcome
 }
 
-machine all_boundaries_discharged(
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+public machine all_boundaries_discharged_slices(
+    boundary_machines: @[|codec|::PublishedBoundaryMachineSpec],
+    count: u64,
+    candidate_count: u64,
+    machine_count: u64,
+    machines_capacity: u64,
+    published_native_bindings: @[|build_bindings|::Published],
+    published_native_binding_count: u64,
     target: u32
 ) -> bool8 {
-    let count: u64 = workspace.input.boundary_machine_count;
-    let bodies: u64 = workspace.input.candidate_count;
-    let native: u64 = workspace.published_native_binding_count;
-    count <= workspace.input.boundary_machines.length && bodies <= count && native <= workspace.published_native_bindings.length && workspace.input.machine_count <= workspace.input.machines.length
-        && walk(workspace, target, count, 0, 0, 0)
+    count <= boundary_machines.length && candidate_count <= count && published_native_binding_count <= published_native_bindings.length && machine_count <= machines_capacity
+        && walk(boundary_machines, candidate_count, machine_count, published_native_bindings, published_native_binding_count, target, count, 0, 0, 0)
 
     machine walk(
-        workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+        boundary_machines: @[|codec|::PublishedBoundaryMachineSpec],
+        candidate_count: u64,
+        machine_count: u64,
+        published_native_bindings: @[|build_bindings|::Published],
+        published_native_binding_count: u64,
         target: u32,
         count: u64,
         index: u64,
@@ -100,32 +109,105 @@ machine all_boundaries_discharged(
         terminates by count - index
     {
         let outcome: bool8 = match {
-            index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
+            index == count -> body == candidate_count && native == published_native_binding_count,
             // A sealed stream operation never consumes a provider or import.
             // Any such extra row remains unmatched and fails the final count.
-            index < workspace.input.boundary_machines.length && |execution|::is_alpha_stream(workspace.input.boundary_machines[index].source.execution) -> {
+            index < boundary_machines.length && |execution|::is_alpha_stream(boundary_machines[index].source.execution) -> {
                 match target == (|selections|::TARGET_ALPHA_BOOTSTRAP as u32) {
-                    true -> walk(workspace, target, count, index + 1, body, native),
+                    true ->
+                        walk(
+                            boundary_machines,
+                            candidate_count,
+                            machine_count,
+                            published_native_bindings,
+                            published_native_binding_count,
+                            target,
+                            count,
+                            index + 1,
+                            body,
+                            native
+                        ),
                     false -> false
                 }
             },
-            body < workspace.input.candidate_count && index < workspace.input.boundary_machines.length && workspace.input.boundary_machines[index].selected_provider.boundary == index + 1 -> {
-                let machine_id: u64 = workspace.input.boundary_machines[index].selected_provider.candidate;
-                match machine_id != 0 && machine_id <= workspace.input.machine_count {
-                    true -> walk(workspace, target, count, index + 1, body + 1, native),
+            body < candidate_count && index < boundary_machines.length && boundary_machines[index].selected_provider.boundary == index + 1 -> {
+                let machine_id: u64 = boundary_machines[index].selected_provider.candidate;
+                match machine_id != 0 && machine_id <= machine_count {
+                    true ->
+                        walk(
+                            boundary_machines,
+                            candidate_count,
+                            machine_count,
+                            published_native_bindings,
+                            published_native_binding_count,
+                            target,
+                            count,
+                            index + 1,
+                            body + 1,
+                            native
+                        ),
                     false -> false
                 }
             },
-            native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
-                walk(workspace, target, count, index + 1, body, native + 1),
-            index < workspace.input.boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(workspace.input.boundary_machines[index]) ->
-                walk(workspace, target, count, index + 1, body, native),
-            index < workspace.input.boundary_machines.length && |boundary_calls|::is_core_memory_primitive(workspace.input.boundary_machines[index]) ->
-                walk(workspace, target, count, index + 1, body, native),
+            native < published_native_binding_count && native < published_native_bindings.length && published_native_bindings[native].boundary_id == index + 1 ->
+                walk(
+                    boundary_machines,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1,
+                    body,
+                    native + 1
+                ),
+            index < boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(boundary_machines[index]) ->
+                walk(
+                    boundary_machines,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1,
+                    body,
+                    native
+                ),
+            index < boundary_machines.length && |boundary_calls|::is_core_memory_primitive(boundary_machines[index]) ->
+                walk(
+                    boundary_machines,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1,
+                    body,
+                    native
+                ),
             _ -> false
         };
         outcome
     }
+}
+
+machine all_boundaries_discharged(
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    target: u32
+) -> bool8 {
+    all_boundaries_discharged_slices(
+        @workspace.input.boundary_machines[..],
+        workspace.input.boundary_machine_count,
+        workspace.input.candidate_count,
+        workspace.input.machine_count,
+        workspace.input.machines.length,
+        @workspace.published_native_bindings[..],
+        workspace.published_native_binding_count,
+        target
+    )
 }
 
 machine allows_requirements(
@@ -137,8 +219,9 @@ machine allows_requirements(
     transition {
         purpose in |publisher|::CallablePurpose::Inspection || purpose in |publisher|::CallablePurpose::Module -> true,
         purpose in |publisher|::CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace, target),
-        !catalog.collect_requests || catalog.requests.refused -> false,
+        !catalog.collect_requests || catalog.requests.length == 0 || catalog.requests[0].refused -> false,
         catalog.has_pending -> false,
-        _ -> catalog.requests.groups.count != 0 || catalog.requests.count != 0 || catalog.requests.roots.count != 0 || catalog.requests.providers.count != 0
+        _ ->
+            catalog.requests[0].groups.count != 0 || catalog.requests[0].count != 0 || catalog.requests[0].roots.count != 0 || catalog.requests[0].providers.count != 0
     }
 }

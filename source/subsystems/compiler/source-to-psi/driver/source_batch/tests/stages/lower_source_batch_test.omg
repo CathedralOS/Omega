@@ -1,3 +1,4 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
 use driver/source_batch/tests/page_rows.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
@@ -1631,8 +1632,8 @@ public machine test_application_preserves_open_termination(
             check(opened.written > 0);
             check(opened.written <= bytes.length);
             check(opened.entry_machine_id == 1);
-            check(publishing.publication.input.machine_count == 1);
-            check(!publishing.publication.input.machines[0].promises.termination);
+            check(publishing.publication.input.state.machine_count == 1);
+            check(!|envelope_test_helpers|::pub_machine(@publishing.publication, 0).promises.termination);
 
             let finite: @[u8] = "machine main() {}";
             check(|envelope|::parse_through_check_text(finite, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -1641,8 +1642,8 @@ public machine test_application_preserves_open_termination(
             check(closed.written > 0);
             check(closed.written <= bytes.length);
             check(closed.entry_machine_id == 1);
-            check(publishing.publication.input.machine_count == 1);
-            check(publishing.publication.input.machines[0].promises.termination);
+            check(publishing.publication.input.state.machine_count == 1);
+            check(|envelope_test_helpers|::pub_machine(@publishing.publication, 0).promises.termination);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -6010,24 +6011,30 @@ machine publish_imported_files(
                 },
                 |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
             };
-            mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+            mutable publication: |stage07|::CanonicalPublishArena = match |stage07|::create_arena() {
+                |stage07|::CreateArenaOutcome::Failed -> {
+                    crash Trap;
+                },
+                |stage07|::CreateArenaOutcome::Ok { arena } -> move arena
+            };
             mutable artifact: [u8; 32768];
-            match check_program_page_backed(@work.program, @mutable checked) {
+            let pub_result: |lower|::PublishedBatchResult = match check_program_page_backed(@work.program, @mutable checked) {
                 false -> {
                     |verdict|::verdict_release(move checked);
                     |lower|::PublishedBatchResult::CheckFailed
                 },
                 true -> {
-                    mutable materialized: [|stage07|::CanonicalPsiPublishWorkspace; 0];
+                    let absent_frozen: |stage07|::OptionalPublishArena = |stage07|::OptionalPublishArena::Absent;
                     let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
                         @work.program,
                         @checked,
                         @custody,
                         "main",
-                        @materialized[..],
+                        @absent_frozen,
                         @mutable publication,
                         @mutable artifact[..]
                     );
+                    |stage07|::release_optional_arena(move absent_frozen);
                     |verdict|::verdict_release(move checked);
                     match published.result.ok && published.result.written > 0 {
                         true ->
@@ -6039,7 +6046,9 @@ machine publish_imported_files(
                         false -> |lower|::PublishedBatchResult::PublishFailed
                     }
                 }
-            }
+            };
+            |stage07|::release_arena(move publication);
+            pub_result
         },
         _ -> |lower|::PublishedBatchResult::LoweringFailed { result: lowered }
     };

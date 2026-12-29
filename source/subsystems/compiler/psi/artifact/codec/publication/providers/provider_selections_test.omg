@@ -10,6 +10,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as selected;
 use codec_test.omg as fixture;
 use publication/providers/provider_surface.omg as services;
+use publication/test_publish_storage.omg as test_storage;
 use {psi_service_surface}/commitment.omg;
 use {psi_wire_service_schema_wire}/schema/schema_header.omg as schema;
 use {psi_wire_service_schema_wire}/methods/receiver.omg;
@@ -52,6 +53,8 @@ public machine test_selected_providers_survive_canonical_publication(
     satisfies ProviderSelectionTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |fixture|::unit_program(buffers);
     |program|::add_schema(@mutable buffers.input);
     let linux: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "linux_x86_64");
@@ -108,6 +111,8 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     satisfies ProviderSelectionTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |fixture|::unit_program(buffers);
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
     let text: @[u8] = "Entry::zuluEntry::alphau8bool";
@@ -127,11 +132,49 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     mutable storage: [u8; 2048];
     let second_method: |services|::Method = methods[1];
     methods[1] = methods[0];
-    check(|services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]) == 0);
+    mutable surf_storage: |test_storage|::TestSurfaceScratchStorage;
+    mutable surf_scratch: |services|::SurfaceScratch = |test_storage|::bind_test_surface_scratch(@mutable surf_storage);
+    check(|services|::encode(
+        @mutable storage[..],
+        @mutable surf_scratch,
+        "Entry",
+        owner.package_digest,
+        text,
+        @parameters[..],
+        @mutable parameter_ids[..],
+        @methods[..]
+    ) == 0);
     methods[1] = second_method;
-    check(|services|::encode(@mutable storage[..], "Foreign", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]) == 0);
-    check(|services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..0], @mutable parameter_ids[..], @methods[..]) == 0);
-    let size: u64 = |services|::encode(@mutable storage[..], "Entry", owner.package_digest, text, @parameters[..], @mutable parameter_ids[..], @methods[..]);
+    check(|services|::encode(
+        @mutable storage[..],
+        @mutable surf_scratch,
+        "Foreign",
+        owner.package_digest,
+        text,
+        @parameters[..],
+        @mutable parameter_ids[..],
+        @methods[..]
+    ) == 0);
+    check(|services|::encode(
+        @mutable storage[..],
+        @mutable surf_scratch,
+        "Entry",
+        owner.package_digest,
+        text,
+        @parameters[..0],
+        @mutable parameter_ids[..],
+        @methods[..]
+    ) == 0);
+    let size: u64 = |services|::encode(
+        @mutable storage[..],
+        @mutable surf_scratch,
+        "Entry",
+        owner.package_digest,
+        text,
+        @parameters[..],
+        @mutable parameter_ids[..],
+        @methods[..]
+    );
     check(size > 0 && size <= storage.length);
     let surface: @[u8] = @storage[..size];
     mutable ids: [|wire|::ByteSpan; 8];
@@ -166,6 +209,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
     check(!|services|::publish_fused(
         @mutable buffers.input,
+        @mutable surf_scratch,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -179,6 +223,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     ));
     check(|services|::publish_fused(
         @mutable buffers.input,
+        @mutable surf_scratch,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -193,6 +238,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     |services|::reset(@mutable declaration);
     check(!|services|::publish_fused(
         @mutable buffers.input,
+        @mutable surf_scratch,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -211,9 +257,9 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", @surface[..size - 1], "Actual", owner));
     check(!|canon|::append_fused_provider(@mutable buffers.input, "", "Other", surface, "Actual", owner));
     check(buffers.input.name_len == used && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
-    buffers.input.name_len = |canon|::CANONICAL_MAX_NAMES - 1;
+    buffers.input.name_len = buffers.input.name_pool.length - 1;
     check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Other", surface, "Actual", owner));
-    check(buffers.input.name_len == |canon|::CANONICAL_MAX_NAMES - 1 && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
+    check(buffers.input.name_len == buffers.input.name_pool.length - 1 && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
     buffers.input.name_len = used;
     check(|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", surface, "Actual", owner));
     check(buffers.input.interfaces.provider_count == 2 && buffers.input.interfaces.schema_count == 1);

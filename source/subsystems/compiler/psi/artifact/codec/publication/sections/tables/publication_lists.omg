@@ -63,30 +63,49 @@ machine write_id_list(
     outcome
 }
 
-machine collect_sorted_machine_service_idents(
+machine identity_slot_slices(
+    identity_slots: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    id: u32
+) -> |prefix|::IdentitySlot {
+    let idx: u64 = id as u64;
+    transition idx > 0u64 && idx <= identity_count && idx <= identity_slots.length {
+        true -> identity_slots[idx - 1u64],
+        false -> |prefix|::IdentitySlot { .. }
+    }
+}
+
+machine collect_sorted_machine_service_idents_slices(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @|canon|::CanonicalPublishScratch,
+    service_id_idx: @[u32],
+    identity_slots: @[|prefix|::IdentitySlot],
+    identity_text: @[u8],
+    identity_count: u64,
     fsr: u64,
     source: u64,
     out_ids: @mutable [u32]
 ) -> bool8 {
-    transition input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-            && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr && source <= |canon|::CANONICAL_MAX_SERVICES
-            && source <= out_ids.length {
+    transition input.service_count <= input.services.length && input.service_count <= service_id_idx.length && input.machine_service_id_count <= input.machine_service_ids.length
+            && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr && source <= input.services.length && source <= out_ids.length
+            && source < 4294967295u64 {
         false -> false,
-        true -> collect_loop(input, scratch, fsr, source, 0u64, out_ids)
+        true -> collect_loop(input, service_id_idx, identity_slots, identity_text, identity_count, fsr, source, 0u64, out_ids)
     }
 
     machine collect_loop(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @|canon|::CanonicalPublishScratch,
+        service_id_idx: @[u32],
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
         first: u64,
         count: u64,
         offset: u64,
         out_ids: @mutable [u32]
     ) -> bool8
-        requires offset <= count, count <= |canon|::CANONICAL_MAX_SERVICES, count <= out_ids.length
-        requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires offset <= count, count <= input.services.length, count <= out_ids.length, count < 4294967295u64
+        requires input.service_count <= input.services.length, input.service_count <= service_id_idx.length
+        requires input.machine_service_id_count <= input.machine_service_ids.length
         requires first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
         terminates by count - offset
     {
@@ -98,18 +117,26 @@ machine collect_sorted_machine_service_idents(
                 match s_slot < input.service_count {
                     false -> false,
                     true -> {
-                        let ident: u32 = scratch.service_id_idx[s_slot];
-                        let islot: |prefix|::IdentitySlot = identity_slot(scratch, ident);
-                        match ident != 0u32 && islot.start < islot.end && islot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+                        let ident: u32 = service_id_idx[s_slot];
+                        let islot: |prefix|::IdentitySlot = identity_slot_slices(identity_slots, identity_count, ident);
+                        match ident != 0u32 && islot.start < islot.end && islot.end <= identity_text.length {
                             false -> false,
                             true -> {
-                                let position: u64 = find_ident_insert_pos_fast(scratch, @out_ids[..], offset, islot.start, islot.end);
+                                let position: u64 = find_ident_insert_pos_fast(
+                                    identity_slots,
+                                    identity_text,
+                                    identity_count,
+                                    @out_ids[..],
+                                    offset,
+                                    islot.start,
+                                    islot.end
+                                );
                                 match position <= offset && position < out_ids.length {
                                     false -> false,
                                     true -> {
                                         shift_u32_right(out_ids, position, offset);
                                         out_ids[position] = ident;
-                                        collect_loop(input, scratch, first, count, offset + 1u64, out_ids)
+                                        collect_loop(input, service_id_idx, identity_slots, identity_text, identity_count, first, count, offset + 1u64, out_ids)
                                     }
                                 }
                             }
@@ -122,22 +149,26 @@ machine collect_sorted_machine_service_idents(
     }
 
     machine find_ident_insert_pos_fast(
-        scratch: @|canon|::CanonicalPublishScratch,
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
         out_ids: @[u32],
         filled: u64,
         ns: u64,
         ne: u64
     ) -> u64
-        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, ns < ne, ne <= |canon|::CANONICAL_MAX_ID_TEXT
+        requires filled <= out_ids.length, filled < 4294967295u64, ns < ne, ne <= identity_text.length
     {
         transition filled <= 8u64 {
-            true -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, 0u64, filled),
-            false -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, 0u64, filled)
+            true -> find_ident_insert_pos(identity_slots, identity_text, identity_count, out_ids, filled, ns, ne, 0u64, filled),
+            false -> binary_search_insert_pos(identity_slots, identity_text, identity_count, out_ids, filled, ns, ne, 0u64, filled)
         }
     }
 
     machine binary_search_insert_pos(
-        scratch: @|canon|::CanonicalPublishScratch,
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
         out_ids: @[u32],
         filled: u64,
         ns: u64,
@@ -145,8 +176,8 @@ machine collect_sorted_machine_service_idents(
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, low_index <= filled, remaining_span <= filled - low_index, ns < ne
-        requires ne <= |canon|::CANONICAL_MAX_ID_TEXT
+        requires filled <= out_ids.length, filled < 4294967295u64, low_index <= filled, remaining_span <= filled - low_index, ns < ne
+        requires ne <= identity_text.length
         terminates by remaining_span
     {
         let outcome: u64 = match remaining_span == 0u64 {
@@ -158,15 +189,27 @@ machine collect_sorted_machine_service_idents(
                     false -> filled + 1u64,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[mid_index]);
-                        match cslot.start < cslot.end && cslot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+                        let cslot: |prefix|::IdentitySlot = identity_slot_slices(identity_slots, identity_count, out_ids[mid_index]);
+                        match cslot.start < cslot.end && cslot.end <= identity_text.length {
                             false -> filled + 1u64,
                             true -> {
-                                let target: @[u8] = @scratch.identity_text[ns..ne];
-                                let current: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                                let target: @[u8] = @identity_text[ns..ne];
+                                let current: @[u8] = @identity_text[cslot.start..cslot.end];
                                 match bytes_less_than(target, current, 0u64) {
-                                    true -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, low_index, half_span),
-                                    false -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, mid_index + 1u64, span_minus_one - half_span)
+                                    true ->
+                                        binary_search_insert_pos(identity_slots, identity_text, identity_count, out_ids, filled, ns, ne, low_index, half_span),
+                                    false ->
+                                        binary_search_insert_pos(
+                                            identity_slots,
+                                            identity_text,
+                                            identity_count,
+                                            out_ids,
+                                            filled,
+                                            ns,
+                                            ne,
+                                            mid_index + 1u64,
+                                            span_minus_one - half_span
+                                        )
                                 }
                             }
                         }
@@ -178,7 +221,9 @@ machine collect_sorted_machine_service_idents(
     }
 
     machine find_ident_insert_pos(
-        scratch: @|canon|::CanonicalPublishScratch,
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
         out_ids: @[u32],
         filled: u64,
         ns: u64,
@@ -186,21 +231,22 @@ machine collect_sorted_machine_service_idents(
         index: u64,
         remaining: u64
     ) -> u64
-        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, index <= filled, remaining <= filled - index, ns < ne, ne <= |canon|::CANONICAL_MAX_ID_TEXT
+        requires filled <= out_ids.length, filled < 4294967295u64, index <= filled, remaining <= filled - index, ns < ne, ne <= identity_text.length
         terminates by remaining
     {
         let outcome: u64 = match remaining == 0u64 || index >= filled || index >= out_ids.length {
             true -> index,
             false -> {
-                let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[index]);
-                match cslot.start < cslot.end && cslot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+                let cslot: |prefix|::IdentitySlot = identity_slot_slices(identity_slots, identity_count, out_ids[index]);
+                match cslot.start < cslot.end && cslot.end <= identity_text.length {
                     false -> filled + 1u64,
                     true -> {
-                        let target: @[u8] = @scratch.identity_text[ns..ne];
-                        let current: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                        let target: @[u8] = @identity_text[ns..ne];
+                        let current: @[u8] = @identity_text[cslot.start..cslot.end];
                         match bytes_less_than(target, current, 0u64) {
                             true -> index,
-                            false -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, index + 1u64, remaining - 1u64)
+                            false ->
+                                find_ident_insert_pos(identity_slots, identity_text, identity_count, out_ids, filled, ns, ne, index + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -362,7 +408,7 @@ machine identity_slot(
     id: u32
 ) -> |prefix|::IdentitySlot {
     let key: u64 = id as u64;
-    transition key > 0 && key <= scratch.identity_count && key <= |canon|::CANONICAL_MAX_IDENTITIES {
+    transition key > 0 && key <= scratch.identity_count && key <= scratch.identity_slots.length {
         true -> scratch.identity_slots[key - 1],
         false -> |prefix|::IdentitySlot { start: 0, end: 0 }
     }

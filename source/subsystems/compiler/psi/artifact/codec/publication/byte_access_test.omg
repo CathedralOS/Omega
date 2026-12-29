@@ -1,4 +1,5 @@
 use codec_test.omg as fixture;
+use publication/test_publish_storage.omg as test_storage;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as tags;
 use {psi_declaration_encoding}/tags.omg as access;
@@ -23,7 +24,8 @@ machine require_ok(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -35,7 +37,9 @@ machine require_ok(
 machine setup(
     input: @mutable |canon|::CanonicalPublishInput,
     width: u16
-) {
+)
+    requires input.ops.length >= 3 && input.struct_ops.length >= 1
+{
     |canon|::reset_publish_input(input);
     input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) }, 0, 0);
     input.ops[1] = |scalar|::integer_constant(2, |scalar|::ScalarValue { id: 2, scalar_type: |scalar|::unsigned_type(width) }, 42, 0);
@@ -105,7 +109,9 @@ public machine test_byte_access_uses_result_or_stored_width(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ByteAccessTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     setup(@mutable buffers.input, 32);
     require_ok(admitted(@buffers.input, read_row(), |access|::ACCESS_SHARED_BORROW, 8));
     require_ok(admitted(@buffers.input, read_row(), |access|::ACCESS_SHARED_BORROW, 32));
@@ -122,7 +128,9 @@ public machine test_byte_access_rejects_wrong_view_or_evidence(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ByteAccessTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     setup(@mutable buffers.input, 8);
     require_ok(admitted(@buffers.input, write_row(), |access|::ACCESS_MUTABLE_BORROW, 8));
     require_ok(!admitted(@buffers.input, write_row(), |access|::ACCESS_SHARED_BORROW, 8));
@@ -148,7 +156,9 @@ public machine test_write_encodes_value_before_length(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ByteAccessTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     setup(@mutable buffers.input, 32);
     buffers.input.struct_arg_count = 1;
     buffers.input.struct_args[0] = |canon|::PublishedStructArg { place_id: 1, access: |access|::ACCESS_MUTABLE_BORROW, .. };
@@ -167,7 +177,9 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ByteAccessTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, first_op: 0, op_count: 1, .. };
     buffers.input.blocks.count = 1;

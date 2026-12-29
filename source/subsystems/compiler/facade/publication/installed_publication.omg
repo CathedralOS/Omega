@@ -1,7 +1,10 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+
+public data InputScalarSnapshot = |driver|::InputScalarSnapshot;
 
 public machine seal_staged(
     address_bits: u16,
@@ -9,14 +12,16 @@ public machine seal_staged(
     policy: u32,
     machine_id: u64,
     workspace: @mutable |driver|::Workspace
-) -> bool8 {
-    let outcome: bool8 = match |canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |driver|::publish_entry_abis(workspace, address_bits) {
         false -> {
             |driver|::record_diagnostic_step(workspace, 35u8);
             false
         },
         true ->
-            match |canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) {
+            match |driver|::bind_installed_policy(workspace, 0, base, policy, machine_id) {
                 false -> {
                     |driver|::record_diagnostic_step(workspace, 36u8);
                     false
@@ -34,7 +39,9 @@ public machine seal(
     machine_id: u64,
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
-) -> |canon|::CanonicalPublishResult {
+) -> |canon|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |canon|::CanonicalPublishResult = match seal_staged(address_bits, base, policy, machine_id, workspace) {
         false -> |canon|::CanonicalPublishResult { .. },
         true -> |driver|::encode_installed_source(workspace, output)
@@ -92,29 +99,63 @@ public machine populate_external_imports(
     }
 }
 
-public machine target_input(
+public machine machine_count(
     workspace: @|driver|::Workspace
-) -> @|canon|::CanonicalPublishInput {
-    |driver|::target_input(workspace)
+) -> u64 {
+    |driver|::machine_count(workspace)
 }
 
-public machine target_input_mut(
+public machine publish_entry_abis(
+    workspace: @mutable |driver|::Workspace,
+    address_bits: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |driver|::publish_entry_abis(workspace, address_bits)
+}
+
+public machine ensure_test_input(
     workspace: @mutable |driver|::Workspace
-) -> @mutable |canon|::CanonicalPublishInput {
-    |driver|::target_input_mut(workspace)
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |driver|::ensure_test_input(workspace)
+}
+
+public machine bind_target_input(
+    workspace: @mutable |driver|::Workspace
+) -> |canon|::CanonicalPublishInput {
+    |driver|::bind_target_input(workspace)
+}
+
+public machine snapshot_target_input(
+    input: @|canon|::CanonicalPublishInput
+) -> |driver|::InputScalarSnapshot {
+    |driver|::snapshot_target_input(input)
+}
+
+public machine apply_target_input_snapshot(
+    workspace: @mutable |driver|::Workspace,
+    snap: |driver|::InputScalarSnapshot
+) {
+    |driver|::apply_target_input_snapshot(workspace, snap);
 }
 
 public machine encode_installed_source(
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
-) -> |canon|::CanonicalPublishResult {
+) -> |canon|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |driver|::encode_installed_source(workspace, output)
 }
 
 public machine encode_saved_targets(
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
-) -> |canon|::CanonicalPublishResult {
+) -> |canon|::CanonicalPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |driver|::encode_saved_targets(workspace, output)
 }
 

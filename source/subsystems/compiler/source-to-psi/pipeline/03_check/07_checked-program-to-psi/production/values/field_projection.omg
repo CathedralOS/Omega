@@ -435,7 +435,7 @@ public machine lend(
             let first: u64 = input.path_seg_count;
             match {
                 !valid || root >= slot || root >= values.length || count > 16 -> invalid,
-                first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
+                first > input.path_segs.length || first > 4294967295u64 || count > input.path_segs.length - first -> invalid,
                 _ -> {
                     let base: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, root);
                     let local: u64 = base.arg_a as u64;

@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use alpha_native_pipeline.omg as driver;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {backend_isa_alpha}/tape.omg;
@@ -152,8 +153,10 @@ machine check(
 machine publish_constant(
     output: @mutable [u8]
 ) -> |publication|::CanonicalPublishResult {
-    mutable input: |publication|::CanonicalPublishInput;
-    mutable scratch: |publication|::CanonicalPublishScratch;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
@@ -267,8 +270,10 @@ machine publish_external_completion(
 ) -> |publication|::CanonicalPublishResult
     crashes? Trap
 {
-    mutable input: |publication|::CanonicalPublishInput;
-    mutable scratch: |publication|::CanonicalPublishScratch;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");

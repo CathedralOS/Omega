@@ -269,6 +269,11 @@ machine append_signature(
     ready && append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
 }
 
+data AppendStep [copy] {
+    ok: bool8;
+    state: |installed_publication|::InputScalarSnapshot;
+}
+
 public machine stage_installed_target(
     slot: |targets|::EntrySlotInfo,
     sources: @mutable InstalledSources,
@@ -279,18 +284,9 @@ public machine stage_installed_target(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let ready: bool8 = project_target(
-        slot,
-        @sources.contracts,
-        @sources.bytes[..],
-        @mutable sources.calling_page_dirty,
-        generation,
-        workspace,
-        |installed_publication|::target_input(publication)
-    );
+    let ready: bool8 = run_project_target(slot, sources, generation, workspace, publication);
     let outcome: u64 = match {
-        !ready || !append_projection(slot, generation, workspace.surface.selection, @workspace.names, |installed_publication|::target_input_mut(publication)) ->
-            0,
+        !ready || !run_append_projection(slot, generation, workspace, publication) -> 0,
         _ ->
             match |installed_publication|::append_policy(
                     slot.owner,
@@ -307,6 +303,49 @@ public machine stage_installed_target(
             }
     };
     outcome
+
+    machine run_project_target(
+        slot: |targets|::EntrySlotInfo,
+        sources: @mutable InstalledSources,
+        generation: u32,
+        workspace: @mutable InstalledProjection,
+        publication: @mutable |installed_publication|::Workspace
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let bound_input: |publisher|::CanonicalPublishInput = |installed_publication|::bind_target_input(publication);
+        project_target(slot, @sources.contracts, @sources.bytes[..], @mutable sources.calling_page_dirty, generation, workspace, @bound_input)
+    }
+
+    machine run_append_step(
+        slot: |targets|::EntrySlotInfo,
+        generation: u32,
+        workspace: @InstalledProjection,
+        publication: @mutable |installed_publication|::Workspace
+    ) -> AppendStep
+        crashes? Trap
+    {
+        mutable bound_input: |publisher|::CanonicalPublishInput = |installed_publication|::bind_target_input(publication);
+        let ok: bool8 = append_projection(slot, generation, workspace.surface.selection, @workspace.names, @mutable bound_input);
+        AppendStep {
+            ok: ok,
+            state: |installed_publication|::snapshot_target_input(@bound_input)
+        }
+    }
+
+    machine run_append_projection(
+        slot: |targets|::EntrySlotInfo,
+        generation: u32,
+        workspace: @InstalledProjection,
+        publication: @mutable |installed_publication|::Workspace
+    ) -> bool8
+        crashes? Trap
+    {
+        let step: AppendStep = run_append_step(slot, generation, workspace, publication);
+        |installed_publication|::apply_target_input_snapshot(publication, step.state);
+        step.ok
+    }
 }
 
 machine project_target(

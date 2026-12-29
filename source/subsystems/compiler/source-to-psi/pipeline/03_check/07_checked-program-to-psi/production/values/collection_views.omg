@@ -109,7 +109,7 @@ public machine declared_element(
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
         expected_access == 0u8 -> 0,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
-        |projection|::whole(source) == 0 || source.access != expected_access -> 0,
+        source.id == 0 || source.access != expected_access -> 0,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         slice == 0 || (slice as u64) > map.ids.length || element == 0 || (element as u64) > map.ids.length -> 0,
         ty == 0 || (ty as u64) > map.ids.length -> 0,
@@ -177,7 +177,7 @@ public machine measure_with_access(
     let target: u64 = input.op_count;
     let path_start: u64 = |index_evidence|::operand(input, source.first_seg, source.seg_count);
     let outcome: bool8 = match {
-        path_start >= |codec|::CANONICAL_MAX_PATH_SEGS || argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length ->
+        path_start >= input.path_segs.length || path_start > 4294967295u64 || argument >= input.struct_args.length || argument > 4294967295u64 || item >= input.struct_ops.length || target >= input.ops.length ->
             false,
         _ -> {
             input.struct_args[argument] = |codec|::PublishedStructArg {
@@ -283,7 +283,7 @@ machine establish_with_window(
             let byte_sequence: bool8 = element == |types|::TYPE_U8;
             let shared_byte_list: bool8 = !mutable_view && |views|::shared_bytes(@typed.pool, element);
             let whole_source: bool8 = |projection|::whole(source) != 0;
-            let reborrow_mutable_slice: bool8 = !mutable_view && whole_source && source.access == |tags|::ACCESS_MUTABLE_BORROW && |types|::type_kind(
+            let reborrow_mutable_slice: bool8 = !mutable_view && source.id != 0 && source.access == |tags|::ACCESS_MUTABLE_BORROW && |types|::type_kind(
                 @typed.pool,
                 source_inst_type
             ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, source_inst_type) == |types|::REF_ACCESS_MUTABLE && |types|::type_data_a(
@@ -356,12 +356,12 @@ machine establish_with_window(
                         _ -> shared_descriptor(instruction.type_id as u32, entry_id, map, input)
                     };
                     let segment_start: u64 = input.path_seg_count;
-                    match segment_start > |codec|::CANONICAL_MAX_PATH_SEGS {
+                    match segment_start > input.path_segs.length || segment_start > 4294967295u64 {
                         true -> false,
                         false -> {
                             let place: u64 = match {
                                 whole_source -> |codec|::push_collection_view_projected(input, producer, origin_id, 0u32, 0u32, array_storage, descriptor),
-                                path.count > |codec|::CANONICAL_MAX_PATH_SEGS - segment_start || !|projection|::append_path(@path, input, path.count, false) ->
+                                path.count > 4294967295u64 || path.count > input.path_segs.length - segment_start || !|projection|::append_path(@path, input, path.count, false) ->
                                     0,
                                 _ ->
                                     |codec|::push_collection_view_projected(

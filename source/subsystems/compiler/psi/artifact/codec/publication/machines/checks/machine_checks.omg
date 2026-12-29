@@ -14,22 +14,20 @@ machine validate_machine_effects_and_ranks(
     first: u64,
     end: u64
 ) -> bool8 {
-    let counts_ok: bool8 = input.machine_count <= |canon|::CANONICAL_MAX_MACHINES && input.param_count <= |canon|::CANONICAL_MAX_PARAMS && input.op_count <= |canon|::CANONICAL_MAX_OPS
-        && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-        && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES && input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-        && input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS && input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-        && input.boundary_scalar_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && input.boundary_service_id_count <= |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS
-        && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS && input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS
-        && input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS && input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-        && input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES && input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
-        && input.blocks.count <= |scalar|::MAX_BLOCKS && input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
-        && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-        && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-        && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS && input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-        && input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-        && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS && input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
-        && input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS && input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS;
-    let outcome: bool8 = match counts_ok && first <= end && end <= input.machine_count {
+    let counts_ok: bool8 = input.machine_count <= input.machines.length && input.param_count <= input.params.length && input.op_count <= input.ops.length
+        && input.arg_count <= input.args.length && input.name_len <= input.name_pool.length && input.structural_type_count <= input.structural_types.length
+        && input.structural_case_count <= input.structural_cases.length && input.structural_domain_count <= input.structural_domains.length && input.service_count <= input.services.length
+        && input.service_parent_count <= input.service_parents.length && input.boundary_machine_count <= input.boundary_machines.length && input.boundary_scalar_param_count <= input.boundary_scalar_params.length
+        && input.boundary_service_id_count <= input.boundary_service_ids.length && input.machine_service_id_count <= input.machine_service_ids.length
+        && input.ranked_component_count <= input.ranked_components.length && input.ranked_block_count <= input.ranked_blocks.length && input.ranked_edge_count <= input.ranked_edges.length
+        && input.rank_value_count <= input.rank_values.length && input.external_exit_count <= input.external_exits.length && input.blocks.count <= input.blocks.rows.length
+        && input.machine_param_order_count <= input.machine_param_order.length && input.structural_place_count <= input.structural_places.length
+        && input.structural_param_count <= input.structural_params.length && input.struct_id_count <= input.struct_ids.length && input.path_seg_count <= input.path_segs.length
+        && input.path_qual_count <= input.path_quals.length && input.struct_arg_count <= input.struct_args.length && input.record_field_init_count <= input.record_field_inits.length
+        && input.cleanup_action_count <= input.cleanup_actions.length && input.struct_op_result_count <= input.struct_op_results.length && input.struct_op_count <= input.struct_ops.length
+        && input.block_ext_count <= input.block_exts.length && input.case_succ_count <= input.case_succs.length && input.callable_contract_count <= input.callable_contracts.length
+        && input.callable_contract_param_count <= input.callable_contract_params.length && input.callable_descriptor_count <= input.callable_descriptors.length;
+    let outcome: bool8 = match counts_ok && first <= end && end <= input.machine_count && end <= scratch.ext_exit_count.length && end <= scratch.local_terminates.length {
         false -> false,
         true -> {
             clear_ext_exit_counts(scratch, first, end);
@@ -42,14 +40,14 @@ machine validate_machine_effects_and_ranks(
 machine validate_callable_catalog(
     input: @|canon|::CanonicalPublishInput
 ) -> bool8
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
-    requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES
-    requires input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
-    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-    requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
-    requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-    requires input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS
+    requires input.machine_count <= input.machines.length
+    requires input.param_count <= input.params.length
+    requires input.service_count <= input.services.length
+    requires input.service_parent_count <= input.service_parents.length
+    requires input.machine_service_id_count <= input.machine_service_ids.length
+    requires input.callable_contract_count <= input.callable_contracts.length
+    requires input.callable_contract_param_count <= input.callable_contract_params.length
+    requires input.callable_descriptor_count <= input.callable_descriptors.length
 {
     validate_contracts(input, 0u64) && validate_descriptors(input, 0u64)
 
@@ -58,11 +56,11 @@ machine validate_callable_catalog(
         contract_index: u64
     ) -> bool8
         requires contract_index <= input.callable_contract_count
-        requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
-        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-        requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES
-        requires input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
+        requires input.callable_contract_count <= input.callable_contracts.length
+        requires input.callable_contract_param_count <= input.callable_contract_params.length
+        requires input.machine_service_id_count <= input.machine_service_ids.length
+        requires input.service_count <= input.services.length
+        requires input.service_parent_count <= input.service_parents.length
         terminates by input.callable_contract_count - contract_index
     {
         let outcome: bool8 = match contract_index == input.callable_contract_count {
@@ -96,8 +94,8 @@ machine validate_callable_catalog(
         requires offset <= count
         requires machine_first <= input.param_count && count <= input.param_count - machine_first
         requires contract_first <= input.callable_contract_param_count && count <= input.callable_contract_param_count - contract_first
-        requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
-        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires input.param_count <= input.params.length
+        requires input.callable_contract_param_count <= input.callable_contract_params.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset == count {
@@ -125,7 +123,7 @@ machine validate_callable_catalog(
         requires offset <= machine_count
         requires machine_first <= input.machine_service_id_count && machine_count <= input.machine_service_id_count - machine_first
         requires contract_first <= input.machine_service_id_count && contract_count <= input.machine_service_id_count - contract_first
-        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires input.machine_service_id_count <= input.machine_service_ids.length
         terminates by machine_count - offset
     {
         let outcome: bool8 = match offset == machine_count {
@@ -150,12 +148,12 @@ machine validate_callable_catalog(
         descriptor_index: u64
     ) -> bool8
         requires descriptor_index <= input.callable_descriptor_count
-        requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-        requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS
-        requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-        requires input.callable_contract_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACTS
-        requires input.callable_contract_param_count <= |canon|::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-        requires input.callable_descriptor_count <= |canon|::CANONICAL_MAX_CALLABLE_DESCRIPTORS
+        requires input.machine_count <= input.machines.length
+        requires input.param_count <= input.params.length
+        requires input.machine_service_id_count <= input.machine_service_ids.length
+        requires input.callable_contract_count <= input.callable_contracts.length
+        requires input.callable_contract_param_count <= input.callable_contract_params.length
+        requires input.callable_descriptor_count <= input.callable_descriptors.length
         terminates by input.callable_descriptor_count - descriptor_index
     {
         let outcome: bool8 = match descriptor_index == input.callable_descriptor_count {
@@ -208,7 +206,7 @@ machine clear_ext_exit_counts(
     first: u64,
     count: u64
 )
-    requires count <= |canon|::CANONICAL_MAX_MACHINES
+    requires count <= scratch.ext_exit_count.length
     terminates by count
 {
     match count > first {
@@ -245,7 +243,7 @@ machine validate_machine_service_ids(
     previous_id: u64
 ) -> bool8
     requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
-    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
+    requires input.machine_service_id_count <= input.machine_service_ids.length, input.service_count <= input.services.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -271,7 +269,7 @@ machine check_parents_in_machine_reach(
 ) -> bool8
     requires offset <= p_count, p_first <= input.service_parent_count, p_count <= input.service_parent_count - p_first
     requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
-    requires input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS, input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+    requires input.service_parent_count <= input.service_parents.length, input.machine_service_id_count <= input.machine_service_ids.length
     terminates by p_count - offset
 {
     let outcome: bool8 = match offset == p_count {
@@ -294,8 +292,8 @@ machine validate_machine_service_closure(
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
-    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-    requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
+    requires input.machine_service_id_count <= input.machine_service_ids.length
+    requires input.service_count <= input.services.length, input.service_parent_count <= input.service_parents.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -325,30 +323,32 @@ machine validate_all_machines(
     machine_index: u64,
     end: u64
 ) -> bool8
-    requires machine_index <= end && end <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS
-    requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
-    requires input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-    requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
-    requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-    requires input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS, input.
-    blocks.count <= |scalar|::MAX_BLOCKS
-    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-    requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-    requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
-    requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+    requires machine_index <= end && end <= input.machine_count, input.machine_count <= input.machines.length
+    requires input.param_count <= input.params.length, input.op_count <= input.ops.length
+    requires input.arg_count <= input.args.length, input.name_len <= input.name_pool.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.structural_case_count <= input.structural_cases.length
+    requires input.structural_domain_count <= input.structural_domains.length
+    requires input.service_count <= input.services.length, input.service_parent_count <= input.service_parents.length
+    requires input.boundary_machine_count <= input.boundary_machines.length
+    requires input.machine_service_id_count <= input.machine_service_ids.length
+    requires input.ranked_component_count <= input.ranked_components.length, input.ranked_block_count <= input.ranked_blocks.length
+    requires input.ranked_edge_count <= input.ranked_edges.length, input.rank_value_count <= input.rank_values.length
+    requires input.external_exit_count <= input.external_exits.length, input.
+    blocks.count <= input.
+    blocks.rows.length
+    requires input.machine_param_order_count <= input.machine_param_order.length
+    requires input.structural_place_count <= input.structural_places.length
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.struct_id_count <= input.struct_ids.length
+    requires input.path_seg_count <= input.path_segs.length, input.path_qual_count <= input.path_quals.length
+    requires input.struct_arg_count <= input.struct_args.length
+    requires input.record_field_init_count <= input.record_field_inits.length
+    requires input.cleanup_action_count <= input.cleanup_actions.length
+    requires input.struct_op_result_count <= input.struct_op_results.length
+    requires input.struct_op_count <= input.struct_ops.length
+    requires input.block_ext_count <= input.block_exts.length, input.case_succ_count <= input.case_succs.length
+    requires end <= scratch.local_terminates.length
     terminates by end - machine_index
 {
     let outcome: bool8 = match machine_index == end {
@@ -360,10 +360,10 @@ machine validate_all_machines(
             let ranges_ok: bool8 = spec.entry_block != 0 && spec.block_count != 0 && spec.id == machine_index + 1 && spec.assembly_target <= 2u8
                 && places <= input.structural_place_count && spec.structural_place_count as u64 <= input.structural_place_count - places && extensions <= input.block_ext_count
                 && spec.block_ext_count as u64 <= input.block_ext_count - extensions && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block
-                && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
+                && spec.block_count <= input.blocks.rows.length && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
                 && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
-                && spec.synchronous_entry_count <= |canon|::CANONICAL_MAX_SERVICES && spec.service_reach_count <= |canon|::CANONICAL_MAX_SERVICES
-                && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
+                && spec.synchronous_entry_count <= input.services.length && spec.service_reach_count <= input.services.length && spec.first_ranked_component <= input.ranked_component_count
+                && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
             match ranges_ok && |contract_checks|::validate_machine_contract_clauses(input, scratch, machine_index, spec) {
                 false -> false,
                 _ -> {
@@ -376,7 +376,12 @@ machine validate_all_machines(
                         0u64,
                         0u64
                     );
-                    let flow: |scalar|::ControlFlow = |machine_graph|::classify_machine_cfg(input, spec);
+                    let flow: |scalar|::ControlFlow = |machine_graph|::classify_machine_cfg(
+                        input,
+                        spec,
+                        @mutable scratch.block_indegree[..],
+                        @mutable scratch.block_peeled[..]
+                    );
                     // Callable headers are sealed after the active block rows retire.
                     scratch.local_terminates[machine_index] = flow.valid && (!flow.cyclic || spec.ranked_component_count > 0);
                     let rank_ok: bool8 = match spec.ranked_component_count == 0u64 {
@@ -384,7 +389,12 @@ machine validate_all_machines(
                             (spec.block_ext_count == 0u32 || flow.valid) && !(flow.valid && flow.cyclic && (spec.promises.termination || spec.derived_termination)),
                         false ->
                             flow.valid && |rank_checks|::validate_ranked_components(input, spec, spec.first_ranked_component, spec.ranked_component_count, 0u64)
-                                && |rank_checks|::validate_strict_edges_cut_all_cycles(input, spec)
+                                && |rank_checks|::validate_strict_edges_cut_all_cycles(
+                                input,
+                                spec,
+                                @mutable scratch.block_indegree[..],
+                                @mutable scratch.block_peeled[..]
+                            )
                     };
                     // Only the scalar classifier checks every exit against a guaranteed cause.
                     let guarantee_ok: bool8 = !spec.declared_must_crash || (spec.block_ext_count == 0 && flow.valid);
@@ -405,7 +415,7 @@ machine has_duplicate_ext_exit_slot(
     block_slot: u64,
     index: u64
 ) -> bool8
-    requires index <= limit, limit <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
+    requires index <= limit, limit <= input.external_exits.length
     terminates by limit - index
 {
     transition {
@@ -420,7 +430,7 @@ machine find_machine_owning_block(
     block_slot: u64,
     index: u64
 ) -> u64
-    requires index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires index <= input.machine_count, input.machine_count <= input.machines.length
     ensures result <= input.machine_count
     terminates by input.machine_count - index
 {
@@ -442,7 +452,7 @@ machine find_boundary_by_id(
     target: u64,
     index: u64
 ) -> u64
-    requires index <= input.boundary_machine_count, input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+    requires index <= input.boundary_machine_count, input.boundary_machine_count <= input.boundary_machines.length
     ensures result <= input.boundary_machine_count
     terminates by input.boundary_machine_count - index
 {
@@ -464,7 +474,7 @@ machine check_bm_reach_in_machine(
 ) -> bool8
     requires offset <= bm_count, bm_first <= input.boundary_service_id_count, bm_count <= input.boundary_service_id_count - bm_first
     requires m_first <= input.machine_service_id_count, m_count <= input.machine_service_id_count - m_first
-    requires input.boundary_service_id_count <= |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS, input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+    requires input.boundary_service_id_count <= input.boundary_service_ids.length, input.machine_service_id_count <= input.machine_service_ids.length
     terminates by bm_count - offset
 {
     let outcome: bool8 = match offset == bm_count {
@@ -488,14 +498,15 @@ machine validate_external_exits(
     end: u64
 ) -> bool8
     requires first <= end && end <= input.machine_count
-    requires e_idx <= input.external_exit_count, input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES, input.
-    blocks.count <= |scalar|::MAX_BLOCKS
-    requires input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-    requires input.boundary_scalar_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
-    requires input.boundary_service_id_count <= |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS
-    requires input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
+    requires e_idx <= input.external_exit_count, input.external_exit_count <= input.external_exits.length
+    requires input.machine_count <= input.machines.length, input.
+    blocks.count <= input.
+    blocks.rows.length
+    requires input.boundary_machine_count <= input.boundary_machines.length
+    requires input.boundary_scalar_param_count <= input.boundary_scalar_params.length
+    requires input.boundary_service_id_count <= input.boundary_service_ids.length
+    requires input.machine_service_id_count <= input.machine_service_ids.length
+    requires input.block_ext_count <= input.block_exts.length
     terminates by input.external_exit_count - e_idx
 {
     let outcome: bool8 = match e_idx == input.external_exit_count {
@@ -504,7 +515,7 @@ machine validate_external_exits(
             let ext: |canon|::PublishedExternalExit = input.external_exits[e_idx];
             let bslot: u64 = ext.block_slot;
             match ext.kind == |canon|::EXTERNAL_COMPLETION_PROCESS_EXIT && ext.edge_id != 0u64 && ext.boundary_id != 0u64 && ext.arg_val != 0u64
-                    && bslot < input.blocks.count && bslot < |scalar|::MAX_BLOCKS && !has_duplicate_ext_exit_slot(input, e_idx, bslot, 0u64) {
+                    && bslot < input.blocks.count && bslot < input.blocks.rows.length && !has_duplicate_ext_exit_slot(input, e_idx, bslot, 0u64) {
                 false -> false,
                 true -> {
                     let exit_ok: bool8 = match input.blocks.rows[bslot].exit {
@@ -513,8 +524,8 @@ machine validate_external_exits(
                     };
                     let m_slot: u64 = find_machine_owning_block(input, bslot, first);
                     let bm_slot: u64 = find_boundary_by_id(input, ext.boundary_id, 0u64);
-                    match exit_ok && m_slot < end && m_slot < input.machine_count && m_slot < |canon|::CANONICAL_MAX_MACHINES && bm_slot < input.boundary_machine_count
-                            && bm_slot < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+                    match exit_ok && m_slot < end && m_slot < input.machine_count && m_slot < input.machines.length && bm_slot < input.boundary_machine_count
+                            && bm_slot < input.boundary_machines.length {
                         false -> false,
                         true -> {
                             let bm: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
@@ -532,7 +543,7 @@ machine validate_external_exits(
                             };
                             match no_ext_conflict && bm.role == |acall|::BOUNDARY_ROLE_CALLABLE && bm.completion == |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT
                                     && no_return && bm.scalar_param_count == 1u64 && bm.struct_param_count == 0u64 && bm.param_order_count == 1u64
-                                    && sp0 < input.boundary_scalar_param_count && sp0 < |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
+                                    && sp0 < input.boundary_scalar_param_count && sp0 < input.boundary_scalar_params.length {
                                 false -> false,
                                 true -> {
                                     let scalar_type_wire: |places|::ScalarTypeWire = input.boundary_scalar_params[sp0];
@@ -548,12 +559,17 @@ machine validate_external_exits(
                                         spec.service_reach_count,
                                         0u64
                                     );
-                                    let previous_exits: u64 = scratch.ext_exit_count[m_slot];
-                                    match argument_type_ok && reach_ok && previous_exits < |canon|::CANONICAL_MAX_OPS {
+                                    match m_slot < scratch.ext_exit_count.length {
                                         false -> false,
                                         true -> {
-                                            scratch.ext_exit_count[m_slot] = previous_exits + 1u64;
-                                            validate_external_exits(input, scratch, e_idx + 1u64, first, end)
+                                            let previous_exits: u64 = scratch.ext_exit_count[m_slot];
+                                            match argument_type_ok && reach_ok && previous_exits < input.ops.length {
+                                                false -> false,
+                                                true -> {
+                                                    scratch.ext_exit_count[m_slot] = previous_exits + 1u64;
+                                                    validate_external_exits(input, scratch, e_idx + 1u64, first, end)
+                                                }
+                                            }
                                         }
                                     }
                                 }

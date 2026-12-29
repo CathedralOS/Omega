@@ -1,0 +1,993 @@
+// Pure (`reaches none`) compact backing storage for unit tests that build
+// `CanonicalPublishInput`, `CanonicalPublishScratch`, and `SurfaceScratch`
+// without pulling OS virtual memory into pure test packages.
+
+use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
+use integer_evidence.omg as evidence;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
+use {psi_publication_records}/published_entry.omg as pub_entry;
+use streaming_columns.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layout;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as sdomain;
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_publication_records}/machine_provenance.omg as provenance;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use publication/canonical_publish.omg as canon;
+use publication/machines/encoding/machine_signatures.omg;
+use publication/machines/graph/recursive_calls.omg;
+use publication/sections/tables/semantic_extension_tables_access.omg as access;
+use publication/providers/calling_policy_requests.omg as policies;
+use publication/providers/provider_selections.omg as providers;
+use publication/providers/provider_surface.omg as surface;
+use publication/providers/target_records.omg;
+use publication/sections/entries/entry_signatures.omg;
+use publication/sections/entries/program_interfaces.omg as interfaces;
+
+public const TEST_MACHINES: u64 = 512u64;
+public const TEST_BLOCKS: u64 = 2048u64;
+public const TEST_BLOCK_PARAMS: u64 = 512u64;
+public const TEST_PARAMS: u64 = 1024u64;
+public const TEST_OPS: u64 = 4096u64;
+public const TEST_ARGS: u64 = 4096u64;
+public const TEST_NAMES: u64 = 262144u64;
+public const TEST_STRUCTURAL_TYPES: u64 = 1024u64;
+public const TEST_STRUCTURAL_REQ_BYTES: u64 = 16384u64;
+public const TEST_STRUCTURAL_FIELDS: u64 = 4096u64;
+public const TEST_STRUCTURAL_CASES: u64 = 2048u64;
+public const TEST_STRUCTURAL_REFERENTS: u64 = 512u64;
+public const TEST_STRUCTURAL_DOMAINS: u64 = 256u64;
+public const TEST_DOMAIN_PREREQS: u64 = 512u64;
+public const TEST_DOMAIN_ROUTES: u64 = 512u64;
+public const TEST_SERVICES: u64 = 256u64;
+public const TEST_SERVICE_PARENTS: u64 = 512u64;
+public const TEST_ROOT_REACH: u64 = 256u64;
+public const TEST_BOUNDARY_MACHINES: u64 = 256u64;
+public const TEST_BOUNDARY_PARAM_ORDER: u64 = 1024u64;
+public const TEST_BOUNDARY_SCALAR_PARAMS: u64 = 512u64;
+public const TEST_BOUNDARY_STRUCT_PARAMS: u64 = 512u64;
+public const TEST_BOUNDARY_REQUIRES: u64 = 256u64;
+public const TEST_BOUNDARY_SERVICE_IDS: u64 = 1024u64;
+public const TEST_ROOT_REACH_DEPS: u64 = 64u64;
+public const TEST_ROOT_REACH_DEP_BOUNDS: u64 = 128u64;
+public const TEST_MACHINE_SERVICE_IDS: u64 = 2048u64;
+public const TEST_RANKED_COMPONENTS: u64 = 256u64;
+public const TEST_RANKED_BLOCKS: u64 = 1024u64;
+public const TEST_RANKED_EDGES: u64 = 1024u64;
+public const TEST_RANK_VALUES: u64 = 1024u64;
+public const TEST_EXTERNAL_EXITS: u64 = 512u64;
+public const TEST_MACHINE_PARAM_ORDER: u64 = 2048u64;
+public const TEST_STRUCTURAL_PLACES: u64 = 2048u64;
+public const TEST_STRUCTURAL_PARAMS: u64 = 2048u64;
+public const TEST_STRUCT_IDS: u64 = 2048u64;
+public const TEST_PATH_SEGS: u64 = 1024u64;
+public const TEST_PATH_QUALS: u64 = 512u64;
+public const TEST_STRUCT_ARGS: u64 = 2048u64;
+public const TEST_RECORD_FIELD_INITS: u64 = 2048u64;
+public const TEST_CLEANUP_ACTIONS: u64 = 512u64;
+public const TEST_STRUCT_OP_RESULTS: u64 = 2048u64;
+public const TEST_STRUCT_OPS: u64 = 4096u64;
+public const TEST_BLOCK_EXTS: u64 = 512u64;
+public const TEST_CASE_SUCCS: u64 = 512u64;
+public const TEST_EVIDENCE_PAYLOAD: u64 = 32768u64;
+public const TEST_CONTRACT_PROPS: u64 = 512u64;
+public const TEST_CALLABLE_CONTRACTS: u64 = 256u64;
+public const TEST_CALLABLE_CONTRACT_PARAMS: u64 = 2048u64;
+public const TEST_CALLABLE_DESCRIPTORS: u64 = 1024u64;
+public const TEST_SCHEMAS: u64 = 128u64;
+public const TEST_ENTRIES: u64 = 128u64;
+public const TEST_PROVIDERS: u64 = 128u64;
+public const TEST_CALLING_ITEMS: u64 = 256u64;
+public const TEST_CALLING_REFS: u64 = 512u64;
+public const TEST_LAYOUT_RECORDS: u64 = 256u64;
+public const TEST_LAYOUT_TARGETS: u64 = 512u64;
+public const TEST_LAYOUT_FIELDS: u64 = 1024u64;
+public const TEST_LAYOUT_FRAGMENTS: u64 = 512u64;
+public const TEST_SUM_REQ_CASES: u64 = 256u64;
+public const TEST_SUM_REQ_BYTES: u64 = 8192u64;
+public const TEST_IDENTITIES: u64 = 8192u64;
+public const TEST_IDENTITY_HEADS: u64 = 65536u64;
+public const TEST_IDENTITY_TEXT: u64 = 262144u64;
+public const TEST_ENCODE_ARENA: u64 = 524288u64;
+public const TEST_COLUMN_RECORDS: u64 = 524288u64;
+public const TEST_COLUMN_PAGES: u64 = 131072u64;
+public const TEST_META_BYTES: u64 = 65536u64;
+public const TEST_EVIDENCE_BYTES: u64 = 65536u64;
+public const TEST_PUB_BYTES: u64 = 131072u64;
+public const TEST_SUMMARY_SITES: u64 = 4096u64;
+public const TEST_BEHAVIOR_EDGES: u64 = 4096u64;
+public const TEST_ID_TMP_BYTES: u64 = 8192u64;
+public const TEST_CONTRACT_ENV: u64 = 256u64;
+public const TEST_SURFACE_IDS: u64 = 128u64;
+public const TEST_SURFACE_POOL: u64 = 8192u64;
+public const TEST_SEAL_RECORDS: u64 = 512u64;
+
+public data TestPublishInputStorage {
+    // Recursion scope
+    rec_components: [|recursive_calls|::Component; TEST_MACHINES];
+    rec_members: [|recursive_calls|::Member; TEST_MACHINES];
+    rec_calls: [|recursive_calls|::Site; TEST_SUMMARY_SITES];
+    // Program interfaces & calling policies
+    calling_bindings: [|access|::CallingSignatureEntry; TEST_CALLING_ITEMS];
+    calling_abis: [|policies|::Abi; TEST_CALLING_ITEMS];
+    calling_operands: [|abi_identity|::CallingStaticOperandView; TEST_CALLING_REFS];
+    calling_parameters: [|policies|::Parameter; TEST_CALLING_REFS];
+    calling_requests: [|policies|::Request; TEST_CALLING_ITEMS];
+    calling_instances: [|policies|::Instance; TEST_CALLING_ITEMS];
+    calling_signatures: [u64; TEST_CALLING_REFS];
+    calling_refusals: [|entry_wire|::ByteSpan; TEST_CALLING_ITEMS];
+    schemas: [|interfaces|::ServiceSchema; TEST_SCHEMAS];
+    entries: [|interfaces|::EntryContract; TEST_ENTRIES];
+    providers: [|providers|::Selection; TEST_PROVIDERS];
+    surface_names: [|entry_wire|::ByteSpan; TEST_SCHEMAS];
+    entry_catalog_rows: [|entry_signatures|::Signature; TEST_ENTRIES];
+    // Blocks
+    block_rows: [|scalar|::ScalarBlock; TEST_BLOCKS];
+    block_params: [|scalar|::ScalarValue; TEST_BLOCK_PARAMS];
+    block_cases: [|cases|::Table; 1];
+    // SumReqScratch
+    sum_case_ids: [u64; TEST_SUM_REQ_CASES];
+    sum_case_bare: [bool8; TEST_SUM_REQ_CASES];
+    sum_atom_buf: [u8; TEST_SUM_REQ_BYTES];
+    sum_atoms: [|canon|::SumReqSpan; TEST_SUM_REQ_CASES];
+    sum_disj_buf: [u8; TEST_SUM_REQ_BYTES];
+    sum_spans: [|canon|::SumReqSpan; TEST_SUM_REQ_CASES];
+    sum_roots: [u32; TEST_SUM_REQ_CASES];
+    // Core tables
+    machines: [|canon|::PublishedMachineSpec; TEST_MACHINES];
+    params: [|canon|::PublishedParameter; TEST_PARAMS];
+    ops: [|scalar|::ScalarOperation; TEST_OPS];
+    args: [u64; TEST_ARGS];
+    name_pool: [u8; TEST_NAMES];
+    // Layouts
+    layout_records: [|target_records|::Record; TEST_LAYOUT_RECORDS];
+    layout_targets: [|target_wire|::RecordRealization; TEST_LAYOUT_TARGETS];
+    layout_schema_fields: [|target_wire|::SchemaField; TEST_LAYOUT_FIELDS];
+    layout_storage: [|target_wire|::RequiredStorage; TEST_LAYOUT_TARGETS];
+    layout_retired: [u64; TEST_LAYOUT_RECORDS];
+    layout_fragments: [|types|::BitFragmentRec; TEST_LAYOUT_FRAGMENTS];
+    // Structural types & domains & services
+    structural_types: [|canon|::PublishedStructuralTypeSpec; TEST_STRUCTURAL_TYPES];
+    requirement_lists: [|canon|::StructuralRequirementList; TEST_STRUCTURAL_TYPES];
+    requirement_bytes: [u8; TEST_STRUCTURAL_REQ_BYTES];
+    structural_fields: [|canon|::PublishedStructuralField; TEST_STRUCTURAL_FIELDS];
+    structural_field_erased_type_starts: [u64; TEST_STRUCTURAL_FIELDS];
+    structural_field_erased_type_lens: [u64; TEST_STRUCTURAL_FIELDS];
+    structural_cases: [|canon|::PublishedStructuralCase; TEST_STRUCTURAL_CASES];
+    structural_referents: [|canon|::PublishedStructuralReferentSpec; TEST_STRUCTURAL_REFERENTS];
+    structural_domains: [|canon|::PublishedStructuralDomainSpec; TEST_STRUCTURAL_DOMAINS];
+    domain_prereqs: [u64; TEST_DOMAIN_PREREQS];
+    domain_routes: [|canon|::PublishedStructuralDomainRoute; TEST_DOMAIN_ROUTES];
+    services: [|canon|::PublishedServiceSpec; TEST_SERVICES];
+    service_parents: [u64; TEST_SERVICE_PARENTS];
+    root_service_reach_concrete: [u64; TEST_ROOT_REACH];
+    boundary_machines: [|canon|::PublishedBoundaryMachineSpec; TEST_BOUNDARY_MACHINES];
+    boundary_parameter_types: [|entry_wire|::ByteSpan; TEST_BOUNDARY_PARAM_ORDER];
+    boundary_param_order: [u8; TEST_BOUNDARY_PARAM_ORDER];
+    boundary_scalar_params: [|places|::ScalarTypeWire; TEST_BOUNDARY_SCALAR_PARAMS];
+    boundary_struct_params: [|canon|::PublishedBoundaryStructuralParam; TEST_BOUNDARY_STRUCT_PARAMS];
+    boundary_requires: [|canon|::PublishedBoundaryDomainReq; TEST_BOUNDARY_REQUIRES];
+    boundary_service_ids: [u64; TEST_BOUNDARY_SERVICE_IDS];
+    root_reach_deps: [|canon|::PublishedRootReachDependencySpec; TEST_ROOT_REACH_DEPS];
+    root_reach_dep_bounds: [u64; TEST_ROOT_REACH_DEP_BOUNDS];
+    machine_service_ids: [u64; TEST_MACHINE_SERVICE_IDS];
+    ranked_components: [|canon|::PublishedRankedComponent; TEST_RANKED_COMPONENTS];
+    ranked_blocks: [|canon|::PublishedRankedBlock; TEST_RANKED_BLOCKS];
+    ranked_edges: [|canon|::PublishedRankedEdge; TEST_RANKED_EDGES];
+    rank_values: [|canon|::PublishedRankValue; TEST_RANK_VALUES];
+    external_exits: [|canon|::PublishedExternalExit; TEST_EXTERNAL_EXITS];
+    machine_param_order: [u8; TEST_MACHINE_PARAM_ORDER];
+    structural_places: [|canon|::PublishedStructuralPlace; TEST_STRUCTURAL_PLACES];
+    structural_params: [|canon|::PublishedStructuralParam; TEST_STRUCTURAL_PARAMS];
+    struct_ids: [u64; TEST_STRUCT_IDS];
+    index_proofs: [|canon|::CheckedIndex; TEST_PATH_SEGS];
+    index_uses: [u32; TEST_STRUCT_OPS];
+    path_segs: [|canon|::PublishedPathSeg; TEST_PATH_SEGS];
+    path_quals: [|canon|::PublishedPathQual; TEST_PATH_QUALS];
+    struct_args: [|canon|::PublishedStructArg; TEST_STRUCT_ARGS];
+    record_field_inits: [|canon|::PublishedRecordFieldInit; TEST_RECORD_FIELD_INITS];
+    cleanup_actions: [|canon|::PublishedCleanupAction; TEST_CLEANUP_ACTIONS];
+    struct_op_results: [|canon|::PublishedStructOpResult; TEST_STRUCT_OP_RESULTS];
+    struct_ops: [|canon|::PublishedStructOp; TEST_STRUCT_OPS];
+    block_exts: [|canon|::PublishedBlockExt; TEST_BLOCK_EXTS];
+    case_succs: [|canon|::PublishedCaseSucc; TEST_CASE_SUCCS];
+    evidence_seals: [|canon|::PublishedObligationSeal; TEST_SEAL_RECORDS];
+    evidence_payload_bytes: [u8; TEST_EVIDENCE_PAYLOAD];
+    contract_requires: [|evidence|::ScalarContractProp; TEST_CONTRACT_PROPS];
+    contract_ensures: [|evidence|::ScalarContractProp; TEST_CONTRACT_PROPS];
+    callable_contracts: [|canon|::PublishedCallableContract; TEST_CALLABLE_CONTRACTS];
+    callable_contract_params: [|scalar|::ScalarValue; TEST_CALLABLE_CONTRACT_PARAMS];
+    callable_descriptors: [|canon|::PublishedMachineDescriptor; TEST_CALLABLE_DESCRIPTORS];
+}
+
+public data TestPublishScratchStorage {
+    column_pages: [u8; TEST_COLUMN_PAGES];
+    column_records: [u8; TEST_COLUMN_RECORDS];
+    column_header_starts: [u64; TEST_MACHINES];
+    column_ends: [u64; TEST_MACHINES];
+    column_stream: [|streaming_columns|::Stream; 1];
+    origin_start: [u64; TEST_MACHINES];
+    origin_length: [u64; TEST_MACHINES];
+    origin_edges: [|machine_signatures|::OriginEdge; TEST_SUMMARY_SITES];
+    origin_arguments: [u64; TEST_SUMMARY_SITES];
+    empty_frame: [bool8; TEST_MACHINES];
+    local_terminates: [bool8; TEST_MACHINES];
+    call_sites: [|canon|::SummarySite; TEST_SUMMARY_SITES];
+    call_starts: [u64; TEST_MACHINES + 1u64];
+    progress_ordinals: [u32; TEST_SUMMARY_SITES];
+    boundary_declarations: [u64; TEST_BOUNDARY_MACHINES];
+    behavior_edges: [|provenance|::BehaviorEdge; TEST_BEHAVIOR_EDGES];
+    call_seen: [u64; TEST_MACHINES];
+    schema_key_rows: [|interfaces|::SchemaKey; TEST_SCHEMAS];
+    schema_key_providers: [|entry_wire|::ProviderSelectionCore; TEST_PROVIDERS];
+    schema_key_names: [|entry_wire|::ByteSpan; TEST_SCHEMAS];
+    schema_key_indices: [u32; TEST_PROVIDERS];
+    calling_requirements: [u32; TEST_CALLING_ITEMS];
+    calling_applications: [u32; TEST_CALLING_ITEMS];
+    calling_operands: [u32; TEST_CALLING_REFS];
+    calling_declarations: [u32; TEST_CALLING_ITEMS];
+    calling_instances: [u32; TEST_CALLING_ITEMS];
+    identity_slots: [|prefix|::IdentitySlot; TEST_IDENTITIES];
+    identity_heads: [u32; TEST_IDENTITY_HEADS];
+    identity_links: [|canon|::IdentityLink; TEST_IDENTITIES];
+    identity_text: [u8; TEST_IDENTITY_TEXT];
+    machine_id_idx: [u32; TEST_MACHINES];
+    state_id_idx: [u32; TEST_MACHINES];
+    semantic_decl_idx: [u32; TEST_MACHINES];
+    callable_id_idx: [u32; TEST_MACHINES];
+    result_type_idx: [u32; TEST_MACHINES];
+    param_type_idx: [u32; TEST_PARAMS];
+    structural_type_id_idx: [u32; TEST_STRUCTURAL_TYPES];
+    structural_field_id_idx: [u32; TEST_STRUCTURAL_FIELDS];
+    structural_field_erased_type_id_idx: [u32; TEST_STRUCTURAL_FIELDS];
+    structural_case_id_idx: [u32; TEST_STRUCTURAL_CASES];
+    structural_referent_id_idx: [u32; TEST_STRUCTURAL_REFERENTS];
+    structural_domain_id_idx: [u32; TEST_STRUCTURAL_DOMAINS];
+    structural_domain_subject_idx: [u32; TEST_STRUCTURAL_DOMAINS];
+    domain_route_decl_idx: [u32; TEST_DOMAIN_ROUTES];
+    domain_route_target_idx: [u32; TEST_DOMAIN_ROUTES];
+    service_id_idx: [u32; TEST_SERVICES];
+    boundary_sources: [|acall|::BoundarySource; TEST_BOUNDARY_MACHINES];
+    boundary_parameter_types: [u32; TEST_BOUNDARY_PARAM_ORDER];
+    checked_boundaries: [u64; TEST_BOUNDARY_MACHINES];
+    boundary_id_idx: [u32; TEST_BOUNDARY_MACHINES];
+    boundary_owner_idx: [u32; TEST_BOUNDARY_MACHINES];
+    root_reach_dep_id_idx: [u32; TEST_ROOT_REACH_DEPS];
+    callable_contract_id_idx: [u32; TEST_CALLABLE_CONTRACTS];
+    callable_descriptor_origin_idx: [u32; TEST_CALLABLE_DESCRIPTORS];
+    layout_by_type: [u32; TEST_STRUCTURAL_TYPES];
+    layout_applications: [|target_wire|::RecordApplication; TEST_LAYOUT_TARGETS];
+    direct_call_count: [u64; TEST_MACHINES];
+    crash_count: [u64; TEST_MACHINES];
+    obligation_owners: [u64; TEST_MACHINES];
+    ext_exit_count: [u64; TEST_MACHINES];
+    decl_start: [u64; TEST_MACHINES];
+    decl_end: [u64; TEST_MACHINES];
+    ref_origin_cache: [|canon|::ReferenceOriginList; TEST_MACHINES];
+    bfs_visited: [bool8; TEST_MACHINES];
+    bfs_queue: [u64; TEST_MACHINES];
+    meta_bytes: [u8; TEST_META_BYTES];
+    evidence_bytes: [u8; TEST_EVIDENCE_BYTES];
+    pub_bytes: [u8; TEST_PUB_BYTES];
+    seal_records: [|proofs_wire|::RawSealRecord; TEST_SEAL_RECORDS];
+    metadata: [|pub_entry|::PublishedEntryMetadata; 1];
+    prov_bfs: [|provenance|::ProvBfsScratch; 1];
+    encode_arena: [u8; TEST_ENCODE_ARENA];
+    identity_table_bytes: [u8; TEST_IDENTITY_TEXT];
+    dfs_visits: [|canon|::DfsVisit; TEST_SERVICES];
+    sorted_service_ids: [u32; TEST_SERVICES];
+    wire_routes: [|sdomain|::EstablishmentRouteWire; TEST_DOMAIN_ROUTES];
+    nominal_fields: [|layout|::NativeNominalField; TEST_STRUCTURAL_FIELDS];
+    wire_domains: [|acall|::BoundaryDomainReqWire; TEST_BOUNDARY_REQUIRES];
+    wire_struct_params: [|acall|::BoundaryStructuralParamWire; TEST_BOUNDARY_STRUCT_PARAMS];
+    scalar_req_buf: [u8; 4096u64];
+    structural_args_tmp: [|spwire|::StructuralArgument; TEST_STRUCT_ARGS];
+    block_indegree: [u16; TEST_BLOCKS];
+    block_peeled: [bool8; TEST_BLOCKS];
+    contract_env_a: [|ranges|::ScalarInterval; TEST_CONTRACT_ENV];
+    contract_env_b: [|ranges|::ScalarInterval; TEST_CONTRACT_ENV];
+    id_text_tmp_a: [u8; TEST_ID_TMP_BYTES];
+    id_text_tmp_b: [u8; TEST_ID_TMP_BYTES];
+    id_text_tmp_c: [u8; TEST_ID_TMP_BYTES];
+}
+
+public data TestSurfaceScratchStorage {
+    id_starts: [u64; TEST_SURFACE_IDS];
+    id_lens: [u64; TEST_SURFACE_IDS];
+    id_pool: [u8; TEST_SURFACE_POOL];
+    order: [u32; TEST_SURFACE_IDS];
+    spans: [|entry_wire|::ByteSpan; TEST_SURFACE_IDS];
+    methods: [|surface|::Method; TEST_SURFACE_IDS];
+    indices: [u32; TEST_SURFACE_POOL];
+}
+
+public machine bind_test_surface_scratch<'storage>(
+    storage: @'storage mutable TestSurfaceScratchStorage
+) -> |surface|::SurfaceScratch<'storage> {
+    |surface|::SurfaceScratch {
+        id_starts: @mutable storage.id_starts[..],
+        id_lens: @mutable storage.id_lens[..],
+        id_pool: @mutable storage.id_pool[..],
+        order: @mutable storage.order[..],
+        spans: @mutable storage.spans[..],
+        methods: @mutable storage.methods[..],
+        indices: @mutable storage.indices[..]
+    }
+}
+
+public machine bind_test_input<'storage>(
+    storage: @'storage mutable TestPublishInputStorage
+) -> |canon|::CanonicalPublishInput<'storage>
+    ensures result.recursion.components.length == TEST_MACHINES
+    ensures result.recursion.members.length == TEST_MACHINES
+    ensures result.recursion.calls.length == TEST_SUMMARY_SITES
+    ensures result.interfaces.calling.bindings.length == TEST_CALLING_ITEMS
+    ensures result.interfaces.calling.abis.length == TEST_CALLING_ITEMS
+    ensures result.interfaces.calling.operands.length == TEST_CALLING_REFS
+    ensures result.interfaces.calling.parameters.length == TEST_CALLING_REFS
+    ensures result.interfaces.calling.requests.length == TEST_CALLING_ITEMS
+    ensures result.interfaces.calling.instances.length == TEST_CALLING_ITEMS
+    ensures result.interfaces.calling.signatures.length == TEST_CALLING_REFS
+    ensures result.interfaces.calling.refusals.length == TEST_CALLING_ITEMS
+    ensures result.interfaces.schemas.length == TEST_SCHEMAS
+    ensures result.interfaces.entries.length == TEST_ENTRIES
+    ensures result.interfaces.providers.length == TEST_PROVIDERS
+    ensures result.interfaces.surface_names.length == TEST_SCHEMAS
+    ensures result.interfaces.entry_catalog_rows.length == TEST_ENTRIES
+    ensures result.
+    blocks.rows.length == TEST_BLOCKS
+    ensures result.
+    blocks.params.length == TEST_BLOCK_PARAMS
+    ensures result.
+    blocks.cases.length == 1
+    ensures result.sum_req.case_ids.length == TEST_SUM_REQ_CASES
+    ensures result.sum_req.case_bare.length == TEST_SUM_REQ_CASES
+    ensures result.sum_req.atom_buf.length == TEST_SUM_REQ_BYTES
+    ensures result.sum_req.atoms.length == TEST_SUM_REQ_CASES
+    ensures result.sum_req.disj_buf.length == TEST_SUM_REQ_BYTES
+    ensures result.sum_req.spans.length == TEST_SUM_REQ_CASES
+    ensures result.sum_req.roots.length == TEST_SUM_REQ_CASES
+    ensures result.machines.length == TEST_MACHINES
+    ensures result.params.length == TEST_PARAMS
+    ensures result.ops.length == TEST_OPS
+    ensures result.args.length == TEST_ARGS
+    ensures result.name_pool.length == TEST_NAMES
+    ensures result.layouts.records.length == TEST_LAYOUT_RECORDS
+    ensures result.layouts.targets.length == TEST_LAYOUT_TARGETS
+    ensures result.layouts.schema_fields.length == TEST_LAYOUT_FIELDS
+    ensures result.layouts.storage.length == TEST_LAYOUT_TARGETS
+    ensures result.layouts.retired.length == TEST_LAYOUT_RECORDS
+    ensures result.layouts.fragments.length == TEST_LAYOUT_FRAGMENTS
+    ensures result.structural_types.length == TEST_STRUCTURAL_TYPES
+    ensures result.requirement_lists.length == TEST_STRUCTURAL_TYPES
+    ensures result.requirement_bytes.length == TEST_STRUCTURAL_REQ_BYTES
+    ensures result.structural_fields.length == TEST_STRUCTURAL_FIELDS
+    ensures result.structural_field_erased_type_starts.length == TEST_STRUCTURAL_FIELDS
+    ensures result.structural_field_erased_type_lens.length == TEST_STRUCTURAL_FIELDS
+    ensures result.structural_cases.length == TEST_STRUCTURAL_CASES
+    ensures result.structural_referents.length == TEST_STRUCTURAL_REFERENTS
+    ensures result.structural_domains.length == TEST_STRUCTURAL_DOMAINS
+    ensures result.domain_prereqs.length == TEST_DOMAIN_PREREQS
+    ensures result.domain_routes.length == TEST_DOMAIN_ROUTES
+    ensures result.services.length == TEST_SERVICES
+    ensures result.service_parents.length == TEST_SERVICE_PARENTS
+    ensures result.root_service_reach_concrete.length == TEST_ROOT_REACH
+    ensures result.boundary_machines.length == TEST_BOUNDARY_MACHINES
+    ensures result.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures result.boundary_param_order.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures result.boundary_scalar_params.length == TEST_BOUNDARY_SCALAR_PARAMS
+    ensures result.boundary_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
+    ensures result.boundary_requires.length == TEST_BOUNDARY_REQUIRES
+    ensures result.boundary_service_ids.length == TEST_BOUNDARY_SERVICE_IDS
+    ensures result.root_reach_deps.length == TEST_ROOT_REACH_DEPS
+    ensures result.root_reach_dep_bounds.length == TEST_ROOT_REACH_DEP_BOUNDS
+    ensures result.machine_service_ids.length == TEST_MACHINE_SERVICE_IDS
+    ensures result.ranked_components.length == TEST_RANKED_COMPONENTS
+    ensures result.ranked_blocks.length == TEST_RANKED_BLOCKS
+    ensures result.ranked_edges.length == TEST_RANKED_EDGES
+    ensures result.rank_values.length == TEST_RANK_VALUES
+    ensures result.external_exits.length == TEST_EXTERNAL_EXITS
+    ensures result.machine_param_order.length == TEST_MACHINE_PARAM_ORDER
+    ensures result.structural_places.length == TEST_STRUCTURAL_PLACES
+    ensures result.structural_params.length == TEST_STRUCTURAL_PARAMS
+    ensures result.struct_ids.length == TEST_STRUCT_IDS
+    ensures result.index_proofs.length == TEST_PATH_SEGS
+    ensures result.index_uses.length == TEST_STRUCT_OPS
+    ensures result.path_segs.length == TEST_PATH_SEGS
+    ensures result.path_quals.length == TEST_PATH_QUALS
+    ensures result.struct_args.length == TEST_STRUCT_ARGS
+    ensures result.record_field_inits.length == TEST_RECORD_FIELD_INITS
+    ensures result.cleanup_actions.length == TEST_CLEANUP_ACTIONS
+    ensures result.struct_op_results.length == TEST_STRUCT_OP_RESULTS
+    ensures result.struct_ops.length == TEST_STRUCT_OPS
+    ensures result.block_exts.length == TEST_BLOCK_EXTS
+    ensures result.case_succs.length == TEST_CASE_SUCCS
+    ensures result.evidence_seals.length == TEST_SEAL_RECORDS
+    ensures result.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD
+    ensures result.contract_requires.length == TEST_CONTRACT_PROPS
+    ensures result.contract_ensures.length == TEST_CONTRACT_PROPS
+    ensures result.callable_contracts.length == TEST_CALLABLE_CONTRACTS
+    ensures result.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
+    ensures result.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS
+{
+    |canon|::CanonicalPublishInput {
+        recursion: |recursive_calls|::Scope {
+            components: @mutable storage.rec_components[..],
+            members: @mutable storage.rec_members[..],
+            calls: @mutable storage.rec_calls[..],
+            ..
+        },
+        interfaces: |interfaces|::ProgramInterfaces {
+            calling: |policies|::CallingPolicies {
+                bindings: @mutable storage.calling_bindings[..],
+                abis: @mutable storage.calling_abis[..],
+                operands: @mutable storage.calling_operands[..],
+                parameters: @mutable storage.calling_parameters[..],
+                requests: @mutable storage.calling_requests[..],
+                instances: @mutable storage.calling_instances[..],
+                signatures: @mutable storage.calling_signatures[..],
+                refusals: @mutable storage.calling_refusals[..],
+                ..
+            },
+            schemas: @mutable storage.schemas[..],
+            entries: @mutable storage.entries[..],
+            providers: @mutable storage.providers[..],
+            surface_names: @mutable storage.surface_names[..],
+            entry_catalog_rows: @mutable storage.entry_catalog_rows[..],
+            ..
+        },
+        blocks: |canon|::PublishedBlocks {
+            rows: @mutable storage.block_rows[..],
+            params: @mutable storage.block_params[..],
+            cases: @mutable storage.block_cases[..],
+            ..
+        },
+        sum_req: |canon|::SumReqScratch {
+            case_ids: @mutable storage.sum_case_ids[..],
+            case_bare: @mutable storage.sum_case_bare[..],
+            atom_buf: @mutable storage.sum_atom_buf[..],
+            atoms: @mutable storage.sum_atoms[..],
+            disj_buf: @mutable storage.sum_disj_buf[..],
+            spans: @mutable storage.sum_spans[..],
+            roots: @mutable storage.sum_roots[..]
+        },
+        machines: @mutable storage.machines[..],
+        params: @mutable storage.params[..],
+        ops: @mutable storage.ops[..],
+        args: @mutable storage.args[..],
+        name_pool: @mutable storage.name_pool[..],
+        layouts: |target_records|::Layouts {
+            records: @mutable storage.layout_records[..],
+            targets: @mutable storage.layout_targets[..],
+            schema_fields: @mutable storage.layout_schema_fields[..],
+            storage: @mutable storage.layout_storage[..],
+            retired: @mutable storage.layout_retired[..],
+            fragments: @mutable storage.layout_fragments[..],
+            ..
+        },
+        structural_types: @mutable storage.structural_types[..],
+        requirement_lists: @mutable storage.requirement_lists[..],
+        requirement_bytes: @mutable storage.requirement_bytes[..],
+        structural_fields: @mutable storage.structural_fields[..],
+        structural_field_erased_type_starts: @mutable storage.structural_field_erased_type_starts[..],
+        structural_field_erased_type_lens: @mutable storage.structural_field_erased_type_lens[..],
+        structural_cases: @mutable storage.structural_cases[..],
+        structural_referents: @mutable storage.structural_referents[..],
+        structural_domains: @mutable storage.structural_domains[..],
+        domain_prereqs: @mutable storage.domain_prereqs[..],
+        domain_routes: @mutable storage.domain_routes[..],
+        services: @mutable storage.services[..],
+        service_parents: @mutable storage.service_parents[..],
+        root_service_reach_concrete: @mutable storage.root_service_reach_concrete[..],
+        boundary_machines: @mutable storage.boundary_machines[..],
+        boundary_parameter_types: @mutable storage.boundary_parameter_types[..],
+        boundary_param_order: @mutable storage.boundary_param_order[..],
+        boundary_scalar_params: @mutable storage.boundary_scalar_params[..],
+        boundary_struct_params: @mutable storage.boundary_struct_params[..],
+        boundary_requires: @mutable storage.boundary_requires[..],
+        boundary_service_ids: @mutable storage.boundary_service_ids[..],
+        root_reach_deps: @mutable storage.root_reach_deps[..],
+        root_reach_dep_bounds: @mutable storage.root_reach_dep_bounds[..],
+        machine_service_ids: @mutable storage.machine_service_ids[..],
+        ranked_components: @mutable storage.ranked_components[..],
+        ranked_blocks: @mutable storage.ranked_blocks[..],
+        ranked_edges: @mutable storage.ranked_edges[..],
+        rank_values: @mutable storage.rank_values[..],
+        external_exits: @mutable storage.external_exits[..],
+        machine_param_order: @mutable storage.machine_param_order[..],
+        structural_places: @mutable storage.structural_places[..],
+        structural_params: @mutable storage.structural_params[..],
+        struct_ids: @mutable storage.struct_ids[..],
+        index_proofs: @mutable storage.index_proofs[..],
+        index_uses: @mutable storage.index_uses[..],
+        path_segs: @mutable storage.path_segs[..],
+        path_quals: @mutable storage.path_quals[..],
+        struct_args: @mutable storage.struct_args[..],
+        record_field_inits: @mutable storage.record_field_inits[..],
+        cleanup_actions: @mutable storage.cleanup_actions[..],
+        struct_op_results: @mutable storage.struct_op_results[..],
+        struct_ops: @mutable storage.struct_ops[..],
+        block_exts: @mutable storage.block_exts[..],
+        case_succs: @mutable storage.case_succs[..],
+        evidence_seals: @mutable storage.evidence_seals[..],
+        evidence_payload_bytes: @mutable storage.evidence_payload_bytes[..],
+        contract_requires: @mutable storage.contract_requires[..],
+        contract_ensures: @mutable storage.contract_ensures[..],
+        callable_contracts: @mutable storage.callable_contracts[..],
+        callable_contract_params: @mutable storage.callable_contract_params[..],
+        callable_descriptors: @mutable storage.callable_descriptors[..],
+        ..
+    }
+}
+
+public machine bind_test_scratch<'storage>(
+    storage: @'storage mutable TestPublishScratchStorage
+) -> |canon|::CanonicalPublishScratch<'storage>
+    ensures result.columns.pages.length == TEST_COLUMN_PAGES
+    ensures result.columns.records.length == TEST_COLUMN_RECORDS
+    ensures result.columns.header_starts.length == TEST_MACHINES
+    ensures result.columns.ends.length == TEST_MACHINES
+    ensures result.columns.state.length == 1
+    ensures result.origins.start.length == TEST_MACHINES
+    ensures result.origins.length.length == TEST_MACHINES
+    ensures result.origins.edges.length == TEST_SUMMARY_SITES
+    ensures result.origins.arguments.length == TEST_SUMMARY_SITES
+    ensures result.empty_frame.length == TEST_MACHINES
+    ensures result.local_terminates.length == TEST_MACHINES
+    ensures result.calls.sites.length == TEST_SUMMARY_SITES
+    ensures result.calls.starts.length == TEST_MACHINES + 1u64
+    ensures result.calls.progress.ordinals.length == TEST_SUMMARY_SITES
+    ensures result.calls.boundary_declarations.length == TEST_BOUNDARY_MACHINES
+    ensures result.calls.edges.length == TEST_BEHAVIOR_EDGES
+    ensures result.calls.seen.length == TEST_MACHINES
+    ensures result.schema_keys.rows.length == TEST_SCHEMAS
+    ensures result.schema_keys.providers.length == TEST_PROVIDERS
+    ensures result.schema_keys.names.length == TEST_SCHEMAS
+    ensures result.schema_keys.indices.length == TEST_PROVIDERS
+    ensures result.calling_keys.requirements.length == TEST_CALLING_ITEMS
+    ensures result.calling_keys.applications.length == TEST_CALLING_ITEMS
+    ensures result.calling_keys.operands.length == TEST_CALLING_REFS
+    ensures result.calling_keys.declarations.length == TEST_CALLING_ITEMS
+    ensures result.calling_keys.instances.length == TEST_CALLING_ITEMS
+    ensures result.identity_slots.length == TEST_IDENTITIES
+    ensures result.identity_heads.length == TEST_IDENTITY_HEADS
+    ensures result.identity_links.length == TEST_IDENTITIES
+    ensures result.identity_text.length == TEST_IDENTITY_TEXT
+    ensures result.machine_id_idx.length == TEST_MACHINES
+    ensures result.state_id_idx.length == TEST_MACHINES
+    ensures result.semantic_decl_idx.length == TEST_MACHINES
+    ensures result.callable_id_idx.length == TEST_MACHINES
+    ensures result.result_type_idx.length == TEST_MACHINES
+    ensures result.param_type_idx.length == TEST_PARAMS
+    ensures result.structural_type_id_idx.length == TEST_STRUCTURAL_TYPES
+    ensures result.structural_field_id_idx.length == TEST_STRUCTURAL_FIELDS
+    ensures result.structural_field_erased_type_id_idx.length == TEST_STRUCTURAL_FIELDS
+    ensures result.structural_case_id_idx.length == TEST_STRUCTURAL_CASES
+    ensures result.structural_referent_id_idx.length == TEST_STRUCTURAL_REFERENTS
+    ensures result.structural_domain_id_idx.length == TEST_STRUCTURAL_DOMAINS
+    ensures result.structural_domain_subject_idx.length == TEST_STRUCTURAL_DOMAINS
+    ensures result.domain_route_decl_idx.length == TEST_DOMAIN_ROUTES
+    ensures result.domain_route_target_idx.length == TEST_DOMAIN_ROUTES
+    ensures result.service_id_idx.length == TEST_SERVICES
+    ensures result.boundary_sources.length == TEST_BOUNDARY_MACHINES
+    ensures result.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures result.checked_boundaries.length == TEST_BOUNDARY_MACHINES
+    ensures result.boundary_id_idx.length == TEST_BOUNDARY_MACHINES
+    ensures result.boundary_owner_idx.length == TEST_BOUNDARY_MACHINES
+    ensures result.root_reach_dep_id_idx.length == TEST_ROOT_REACH_DEPS
+    ensures result.callable_contract_id_idx.length == TEST_CALLABLE_CONTRACTS
+    ensures result.callable_descriptor_origin_idx.length == TEST_CALLABLE_DESCRIPTORS
+    ensures result.layouts.by_type.length == TEST_STRUCTURAL_TYPES
+    ensures result.layouts.applications.length == TEST_LAYOUT_TARGETS
+    ensures result.direct_call_count.length == TEST_MACHINES
+    ensures result.crash_count.length == TEST_MACHINES
+    ensures result.obligation_owners.length == TEST_MACHINES
+    ensures result.ext_exit_count.length == TEST_MACHINES
+    ensures result.decl_start.length == TEST_MACHINES
+    ensures result.decl_end.length == TEST_MACHINES
+    ensures result.ref_origin_cache.length == TEST_MACHINES
+    ensures result.bfs_visited.length == TEST_MACHINES
+    ensures result.bfs_queue.length == TEST_MACHINES
+    ensures result.meta_bytes.length == TEST_META_BYTES
+    ensures result.evidence_bytes.length == TEST_EVIDENCE_BYTES
+    ensures result.pub_bytes.length == TEST_PUB_BYTES
+    ensures result.seal_records.length == TEST_SEAL_RECORDS
+    ensures result.metadata.length == 1
+    ensures result.prov_bfs.length == 1
+    ensures result.encode_arena.length == TEST_ENCODE_ARENA
+    ensures result.identity_table_bytes.length == TEST_IDENTITY_TEXT
+    ensures result.dfs_visits.length == TEST_SERVICES
+    ensures result.sorted_service_ids.length == TEST_SERVICES
+    ensures result.wire_routes.length == TEST_DOMAIN_ROUTES
+    ensures result.nominal_fields.length == TEST_STRUCTURAL_FIELDS
+    ensures result.wire_domains.length == TEST_BOUNDARY_REQUIRES
+    ensures result.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
+    ensures result.scalar_req_buf.length == 4096u64
+    ensures result.structural_args_tmp.length == TEST_STRUCT_ARGS
+    ensures result.block_indegree.length == TEST_BLOCKS
+    ensures result.block_peeled.length == TEST_BLOCKS
+    ensures result.contract_env_a.length == TEST_CONTRACT_ENV
+    ensures result.contract_env_b.length == TEST_CONTRACT_ENV
+    ensures result.id_text_tmp_a.length == TEST_ID_TMP_BYTES
+    ensures result.id_text_tmp_b.length == TEST_ID_TMP_BYTES
+    ensures result.id_text_tmp_c.length == TEST_ID_TMP_BYTES
+{
+    |canon|::CanonicalPublishScratch {
+        columns: |canon|::BodyColumns {
+            pages: @mutable storage.column_pages[..],
+            records: @mutable storage.column_records[..],
+            header_starts: @mutable storage.column_header_starts[..],
+            ends: @mutable storage.column_ends[..],
+            state: @mutable storage.column_stream[..],
+            ..
+        },
+        origins: |machine_signatures|::Origins {
+            start: @mutable storage.origin_start[..],
+            length: @mutable storage.origin_length[..],
+            edges: @mutable storage.origin_edges[..],
+            arguments: @mutable storage.origin_arguments[..],
+            ..
+        },
+        empty_frame: @mutable storage.empty_frame[..],
+        local_terminates: @mutable storage.local_terminates[..],
+        calls: |canon|::PublishedCalls {
+            sites: @mutable storage.call_sites[..],
+            starts: @mutable storage.call_starts[..],
+            progress: |recursive_calls|::Summary { ordinals: @mutable storage.progress_ordinals[..], .. },
+            boundary_declarations: @mutable storage.boundary_declarations[..],
+            edges: @mutable storage.behavior_edges[..],
+            seen: @mutable storage.call_seen[..],
+            ..
+        },
+        schema_keys: |interfaces|::SchemaKeys {
+            rows: @mutable storage.schema_key_rows[..],
+            providers: @mutable storage.schema_key_providers[..],
+            names: @mutable storage.schema_key_names[..],
+            indices: @mutable storage.schema_key_indices[..]
+        },
+        calling_keys: |policies|::IdentityKeys {
+            requirements: @mutable storage.calling_requirements[..],
+            applications: @mutable storage.calling_applications[..],
+            operands: @mutable storage.calling_operands[..],
+            declarations: @mutable storage.calling_declarations[..],
+            instances: @mutable storage.calling_instances[..]
+        },
+        identity_slots: @mutable storage.identity_slots[..],
+        identity_heads: @mutable storage.identity_heads[..],
+        identity_links: @mutable storage.identity_links[..],
+        identity_text: @mutable storage.identity_text[..],
+        machine_id_idx: @mutable storage.machine_id_idx[..],
+        state_id_idx: @mutable storage.state_id_idx[..],
+        semantic_decl_idx: @mutable storage.semantic_decl_idx[..],
+        callable_id_idx: @mutable storage.callable_id_idx[..],
+        result_type_idx: @mutable storage.result_type_idx[..],
+        param_type_idx: @mutable storage.param_type_idx[..],
+        structural_type_id_idx: @mutable storage.structural_type_id_idx[..],
+        structural_field_id_idx: @mutable storage.structural_field_id_idx[..],
+        structural_field_erased_type_id_idx: @mutable storage.structural_field_erased_type_id_idx[..],
+        structural_case_id_idx: @mutable storage.structural_case_id_idx[..],
+        structural_referent_id_idx: @mutable storage.structural_referent_id_idx[..],
+        structural_domain_id_idx: @mutable storage.structural_domain_id_idx[..],
+        structural_domain_subject_idx: @mutable storage.structural_domain_subject_idx[..],
+        domain_route_decl_idx: @mutable storage.domain_route_decl_idx[..],
+        domain_route_target_idx: @mutable storage.domain_route_target_idx[..],
+        service_id_idx: @mutable storage.service_id_idx[..],
+        boundary_sources: @mutable storage.boundary_sources[..],
+        boundary_parameter_types: @mutable storage.boundary_parameter_types[..],
+        checked_boundaries: @mutable storage.checked_boundaries[..],
+        boundary_id_idx: @mutable storage.boundary_id_idx[..],
+        boundary_owner_idx: @mutable storage.boundary_owner_idx[..],
+        root_reach_dep_id_idx: @mutable storage.root_reach_dep_id_idx[..],
+        callable_contract_id_idx: @mutable storage.callable_contract_id_idx[..],
+        callable_descriptor_origin_idx: @mutable storage.callable_descriptor_origin_idx[..],
+        layouts: |target_records|::Prepared {
+            by_type: @mutable storage.layout_by_type[..],
+            applications: @mutable storage.layout_applications[..]
+        },
+        direct_call_count: @mutable storage.direct_call_count[..],
+        crash_count: @mutable storage.crash_count[..],
+        obligation_owners: @mutable storage.obligation_owners[..],
+        ext_exit_count: @mutable storage.ext_exit_count[..],
+        decl_start: @mutable storage.decl_start[..],
+        decl_end: @mutable storage.decl_end[..],
+        ref_origin_cache: @mutable storage.ref_origin_cache[..],
+        bfs_visited: @mutable storage.bfs_visited[..],
+        bfs_queue: @mutable storage.bfs_queue[..],
+        meta_bytes: @mutable storage.meta_bytes[..],
+        evidence_bytes: @mutable storage.evidence_bytes[..],
+        pub_bytes: @mutable storage.pub_bytes[..],
+        seal_records: @mutable storage.seal_records[..],
+        metadata: @mutable storage.metadata[..],
+        prov_bfs: @mutable storage.prov_bfs[..],
+        encode_arena: @mutable storage.encode_arena[..],
+        identity_table_bytes: @mutable storage.identity_table_bytes[..],
+        dfs_visits: @mutable storage.dfs_visits[..],
+        sorted_service_ids: @mutable storage.sorted_service_ids[..],
+        wire_routes: @mutable storage.wire_routes[..],
+        nominal_fields: @mutable storage.nominal_fields[..],
+        wire_domains: @mutable storage.wire_domains[..],
+        wire_struct_params: @mutable storage.wire_struct_params[..],
+        scalar_req_buf: @mutable storage.scalar_req_buf[..],
+        structural_args_tmp: @mutable storage.structural_args_tmp[..],
+        block_indegree: @mutable storage.block_indegree[..],
+        block_peeled: @mutable storage.block_peeled[..],
+        contract_env_a: @mutable storage.contract_env_a[..],
+        contract_env_b: @mutable storage.contract_env_b[..],
+        id_text_tmp_a: @mutable storage.id_text_tmp_a[..],
+        id_text_tmp_b: @mutable storage.id_text_tmp_b[..],
+        id_text_tmp_c: @mutable storage.id_text_tmp_c[..],
+        ..
+    }
+}
+
+public machine require_test_input(
+    input: @|canon|::CanonicalPublishInput
+)
+    ensures input.recursion.components.length == TEST_MACHINES
+    ensures input.recursion.members.length == TEST_MACHINES
+    ensures input.recursion.calls.length == TEST_SUMMARY_SITES
+    ensures input.interfaces.calling.bindings.length == TEST_CALLING_ITEMS
+    ensures input.interfaces.calling.abis.length == TEST_CALLING_ITEMS
+    ensures input.interfaces.calling.operands.length == TEST_CALLING_REFS
+    ensures input.interfaces.calling.parameters.length == TEST_CALLING_REFS
+    ensures input.interfaces.calling.requests.length == TEST_CALLING_ITEMS
+    ensures input.interfaces.calling.instances.length == TEST_CALLING_ITEMS
+    ensures input.interfaces.calling.signatures.length == TEST_CALLING_REFS
+    ensures input.interfaces.calling.refusals.length == TEST_CALLING_ITEMS
+    ensures input.interfaces.schemas.length == TEST_SCHEMAS
+    ensures input.interfaces.entries.length == TEST_ENTRIES
+    ensures input.interfaces.providers.length == TEST_PROVIDERS
+    ensures input.interfaces.surface_names.length == TEST_SCHEMAS
+    ensures input.interfaces.entry_catalog_rows.length == TEST_ENTRIES
+    ensures input.
+    blocks.rows.length == TEST_BLOCKS
+    ensures input.
+    blocks.params.length == TEST_BLOCK_PARAMS
+    ensures input.
+    blocks.cases.length == 1
+    ensures input.sum_req.case_ids.length == TEST_SUM_REQ_CASES
+    ensures input.sum_req.case_bare.length == TEST_SUM_REQ_CASES
+    ensures input.sum_req.atom_buf.length == TEST_SUM_REQ_BYTES
+    ensures input.sum_req.atoms.length == TEST_SUM_REQ_CASES
+    ensures input.sum_req.disj_buf.length == TEST_SUM_REQ_BYTES
+    ensures input.sum_req.spans.length == TEST_SUM_REQ_CASES
+    ensures input.sum_req.roots.length == TEST_SUM_REQ_CASES
+    ensures input.machines.length == TEST_MACHINES
+    ensures input.params.length == TEST_PARAMS
+    ensures input.ops.length == TEST_OPS
+    ensures input.args.length == TEST_ARGS
+    ensures input.name_pool.length == TEST_NAMES
+    ensures input.layouts.records.length == TEST_LAYOUT_RECORDS
+    ensures input.layouts.targets.length == TEST_LAYOUT_TARGETS
+    ensures input.layouts.schema_fields.length == TEST_LAYOUT_FIELDS
+    ensures input.layouts.storage.length == TEST_LAYOUT_TARGETS
+    ensures input.layouts.retired.length == TEST_LAYOUT_RECORDS
+    ensures input.layouts.fragments.length == TEST_LAYOUT_FRAGMENTS
+    ensures input.structural_types.length == TEST_STRUCTURAL_TYPES
+    ensures input.requirement_lists.length == TEST_STRUCTURAL_TYPES
+    ensures input.requirement_bytes.length == TEST_STRUCTURAL_REQ_BYTES
+    ensures input.structural_fields.length == TEST_STRUCTURAL_FIELDS
+    ensures input.structural_field_erased_type_starts.length == TEST_STRUCTURAL_FIELDS
+    ensures input.structural_field_erased_type_lens.length == TEST_STRUCTURAL_FIELDS
+    ensures input.structural_cases.length == TEST_STRUCTURAL_CASES
+    ensures input.structural_referents.length == TEST_STRUCTURAL_REFERENTS
+    ensures input.structural_domains.length == TEST_STRUCTURAL_DOMAINS
+    ensures input.domain_prereqs.length == TEST_DOMAIN_PREREQS
+    ensures input.domain_routes.length == TEST_DOMAIN_ROUTES
+    ensures input.services.length == TEST_SERVICES
+    ensures input.service_parents.length == TEST_SERVICE_PARENTS
+    ensures input.root_service_reach_concrete.length == TEST_ROOT_REACH
+    ensures input.boundary_machines.length == TEST_BOUNDARY_MACHINES
+    ensures input.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures input.boundary_param_order.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures input.boundary_scalar_params.length == TEST_BOUNDARY_SCALAR_PARAMS
+    ensures input.boundary_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
+    ensures input.boundary_requires.length == TEST_BOUNDARY_REQUIRES
+    ensures input.boundary_service_ids.length == TEST_BOUNDARY_SERVICE_IDS
+    ensures input.root_reach_deps.length == TEST_ROOT_REACH_DEPS
+    ensures input.root_reach_dep_bounds.length == TEST_ROOT_REACH_DEP_BOUNDS
+    ensures input.machine_service_ids.length == TEST_MACHINE_SERVICE_IDS
+    ensures input.ranked_components.length == TEST_RANKED_COMPONENTS
+    ensures input.ranked_blocks.length == TEST_RANKED_BLOCKS
+    ensures input.ranked_edges.length == TEST_RANKED_EDGES
+    ensures input.rank_values.length == TEST_RANK_VALUES
+    ensures input.external_exits.length == TEST_EXTERNAL_EXITS
+    ensures input.machine_param_order.length == TEST_MACHINE_PARAM_ORDER
+    ensures input.structural_places.length == TEST_STRUCTURAL_PLACES
+    ensures input.structural_params.length == TEST_STRUCTURAL_PARAMS
+    ensures input.struct_ids.length == TEST_STRUCT_IDS
+    ensures input.index_proofs.length == TEST_PATH_SEGS
+    ensures input.index_uses.length == TEST_STRUCT_OPS
+    ensures input.path_segs.length == TEST_PATH_SEGS
+    ensures input.path_quals.length == TEST_PATH_QUALS
+    ensures input.struct_args.length == TEST_STRUCT_ARGS
+    ensures input.record_field_inits.length == TEST_RECORD_FIELD_INITS
+    ensures input.cleanup_actions.length == TEST_CLEANUP_ACTIONS
+    ensures input.struct_op_results.length == TEST_STRUCT_OP_RESULTS
+    ensures input.struct_ops.length == TEST_STRUCT_OPS
+    ensures input.block_exts.length == TEST_BLOCK_EXTS
+    ensures input.case_succs.length == TEST_CASE_SUCCS
+    ensures input.evidence_seals.length == TEST_SEAL_RECORDS
+    ensures input.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD
+    ensures input.contract_requires.length == TEST_CONTRACT_PROPS
+    ensures input.contract_ensures.length == TEST_CONTRACT_PROPS
+    ensures input.callable_contracts.length == TEST_CALLABLE_CONTRACTS
+    ensures input.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
+    ensures input.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS
+    crashes? Trap
+{
+    match input.recursion.components.length == TEST_MACHINES && input.recursion.members.length == TEST_MACHINES && input.recursion.calls.length == TEST_SUMMARY_SITES
+            && input.interfaces.calling.bindings.length == TEST_CALLING_ITEMS && input.interfaces.calling.abis.length == TEST_CALLING_ITEMS && input.interfaces.calling.operands.length == TEST_CALLING_REFS
+            && input.interfaces.calling.parameters.length == TEST_CALLING_REFS && input.interfaces.calling.requests.length == TEST_CALLING_ITEMS
+            && input.interfaces.calling.instances.length == TEST_CALLING_ITEMS && input.interfaces.calling.signatures.length == TEST_CALLING_REFS
+            && input.interfaces.calling.refusals.length == TEST_CALLING_ITEMS && input.interfaces.schemas.length == TEST_SCHEMAS && input.interfaces.entries.length == TEST_ENTRIES
+            && input.interfaces.providers.length == TEST_PROVIDERS && input.interfaces.surface_names.length == TEST_SCHEMAS && input.interfaces.entry_catalog_rows.length == TEST_ENTRIES
+            && input.blocks.rows.length == TEST_BLOCKS && input.blocks.params.length == TEST_BLOCK_PARAMS && input.blocks.cases.length == 1 && input.sum_req.case_ids.length == TEST_SUM_REQ_CASES
+            && input.sum_req.case_bare.length == TEST_SUM_REQ_CASES && input.sum_req.atom_buf.length == TEST_SUM_REQ_BYTES && input.sum_req.atoms.length == TEST_SUM_REQ_CASES
+            && input.sum_req.disj_buf.length == TEST_SUM_REQ_BYTES && input.sum_req.spans.length == TEST_SUM_REQ_CASES && input.sum_req.roots.length == TEST_SUM_REQ_CASES
+            && input.machines.length == TEST_MACHINES && input.params.length == TEST_PARAMS && input.ops.length == TEST_OPS && input.args.length == TEST_ARGS
+            && input.name_pool.length == TEST_NAMES && input.layouts.records.length == TEST_LAYOUT_RECORDS && input.layouts.targets.length == TEST_LAYOUT_TARGETS
+            && input.layouts.schema_fields.length == TEST_LAYOUT_FIELDS && input.layouts.storage.length == TEST_LAYOUT_TARGETS && input.layouts.retired.length == TEST_LAYOUT_RECORDS
+            && input.layouts.fragments.length == TEST_LAYOUT_FRAGMENTS && input.structural_types.length == TEST_STRUCTURAL_TYPES && input.requirement_lists.length == TEST_STRUCTURAL_TYPES
+            && input.requirement_bytes.length == TEST_STRUCTURAL_REQ_BYTES && input.structural_fields.length == TEST_STRUCTURAL_FIELDS && input.structural_field_erased_type_starts.length == TEST_STRUCTURAL_FIELDS
+            && input.structural_field_erased_type_lens.length == TEST_STRUCTURAL_FIELDS && input.structural_cases.length == TEST_STRUCTURAL_CASES
+            && input.structural_referents.length == TEST_STRUCTURAL_REFERENTS && input.structural_domains.length == TEST_STRUCTURAL_DOMAINS && input.domain_prereqs.length == TEST_DOMAIN_PREREQS
+            && input.domain_routes.length == TEST_DOMAIN_ROUTES && input.services.length == TEST_SERVICES && input.service_parents.length == TEST_SERVICE_PARENTS
+            && input.root_service_reach_concrete.length == TEST_ROOT_REACH && input.boundary_machines.length == TEST_BOUNDARY_MACHINES && input.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER
+            && input.boundary_param_order.length == TEST_BOUNDARY_PARAM_ORDER && input.boundary_scalar_params.length == TEST_BOUNDARY_SCALAR_PARAMS
+            && input.boundary_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS && input.boundary_requires.length == TEST_BOUNDARY_REQUIRES
+            && input.boundary_service_ids.length == TEST_BOUNDARY_SERVICE_IDS && input.root_reach_deps.length == TEST_ROOT_REACH_DEPS && input.root_reach_dep_bounds.length == TEST_ROOT_REACH_DEP_BOUNDS
+            && input.machine_service_ids.length == TEST_MACHINE_SERVICE_IDS && input.ranked_components.length == TEST_RANKED_COMPONENTS && input.ranked_blocks.length == TEST_RANKED_BLOCKS
+            && input.ranked_edges.length == TEST_RANKED_EDGES && input.rank_values.length == TEST_RANK_VALUES && input.external_exits.length == TEST_EXTERNAL_EXITS
+            && input.machine_param_order.length == TEST_MACHINE_PARAM_ORDER && input.structural_places.length == TEST_STRUCTURAL_PLACES && input.structural_params.length == TEST_STRUCTURAL_PARAMS
+            && input.struct_ids.length == TEST_STRUCT_IDS && input.index_proofs.length == TEST_PATH_SEGS && input.index_uses.length == TEST_STRUCT_OPS
+            && input.path_segs.length == TEST_PATH_SEGS && input.path_quals.length == TEST_PATH_QUALS && input.struct_args.length == TEST_STRUCT_ARGS
+            && input.record_field_inits.length == TEST_RECORD_FIELD_INITS && input.cleanup_actions.length == TEST_CLEANUP_ACTIONS && input.struct_op_results.length == TEST_STRUCT_OP_RESULTS
+            && input.struct_ops.length == TEST_STRUCT_OPS && input.block_exts.length == TEST_BLOCK_EXTS && input.case_succs.length == TEST_CASE_SUCCS
+            && input.evidence_seals.length == TEST_SEAL_RECORDS && input.evidence_payload_bytes.length == TEST_EVIDENCE_PAYLOAD && input.contract_requires.length == TEST_CONTRACT_PROPS
+            && input.contract_ensures.length == TEST_CONTRACT_PROPS && input.callable_contracts.length == TEST_CALLABLE_CONTRACTS && input.callable_contract_params.length == TEST_CALLABLE_CONTRACT_PARAMS
+            && input.callable_descriptors.length == TEST_CALLABLE_DESCRIPTORS {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine require_test_scratch(
+    scratch: @|canon|::CanonicalPublishScratch
+)
+    ensures scratch.columns.pages.length == TEST_COLUMN_PAGES
+    ensures scratch.columns.records.length == TEST_COLUMN_RECORDS
+    ensures scratch.columns.header_starts.length == TEST_MACHINES
+    ensures scratch.columns.ends.length == TEST_MACHINES
+    ensures scratch.columns.state.length == 1
+    ensures scratch.origins.start.length == TEST_MACHINES
+    ensures scratch.origins.length.length == TEST_MACHINES
+    ensures scratch.origins.edges.length == TEST_SUMMARY_SITES
+    ensures scratch.origins.arguments.length == TEST_SUMMARY_SITES
+    ensures scratch.empty_frame.length == TEST_MACHINES
+    ensures scratch.local_terminates.length == TEST_MACHINES
+    ensures scratch.calls.sites.length == TEST_SUMMARY_SITES
+    ensures scratch.calls.starts.length == TEST_MACHINES + 1u64
+    ensures scratch.calls.progress.ordinals.length == TEST_SUMMARY_SITES
+    ensures scratch.calls.boundary_declarations.length == TEST_BOUNDARY_MACHINES
+    ensures scratch.calls.edges.length == TEST_BEHAVIOR_EDGES
+    ensures scratch.calls.seen.length == TEST_MACHINES
+    ensures scratch.schema_keys.rows.length == TEST_SCHEMAS
+    ensures scratch.schema_keys.providers.length == TEST_PROVIDERS
+    ensures scratch.schema_keys.names.length == TEST_SCHEMAS
+    ensures scratch.schema_keys.indices.length == TEST_PROVIDERS
+    ensures scratch.calling_keys.requirements.length == TEST_CALLING_ITEMS
+    ensures scratch.calling_keys.applications.length == TEST_CALLING_ITEMS
+    ensures scratch.calling_keys.operands.length == TEST_CALLING_REFS
+    ensures scratch.calling_keys.declarations.length == TEST_CALLING_ITEMS
+    ensures scratch.calling_keys.instances.length == TEST_CALLING_ITEMS
+    ensures scratch.identity_slots.length == TEST_IDENTITIES
+    ensures scratch.identity_heads.length == TEST_IDENTITY_HEADS
+    ensures scratch.identity_links.length == TEST_IDENTITIES
+    ensures scratch.identity_text.length == TEST_IDENTITY_TEXT
+    ensures scratch.machine_id_idx.length == TEST_MACHINES
+    ensures scratch.state_id_idx.length == TEST_MACHINES
+    ensures scratch.semantic_decl_idx.length == TEST_MACHINES
+    ensures scratch.callable_id_idx.length == TEST_MACHINES
+    ensures scratch.result_type_idx.length == TEST_MACHINES
+    ensures scratch.param_type_idx.length == TEST_PARAMS
+    ensures scratch.structural_type_id_idx.length == TEST_STRUCTURAL_TYPES
+    ensures scratch.structural_field_id_idx.length == TEST_STRUCTURAL_FIELDS
+    ensures scratch.structural_field_erased_type_id_idx.length == TEST_STRUCTURAL_FIELDS
+    ensures scratch.structural_case_id_idx.length == TEST_STRUCTURAL_CASES
+    ensures scratch.structural_referent_id_idx.length == TEST_STRUCTURAL_REFERENTS
+    ensures scratch.structural_domain_id_idx.length == TEST_STRUCTURAL_DOMAINS
+    ensures scratch.structural_domain_subject_idx.length == TEST_STRUCTURAL_DOMAINS
+    ensures scratch.domain_route_decl_idx.length == TEST_DOMAIN_ROUTES
+    ensures scratch.domain_route_target_idx.length == TEST_DOMAIN_ROUTES
+    ensures scratch.service_id_idx.length == TEST_SERVICES
+    ensures scratch.boundary_sources.length == TEST_BOUNDARY_MACHINES
+    ensures scratch.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER
+    ensures scratch.checked_boundaries.length == TEST_BOUNDARY_MACHINES
+    ensures scratch.boundary_id_idx.length == TEST_BOUNDARY_MACHINES
+    ensures scratch.boundary_owner_idx.length == TEST_BOUNDARY_MACHINES
+    ensures scratch.root_reach_dep_id_idx.length == TEST_ROOT_REACH_DEPS
+    ensures scratch.callable_contract_id_idx.length == TEST_CALLABLE_CONTRACTS
+    ensures scratch.callable_descriptor_origin_idx.length == TEST_CALLABLE_DESCRIPTORS
+    ensures scratch.layouts.by_type.length == TEST_STRUCTURAL_TYPES
+    ensures scratch.layouts.applications.length == TEST_LAYOUT_TARGETS
+    ensures scratch.direct_call_count.length == TEST_MACHINES
+    ensures scratch.crash_count.length == TEST_MACHINES
+    ensures scratch.obligation_owners.length == TEST_MACHINES
+    ensures scratch.ext_exit_count.length == TEST_MACHINES
+    ensures scratch.decl_start.length == TEST_MACHINES
+    ensures scratch.decl_end.length == TEST_MACHINES
+    ensures scratch.ref_origin_cache.length == TEST_MACHINES
+    ensures scratch.bfs_visited.length == TEST_MACHINES
+    ensures scratch.bfs_queue.length == TEST_MACHINES
+    ensures scratch.meta_bytes.length == TEST_META_BYTES
+    ensures scratch.evidence_bytes.length == TEST_EVIDENCE_BYTES
+    ensures scratch.pub_bytes.length == TEST_PUB_BYTES
+    ensures scratch.seal_records.length == TEST_SEAL_RECORDS
+    ensures scratch.metadata.length == 1
+    ensures scratch.prov_bfs.length == 1
+    ensures scratch.encode_arena.length == TEST_ENCODE_ARENA
+    ensures scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT
+    ensures scratch.dfs_visits.length == TEST_SERVICES
+    ensures scratch.sorted_service_ids.length == TEST_SERVICES
+    ensures scratch.wire_routes.length == TEST_DOMAIN_ROUTES
+    ensures scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS
+    ensures scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES
+    ensures scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
+    ensures scratch.scalar_req_buf.length == 4096u64
+    ensures scratch.structural_args_tmp.length == TEST_STRUCT_ARGS
+    ensures scratch.block_indegree.length == TEST_BLOCKS
+    ensures scratch.block_peeled.length == TEST_BLOCKS
+    ensures scratch.contract_env_a.length == TEST_CONTRACT_ENV
+    ensures scratch.contract_env_b.length == TEST_CONTRACT_ENV
+    ensures scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES
+    ensures scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES
+    ensures scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES
+    crashes? Trap
+{
+    match scratch.columns.pages.length == TEST_COLUMN_PAGES && scratch.columns.records.length == TEST_COLUMN_RECORDS && scratch.columns.header_starts.length == TEST_MACHINES
+            && scratch.columns.ends.length == TEST_MACHINES && scratch.columns.state.length == 1 && scratch.origins.start.length == TEST_MACHINES
+            && scratch.origins.length.length == TEST_MACHINES && scratch.origins.edges.length == TEST_SUMMARY_SITES && scratch.origins.arguments.length == TEST_SUMMARY_SITES
+            && scratch.empty_frame.length == TEST_MACHINES && scratch.local_terminates.length == TEST_MACHINES && scratch.calls.sites.length == TEST_SUMMARY_SITES
+            && scratch.calls.starts.length == TEST_MACHINES + 1u64 && scratch.calls.progress.ordinals.length == TEST_SUMMARY_SITES && scratch.calls.boundary_declarations.length == TEST_BOUNDARY_MACHINES
+            && scratch.calls.edges.length == TEST_BEHAVIOR_EDGES && scratch.calls.seen.length == TEST_MACHINES && scratch.schema_keys.rows.length == TEST_SCHEMAS
+            && scratch.schema_keys.providers.length == TEST_PROVIDERS && scratch.schema_keys.names.length == TEST_SCHEMAS && scratch.schema_keys.indices.length == TEST_PROVIDERS
+            && scratch.calling_keys.requirements.length == TEST_CALLING_ITEMS && scratch.calling_keys.applications.length == TEST_CALLING_ITEMS
+            && scratch.calling_keys.operands.length == TEST_CALLING_REFS && scratch.calling_keys.declarations.length == TEST_CALLING_ITEMS && scratch.calling_keys.instances.length == TEST_CALLING_ITEMS
+            && scratch.identity_slots.length == TEST_IDENTITIES && scratch.identity_heads.length == TEST_IDENTITY_HEADS && scratch.identity_links.length == TEST_IDENTITIES
+            && scratch.identity_text.length == TEST_IDENTITY_TEXT && scratch.machine_id_idx.length == TEST_MACHINES && scratch.state_id_idx.length == TEST_MACHINES
+            && scratch.semantic_decl_idx.length == TEST_MACHINES && scratch.callable_id_idx.length == TEST_MACHINES && scratch.result_type_idx.length == TEST_MACHINES
+            && scratch.param_type_idx.length == TEST_PARAMS && scratch.structural_type_id_idx.length == TEST_STRUCTURAL_TYPES && scratch.structural_field_id_idx.length == TEST_STRUCTURAL_FIELDS
+            && scratch.structural_field_erased_type_id_idx.length == TEST_STRUCTURAL_FIELDS && scratch.structural_case_id_idx.length == TEST_STRUCTURAL_CASES
+            && scratch.structural_referent_id_idx.length == TEST_STRUCTURAL_REFERENTS && scratch.structural_domain_id_idx.length == TEST_STRUCTURAL_DOMAINS
+            && scratch.structural_domain_subject_idx.length == TEST_STRUCTURAL_DOMAINS && scratch.domain_route_decl_idx.length == TEST_DOMAIN_ROUTES
+            && scratch.domain_route_target_idx.length == TEST_DOMAIN_ROUTES && scratch.service_id_idx.length == TEST_SERVICES && scratch.boundary_sources.length == TEST_BOUNDARY_MACHINES
+            && scratch.boundary_parameter_types.length == TEST_BOUNDARY_PARAM_ORDER && scratch.checked_boundaries.length == TEST_BOUNDARY_MACHINES
+            && scratch.boundary_id_idx.length == TEST_BOUNDARY_MACHINES && scratch.boundary_owner_idx.length == TEST_BOUNDARY_MACHINES && scratch.root_reach_dep_id_idx.length == TEST_ROOT_REACH_DEPS
+            && scratch.callable_contract_id_idx.length == TEST_CALLABLE_CONTRACTS && scratch.callable_descriptor_origin_idx.length == TEST_CALLABLE_DESCRIPTORS
+            && scratch.layouts.by_type.length == TEST_STRUCTURAL_TYPES && scratch.layouts.applications.length == TEST_LAYOUT_TARGETS && scratch.direct_call_count.length == TEST_MACHINES
+            && scratch.crash_count.length == TEST_MACHINES && scratch.obligation_owners.length == TEST_MACHINES && scratch.ext_exit_count.length == TEST_MACHINES
+            && scratch.decl_start.length == TEST_MACHINES && scratch.decl_end.length == TEST_MACHINES && scratch.ref_origin_cache.length == TEST_MACHINES
+            && scratch.bfs_visited.length == TEST_MACHINES && scratch.bfs_queue.length == TEST_MACHINES && scratch.meta_bytes.length == TEST_META_BYTES
+            && scratch.evidence_bytes.length == TEST_EVIDENCE_BYTES && scratch.pub_bytes.length == TEST_PUB_BYTES && scratch.seal_records.length == TEST_SEAL_RECORDS
+            && scratch.metadata.length == 1 && scratch.prov_bfs.length == 1 && scratch.encode_arena.length == TEST_ENCODE_ARENA && scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT
+            && scratch.dfs_visits.length == TEST_SERVICES && scratch.sorted_service_ids.length == TEST_SERVICES && scratch.wire_routes.length == TEST_DOMAIN_ROUTES
+            && scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS && scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES && scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
+            && scratch.scalar_req_buf.length == 4096u64 && scratch.structural_args_tmp.length == TEST_STRUCT_ARGS && scratch.block_indegree.length == TEST_BLOCKS
+            && scratch.block_peeled.length == TEST_BLOCKS && scratch.contract_env_a.length == TEST_CONTRACT_ENV && scratch.contract_env_b.length == TEST_CONTRACT_ENV
+            && scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

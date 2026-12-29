@@ -863,7 +863,7 @@ machine publish_owned(
     result_type: u64,
     context_shape: u8
 ) -> |publish|::CanonicalPublishResult
-    requires owner < |publish|::CANONICAL_MAX_STRUCTURAL_TYPES
+    requires owner < buffers.input.structural_types.length
     crashes? Trap
 {
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };

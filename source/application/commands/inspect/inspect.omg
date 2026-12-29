@@ -841,7 +841,6 @@ data SourceInspectScratch {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     inspect: InspectScratch;
 }
@@ -994,66 +993,77 @@ machine inspect_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> false,
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
-            |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
-            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable scratch.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable scratch.publication_workspace,
-                artifact_bytes,
-                @mutable scratch.runtime,
-                command,
-                display_path,
-                root,
-                @mutable scratch.children,
-                library_bytes,
-                @mutable scratch.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable build_buffers
-            );
-            let ready: bool8 = blocks? |project|::prepare_application(
-                command,
-                display_path,
-                logical_path,
-                plan_request,
-                outcome,
-                @scratch.build_inputs,
-                @mutable slabs.root,
-                @frontend_workspace.parsed,
-                @mutable scratch.runtime,
-                @scratch.publication_workspace,
-                inventory,
-                prefix,
-                target,
-                @mutable scratch.children,
-                library_bytes,
-                root,
-                @mutable scratch.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable scratch.bound,
-                @mutable build_buffers,
-                @mutable slabs.bound_checked
-            );
-            |project|::release_build_buffers(move build_buffers);
-            match ready {
-                false -> false,
-                true ->
-                    blocks? publish_and_inspect_checked(
-                        @slabs.bound_checked,
-                        |publication_api|::bound_request(@slabs.bound_checked, target),
-                        machine_name,
-                        request,
-                        @mutable scratch.publication_workspace,
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                    |project|::release_build_buffers(move build_buffers);
+                    false
+                },
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
+                    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                        plan,
+                        logical_path,
+                        inventory,
+                        @mutable scratch.build_inputs,
+                        @mutable slabs.root,
+                        frontend_workspace,
+                        @mutable pub_ws,
                         artifact_bytes,
-                        @mutable scratch.inspect,
-                        observation_buffer,
-                        report_buffer
-                    )
+                        @mutable scratch.runtime,
+                        command,
+                        display_path,
+                        root,
+                        @mutable scratch.children,
+                        library_bytes,
+                        @mutable scratch.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable build_buffers
+                    );
+                    let ready: bool8 = blocks? |project|::prepare_application(
+                        command,
+                        display_path,
+                        logical_path,
+                        plan_request,
+                        outcome,
+                        @scratch.build_inputs,
+                        @mutable slabs.root,
+                        @frontend_workspace.parsed,
+                        @mutable scratch.runtime,
+                        @pub_ws,
+                        inventory,
+                        prefix,
+                        target,
+                        @mutable scratch.children,
+                        library_bytes,
+                        root,
+                        @mutable scratch.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable scratch.bound,
+                        @mutable build_buffers,
+                        @mutable slabs.bound_checked
+                    );
+                    |project|::release_build_buffers(move build_buffers);
+                    let ok: bool8 = match ready {
+                        false -> false,
+                        true ->
+                            blocks? publish_and_inspect_checked(
+                                @slabs.bound_checked,
+                                |publication_api|::bound_request(@slabs.bound_checked, target),
+                                machine_name,
+                                request,
+                                @mutable pub_ws,
+                                artifact_bytes,
+                                @mutable scratch.inspect,
+                                observation_buffer,
+                                report_buffer
+                            )
+                    };
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    ok
+                }
             }
         }
     };
@@ -1222,17 +1232,25 @@ machine compile_and_inspect_source(
                                 ) {
                                 |source_owner|::Capture::Refused -> false,
                                 |source_owner|::Capture::Captured { key } ->
-                                    blocks? publish_and_inspect_checked(
-                                        frontend_workspace,
-                                        |publication_api|::InspectionRequest { target: target, package_key: key },
-                                        machine_name,
-                                        request,
-                                        @mutable scratch.publication_workspace,
-                                        artifact_bytes,
-                                        @mutable scratch.inspect,
-                                        observation_buffer,
-                                        report_buffer
-                                    )
+                                    match |frontend|::application_publication_workspace_create() {
+                                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> false,
+                                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                                            mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                                            let pub_ok: bool8 = blocks? publish_and_inspect_checked(
+                                                frontend_workspace,
+                                                |publication_api|::InspectionRequest { target: target, package_key: key },
+                                                machine_name,
+                                                request,
+                                                @mutable pub_ws,
+                                                artifact_bytes,
+                                                @mutable scratch.inspect,
+                                                observation_buffer,
+                                                report_buffer
+                                            );
+                                            |frontend|::application_publication_workspace_release(move pub_ws);
+                                            pub_ok
+                                        }
+                                    }
                             };
                             |page_slabs|::release(move owned_pages);
                             ok

@@ -1,4 +1,5 @@
 use publication/providers/provider_candidates.omg as candidates;
+use publication/test_publish_storage.omg as test_storage;
 // End-to-end canonical `PSITERM\0` semantic-module round-trip test combining
 // operations (#28723 + PSI-03 Slice A-2), prelude (#28700), middle slots 1-17
 // (#28708 + #28735), and access/tail sections (#28680/#28689) through
@@ -106,7 +107,10 @@ machine write_zero_slots(
 
 machine build_minimal_module_input(
     buffers: @mutable |fixture|::PublishTestBufs
-) -> bool8 {
+) -> bool8
+    requires buffers.input.ops.length >= 1 && buffers.input.
+    blocks.rows.length >= 1 && buffers.input.machines.length >= 1
+{
     |canon|::reset_publish_input(@mutable buffers.input);
     let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
     let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "main");
@@ -224,8 +228,7 @@ machine encode_and_decode_op(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> bool8 {
-    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
+    let outcome: bool8 = match input.path_seg_count <= input.path_segs.length && input.struct_id_count <= input.struct_ids.length && input.struct_arg_count <= input.struct_args.length {
         false -> false,
         true -> {
             let start: u64 = writer.offset;
@@ -273,6 +276,7 @@ public machine test_full_psiterm_with_all_extensions_round_trip(
     satisfies FullPsitermRoundtripTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     require_ok(build_minimal_module_input(buffers));
 
     mutable scalar_catalogs: [u8; 44];
@@ -441,6 +445,7 @@ public machine test_combined_extended_and_slice_a2_operation_stream(
     satisfies FullPsitermRoundtripTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.struct_id_count = 2u64;
     buffers.input.struct_ids[0] = 61u64;

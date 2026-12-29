@@ -1,4 +1,5 @@
 use codec_test.omg as fixture;
+use publication/test_publish_storage.omg as test_storage;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/sections/contracts/contract_checks.omg;
@@ -17,7 +18,8 @@ machine require_condition(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -30,7 +32,10 @@ public machine test_call_graph_reaches_machine_reused_scratch(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PublicationScratchReuseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |canon|::reset_publish_input(@mutable buffers.input);
 
     // Non-sequential machine IDs (10 -> 20 -> 30) exercise the fallback lookup path.
@@ -74,7 +79,10 @@ public machine test_reference_origin_cache_prefix_reset(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PublicationScratchReuseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     buffers.scratch.ref_origin_cache[0].count = 2u64;
     buffers.scratch.ref_origin_cache[0].cursor = 3u64;
     buffers.scratch.ref_origin_cache[0].parent = 4u64;
@@ -98,7 +106,9 @@ public machine test_recursive_calls_scope_prefix_reset(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PublicationScratchReuseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     |recursive_calls|::reset(@mutable buffers.input.recursion);
     require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 2u64, 3u64, 0u64, 3u64));
     require_condition(|recursive_calls|::record(@mutable buffers.input.recursion, 2u64, 3u64, 1u64, 2u64));
@@ -132,7 +142,9 @@ public machine test_publication_id_fast_paths_and_fallback(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PublicationScratchReuseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
 
     // Sequential 1-based IDs hit the O(1) direct-index fast path; non-sequential IDs fall back cleanly.
@@ -174,5 +186,5 @@ public machine test_publication_id_fast_paths_and_fallback(
     buffers.input.machine_count = 3u64;
     require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 2u64, 0u64) == 1u64);
     require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 12u64, 0u64) == 2u64);
-    require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 99u64, 0u64) == |canon|::CANONICAL_MAX_MACHINES);
+    require_condition(|contract_checks|::find_machine_index_by_id(@buffers.input, 99u64, 0u64) == buffers.input.machines.length);
 }

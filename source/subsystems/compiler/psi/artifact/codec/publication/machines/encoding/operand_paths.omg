@@ -17,7 +17,7 @@ machine materialize_operand_path(
     allow_qual_only: bool8,
     out_path: @mutable |places|::StructuralPathList
 ) -> bool8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.path_seg_count <= input.path_segs.length
 {
     out_path.len = 0u64;
     let outcome: bool8 = match count <= |places|::PL_MAX_SEGMENTS && first <= input.path_seg_count && count <= input.path_seg_count - first {
@@ -45,7 +45,7 @@ machine materialize_operand_path(
     ) -> bool8
         requires offset <= count, count <= |places|::PL_MAX_SEGMENTS
         requires first <= input.path_seg_count, count <= input.path_seg_count - first
-        requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.path_seg_count <= input.path_segs.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset == count {
@@ -89,7 +89,7 @@ machine materialize_canonical_path(
     count: u64,
     out_segs: @mutable [|sfields|::CanonicalStructuralSegment]
 ) -> bool8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.path_seg_count <= input.path_segs.length
 {
     transition count <= out_segs.length && first <= input.path_seg_count && count <= input.path_seg_count - first {
         false -> false,
@@ -105,7 +105,7 @@ machine materialize_canonical_path(
     ) -> bool8
         requires offset <= count, count <= out_segs.length
         requires first <= input.path_seg_count, count <= input.path_seg_count - first
-        requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.path_seg_count <= input.path_segs.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset == count {
@@ -139,7 +139,7 @@ machine materialize_struct_arg(
     index: u64,
     output_argument: @mutable |spwire|::StructuralArgument
 ) -> bool8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let outcome: bool8 = match index < input.struct_arg_count {
         false -> false,
@@ -167,7 +167,7 @@ machine materialize_struct_args(
     count: u64,
     out_args: @mutable [|spwire|::StructuralArgument]
 ) -> bool8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     transition count <= out_args.length && first <= input.struct_arg_count && count <= input.struct_arg_count - first {
         false -> false,
@@ -183,7 +183,7 @@ machine materialize_struct_args(
     ) -> bool8
         requires offset <= count, count <= out_args.length
         requires first <= input.struct_arg_count, count <= input.struct_arg_count - first
-        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset == count {
@@ -209,8 +209,8 @@ machine materialize_path_quals(
     count: u64,
     out_quals: @mutable [|bwire|::PathQualificationWire]
 ) -> bool8
-    requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires input.path_qual_count <= input.path_quals.length, input.path_seg_count <= input.path_segs.length
+    requires input.structural_domain_count <= input.structural_domains.length
 {
     transition count <= out_quals.length && first <= input.path_qual_count && count <= input.path_qual_count - first {
         false -> false,
@@ -226,8 +226,8 @@ machine materialize_path_quals(
     ) -> bool8
         requires offset <= count, count <= out_quals.length
         requires first <= input.path_qual_count, count <= input.path_qual_count - first
-        requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-        requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+        requires input.path_qual_count <= input.path_quals.length, input.path_seg_count <= input.path_segs.length
+        requires input.structural_domain_count <= input.structural_domains.length
         terminates by count - offset
     {
         let outcome: bool8 = match offset == count {
@@ -258,7 +258,7 @@ machine constructor_field(
     field: |canon|::PublishedRecordFieldInit,
     item: @mutable |structural_operation_encode|::RecordFieldInitializerWire
 ) -> bool8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     item.field = field.field_id;
     item.value_tag = field.value_tag;
@@ -276,7 +276,7 @@ machine measure_constructor(
     input: @|canon|::CanonicalPublishInput,
     sop: |canon|::PublishedStructOp
 ) -> |structural_operation_encode|::ConstructorLayout
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let first: u64 = sop.first_a as u64;
     let count: u64 = sop.count_a as u64;
@@ -293,7 +293,7 @@ machine measure_constructor(
         left: u64,
         layout: |structural_operation_encode|::ConstructorLayout
     ) -> |structural_operation_encode|::ConstructorLayout
-        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
         terminates by left
     {
         mutable item: |structural_operation_encode|::RecordFieldInitializerWire;
@@ -313,7 +313,7 @@ machine encode_constructor(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let layout: |structural_operation_encode|::ConstructorLayout = measure_constructor(input, sop);
     let status: u8 = |structural_operation_encode|::encode_constructor_header(writer, out, layout);
@@ -330,7 +330,7 @@ machine encode_constructor(
         at: u64,
         left: u64
     ) -> u8
-        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
         terminates by left
     {
         mutable item: |structural_operation_encode|::RecordFieldInitializerWire;

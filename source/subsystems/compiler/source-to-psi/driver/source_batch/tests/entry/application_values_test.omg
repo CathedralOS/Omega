@@ -64,7 +64,7 @@ machine publish(
     crashes? Trap
 {
     mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable application: |frontend|::ApplicationPublicationWorkspace;
+    mutable application: |frontend|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     match |frontend|::parse_through_check_text(source, @mutable work) {
         |frontend|::ParseThroughCheckResult::Complete -> {},
@@ -80,6 +80,7 @@ machine publish(
         }
     };
     |frontend|::stage06_workspace_release(move work);
+    |frontend|::application_publication_workspace_release(move application);
 }
 
 public machine test_comparison_uses_the_result_width()
@@ -286,7 +287,7 @@ public machine test_suffix_refuses_unrelated_bounds()
     )
         crashes? Trap
     {
-        mutable application: |frontend|::ApplicationPublicationWorkspace;
+        mutable application: |frontend|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
         mutable bytes: [u8; 32768];
         match |frontend|::publish_checked_application("main", 1, work, @mutable application, @mutable bytes[..]).ok {
             true -> {
@@ -294,6 +295,7 @@ public machine test_suffix_refuses_unrelated_bounds()
             },
             false -> {}
         };
+        |frontend|::application_publication_workspace_release(move application);
     }
 }
 

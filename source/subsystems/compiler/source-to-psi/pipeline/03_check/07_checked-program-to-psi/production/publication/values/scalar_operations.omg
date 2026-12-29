@@ -434,7 +434,7 @@ machine emit_negated(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u64 {
     let first: u64 = workspace.input.op_count;
-    let outcome: u64 = match first >= workspace.input.ops.length - 1 {
+    let outcome: u64 = match workspace.input.ops.length < 2 || first >= workspace.input.ops.length - 1 {
         true -> 0,
         false -> {
             let value: u64 = next.next_value_id;
@@ -526,8 +526,8 @@ public machine emit_logical(
     let outcome: |block_state|::MachineBlockState = match {
         !|scalar_body|::is_boolean(carrier) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        workspace.input.op_count > |canonical_publish|::CANONICAL_MAX_OPS -| needed -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        block >= |scalar_body|::MAX_BLOCKS - 1 || parameter >= workspace.input.blocks.params.length || argument_value >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= arenas.val_remap.length || slot >= arenas.val_types.length ->
+        workspace.input.op_count > workspace.input.ops.length -| needed -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        workspace.input.blocks.rows.length < 2u64 || block >= workspace.input.blocks.rows.length - 1u64 || parameter >= workspace.input.blocks.params.length || workspace.input.args.length < 2u64 || argument_value >= workspace.input.args.length - 1u64 || slot >= arenas.val_remap.length || slot >= arenas.val_types.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             // Keep the original branch condition. Only the values entering

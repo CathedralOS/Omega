@@ -330,14 +330,13 @@ public machine test_arm64_process_exit_imports(
 {
     // Publish a real ProcessExit completion carrying the signed status 42.
     |fixtures|::seed_published_sum(bufs);
-    let input: @mutable |canonical_publish|::CanonicalPublishInput = @mutable bufs.publish_input;
-    let owner: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit");
-    let name: u64 = |canonical_publish|::push_name_bytes(input, "{omega}::ProcessExit::exit_process");
-    let never_name: u64 = |canonical_publish|::push_name_bytes(input, "Never");
-    let never_slot: u64 = input.structural_type_count;
-    |fixtures|::require_ok(never_slot < input.structural_types.length);
+    let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "{omega}::ProcessExit");
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "{omega}::ProcessExit::exit_process");
+    let never_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "Never");
+    let never_slot: u64 = bufs.publish_input.structural_type_count;
+    |fixtures|::require_ok(never_slot < bufs.publish_input.structural_types.length);
     let never_id: u64 = never_slot + 1;
-    input.structural_types[never_slot] = |canonical_publish|::PublishedStructuralTypeSpec {
+    bufs.publish_input.structural_types[never_slot] = |canonical_publish|::PublishedStructuralTypeSpec {
         id: never_id,
         name_start: never_name,
         name_len: 5,
@@ -347,17 +346,17 @@ public machine test_arm64_process_exit_imports(
         descriptor_cleanup: true,
         ..
     };
-    input.structural_type_count = never_id;
-    |fixtures|::require_ok(|canonical_publish|::push_empty_domain(input, never_id) == true);
-    input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
-    input.service_count = 1;
+    bufs.publish_input.structural_type_count = never_id;
+    |fixtures|::require_ok(|canonical_publish|::push_empty_domain(@mutable bufs.publish_input, never_id) == true);
+    bufs.publish_input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
+    bufs.publish_input.service_count = 1;
     let status: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_SIGNED, width: 32 };
-    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(input, status) == true);
-    input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
-    input.boundary_param_order_count = 1;
-    input.boundary_service_ids[0] = 1;
-    input.boundary_service_id_count = 1;
-    input.boundary_machines[0] = |canonical_publish|::PublishedBoundaryMachineSpec {
+    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(@mutable bufs.publish_input, status) == true);
+    bufs.publish_input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    bufs.publish_input.boundary_param_order_count = 1;
+    bufs.publish_input.boundary_service_ids[0] = 1;
+    bufs.publish_input.boundary_service_id_count = 1;
+    bufs.publish_input.boundary_machines[0] = |canonical_publish|::PublishedBoundaryMachineSpec {
         id: 1,
         name_start: name,
         name_len: 34,
@@ -381,45 +380,45 @@ public machine test_arm64_process_exit_imports(
         service_ceiling_count: 1,
         ..
     };
-    input.boundary_machine_count = 1;
-    input.machine_service_ids[0] = 1;
-    input.machine_service_id_count = 1;
-    input.machines[0].promises.authored_reaches = true;
-    input.machines[0].service_reach_count = 1;
-    input.machines[0].result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
-    input.ops[0] = |scalar|::ScalarOperation {
+    bufs.publish_input.boundary_machine_count = 1;
+    bufs.publish_input.machine_service_ids[0] = 1;
+    bufs.publish_input.machine_service_id_count = 1;
+    bufs.publish_input.machines[0].promises.authored_reaches = true;
+    bufs.publish_input.machines[0].service_reach_count = 1;
+    bufs.publish_input.machines[0].result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
+    bufs.publish_input.ops[0] = |scalar|::ScalarOperation {
         id: 1,
         result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32) },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 42,
         ..
     };
-    input.op_count = 1;
-    input.blocks.rows[0].op_count = 1;
-    input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 1 };
-    input.external_exits[0] = |canonical_publish|::PublishedExternalExit {
+    bufs.publish_input.op_count = 1;
+    bufs.publish_input.blocks.rows[0].op_count = 1;
+    bufs.publish_input.blocks.rows[0].exit = |scalar|::ScalarExit::ReturnUnit { edge: 1 };
+    bufs.publish_input.external_exits[0] = |canonical_publish|::PublishedExternalExit {
         block_slot: 0,
         edge_id: 1,
         boundary_id: 1,
         kind: |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         arg_val: 1
     };
-    input.external_exit_count = 1;
+    bufs.publish_input.external_exit_count = 1;
     // Application publication retains direct declarations before sealing.
     // An unchecked wire row alone cannot satisfy native admission.
-    input.boundary_machines[0].source.package_key = input.machines[0].package_key;
-    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(input) == true);
-    input.root_service_reach_concrete[0] = 1;
-    input.root_service_reach_concrete_count = 1;
-    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)) == true);
+    bufs.publish_input.boundary_machines[0].source.package_key = bufs.publish_input.machines[0].package_key;
+    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(@mutable bufs.publish_input) == true);
+    bufs.publish_input.root_service_reach_concrete[0] = 1;
+    bufs.publish_input.root_service_reach_concrete_count = 1;
+    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(@mutable bufs.publish_input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)) == true);
     |fixtures|::require_ok(|canonical_publish|::append_program_entry(
-        input,
+        @mutable bufs.publish_input,
         |profile|::profile_target_name(|profile|::PROFILE_MACOS_ARM64),
         0,
         |entry_fixture|::sample_digest(8)
     ) == true);
     |fixtures|::require_ok(|canonical_publish|::append_program_entry(
-        input,
+        @mutable bufs.publish_input,
         |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
         0,
         |entry_fixture|::sample_digest(9)

@@ -292,7 +292,7 @@ machine append(
                         true -> false,
                         false -> {
                             let service_start: u64 = |codec|::push_name_bytes(input, @name_buf[..name_length]);
-                            let service: |storage|::Name = match service_start < |codec|::CANONICAL_MAX_NAMES {
+                            let service: |storage|::Name = match !input.exhausted && service_start < input.name_pool.length {
                                 true -> |storage|::Name { start: service_start, len: name_length, .. },
                                 false -> |storage|::Name { full: true, .. }
                             };

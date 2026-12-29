@@ -43,6 +43,9 @@ use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layout;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as sdomain;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
@@ -167,9 +170,7 @@ public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
 public const CANONICAL_MAX_BLOCK_EXTS: u64 = 65536u64;
 public const CANONICAL_MAX_CASE_SUCCS: u64 = 16384u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
-public const CANONICAL_MAX_CALLABLE_CONTRACTS: u64 = 256u64;
-public const CANONICAL_MAX_CALLABLE_DESCRIPTORS: u64 = 1024u64;
-public const CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS: u64 = 2048u64;
+public const NAME_PUSH_FAILED: u64 = 18446744073709551615u64;
 
 // Sentinel `ScalarOperation.kind` dispatching through `input.struct_ops[op.constant]`.
 public const OP_STRUCTURAL_DISPATCH: u8 = 254u8;
@@ -299,7 +300,7 @@ public data PublishedServiceSpec [copy] {
     parent_count: u64;
 }
 
-data DfsVisit [copy] {
+public data DfsVisit [copy] {
     color: u8;
     caller: u64;
     next_edge: u64;
@@ -654,7 +655,7 @@ public machine push_contract_require(
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
     let index: u64 = input.contract_require_count;
-    let outcome: bool8 = match index < CANONICAL_MAX_CONTRACT_REQUIRES {
+    let outcome: bool8 = match has_room(input, index, input.contract_requires.length) {
         false -> false,
         true -> {
             input.contract_requires[index] = prop;
@@ -670,7 +671,7 @@ public machine push_contract_ensure(
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
     let index: u64 = input.contract_ensure_count;
-    let outcome: bool8 = match index < CANONICAL_MAX_CONTRACT_ENSURES {
+    let outcome: bool8 = match has_room(input, index, input.contract_ensures.length) {
         false -> false,
         true -> {
             input.contract_ensures[index] = prop;
@@ -837,15 +838,22 @@ public data StructuralFieldBoundSpec [copy] {
     endpoint: u64;
 }
 
-const SUM_REQ_MAX_DISJUNCTS: u64 = 64u64;
-const SUM_REQ_MAX_CONJUNCTS: u64 = 64u64;
-const SUM_REQ_SCRATCH_BYTES: u64 = 8192u64;
 const SUM_REQ_MAX_U32: u64 = 4294967295u64;
 
-data SumReqSpan [copy] {
+public data SumReqSpan [copy] {
     start: u64;
     end: u64;
     rows: u64;
+}
+
+public data SumReqScratch<'storage> {
+    case_ids: @'storage mutable [u64];
+    case_bare: @'storage mutable [bool8];
+    atom_buf: @'storage mutable [u8];
+    atoms: @'storage mutable [SumReqSpan];
+    disj_buf: @'storage mutable [u8];
+    spans: @'storage mutable [SumReqSpan];
+    roots: @'storage mutable [u32];
 }
 
 machine requirement_bytes_compare(
@@ -1187,16 +1195,15 @@ public machine publish_sum_field_bounds(
     bounds: @[StructuralFieldBoundSpec],
     out_full: @mutable bool8
 ) -> bool8 {
-    mutable case_ids: [u64; SUM_REQ_MAX_DISJUNCTS];
-    mutable case_bare: [bool8; SUM_REQ_MAX_DISJUNCTS];
     mutable case_count: u64 = 0u64;
     $out_full = false;
     let outcome: bool8 = match bounds.length == 0u64 || owner == 0u64 {
         true -> false,
         false ->
-            match collect_cases(bounds, 0u64, @mutable case_ids[..], @mutable case_bare[..], @mutable case_count) && case_count > 0u64 {
+            match collect_cases(bounds, 0u64, @mutable input.sum_req.case_ids[..], @mutable input.sum_req.case_bare[..], @mutable case_count, out_full)
+                    && case_count > 0u64 {
                 false -> false,
-                true -> emit_disjunction(input, owner, bounds, @case_ids[..], @case_bare[..], case_count, out_full)
+                true -> emit_disjunction(input, owner, bounds, case_count, out_full)
             }
     };
     outcome
@@ -1222,7 +1229,8 @@ public machine publish_sum_field_bounds(
         index: u64,
         ids: @mutable [u64],
         bare: @mutable [bool8],
-        count: @mutable u64
+        count: @mutable u64,
+        out_full: @mutable bool8
     ) -> bool8
         requires index <= bounds.length
         terminates by bounds.length - index
@@ -1243,16 +1251,19 @@ public machine publish_sum_field_bounds(
                                     },
                                     false -> {}
                                 };
-                                collect_cases(bounds, index + 1u64, ids, bare, count)
+                                collect_cases(bounds, index + 1u64, ids, bare, count, out_full)
                             },
                             false ->
                                 match $count >= ids.length || $count >= bare.length {
-                                    true -> false,
+                                    true -> {
+                                        $out_full = true;
+                                        false
+                                    },
                                     false -> {
                                         ids[$count] = row.case_id;
                                         bare[$count] = row.bare_case;
                                         $count = $count + 1u64;
-                                        collect_cases(bounds, index + 1u64, ids, bare, count)
+                                        collect_cases(bounds, index + 1u64, ids, bare, count, out_full)
                                     }
                                 }
                         }
@@ -1267,6 +1278,8 @@ public machine publish_sum_field_bounds(
         bounds: @[StructuralFieldBoundSpec],
         case_id: u64,
         is_bare: bool8,
+        atom_buf: @mutable [u8],
+        atoms: @mutable [SumReqSpan],
         out_buf: @mutable [u8],
         out_writer: @mutable |decl_wire|::WireWriter,
         out_rows: @mutable u64
@@ -1277,28 +1290,18 @@ public machine publish_sum_field_bounds(
                 sum_req_write_case_membership(out_writer, out_buf, case_id)
             },
             false -> {
-                mutable atom_buf: [u8; SUM_REQ_SCRATCH_BYTES];
                 mutable atom_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-                mutable atoms: [SumReqSpan; SUM_REQ_MAX_CONJUNCTS];
                 mutable atom_count: u64 = 0u64;
                 let mem_start: u64 = atom_writer.offset;
-                match !sum_req_write_case_membership(@mutable atom_writer, @mutable atom_buf[..], case_id) {
+                match atoms.length == 0u64 || !sum_req_write_case_membership(@mutable atom_writer, atom_buf, case_id) {
                     true -> false,
                     false -> {
                         atoms[0] = SumReqSpan { start: mem_start, end: atom_writer.offset, rows: 1u64 };
                         atom_count = 1u64;
-                        match !sum_req_append_conjunct_atoms(
-                                bounds,
-                                case_id,
-                                0u64,
-                                @mutable atom_buf[..],
-                                @mutable atom_writer,
-                                @mutable atoms[..],
-                                @mutable atom_count
-                            ) {
+                        match !sum_req_append_conjunct_atoms(bounds, case_id, 0u64, atom_buf, @mutable atom_writer, atoms, @mutable atom_count) {
                             true -> false,
                             false -> {
-                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@atom_buf[..], @mutable atoms[..], atom_count);
+                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@atom_buf[..], atoms, atom_count);
                                 match unique_count == 1u64 {
                                     true -> {
                                         $out_rows = 1u64;
@@ -1334,6 +1337,8 @@ public machine publish_sum_field_bounds(
         bare: @[bool8],
         case_count: u64,
         index: u64,
+        atom_buf: @mutable [u8],
+        atoms: @mutable [SumReqSpan],
         buffer: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         spans: @mutable [SumReqSpan]
@@ -1347,11 +1352,11 @@ public machine publish_sum_field_bounds(
             _ -> {
                 let start: u64 = writer.offset;
                 mutable row_count: u64 = 0u64;
-                match !emit_one_case(bounds, ids[index], bare[index], buffer, writer, @mutable row_count) {
+                match !emit_one_case(bounds, ids[index], bare[index], atom_buf, atoms, buffer, writer, @mutable row_count) {
                     true -> false,
                     false -> {
                         spans[index] = SumReqSpan { start: start, end: writer.offset, rows: row_count };
-                        build_disjuncts(bounds, ids, bare, case_count, index + 1u64, buffer, writer, spans)
+                        build_disjuncts(bounds, ids, bare, case_count, index + 1u64, atom_buf, atoms, buffer, writer, spans)
                     }
                 }
             }
@@ -1464,8 +1469,6 @@ public machine publish_sum_field_bounds(
         input: @mutable CanonicalPublishInput,
         owner: u64,
         bounds: @[StructuralFieldBoundSpec],
-        ids: @[u64],
-        bare: @[bool8],
         case_count: u64,
         out_full: @mutable bool8
     ) -> bool8 {
@@ -1488,29 +1491,40 @@ public machine publish_sum_field_bounds(
                         false
                     },
                     false -> {
-                        mutable disj_buf: [u8; SUM_REQ_SCRATCH_BYTES];
                         mutable disj_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-                        mutable spans: [SumReqSpan; SUM_REQ_MAX_DISJUNCTS];
-                        match !build_disjuncts(bounds, ids, bare, case_count, 0u64, @mutable disj_buf[..], @mutable disj_writer, @mutable spans[..]) {
-                            true -> false,
+                        match !build_disjuncts(
+                                bounds,
+                                @input.sum_req.case_ids[..],
+                                @input.sum_req.case_bare[..],
+                                case_count,
+                                0u64,
+                                @mutable input.sum_req.atom_buf[..],
+                                @mutable input.sum_req.atoms[..],
+                                @mutable input.sum_req.disj_buf[..],
+                                @mutable disj_writer,
+                                @mutable input.sum_req.spans[..]
+                            ) {
+                            true -> {
+                                $out_full = true;
+                                false
+                            },
                             false -> {
-                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@disj_buf[..], @mutable spans[..], case_count);
-                                let body_rows: u64 = sum_rows(@spans[..], 0u64, unique_count, 0u64);
+                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@input.sum_req.disj_buf[..], @mutable input.sum_req.spans[..], case_count);
+                                let body_rows: u64 = sum_rows(@input.sum_req.spans[..], 0u64, unique_count, 0u64);
                                 let total_rows: u64 = match unique_count == 1u64 {
                                     true -> body_rows,
                                     false -> body_rows +| 1u64
                                 };
                                 mutable final_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-                                mutable roots: [u32; SUM_REQ_MAX_DISJUNCTS];
                                 let ok_body: bool8 = |decl_wire|::write_len(@mutable final_writer, @mutable input.requirement_bytes[start..], 1u64) == |decl_err|::CODEC_OK
                                     && |decl_wire|::write_len(@mutable final_writer, @mutable input.requirement_bytes[start..], total_rows) == |decl_err|::CODEC_OK
                                     && assemble_disjunction(
-                                    @disj_buf[..],
-                                    @spans[..],
+                                    @input.sum_req.disj_buf[..],
+                                    @input.sum_req.spans[..],
                                     0u64,
                                     unique_count,
                                     0u64,
-                                    @mutable roots[..],
+                                    @mutable input.sum_req.roots[..],
                                     @mutable input.requirement_bytes[start..],
                                     @mutable final_writer
                                 );
@@ -1531,16 +1545,16 @@ public machine publish_sum_field_bounds(
                                                 ) == |decl_err|::CODEC_OK && sum_req_write_child_indices(
                                                     @mutable final_writer,
                                                     @mutable input.requirement_bytes[start..],
-                                                    @roots[..],
+                                                    @input.sum_req.roots[..],
                                                     0u64,
                                                     unique_count
                                                 )
                                         }
                                 };
                                 let written: u64 = final_writer.offset;
-                                match {
-                                    !ok_tail -> {
-                                        match written > input.requirement_bytes.length - start || input.requirement_bytes.length - start < SUM_REQ_SCRATCH_BYTES {
+                                match !ok_tail || written > input.requirement_bytes.length - start || !framed_requirements(@input.requirement_bytes[start..start + written]) {
+                                    true -> {
+                                        match !ok_tail || written > input.requirement_bytes.length - start {
                                             true -> {
                                                 $out_full = true;
                                             },
@@ -1548,12 +1562,7 @@ public machine publish_sum_field_bounds(
                                         };
                                         false
                                     },
-                                    written > input.requirement_bytes.length - start -> {
-                                        $out_full = true;
-                                        false
-                                    },
-                                    !framed_requirements(@input.requirement_bytes[start..start + written]) -> false,
-                                    _ -> {
+                                    false -> {
                                         input.requirement_lists[list_count] = StructuralRequirementList { owner: owner, end: start + written };
                                         input.requirement_list_count = list_count + 1u64;
                                         true
@@ -1569,134 +1578,135 @@ public machine publish_sum_field_bounds(
     }
 }
 
-public data PublishedBlocks {
+public data PublishedBlocks<'storage> {
     count: u64;
-    rows: [|scalar|::ScalarBlock; CANONICAL_MAX_BLOCKS];
+    rows: @'storage mutable [|scalar|::ScalarBlock];
     param_count: u64;
-    params: [|scalar|::ScalarValue; CANONICAL_MAX_BLOCK_PARAMS];
-    cases: |cases|::Table;
+    params: @'storage mutable [|scalar|::ScalarValue];
+    cases: @'storage mutable [|cases|::Table];
 }
 
-public data CanonicalPublishInput {
+public data CanonicalPublishInput<'storage> {
     retired_machines: u64;
     candidate_count: u64;
-    recursion: |recursive_calls|::Scope;
-    interfaces: |interfaces|::ProgramInterfaces;
-    blocks: PublishedBlocks;
+    recursion: |recursive_calls|::Scope<'storage>;
+    interfaces: |interfaces|::ProgramInterfaces<'storage>;
+    blocks: PublishedBlocks<'storage>;
     entry: |prefix|::CallableEntry;
     // A push found its table full. The program may be valid, so its
     // refusal reports capacity instead of a malformed operand.
     exhausted: bool8;
+    sum_req: SumReqScratch<'storage>;
     machine_count: u64;
-    machines: [PublishedMachineSpec; CANONICAL_MAX_MACHINES];
+    machines: @'storage mutable [PublishedMachineSpec];
     param_count: u64;
-    params: [PublishedParameter; CANONICAL_MAX_PARAMS];
+    params: @'storage mutable [PublishedParameter];
     op_count: u64;
-    ops: [|scalar|::ScalarOperation; CANONICAL_MAX_OPS];
+    ops: @'storage mutable [|scalar|::ScalarOperation];
     arg_count: u64;
-    args: [u64; CANONICAL_MAX_ARGS];
+    args: @'storage mutable [u64];
     name_len: u64;
-    name_pool: [u8; CANONICAL_MAX_NAMES];
-    layouts: |target_records|::Layouts;
+    name_pool: @'storage mutable [u8];
+    layouts: |target_records|::Layouts<'storage>;
     structural_type_count: u64;
-    structural_types: [PublishedStructuralTypeSpec; CANONICAL_MAX_STRUCTURAL_TYPES];
+    structural_types: @'storage mutable [PublishedStructuralTypeSpec];
     requirement_list_count: u64;
-    requirement_lists: [StructuralRequirementList; CANONICAL_MAX_STRUCTURAL_TYPES];
-    requirement_bytes: [u8; CANONICAL_MAX_STRUCTURAL_REQUIREMENT_BYTES];
+    requirement_lists: @'storage mutable [StructuralRequirementList];
+    requirement_bytes: @'storage mutable [u8];
     structural_field_count: u64;
-    structural_fields: [PublishedStructuralField; CANONICAL_MAX_STRUCTURAL_FIELDS];
-    structural_field_erased_type_starts: [u64; CANONICAL_MAX_STRUCTURAL_FIELDS];
-    structural_field_erased_type_lens: [u64; CANONICAL_MAX_STRUCTURAL_FIELDS];
+    structural_fields: @'storage mutable [PublishedStructuralField];
+    structural_field_erased_type_starts: @'storage mutable [u64];
+    structural_field_erased_type_lens: @'storage mutable [u64];
     structural_case_count: u64;
-    structural_cases: [PublishedStructuralCase; CANONICAL_MAX_STRUCTURAL_CASES];
+    structural_cases: @'storage mutable [PublishedStructuralCase];
     structural_referent_count: u64;
-    structural_referents: [PublishedStructuralReferentSpec; CANONICAL_MAX_STRUCTURAL_REFERENTS];
+    structural_referents: @'storage mutable [PublishedStructuralReferentSpec];
     structural_domain_count: u64;
-    structural_domains: [PublishedStructuralDomainSpec; CANONICAL_MAX_STRUCTURAL_DOMAINS];
+    structural_domains: @'storage mutable [PublishedStructuralDomainSpec];
     domain_prereq_count: u64;
-    domain_prereqs: [u64; CANONICAL_MAX_DOMAIN_PREREQS];
+    domain_prereqs: @'storage mutable [u64];
     domain_route_count: u64;
-    domain_routes: [PublishedStructuralDomainRoute; CANONICAL_MAX_DOMAIN_ROUTES];
+    domain_routes: @'storage mutable [PublishedStructuralDomainRoute];
     service_count: u64;
-    services: [PublishedServiceSpec; CANONICAL_MAX_SERVICES];
+    services: @'storage mutable [PublishedServiceSpec];
     service_parent_count: u64;
-    service_parents: [u64; CANONICAL_MAX_SERVICE_PARENTS];
+    service_parents: @'storage mutable [u64];
     root_service_reach_concrete_count: u64;
-    root_service_reach_concrete: [u64; CANONICAL_MAX_ROOT_REACH];
+    root_service_reach_concrete: @'storage mutable [u64];
     boundary_machine_count: u64;
-    boundary_machines: [PublishedBoundaryMachineSpec; CANONICAL_MAX_BOUNDARY_MACHINES];
+    boundary_machines: @'storage mutable [PublishedBoundaryMachineSpec];
     boundary_param_order_count: u64;
-    boundary_parameter_types: [|entry_wire|::ByteSpan; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
-    boundary_param_order: [u8; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
+    boundary_parameter_types: @'storage mutable [|entry_wire|::ByteSpan];
+    boundary_param_order: @'storage mutable [u8];
     boundary_scalar_param_count: u64;
-    boundary_scalar_params: [|places|::ScalarTypeWire; CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS];
+    boundary_scalar_params: @'storage mutable [|places|::ScalarTypeWire];
     boundary_struct_param_count: u64;
-    boundary_struct_params: [PublishedBoundaryStructuralParam; CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS];
+    boundary_struct_params: @'storage mutable [PublishedBoundaryStructuralParam];
     boundary_require_count: u64;
-    boundary_requires: [PublishedBoundaryDomainReq; CANONICAL_MAX_BOUNDARY_REQUIRES];
+    boundary_requires: @'storage mutable [PublishedBoundaryDomainReq];
     boundary_service_id_count: u64;
-    boundary_service_ids: [u64; CANONICAL_MAX_BOUNDARY_SERVICE_IDS];
+    boundary_service_ids: @'storage mutable [u64];
     root_reach_dep_count: u64;
-    root_reach_deps: [PublishedRootReachDependencySpec; CANONICAL_MAX_ROOT_REACH_DEPS];
+    root_reach_deps: @'storage mutable [PublishedRootReachDependencySpec];
     root_reach_dep_bound_count: u64;
-    root_reach_dep_bounds: [u64; CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS];
+    root_reach_dep_bounds: @'storage mutable [u64];
     machine_service_id_count: u64;
-    machine_service_ids: [u64; CANONICAL_MAX_MACHINE_SERVICE_IDS];
+    machine_service_ids: @'storage mutable [u64];
     ranked_component_count: u64;
-    ranked_components: [PublishedRankedComponent; CANONICAL_MAX_RANKED_COMPONENTS];
+    ranked_components: @'storage mutable [PublishedRankedComponent];
     ranked_block_count: u64;
-    ranked_blocks: [PublishedRankedBlock; CANONICAL_MAX_RANKED_BLOCKS];
+    ranked_blocks: @'storage mutable [PublishedRankedBlock];
     ranked_edge_count: u64;
-    ranked_edges: [PublishedRankedEdge; CANONICAL_MAX_RANKED_EDGES];
+    ranked_edges: @'storage mutable [PublishedRankedEdge];
     rank_value_count: u64;
-    rank_values: [PublishedRankValue; CANONICAL_MAX_RANK_VALUES];
+    rank_values: @'storage mutable [PublishedRankValue];
     external_exit_count: u64;
-    external_exits: [PublishedExternalExit; CANONICAL_MAX_EXTERNAL_EXITS];
+    external_exits: @'storage mutable [PublishedExternalExit];
     // Slice D1/E2 structural machine pools.
     machine_param_order_count: u64;
-    machine_param_order: [u8; CANONICAL_MAX_MACHINE_PARAM_ORDER];
+    machine_param_order: @'storage mutable [u8];
     structural_place_count: u64;
-    structural_places: [PublishedStructuralPlace; CANONICAL_MAX_STRUCTURAL_PLACES];
+    structural_places: @'storage mutable [PublishedStructuralPlace];
     structural_param_count: u64;
-    structural_params: [PublishedStructuralParam; CANONICAL_MAX_STRUCTURAL_PARAMS];
+    structural_params: @'storage mutable [PublishedStructuralParam];
     struct_id_count: u64;
-    struct_ids: [u64; CANONICAL_MAX_STRUCT_IDS];
+    struct_ids: @'storage mutable [u64];
     path_seg_count: u64;
     index_proof_count: u64;
-    index_proofs: [CheckedIndex; CANONICAL_MAX_PATH_SEGS];
+    index_proofs: @'storage mutable [CheckedIndex];
     index_use_count: u64;
-    index_uses: [u32; CANONICAL_MAX_EVIDENCE_SEALS];
-    path_segs: [PublishedPathSeg; CANONICAL_MAX_PATH_SEGS];
+    index_uses: @'storage mutable [u32];
+    path_segs: @'storage mutable [PublishedPathSeg];
     path_qual_count: u64;
-    path_quals: [PublishedPathQual; CANONICAL_MAX_PATH_QUALS];
+    path_quals: @'storage mutable [PublishedPathQual];
     struct_arg_count: u64;
-    struct_args: [PublishedStructArg; CANONICAL_MAX_STRUCT_ARGS];
+    struct_args: @'storage mutable [PublishedStructArg];
     record_field_init_count: u64;
-    record_field_inits: [PublishedRecordFieldInit; CANONICAL_MAX_RECORD_FIELD_INITS];
+    record_field_inits: @'storage mutable [PublishedRecordFieldInit];
     cleanup_action_count: u64;
-    cleanup_actions: [PublishedCleanupAction; CANONICAL_MAX_CLEANUP_ACTIONS];
+    cleanup_actions: @'storage mutable [PublishedCleanupAction];
     struct_op_result_count: u64;
-    struct_op_results: [PublishedStructOpResult; CANONICAL_MAX_STRUCT_OP_RESULTS];
+    struct_op_results: @'storage mutable [PublishedStructOpResult];
     struct_op_count: u64;
-    struct_ops: [PublishedStructOp; CANONICAL_MAX_STRUCT_OP_ROWS];
+    struct_ops: @'storage mutable [PublishedStructOp];
     block_ext_count: u64;
-    block_exts: [PublishedBlockExt; CANONICAL_MAX_BLOCK_EXTS];
+    block_exts: @'storage mutable [PublishedBlockExt];
     case_succ_count: u64;
-    case_succs: [PublishedCaseSucc; CANONICAL_MAX_CASE_SUCCS];
+    case_succs: @'storage mutable [PublishedCaseSucc];
     evidence_seal_count: u64;
-    evidence_seals: [PublishedObligationSeal; CANONICAL_MAX_EVIDENCE_SEALS];
+    evidence_seals: @'storage mutable [PublishedObligationSeal];
     evidence_payload_len: u64;
-    evidence_payload_bytes: [u8; CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES];
+    evidence_payload_bytes: @'storage mutable [u8];
     contract_require_count: u64;
-    contract_requires: [|evidence|::ScalarContractProp; CANONICAL_MAX_CONTRACT_REQUIRES];
+    contract_requires: @'storage mutable [|evidence|::ScalarContractProp];
     contract_ensure_count: u64;
-    contract_ensures: [|evidence|::ScalarContractProp; CANONICAL_MAX_CONTRACT_ENSURES];
+    contract_ensures: @'storage mutable [|evidence|::ScalarContractProp];
     callable_contract_count: u64;
-    callable_contracts: [PublishedCallableContract; CANONICAL_MAX_CALLABLE_CONTRACTS];
+    callable_contracts: @'storage mutable [PublishedCallableContract];
     callable_contract_param_count: u64;
-    callable_contract_params: [|scalar|::ScalarValue; CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS];
+    callable_contract_params: @'storage mutable [|scalar|::ScalarValue];
     callable_descriptor_count: u64;
-    callable_descriptors: [PublishedMachineDescriptor; CANONICAL_MAX_CALLABLE_DESCRIPTORS];
+    callable_descriptors: @'storage mutable [PublishedMachineDescriptor];
 }
 
 public data PublishedObligationSeal [copy] {
@@ -1730,28 +1740,28 @@ public data IdentityLink [copy] {
 
 // Proof summaries retain every call to a declared owner. Behavior and
 // formation rows cover all runtime calls, even undeclared external ones.
-data SummarySite [copy] {
+public data SummarySite [copy] {
     target: u64;
     boundary: bool8;
     scalar: bool8;
     uses_contract: bool8;
 }
 
-public data PublishedCalls {
+public data PublishedCalls<'storage> {
     // Callee edges are final below this machine ordinal.
     known: u64;
     site_count: u64;
-    sites: [SummarySite; CANONICAL_MAX_SUMMARY_SITES];
-    starts: [u64; CANONICAL_MAX_MACHINES + 1];
-    progress: |recursive_calls|::Summary;
-    boundary_declarations: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
+    sites: @'storage mutable [SummarySite];
+    starts: @'storage mutable [u64];
+    progress: |recursive_calls|::Summary<'storage>;
+    boundary_declarations: @'storage mutable [u64];
     summary_count: u64;
     direct_count: u64;
     // Provenance retains just the first occurrence of each direct edge.
-    edges: [|provenance|::BehaviorEdge; CANONICAL_MAX_BEHAVIOR_EDGES];
+    edges: @'storage mutable [|provenance|::BehaviorEdge];
     count: u64;
     caller: u64;
-    seen: [u64; CANONICAL_MAX_MACHINES];
+    seen: @'storage mutable [u64];
 }
 
 machine record_call(
@@ -1780,76 +1790,92 @@ machine record_call(
 // Encoded machine headers precede their contracts in the parent column.
 // The contract names are assigned only when the last declaration arrives.
 // Child columns are packed immediately, independent of these names.
-data BodyColumns {
-    state: |streaming_columns|::Stream;
-    pages: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
+public data BodyColumns<'storage> {
+    state: @'storage mutable [|streaming_columns|::Stream];
+    pages: @'storage mutable [u8];
     // The two spans share the semantic byte budget. Each behavior is
     // immediately followed by its machine header.
-    records: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
-    header_starts: [u64; CANONICAL_MAX_MACHINES];
-    ends: [u64; CANONICAL_MAX_MACHINES];
+    records: @'storage mutable [u8];
+    header_starts: @'storage mutable [u64];
+    ends: @'storage mutable [u64];
     used: u64;
     retired: u64;
 }
 
-public data CanonicalPublishScratch {
-    columns: BodyColumns;
-    origins: |machine_signatures|::Origins;
-    empty_frame: [bool8; CANONICAL_MAX_MACHINES];
-    local_terminates: [bool8; CANONICAL_MAX_MACHINES];
-    calls: PublishedCalls;
-    schema_keys: |interfaces|::SchemaKeys;
-    calling_keys: |policies|::IdentityKeys;
+public data CanonicalPublishScratch<'storage> {
+    columns: BodyColumns<'storage>;
+    origins: |machine_signatures|::Origins<'storage>;
+    empty_frame: @'storage mutable [bool8];
+    local_terminates: @'storage mutable [bool8];
+    calls: PublishedCalls<'storage>;
+    schema_keys: |interfaces|::SchemaKeys<'storage>;
+    calling_keys: |policies|::IdentityKeys<'storage>;
     identity_count: u64;
-    identity_slots: [|prefix|::IdentitySlot; CANONICAL_MAX_IDENTITIES];
-    identity_heads: [u32; CANONICAL_MAX_IDENTITIES];
-    identity_links: [IdentityLink; CANONICAL_MAX_IDENTITIES];
+    identity_slots: @'storage mutable [|prefix|::IdentitySlot];
+    identity_heads: @'storage mutable [u32];
+    identity_links: @'storage mutable [IdentityLink];
     identity_text_len: u64;
-    identity_text: [u8; CANONICAL_MAX_ID_TEXT];
-    machine_id_idx: [u32; CANONICAL_MAX_MACHINES];
-    state_id_idx: [u32; CANONICAL_MAX_MACHINES];
-    semantic_decl_idx: [u32; CANONICAL_MAX_MACHINES];
-    callable_id_idx: [u32; CANONICAL_MAX_MACHINES];
-    result_type_idx: [u32; CANONICAL_MAX_MACHINES];
-    param_type_idx: [u32; CANONICAL_MAX_PARAMS];
-    structural_type_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_TYPES];
-    structural_field_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_FIELDS];
-    structural_field_erased_type_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_FIELDS];
-    structural_case_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_CASES];
-    structural_referent_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_REFERENTS];
-    structural_domain_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_DOMAINS];
-    structural_domain_subject_idx: [u32; CANONICAL_MAX_STRUCTURAL_DOMAINS];
-    domain_route_decl_idx: [u32; CANONICAL_MAX_DOMAIN_ROUTES];
-    domain_route_target_idx: [u32; CANONICAL_MAX_DOMAIN_ROUTES];
-    service_id_idx: [u32; CANONICAL_MAX_SERVICES];
-    boundary_sources: [|acall|::BoundarySource; CANONICAL_MAX_BOUNDARY_MACHINES];
-    boundary_parameter_types: [u32; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
-    checked_boundaries: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
+    identity_text: @'storage mutable [u8];
+    machine_id_idx: @'storage mutable [u32];
+    state_id_idx: @'storage mutable [u32];
+    semantic_decl_idx: @'storage mutable [u32];
+    callable_id_idx: @'storage mutable [u32];
+    result_type_idx: @'storage mutable [u32];
+    param_type_idx: @'storage mutable [u32];
+    structural_type_id_idx: @'storage mutable [u32];
+    structural_field_id_idx: @'storage mutable [u32];
+    structural_field_erased_type_id_idx: @'storage mutable [u32];
+    structural_case_id_idx: @'storage mutable [u32];
+    structural_referent_id_idx: @'storage mutable [u32];
+    structural_domain_id_idx: @'storage mutable [u32];
+    structural_domain_subject_idx: @'storage mutable [u32];
+    domain_route_decl_idx: @'storage mutable [u32];
+    domain_route_target_idx: @'storage mutable [u32];
+    service_id_idx: @'storage mutable [u32];
+    boundary_sources: @'storage mutable [|acall|::BoundarySource];
+    boundary_parameter_types: @'storage mutable [u32];
+    checked_boundaries: @'storage mutable [u64];
     checked_boundary_count: u64;
-    boundary_id_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
-    boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
-    root_reach_dep_id_idx: [u32; CANONICAL_MAX_ROOT_REACH_DEPS];
-    callable_contract_id_idx: [u32; CANONICAL_MAX_CALLABLE_CONTRACTS];
-    callable_descriptor_origin_idx: [u32; CANONICAL_MAX_CALLABLE_DESCRIPTORS];
-    layouts: |target_records|::Prepared;
+    boundary_id_idx: @'storage mutable [u32];
+    boundary_owner_idx: @'storage mutable [u32];
+    root_reach_dep_id_idx: @'storage mutable [u32];
+    callable_contract_id_idx: @'storage mutable [u32];
+    callable_descriptor_origin_idx: @'storage mutable [u32];
+    layouts: |target_records|::Prepared<'storage>;
     structural_record_count: u64;
-    direct_call_count: [u64; CANONICAL_MAX_MACHINES];
-    crash_count: [u64; CANONICAL_MAX_MACHINES];
-    obligation_owners: [u64; CANONICAL_MAX_MACHINES];
-    ext_exit_count: [u64; CANONICAL_MAX_MACHINES];
-    decl_start: [u64; CANONICAL_MAX_MACHINES];
-    decl_end: [u64; CANONICAL_MAX_MACHINES];
-    ref_origin_cache: [ReferenceOriginList; CANONICAL_MAX_MACHINES];
-    bfs_visited: [bool8; CANONICAL_MAX_MACHINES];
-    bfs_queue: [u64; CANONICAL_MAX_MACHINES];
-    meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
-    evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
-    pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
-    seal_records: [|proofs_wire|::RawSealRecord; CANONICAL_MAX_EVIDENCE_SEALS];
-    metadata: |pub_entry|::PublishedEntryMetadata;
-    prov_bfs: |provenance|::ProvBfsScratch;
-    encode_arena: [u8; CANONICAL_MAX_ARTIFACT_BYTES];
-    identity_table_bytes: [u8; CANONICAL_MAX_ID_TEXT + CANONICAL_MAX_IDENTITIES * 4 + 8];
+    direct_call_count: @'storage mutable [u64];
+    crash_count: @'storage mutable [u64];
+    obligation_owners: @'storage mutable [u64];
+    ext_exit_count: @'storage mutable [u64];
+    decl_start: @'storage mutable [u64];
+    decl_end: @'storage mutable [u64];
+    ref_origin_cache: @'storage mutable [ReferenceOriginList];
+    bfs_visited: @'storage mutable [bool8];
+    bfs_queue: @'storage mutable [u64];
+    meta_bytes: @'storage mutable [u8];
+    evidence_bytes: @'storage mutable [u8];
+    pub_bytes: @'storage mutable [u8];
+    seal_records: @'storage mutable [|proofs_wire|::RawSealRecord];
+    metadata: @'storage mutable [|pub_entry|::PublishedEntryMetadata];
+    prov_bfs: @'storage mutable [|provenance|::ProvBfsScratch];
+    encode_arena: @'storage mutable [u8];
+    identity_table_bytes: @'storage mutable [u8];
+    // Reusable scratch slices for publication checks, graph walks, and wire writers.
+    dfs_visits: @'storage mutable [DfsVisit];
+    sorted_service_ids: @'storage mutable [u32];
+    wire_routes: @'storage mutable [|sdomain|::EstablishmentRouteWire];
+    nominal_fields: @'storage mutable [|layout|::NativeNominalField];
+    wire_domains: @'storage mutable [|acall|::BoundaryDomainReqWire];
+    wire_struct_params: @'storage mutable [|acall|::BoundaryStructuralParamWire];
+    scalar_req_buf: @'storage mutable [u8];
+    structural_args_tmp: @'storage mutable [|spwire|::StructuralArgument];
+    block_indegree: @'storage mutable [u16];
+    block_peeled: @'storage mutable [bool8];
+    contract_env_a: @'storage mutable [|ranges|::ScalarInterval];
+    contract_env_b: @'storage mutable [|ranges|::ScalarInterval];
+    id_text_tmp_a: @'storage mutable [u8];
+    id_text_tmp_b: @'storage mutable [u8];
+    id_text_tmp_c: @'storage mutable [u8];
 }
 
 public data CanonicalPublishResult [copy] {
@@ -1870,32 +1896,40 @@ public machine guarded_crash_sites(
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || input.op_count > input.ops.length -> false,
+        body.first_block >= input.blocks.rows.length || remaining - 1 >= input.blocks.rows.length - body.first_block || input.op_count > input.ops.length || input.blocks.cases.length == 0 ->
+            false,
         _ -> {
-            let block: |scalar|::ScalarBlock = input.blocks.rows[body.first_block + remaining - 1];
-            let covered: bool8 = match block.exit {
-                |scalar|::ScalarExit::Crash { cause,.. } ->
-                    |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard_span(
-                        @input.blocks.cases,
-                        @input.blocks.rows[..],
-                        body.first_block,
-                        body.block_count,
-                        body.entry_block,
-                        body.argument_end,
-                        @input.ops[..input.op_count],
-                        block.id
-                    ).value != 0,
-                |scalar|::ScalarExit::Return { .. } -> true,
-                |scalar|::ScalarExit::ReturnUnit { .. } -> true,
-                |scalar|::ScalarExit::ReturnStructural { .. } -> true,
-                |scalar|::ScalarExit::Jump { .. } -> true,
-                |scalar|::ScalarExit::Conditional { .. } -> true,
-                |scalar|::ScalarExit::StructuralCase { .. } -> true,
-                |scalar|::ScalarExit::ExternalCompletion { .. } -> true
-            };
-            match covered {
-                true -> guarded_crash_sites(input, body, remaining - 1),
-                false -> false
+            let offset: u64 = remaining - 1;
+            let block_slot: u64 = body.first_block +| offset;
+            match block_slot < input.blocks.rows.length && block_slot >= body.first_block && block_slot - body.first_block == offset {
+                false -> false,
+                true -> {
+                    let block: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+                    let covered: bool8 = match block.exit {
+                        |scalar|::ScalarExit::Crash { cause,.. } ->
+                            |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard_span(
+                                @input.blocks.cases[0],
+                                @input.blocks.rows[..],
+                                body.first_block,
+                                body.block_count,
+                                body.entry_block,
+                                body.argument_end,
+                                @input.ops[..input.op_count],
+                                block.id
+                            ).value != 0,
+                        |scalar|::ScalarExit::Return { .. } -> true,
+                        |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                        |scalar|::ScalarExit::ReturnStructural { .. } -> true,
+                        |scalar|::ScalarExit::Jump { .. } -> true,
+                        |scalar|::ScalarExit::Conditional { .. } -> true,
+                        |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                        |scalar|::ScalarExit::ExternalCompletion { .. } -> true
+                    };
+                    match covered {
+                        true -> guarded_crash_sites(input, body, remaining - 1),
+                        false -> false
+                    }
+                }
             }
         }
     };
@@ -1917,8 +1951,13 @@ public machine reset_publish_input(
     input.machine_count = 0u64;
     input.blocks.count = 0u64;
     input.blocks.param_count = 0u64;
-    input.blocks.cases.count = 0u64;
-    input.blocks.cases.used = 0u64;
+    match input.blocks.cases.length > 0u64 {
+        true -> {
+            input.blocks.cases[0].count = 0u64;
+            input.blocks.cases[0].used = 0u64;
+        },
+        false -> {}
+    };
     input.param_count = 0u64;
     input.op_count = 0u64;
     input.arg_count = 0u64;
@@ -2064,7 +2103,7 @@ public machine push_name_bytes(
     text: @[u8]
 ) -> u64 {
     let start: u64 = input.name_len;
-    let outcome: u64 = match start <= CANONICAL_MAX_NAMES && text.length <= CANONICAL_MAX_NAMES - start {
+    let outcome: u64 = match start <= input.name_pool.length && text.length <= input.name_pool.length - start && start < NAME_PUSH_FAILED {
         true -> {
             |publication_lists|::copy_bytes(@mutable input.name_pool[..], start, text, 0u64);
             input.name_len = start + text.length;
@@ -2072,7 +2111,7 @@ public machine push_name_bytes(
         },
         false -> {
             input.exhausted = true;
-            CANONICAL_MAX_NAMES
+            NAME_PUSH_FAILED
         }
     };
     outcome
@@ -2080,11 +2119,12 @@ public machine push_name_bytes(
 
 machine reserved_end(
     start: u64,
-    length: u64
+    length: u64,
+    capacity: u64
 ) -> u64 {
-    transition start <= CANONICAL_MAX_NAMES && length <= CANONICAL_MAX_NAMES - start {
+    transition start <= capacity && length <= capacity - start && start < NAME_PUSH_FAILED {
         true -> start + length,
-        false -> CANONICAL_MAX_NAMES
+        false -> NAME_PUSH_FAILED
     }
 }
 
@@ -2157,11 +2197,11 @@ public machine append_fused_provider(
             let schema: u64 = provider_schema(@input.name_pool[..used], @input.interfaces.schemas[..total_count], name, 0);
             let slot: u64 = provider_slot(@input.name_pool[..used], @input.interfaces.providers[..count], schema, target, 0);
             let after_schema: u64 = match schema == total_count {
-                true -> reserved_end(reserved_end(used, name.length), surface.length),
+                true -> reserved_end(reserved_end(used, name.length, input.name_pool.length), surface.length, input.name_pool.length),
                 false -> used
             };
             let prefix: @[u8] = "side_table::provider::";
-            let id: u64 = reserved_end(reserved_end(after_schema, target.length), prefix.length);
+            let id: u64 = reserved_end(reserved_end(after_schema, target.length, input.name_pool.length), prefix.length, input.name_pool.length);
             match {
                 schema > total_count || schema >= input.interfaces.schemas.length -> false,
                 schema < total_count && !matches_text(@input.name_pool[..used], input.interfaces.schemas[schema].surface, surface) -> false,
@@ -2173,7 +2213,10 @@ public machine append_fused_provider(
                         provider
                     ) && prior.custody.kind == owner.kind && |publication_lists|::bytes_equal(@prior.custody.package_digest[..], @owner.package_digest[..], 0)
                 },
-                count >= input.interfaces.providers.length || id >= CANONICAL_MAX_NAMES || provider.length > CANONICAL_MAX_NAMES - id -> false,
+                !has_room(input, count, input.interfaces.providers.length) || id > input.name_pool.length || provider.length > input.name_pool.length - id -> {
+                    input.exhausted = true;
+                    false
+                },
                 _ -> {
                     match schema == total_count {
                         true -> {
@@ -2230,24 +2273,39 @@ public machine append_toolchain_entry(
     storage: |entry_signatures|::Formals
 ) -> bool8 {
     let index: u64 = input.interfaces.schema_count;
-    let owner_start: u64 = reserved_end(input.name_len, target.length);
-    let applied_start: u64 = reserved_end(owner_start, declaration.length);
-    let machine_start: u64 = reserved_end(applied_start, application.length);
-    let entry_start: u64 = reserved_end(machine_start, policy_machine.length);
-    let proof_start: u64 = reserved_end(entry_start, policy_entry.length);
-    let surface_start: u64 = reserved_end(proof_start, policy_declaration.length);
+    let pool_cap: u64 = input.name_pool.length;
+    let owner_start: u64 = reserved_end(input.name_len, target.length, pool_cap);
+    let applied_start: u64 = reserved_end(owner_start, declaration.length, pool_cap);
+    let machine_start: u64 = reserved_end(applied_start, application.length, pool_cap);
+    let entry_start: u64 = reserved_end(machine_start, policy_machine.length, pool_cap);
+    let proof_start: u64 = reserved_end(entry_start, policy_entry.length, pool_cap);
+    let surface_start: u64 = reserved_end(proof_start, policy_declaration.length, pool_cap);
     // The callable is the final argument, followed by the closing parenthesis.
     let closing: u64 = match surface_start > 0 {
         true -> surface_start - 1,
         false -> 0
     };
     let outcome: bool8 = match {
-        index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
+        !has_room(input, index, input.interfaces.schemas.length) || declaration.length == 0 || application.length == 0 -> false,
         policy_machine.length == 0 || policy_entry.length == 0 -> false,
         callable_length == 0 || callable_length >= policy_declaration.length || closing <= callable_length -> false,
-        surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
+        surface_start > pool_cap || surface.length == 0 || surface.length > pool_cap - surface_start -> {
+            match surface.length != 0 {
+                true -> {
+                    input.exhausted = true;
+                },
+                false -> {}
+            };
+            false
+        },
         _ -> {
-            let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start, physical, storage);
+            let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(
+                surface,
+                surface_start,
+                physical,
+                storage,
+                @mutable input.interfaces.surface_names[..]
+            );
             // Reserve the index for the entry. No schema or name bytes are
             // written on refusal, including a duplicate target.
             input.interfaces.schema_count = index + 1;
@@ -2565,8 +2623,8 @@ public machine atomic_cell_type(
         wire_scalar: |places|::ScalarTypeWire,
         slot: u64
     ) -> u64
-        requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+        requires slot <= input.structural_types.length
+        terminates by input.structural_types.length - slot
     {
         let outcome: u64 = match {
             slot >= input.structural_types.length -> {
@@ -2582,7 +2640,7 @@ public machine atomic_cell_type(
                     false -> 0u64,
                     true -> {
                         let start: u64 = push_name_bytes(input, @text[0..used]);
-                        match start < CANONICAL_MAX_NAMES {
+                        match start != NAME_PUSH_FAILED {
                             false -> {
                                 input.exhausted = true;
                                 0u64
@@ -2678,16 +2736,13 @@ public machine push_boundary_scalar_param(
     scalar_type: |scalar|::ScalarType
 ) -> bool8 {
     let sidx: u64 = input.boundary_scalar_param_count;
-    let outcome: bool8 = match sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
+    let outcome: bool8 = match has_room(input, sidx, input.boundary_scalar_params.length) {
         true -> {
             input.boundary_scalar_params[sidx] = publication_type(scalar_type);
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        false -> {
-            _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
-            false
-        }
+        false -> false
     };
     outcome
 }
@@ -2698,16 +2753,13 @@ public machine push_boundary_scalar_spec_param(
 ) -> bool8 {
     let width: |places|::ScalarTypeWire = scalar_spec_to_wire(spec);
     let sidx: u64 = input.boundary_scalar_param_count;
-    let outcome: bool8 = match sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && is_valid_scalar_wire(width) {
+    let outcome: bool8 = match is_valid_scalar_wire(width) && has_room(input, sidx, input.boundary_scalar_params.length) {
         true -> {
             input.boundary_scalar_params[sidx] = width;
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        false -> {
-            _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
-            false
-        }
+        false -> false
     };
     outcome
 }
@@ -2761,7 +2813,7 @@ public machine direct_call_callee(
 ) -> u64 {
     let outcome: u64 = match {
         |scalar|::direct_call(operation.kind) -> operation.callee,
-        operation.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && operation.constant < input.struct_op_count -> {
+        operation.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= input.struct_ops.length && operation.constant < input.struct_op_count -> {
             let sop: PublishedStructOp = input.struct_ops[operation.constant];
             match |machine_graph|::is_struct_direct_call_tag(sop.op_tag) {
                 true -> sop.id_a,
@@ -2817,9 +2869,9 @@ public machine push_root_reach_dep_sorted(
     input: @mutable CanonicalPublishInput,
     bm_slot: u64
 ) -> bool8 {
-    let outcome: bool8 = match bm_slot < input.boundary_machine_count && input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.name_len <= CANONICAL_MAX_NAMES
-            && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
-            && input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
+    let outcome: bool8 = match bm_slot < input.boundary_machine_count && input.boundary_machine_count <= input.boundary_machines.length && input.name_len <= input.name_pool.length
+            && input.boundary_service_id_count <= input.boundary_service_ids.length && input.root_reach_dep_count <= input.root_reach_deps.length
+            && input.root_reach_dep_bound_count <= input.root_reach_dep_bounds.length {
         false -> false,
         true -> {
             let bm: PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
@@ -2828,7 +2880,7 @@ public machine push_root_reach_dep_sorted(
             let fc: u64 = bm.first_service_ceiling;
             let cc: u64 = bm.service_ceiling_count;
             match bm.service_reach_is_installation_bound && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && fc <= input.boundary_service_id_count
-                    && cc <= input.boundary_service_id_count - fc && fc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && cc <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - fc {
+                    && cc <= input.boundary_service_id_count - fc {
                 false -> false,
                 true -> {
                     let dep_count: u64 = input.root_reach_dep_count;
@@ -2846,8 +2898,12 @@ public machine push_root_reach_dep_sorted(
                                 0u64
                             )
                         },
-                        dep_count >= CANONICAL_MAX_ROOT_REACH_DEPS -> false,
-                        cc > CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - first_bound -> false,
+                        !has_room(input, dep_count, input.root_reach_deps.length) -> false,
+                        fc > input.boundary_service_ids.length || cc > input.boundary_service_ids.length - fc -> false,
+                        cc > input.root_reach_dep_bounds.length - first_bound -> {
+                            input.exhausted = true;
+                            false
+                        },
                         _ -> {
                             copy_dep_bounds(input, fc, first_bound, cc, 0u64);
                             input.root_reach_dep_bound_count = first_bound + cc;
@@ -2874,8 +2930,8 @@ public machine push_root_reach_dep_sorted(
         ns: u64,
         nl: u64
     ) -> bool8
-        requires index < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
-        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
+        requires index < input.root_reach_dep_count, input.root_reach_dep_count <= input.root_reach_deps.length
+        requires input.name_len <= input.name_pool.length, ns <= input.name_len, nl <= input.name_len - ns
     {
         let current: PublishedRootReachDependencySpec = input.root_reach_deps[index];
         let cs: u64 = current.req_name_start;
@@ -2892,8 +2948,8 @@ public machine push_root_reach_dep_sorted(
         nl: u64,
         index: u64
     ) -> u64
-        requires index <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
-        requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
+        requires index <= input.root_reach_dep_count, input.root_reach_dep_count <= input.root_reach_deps.length
+        requires input.name_len <= input.name_pool.length, ns <= input.name_len, nl <= input.name_len - ns
         terminates by input.root_reach_dep_count - index
     {
         let outcome: u64 = match index == input.root_reach_dep_count {
@@ -2903,7 +2959,7 @@ public machine push_root_reach_dep_sorted(
                 let cs: u64 = current.req_name_start;
                 let cl: u64 = current.req_name_len;
                 match cl > 0u64 && cs <= input.name_len && cl <= input.name_len - cs {
-                    false -> CANONICAL_MAX_ROOT_REACH_DEPS + 1u64,
+                    false -> input.root_reach_dep_count +| 1u64,
                     true -> {
                         let target: @[u8] = @input.name_pool[ns..ns + nl];
                         let existing: @[u8] = @input.name_pool[cs..cs + cl];
@@ -2926,8 +2982,8 @@ public machine push_root_reach_dep_sorted(
         offset: u64
     )
         requires offset <= count
-        requires src_first <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS, count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS - src_first
-        requires dst_first <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS, count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS - dst_first
+        requires src_first <= input.boundary_service_ids.length, count <= input.boundary_service_ids.length - src_first
+        requires dst_first <= input.root_reach_dep_bounds.length, count <= input.root_reach_dep_bounds.length - dst_first
         terminates by count - offset
     {
         match offset < count {
@@ -2944,7 +3000,7 @@ public machine push_root_reach_dep_sorted(
         position: u64,
         index: u64
     )
-        requires position <= index, index < CANONICAL_MAX_ROOT_REACH_DEPS
+        requires position <= index, index < input.root_reach_deps.length
         terminates by index - position
     {
         match index > position {
@@ -3029,7 +3085,7 @@ public machine push_scalar_spelling(
     scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
     let used: u64 = writer.length;
     let outcome: bool8 = match writer.ok && used > 0 && used <= text.length {
-        true -> push_name_bytes(input, @text[..used]) < CANONICAL_MAX_NAMES,
+        true -> push_name_bytes(input, @text[..used]) != NAME_PUSH_FAILED,
         false -> false
     };
     outcome
@@ -3124,7 +3180,7 @@ public machine nominal_sequence_type(
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     let name_start: u64 = input.name_len;
-                    match name_start > input.name_pool.length || name_start > CANONICAL_MAX_NAMES {
+                    match name_start > input.name_pool.length {
                         true -> {
                             input.exhausted = true;
                             0
@@ -3167,7 +3223,7 @@ public machine nominal_sequence_type(
                                 false -> {}
                             };
                             let used: u64 = writer.length;
-                            match writer.ok && used <= input.name_pool.length - name_start && used <= CANONICAL_MAX_NAMES - name_start {
+                            match writer.ok && used <= input.name_pool.length - name_start {
                                 false -> {
                                     input.exhausted = true;
                                     0
@@ -3254,8 +3310,8 @@ machine intern_storage_type(
     length: u64,
     slot: u64
 ) -> u64
-    requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+    requires slot <= input.structural_types.length
+    terminates by input.structural_types.length - slot
 {
     let outcome: u64 = match {
         slot >= input.structural_types.length -> 0,
@@ -3272,7 +3328,7 @@ machine intern_storage_type(
                 false -> true
             };
             let start: u64 = push_name_bytes(input, description);
-            match start < CANONICAL_MAX_NAMES {
+            match start != NAME_PUSH_FAILED {
                 false -> 0,
                 true -> {
                     let tag: u8 = match element == 0 {
@@ -3382,7 +3438,7 @@ machine extent_record(
     let slot: u64 = input.structural_type_count;
     let outcome: u64 = match {
         address_id == 0 || length_id == 0 || slot >= input.structural_types.length -> 0,
-        first > input.structural_fields.length - 2 -> 0,
+        input.structural_fields.length < 2 || first > input.structural_fields.length - 2 -> 0,
         _ -> {
             let record: @[u8] = "toolchain::Extent";
             let base_name: @[u8] = "toolchain::Extent::base";
@@ -3390,7 +3446,7 @@ machine extent_record(
             let owner: u64 = push_name_bytes(input, record);
             let base_start: u64 = push_name_bytes(input, base_name);
             let length_start: u64 = push_name_bytes(input, length_name);
-            match owner < CANONICAL_MAX_NAMES && base_start < CANONICAL_MAX_NAMES && length_start < CANONICAL_MAX_NAMES {
+            match owner != NAME_PUSH_FAILED && base_start != NAME_PUSH_FAILED && length_start != NAME_PUSH_FAILED {
                 false -> 0,
                 true -> {
                     input.structural_fields[first] = PublishedStructuralField {
@@ -3436,7 +3492,7 @@ machine valid_scalar_carrier(
     carrier: u64,
     value: |places|::ScalarTypeWire
 ) -> bool8
-    requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+    requires input.structural_type_count <= input.structural_types.length
 {
     let outcome: bool8 = match {
         carrier == 0 -> true,
@@ -3477,13 +3533,13 @@ public machine publish_entry_abis(
     let count: u64 = input.interfaces.entry_count;
     let abis: u64 = input.interfaces.calling.abi_count;
     let parameters: u64 = input.interfaces.calling.parameter_count;
-    mutable catalog: |entry_signatures|::Catalog;
+    input.interfaces.entry_catalog_count = 0;
     let outcome: bool8 = match {
         count == 0 || count > input.interfaces.entries.length || names > input.name_pool.length -> false,
         input.interfaces.schema_count > input.interfaces.schemas.length -> false,
         !|policies|::fits(@input.interfaces.calling) || input.interfaces.calling.signature_count != 0 -> false,
-        !collect(input, @mutable catalog, 0, 0) -> false,
-        !publish(input, @catalog, address_bits, 0) || input.interfaces.calling.abi_count > input.interfaces.calling.abis.length || abis > input.interfaces.calling.abi_count -> {
+        !collect(input, 0, 0) -> false,
+        !publish(input, address_bits, 0) || input.interfaces.calling.abi_count > input.interfaces.calling.abis.length || abis > input.interfaces.calling.abi_count -> {
             input.name_len = names;
             input.structural_field_count = fields;
             input.structural_type_count = types;
@@ -3493,7 +3549,7 @@ public machine publish_entry_abis(
         },
         _ -> {
             |policies|::order_abis(@mutable input.interfaces.calling.abis[..input.interfaces.calling.abi_count], abis);
-            input.interfaces.calling.signature_count = count * 2;
+            input.interfaces.calling.signature_count = count *| 2;
             true
         }
     };
@@ -3501,16 +3557,15 @@ public machine publish_entry_abis(
 
     machine collect(
         input: @mutable CanonicalPublishInput,
-        catalog: @mutable |entry_signatures|::Catalog,
         index: u64,
         first: u64
     ) -> bool8
-        requires index <= 128
-        terminates by 128 - index
+        requires index <= input.interfaces.entries.length
+        terminates by input.interfaces.entries.length - index
     {
         let outcome: bool8 = match {
             index == input.interfaces.entry_count -> true,
-            index >= input.interfaces.entries.length || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
+            index >= input.interfaces.entries.length || input.interfaces.calling.signatures.length < 2 || first >= input.interfaces.calling.signatures.length - 1 || input.name_len > input.name_pool.length ->
                 false,
             input.interfaces.entries[index].schema_index >= input.interfaces.schema_count || input.interfaces.entries[index].schema_index >= input.interfaces.schemas.length ->
                 false,
@@ -3519,9 +3574,14 @@ public machine publish_entry_abis(
                 let pair: |entry_signatures|::Pair = input.interfaces.schemas[schema].entry_signatures;
                 input.interfaces.calling.signatures[first] = pair.first.id;
                 input.interfaces.calling.signatures[first + 1] = pair.second.id;
-                match |entry_signatures|::include_pair(catalog, @input.name_pool[..input.name_len], pair) {
+                match |entry_signatures|::include_pair_slices(
+                        @mutable input.interfaces.entry_catalog_rows[..],
+                        @mutable input.interfaces.entry_catalog_count,
+                        @input.name_pool[..input.name_len],
+                        pair
+                    ) {
                     false -> false,
-                    true -> collect(input, catalog, index + 1, first + 2)
+                    true -> collect(input, index + 1, first + 2)
                 }
             }
         };
@@ -3530,18 +3590,17 @@ public machine publish_entry_abis(
 
     machine publish(
         input: @mutable CanonicalPublishInput,
-        catalog: @|entry_signatures|::Catalog,
         address_bits: u16,
         index: u64
     ) -> bool8
-        requires index <= 256
-        terminates by 256 - index
+        requires index <= input.interfaces.entry_catalog_rows.length
+        terminates by input.interfaces.entry_catalog_rows.length - index
     {
         let outcome: bool8 = match {
-            index == catalog.count -> true,
-            index >= catalog.rows.length -> false,
-            !append_entry_abi(input, catalog.rows[index], address_bits) -> false,
-            _ -> publish(input, catalog, address_bits, index + 1)
+            index == input.interfaces.entry_catalog_count -> true,
+            index >= input.interfaces.entry_catalog_rows.length -> false,
+            !append_entry_abi(input, input.interfaces.entry_catalog_rows[index], address_bits) -> false,
+            _ -> publish(input, address_bits, index + 1)
         };
         outcome
     }
@@ -3706,7 +3765,7 @@ public machine push_parameter_place(
         storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
         input.structural_types[slot].id != storage -> 0,
         !has_room(input, at, input.structural_params.length) || !has_room(input, place, input.structural_places.length) -> 0,
-        first > at || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
+        first > at || at -| first > 4294967295u64 || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
         _ -> {
             let position: u32 = (at -| first) as u32;
             let multiplicity: u8 = parameter_multiplicity(access, input.structural_types[slot].multiplicity);
@@ -3747,7 +3806,7 @@ public machine declare_parameter_place(
         storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
         input.structural_types[slot].id != storage -> 0,
         !has_room(input, at, input.structural_params.length) -> 0,
-        first > at || at >= input.structural_params.length -> 0,
+        first > at || at -| first > 4294967295u64 || at >= input.structural_params.length -> 0,
         _ -> {
             let position: u32 = (at -| first) as u32;
             let multiplicity: u8 = parameter_multiplicity(access, input.structural_types[slot].multiplicity);
@@ -3885,7 +3944,8 @@ public machine push_residual(
         input.structural_fields[field_id - 1].id != field_id -> false,
         moved.seg_count == 0 || moved.seg_count > 2 || prefix >= first || prefix >= input.path_segs.length -> false,
         !has_room(input, at, input.cleanup_actions.length) || !has_room(input, leaf, input.path_segs.length) -> false,
-        at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length -> false,
+        at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length || first > 4294967295u64 || leaf >= 4294967295u64 ->
+            false,
         _ -> {
             // A residual differs from the moved field only at the leaf.
             match moved.seg_count == 2 {
@@ -3925,7 +3985,8 @@ public machine push_projected_move(
     let outcome: u64 = match {
         producer == 0 || source == 0 || storage == 0 || key >= input.structural_type_count || key >= input.structural_types.length -> 0,
         !has_room(input, at, input.struct_args.length) -> 0,
-        at >= input.struct_args.length || first > input.path_seg_count || input.path_seg_count > CANONICAL_MAX_PATH_SEGS -> 0,
+        at >= input.struct_args.length || at > 4294967295u64 || first > 4294967295u64 || first > input.path_seg_count || input.path_seg_count > input.path_segs.length ->
+            0,
         input.path_seg_count -| first > 16 -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[key];
@@ -3976,7 +4037,7 @@ public machine reference_type(
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     let name_start: u64 = input.name_len;
-                    match name_start > input.name_pool.length || name_start > CANONICAL_MAX_NAMES {
+                    match name_start > input.name_pool.length {
                         true -> {
                             input.exhausted = true;
                             0
@@ -4001,7 +4062,7 @@ public machine reference_type(
                             append_name_pool_slice(input, name_start, start, size, @mutable writer);
                             |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, suffix);
                             let used: u64 = writer.length;
-                            match writer.ok && used <= input.name_pool.length - name_start && used <= CANONICAL_MAX_NAMES - name_start {
+                            match writer.ok && used <= input.name_pool.length - name_start {
                                 false -> {
                                     input.exhausted = true;
                                     0
@@ -4169,7 +4230,7 @@ public machine shared_scalar_reference_type(
                             !writer.ok || used > name.length -> 0,
                             _ -> {
                                 let offset: u64 = push_name_bytes(rows, @name[..used]);
-                                match offset < CANONICAL_MAX_NAMES {
+                                match offset != NAME_PUSH_FAILED {
                                     false -> 0,
                                     true -> {
                                         rows.structural_types[slot] = PublishedStructuralTypeSpec {
@@ -4211,7 +4272,7 @@ public machine establish_scalar_view(
     let first: u64 = input.struct_arg_count;
     let slot: u64 = input.struct_op_count;
     let outcome: u64 = match {
-        producer == 0 || source == 0 || offset == 0 || first >= input.struct_args.length || slot >= input.struct_ops.length -> 0,
+        producer == 0 || source == 0 || offset == 0 || first >= input.struct_args.length || first > 4294967295u64 || slot >= input.struct_ops.length -> 0,
         !scalar_view_storage(input, reference, original) -> 0,
         _ -> {
             let place: u64 = push_structural_home(
@@ -4251,7 +4312,7 @@ public machine establish_reference(
     let first: u64 = input.struct_arg_count;
     let outcome: u64 = match {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
-        source.place_id == 0 || source.seg_count != 0 || (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length ->
+        source.place_id == 0 || source.seg_count != 0 || (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length || first > 4294967295u64 ->
             0,
         input.structural_types[storage - 1].shape_tag != |stype|::TAG_REFERENCE || input.structural_types[storage - 1].target_access != source.access -> 0,
         _ -> {
@@ -4275,7 +4336,7 @@ public machine establish_projected_reference(
     let outcome: u64 = match {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
         source.place_id == 0 || seg_count > 16 || seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start -> 0,
-        (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length ->
+        (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length || first > 4294967295u64 ->
             0,
         input.structural_types[storage - 1].shape_tag != |stype|::TAG_REFERENCE || input.structural_types[storage - 1].target_access != source.access -> 0,
         _ -> {
@@ -4317,8 +4378,12 @@ public machine push_borrow_at_slice(
 ) -> u64 {
     let slot: u64 = input.struct_op_count;
     let outcome: u64 = match {
-        producer == 0u64 || base_address_id == 0u64 || element_count_id == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length || slot >= input.struct_ops.length ->
+        producer == 0u64 || base_address_id == 0u64 || element_count_id == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length ->
             0u64,
+        slot >= input.struct_ops.length -> {
+            input.exhausted = true;
+            0u64
+        },
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1u64];
             let access_ok: bool8 = row.has_target_access && (row.target_access == |decl_tags|::ACCESS_SHARED_BORROW || row.target_access == |decl_tags|::ACCESS_MUTABLE_BORROW);
@@ -4363,7 +4428,7 @@ public machine push_upgrade_mutability(
         producer == 0u64 || storage == 0u64 || storage > input.structural_type_count || storage > input.structural_types.length -> 0u64,
         source.place_id == 0u64 || source.access != |decl_tags|::ACCESS_SHARED_BORROW || seg_count > 16u64 || seg_start > input.path_seg_count || seg_count > input.path_seg_count - seg_start ->
             0u64,
-        first >= input.struct_args.length || input.structural_place_count >= input.structural_places.length || input.struct_op_result_count >= input.struct_op_results.length || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> {
+        first >= input.struct_args.length || first > 4294967295u64 || input.structural_place_count >= input.structural_places.length || input.struct_op_result_count >= input.struct_op_results.length || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> {
             input.exhausted = true;
             0u64
         },
@@ -4402,7 +4467,7 @@ public machine push_structural_call(
         !has_room(input, item, input.ops.length) -> 0,
         producer == 0 || callee == 0 || item >= input.ops.length -> 0,
         input.arg_count < first_scalar || input.arg_count > input.args.length -> 0,
-        input.struct_arg_count < first_struct || first_struct > CANONICAL_MAX_STRUCT_ARGS || count > CANONICAL_MAX_DECL_MIXED_PARAMS -> 0,
+        input.struct_arg_count < first_struct || first_struct > input.struct_args.length || first_struct > 4294967295u64 || count > 4294967295u64 -> 0,
         _ -> {
             let tag: u8 = match {
                 boundary -> |structural_operation_encode|::OP_BOUNDARY_CALL,
@@ -4460,7 +4525,10 @@ public machine push_fixed_array(
                         true -> |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY,
                         false -> |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY
                     };
-                    push_structural_home(input, producer, array, shape.multiplicity, tag, 0, first as u32, count as u32)
+                    match first <= 4294967295u64 && count <= 4294967295u64 {
+                        true -> push_structural_home(input, producer, array, shape.multiplicity, tag, 0, first as u32, count as u32),
+                        false -> 0
+                    }
                 }
             }
         }
@@ -4578,7 +4646,11 @@ public machine push_constructor(
                 variant == 0 && (row.shape_tag != |stype|::TAG_RECORD_PACKED || count != relevant_field_count(input, row.first_field, row.field_count, 0u64)) ->
                     0,
                 variant != 0 && row.shape_tag != |stype|::TAG_SUM -> 0,
-                _ -> push_structural_home(input, producer, storage, row.multiplicity, tag, variant, first as u32, count as u32)
+                _ ->
+                    match first <= 4294967295u64 && count <= 4294967295u64 {
+                        true -> push_structural_home(input, producer, storage, row.multiplicity, tag, variant, first as u32, count as u32),
+                        false -> 0
+                    }
             }
         }
     };
@@ -4599,8 +4671,8 @@ machine push_structural_home(
     let result: u64 = input.struct_op_result_count;
     let item: u64 = input.struct_op_count;
     let operation: u64 = input.op_count;
-    let outcome: u64 = match place < input.structural_places.length && result < input.struct_op_results.length && item < input.struct_ops.length
-            && operation < input.ops.length {
+    let outcome: u64 = match place < input.structural_places.length && result < input.struct_op_results.length && result <= 4294967295u64 && item < input.struct_ops.length
+            && item <= 4294967295u64 && operation < input.ops.length {
         false -> {
             input.exhausted = true;
             0
@@ -4661,7 +4733,7 @@ public machine push_field_copy(
     let slot: u64 = storage -| 1;
     let outcome: u64 = match {
         storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
-        producer == 0 || source == 0 || first > CANONICAL_MAX_PATH_SEGS || count > 16 -> 0,
+        producer == 0 || source == 0 || first > input.path_segs.length || count > 16 -> 0,
         first > input.path_seg_count || count > input.path_seg_count - first -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[slot];
@@ -4672,7 +4744,7 @@ public machine push_field_copy(
                         && !row.owns_linear_claim && row.descriptor_cleanup,
                 _ -> false
             };
-            match row.id == storage && valid && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
+            match row.id == storage && valid && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && first <= 4294967295u64 && count <= 4294967295u64 {
                 true ->
                     push_structural_home(
                         input,
@@ -4755,7 +4827,7 @@ public machine push_collection_view_projected(
                 _ -> 0u64
             };
             match {
-                element_type == 0u64 || !matches_view_element(input, view, element_type) -> 0,
+                element_type == 0u64 || first > 4294967295u64 || !matches_view_element(input, view, element_type) -> 0,
                 _ -> {
                     let destination: u64 = input.structural_place_count +| 1;
                     let op_tag: u8 = match mutable_view {
@@ -4872,7 +4944,7 @@ public machine push_byte_literal(
             input.exhausted = true;
             0
         },
-        bytes.length > CANONICAL_MAX_NAMES || offset > CANONICAL_MAX_NAMES || bytes.length > CANONICAL_MAX_NAMES - offset -> {
+        bytes.length > input.name_pool.length || offset > input.name_pool.length || bytes.length > input.name_pool.length - offset -> {
             input.exhausted = true;
             0
         },
@@ -4888,7 +4960,7 @@ public machine push_byte_literal(
                 }
             };
             input.structural_place_count = slot + 1;
-            match push_structural_unit(
+            match offset <= 4294967295u64 && bytes.length <= 4294967295u64 && push_structural_unit(
                     input,
                     producer,
                     |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
@@ -5068,7 +5140,7 @@ machine push_projected_read(
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
         referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
         !referent && !indexed_read(input, first, end, input.index_use_count, false) -> false,
-        source == 0 -> false,
+        source == 0 || first > 4294967295u64 || end - first > 4294967295u64 -> false,
         item >= input.struct_ops.length || operation >= input.ops.length -> {
             input.exhausted = true;
             false
@@ -5145,8 +5217,8 @@ public machine boundary_parameter_coordinates(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 ) {
-    match order <= input.boundary_param_order_count && input.boundary_param_order_count <= input.boundary_param_order.length && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
-            && input.name_len <= CANONICAL_MAX_NAMES {
+    match order <= input.boundary_param_order_count && input.boundary_param_order_count <= input.boundary_param_order.length && input.structural_type_count <= input.structural_types.length
+            && input.name_len <= input.name_pool.length {
         false -> {
             writer.ok = false;
         },
@@ -5162,7 +5234,7 @@ public machine boundary_parameter_coordinates(
         writer: @mutable |identity|::Writer
     )
         requires order <= input.boundary_param_order_count, input.boundary_param_order_count <= input.boundary_param_order.length
-        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= CANONICAL_MAX_NAMES
+        requires input.structural_type_count <= input.structural_types.length, input.name_len <= input.name_pool.length
         terminates by input.boundary_param_order_count - order
     {
         match {
@@ -5227,8 +5299,8 @@ machine boundary_scalar_storage(
     carrier: |places|::ScalarTypeWire,
     index: u64
 ) -> u64
-    requires index <= CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - index
+    requires index <= input.structural_types.length
+    terminates by input.structural_types.length - index
 {
     let outcome: u64 = match index >= input.structural_type_count || index >= input.structural_types.length {
         true -> 0,
@@ -5258,8 +5330,8 @@ public machine canonical_push_evidence_seal(
 ) -> bool8 {
     let seal_index: u64 = input.evidence_seal_count;
     let payload_off: u64 = input.evidence_payload_len;
-    let outcome: bool8 = match machine_id == 0u64 || obligation_id == 0u64 || payload.length == 0u64 || seal_index >= CANONICAL_MAX_EVIDENCE_SEALS
-            || payload_off > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || payload.length > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - payload_off {
+    let outcome: bool8 = match machine_id == 0u64 || obligation_id == 0u64 || payload.length == 0u64 || seal_index >= input.evidence_seals.length
+            || payload_off > input.evidence_payload_bytes.length || payload.length > input.evidence_payload_bytes.length - payload_off {
         true -> false,
         false -> {
             let copied: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable input.evidence_payload_bytes[..], payload_off, payload);
@@ -5296,7 +5368,7 @@ public machine canonical_push_safety_int_seal_with_facts(
 ) -> bool8 {
     let is_shift: bool8 = op_tag == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_LEFT || op_tag == |structural_operation_encode|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     let outcome: bool8 = match {
-        (!is_shift && !|scalar|::same_type(left_type, right_type)) || input.evidence_seal_count >= CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        (!is_shift && !|scalar|::same_type(left_type, right_type)) || input.evidence_seal_count >= input.evidence_seals.length -> false,
         _ -> {
             mutable payload: |evidence|::Payload;
             let id: u64 = input.evidence_seal_count + 1;
@@ -5337,7 +5409,7 @@ public machine canonical_push_exact_cast_seal(
     target_type: |scalar|::ScalarType,
     source_fact: |evidence|::OperandFact
 ) -> bool8 {
-    let outcome: bool8 = match input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+    let outcome: bool8 = match input.evidence_seal_count < input.evidence_seals.length {
         false -> false,
         true -> {
             mutable payload: |evidence|::Payload;
@@ -5362,7 +5434,7 @@ public machine canonical_push_resident_range_seal(
     maximum: i128,
     value_fact: |evidence|::OperandFact
 ) -> bool8 {
-    let outcome: bool8 = match input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+    let outcome: bool8 = match input.evidence_seal_count < input.evidence_seals.length {
         false -> false,
         true -> {
             mutable payload: |evidence|::Payload;
@@ -5394,7 +5466,7 @@ public machine canonical_push_runtime_index_seal_with_facts(
     array_length: u64,
     index_fact: |evidence|::OperandFact
 ) -> bool8 {
-    let outcome: bool8 = match input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+    let outcome: bool8 = match input.evidence_seal_count < input.evidence_seals.length {
         false -> false,
         true -> {
             mutable payload: |evidence|::Payload;
@@ -5434,8 +5506,10 @@ machine capture_wave(
 ) -> bool8 {
     let count: u64 = input.machine_count;
     let outcome: bool8 = match {
-        first > end || end > count || count > CANONICAL_MAX_MACHINES || input.op_count > CANONICAL_MAX_OPS -> false,
-        first != input.retired_machines || (first != 0 && (scratch.columns.retired != first || scratch.columns.state.expected != count)) -> false,
+        first > end || end > count || count > input.machines.length || count >= scratch.calls.starts.length || count > scratch.calls.seen.length || count > scratch.columns.header_starts.length || count > scratch.columns.ends.length || input.op_count > input.ops.length ->
+            false,
+        scratch.columns.state.length == 0 || first != input.retired_machines || (first != 0 && (scratch.columns.retired != first || scratch.columns.state[0].expected != count)) ->
+            false,
         _ -> {
             let initialized: bool8 = match first == 0 {
                 true -> {
@@ -5445,9 +5519,9 @@ machine capture_wave(
                     scratch.columns.retired = 0;
                     scratch.columns.used = 0;
                     |publication_provenance|::clear_seen(@mutable scratch.calls.seen[..count], 0);
-                    |streaming_columns|::begin(@mutable scratch.columns.state, count)
+                    |streaming_columns|::begin(@mutable scratch.columns.state[0], count)
                 },
-                false -> !scratch.columns.state.failed
+                false -> !scratch.columns.state[0].failed
             };
             scratch.calls.known = end;
             initialized && input.blocks.count <= input.blocks.rows.length && |semantic_sections|::collect_sites(input, scratch, first, end) && |machine_checks|::validate_machine_effects_and_ranks(
@@ -5471,7 +5545,7 @@ public machine flush_wave(
 ) -> bool8 {
     let outcome: bool8 = match {
         input.exhausted || first >= end || input.retired_machines != first || end > input.machine_count -> false,
-        input.structural_type_count > CANONICAL_MAX_STRUCTURAL_TYPES || input.structural_field_count > CANONICAL_MAX_STRUCTURAL_FIELDS || input.structural_case_count > CANONICAL_MAX_STRUCTURAL_CASES || input.structural_referent_count > CANONICAL_MAX_STRUCTURAL_REFERENTS || input.name_len > CANONICAL_MAX_NAMES ->
+        input.structural_type_count > input.structural_types.length || input.structural_field_count > input.structural_fields.length || input.structural_case_count > input.structural_cases.length || input.structural_referent_count > input.structural_referents.length || input.name_len > input.name_pool.length ->
             false,
         _ -> {
             scratch.identity_count = 0;
@@ -5492,8 +5566,13 @@ public machine flush_wave(
                     input.retired_machines = end;
                     input.blocks.count = 0;
                     input.blocks.param_count = 0;
-                    input.blocks.cases.count = 0;
-                    input.blocks.cases.used = 0;
+                    match input.blocks.cases.length > 0u64 {
+                        true -> {
+                            input.blocks.cases[0].count = 0;
+                            input.blocks.cases[0].used = 0;
+                        },
+                        false -> {}
+                    };
                     input.op_count = 0;
                     input.arg_count = 0;
                     input.ranked_component_count = 0;
@@ -5530,8 +5609,9 @@ public machine extend_columns(
 ) -> bool8 {
     let count: u64 = input.machine_count;
     let ok: bool8 = match {
-        base == 0 || base != input.retired_machines || base != scratch.columns.retired || count > CANONICAL_MAX_MACHINES || count <= base -> false,
-        !|streaming_columns|::extend(@mutable scratch.columns.state, count) -> false,
+        base == 0 || base != input.retired_machines || base != scratch.columns.retired || count > input.machines.length || count > scratch.calls.seen.length || count <= base ->
+            false,
+        scratch.columns.state.length == 0 || !|streaming_columns|::extend(@mutable scratch.columns.state[0], count) -> false,
         _ -> {
             |publication_provenance|::clear_seen(@mutable scratch.calls.seen[base..count], 0);
             true
@@ -5550,8 +5630,8 @@ machine complete_columns(
         input.exhausted -> false,
         input.retired_machines == 0 -> capture_wave(input, scratch, 0, count),
         _ ->
-            input.retired_machines == count && scratch.columns.retired == count && input.op_count == 0 && input.blocks.count == 0 && scratch.columns.state.expected == count
-                && !scratch.columns.state.failed
+            scratch.columns.state.length > 0 && input.retired_machines == count && scratch.columns.retired == count && input.op_count == 0 && input.blocks.count == 0
+                && scratch.columns.state[0].expected == count && !scratch.columns.state[0].failed
     };
     let budget: u64 = count +| scratch.calls.site_count;
     ready && |contract_checks|::discharge_contracts(input, scratch, 0, 0, budget)
@@ -5681,28 +5761,28 @@ machine encode_publication(
                     opt.input_semantic = identity;
                     opt.output_semantic = identity;
                     let opt_enc: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
-                    match opt_enc.len > opt_enc.bytes.length {
+                    match opt_enc.len > opt_enc.bytes.length || scratch.metadata.length == 0 || scratch.prov_bfs.length == 0 || scratch.columns.state.length == 0 {
                         true -> fail,
                         false -> {
-                            |pub_entry|::pub_init(@mutable scratch.metadata, false);
-                            match input.machine_count > CANONICAL_MAX_MACHINES || !|publication_provenance|::publish_provenance(
+                            |pub_entry|::pub_init(@mutable scratch.metadata[0], false);
+                            match input.machine_count > input.machines.length || !|publication_provenance|::publish_provenance(
                                     rows,
                                     edges,
                                     input,
                                     @scratch.calls,
-                                    @mutable scratch.metadata,
-                                    @mutable scratch.prov_bfs
-                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
+                                    @mutable scratch.metadata[0],
+                                    @mutable scratch.prov_bfs[0]
+                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata[0]) {
                                 true -> fail,
                                 false -> {
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
                                     let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write(
-                                        @scratch.metadata,
+                                        @scratch.metadata[0],
                                         @mutable writer,
                                         @mutable scratch.meta_bytes[..]
                                     );
-                                    match meta_st.code != |record_limits|::REC_OK || writer.pos > CANONICAL_MAX_META_BYTES {
+                                    match meta_st.code != |record_limits|::REC_OK || writer.pos > scratch.meta_bytes.length {
                                         true -> fail,
                                         false -> {
                                             let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_with_scratch(
@@ -5710,10 +5790,10 @@ machine encode_publication(
                                                 @fp,
                                                 @mutable scratch.evidence_bytes[..],
                                                 @mutable scratch.encode_arena[..],
-                                                |streaming_columns|::compressor_page(@mutable scratch.columns.state),
+                                                |streaming_columns|::compressor_page(@mutable scratch.columns.state[0]),
                                                 @mutable scratch.seal_records[..]
                                             );
-                                            match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > CANONICAL_MAX_EVIDENCE_BYTES {
+                                            match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > scratch.evidence_bytes.length {
                                                 true -> fail,
                                                 false -> {
                                                     let ev_len: u64 = evidence_bytes_write_result.next_pos;
@@ -5723,7 +5803,7 @@ machine encode_publication(
                                                         @scratch.evidence_bytes[0u64..ev_len],
                                                         @mutable scratch.pub_bytes[..]
                                                     );
-                                                    match pub_enc.status != |envelope|::ENV_OK || pub_enc.written > CANONICAL_MAX_PUB_BYTES {
+                                                    match pub_enc.status != |envelope|::ENV_OK || pub_enc.written > scratch.pub_bytes.length {
                                                         true -> fail,
                                                         false -> {
                                                             let art: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_seal_no_debug(
@@ -5773,7 +5853,7 @@ public machine retain_direct_boundary_sources(
         text: @[u8]
     ) -> |entry_wire|::ByteSpan {
         let start: u64 = push_name_bytes(input, text);
-        transition start < CANONICAL_MAX_NAMES {
+        transition start != NAME_PUSH_FAILED {
             true -> |entry_wire|::ByteSpan { start: start, len: text.length },
             false -> |entry_wire|::ByteSpan { .. }
         }
@@ -5867,51 +5947,69 @@ public machine push_callable_contract(
         existing != 0u64 -> existing,
         identity_text.length == 0u64 || (crash_mask & 252u8) != 0u8 -> 0u64,
         !valid_contract_result_type(result_type) -> 0u64,
-        input.callable_contract_count >= CANONICAL_MAX_CALLABLE_CONTRACTS -> {
+        input.callable_contract_count >= input.callable_contracts.length -> {
             input.exhausted = true;
             0u64
         },
-        input.callable_contract_param_count > CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS || param_types.length > CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - input.callable_contract_param_count -> {
+        input.callable_contract_param_count > input.callable_contract_params.length || param_types.length > input.callable_contract_params.length - input.callable_contract_param_count -> {
             input.exhausted = true;
             0u64
         },
-        input.machine_service_id_count > CANONICAL_MAX_MACHINE_SERVICE_IDS || service_reach.length > CANONICAL_MAX_MACHINE_SERVICE_IDS - input.machine_service_id_count -> {
+        input.machine_service_id_count > input.machine_service_ids.length || service_reach.length > input.machine_service_ids.length - input.machine_service_id_count -> {
             input.exhausted = true;
             0u64
         },
         !all_valid_contract_params(param_types, 0u64) -> 0u64,
         _ -> {
             let name_start: u64 = push_name_bytes(input, identity_text);
-            match name_start >= CANONICAL_MAX_NAMES {
+            let first_param: u64 = input.callable_contract_param_count;
+            let first_reach: u64 = input.machine_service_id_count;
+            let slot: u64 = input.callable_contract_count;
+            match name_start == NAME_PUSH_FAILED || name_start >= input.name_pool.length || slot >= input.callable_contracts.length || first_param > input.callable_contract_params.length
+                    || param_types.length > input.callable_contract_params.length - first_param || first_reach > input.machine_service_ids.length
+                    || service_reach.length > input.machine_service_ids.length - first_reach {
                 true -> {
                     input.exhausted = true;
                     0u64
                 },
                 false -> {
-                    let first_param: u64 = input.callable_contract_param_count;
                     append_contract_params(input, param_types, first_param, 0u64);
                     input.callable_contract_param_count = first_param + param_types.length;
-                    let first_reach: u64 = input.machine_service_id_count;
-                    append_contract_reach(input, service_reach, first_reach, 0u64);
-                    input.machine_service_id_count = first_reach + service_reach.length;
-                    let slot: u64 = input.callable_contract_count;
-                    let contract_id: u64 = slot + 1u64;
-                    input.callable_contracts[slot] = PublishedCallableContract {
-                        id: contract_id,
-                        identity_start: name_start,
-                        identity_len: identity_text.length,
-                        first_scalar_param: first_param,
-                        scalar_param_count: param_types.length,
-                        result: result_type,
-                        may_suspend: may_suspend,
-                        may_block: may_block,
-                        terminates: terminates,
-                        first_service_reach: first_reach,
-                        service_reach_count: service_reach.length,
-                        crash_mask: crash_mask
-                    };
-                    input.callable_contract_count = contract_id;
-                    contract_id
+                    match first_reach <= input.machine_service_ids.length && service_reach.length <= input.machine_service_ids.length - first_reach {
+                        false -> {
+                            input.exhausted = true;
+                            0u64
+                        },
+                        true -> {
+                            append_contract_reach(input, service_reach, first_reach, 0u64);
+                            input.machine_service_id_count = first_reach + service_reach.length;
+                            match slot < input.callable_contracts.length {
+                                false -> {
+                                    input.exhausted = true;
+                                    0u64
+                                },
+                                true -> {
+                                    let contract_id: u64 = slot + 1u64;
+                                    input.callable_contracts[slot] = PublishedCallableContract {
+                                        id: contract_id,
+                                        identity_start: name_start,
+                                        identity_len: identity_text.length,
+                                        first_scalar_param: first_param,
+                                        scalar_param_count: param_types.length,
+                                        result: result_type,
+                                        may_suspend: may_suspend,
+                                        may_block: may_block,
+                                        terminates: terminates,
+                                        first_service_reach: first_reach,
+                                        service_reach_count: service_reach.length,
+                                        crash_mask: crash_mask
+                                    };
+                                    input.callable_contract_count = contract_id;
+                                    contract_id
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -5960,8 +6058,8 @@ public machine push_callable_contract(
         index: u64
     ) -> bool8
         requires index <= param_types.length
-        requires first_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-        requires param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - first_param
+        requires first_param <= input.callable_contract_params.length
+        requires param_types.length <= input.callable_contract_params.length - first_param
         terminates by param_types.length - index
     {
         let outcome: bool8 = match index == param_types.length {
@@ -5982,8 +6080,8 @@ public machine push_callable_contract(
         index: u64
     ) -> bool8
         requires index <= service_reach.length
-        requires first_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS
-        requires service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - first_reach
+        requires first_reach <= input.machine_service_ids.length
+        requires service_reach.length <= input.machine_service_ids.length - first_reach
         terminates by service_reach.length - index
     {
         transition {
@@ -6007,14 +6105,14 @@ public machine push_callable_contract(
         terminates by input.callable_contract_count -| index
     {
         let outcome: u64 = match {
-            index >= input.callable_contract_count || index >= CANONICAL_MAX_CALLABLE_CONTRACTS -> 0u64,
+            index >= input.callable_contract_count || index >= input.callable_contracts.length -> 0u64,
             _ -> {
                 let row: PublishedCallableContract = input.callable_contracts[index];
                 let same_meta: bool8 = row.scalar_param_count == param_types.length && |scalar|::same_type(row.result, result_type) && row.may_suspend == may_suspend
                     && row.may_block == may_block && row.terminates == terminates && row.service_reach_count == service_reach.length && row.crash_mask == crash_mask;
-                let params_match: bool8 = same_meta && row.first_scalar_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS && param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - row.first_scalar_param
+                let params_match: bool8 = same_meta && row.first_scalar_param <= input.callable_contract_params.length && param_types.length <= input.callable_contract_params.length - row.first_scalar_param
                     && same_contract_params(input, row.first_scalar_param, param_types, 0u64);
-                let reach_match: bool8 = params_match && row.first_service_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS && service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - row.first_service_reach
+                let reach_match: bool8 = params_match && row.first_service_reach <= input.machine_service_ids.length && service_reach.length <= input.machine_service_ids.length - row.first_service_reach
                     && same_contract_reach(input, row.first_service_reach, service_reach, 0u64);
                 match reach_match {
                     true -> row.id,
@@ -6033,8 +6131,8 @@ public machine push_callable_contract(
         index: u64
     )
         requires index <= param_types.length
-        requires first_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-        requires param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - first_param
+        requires first_param <= input.callable_contract_params.length
+        requires param_types.length <= input.callable_contract_params.length - first_param
         terminates by param_types.length - index
     {
         match index < param_types.length {
@@ -6053,8 +6151,8 @@ public machine push_callable_contract(
         index: u64
     )
         requires index <= service_reach.length
-        requires first_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS
-        requires service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - first_reach
+        requires first_reach <= input.machine_service_ids.length
+        requires service_reach.length <= input.machine_service_ids.length - first_reach
         terminates by service_reach.length - index
     {
         match index < service_reach.length {
@@ -6077,19 +6175,19 @@ public machine push_machine_descriptor(
     let outcome: u64 = match {
         existing != 0u64 -> existing,
         contract_id == 0u64 || contract_id > input.callable_contract_count || machine_id == 0u64 || origin_text.length == 0u64 -> 0u64,
-        input.callable_descriptor_count >= CANONICAL_MAX_CALLABLE_DESCRIPTORS -> {
+        input.callable_descriptor_count >= input.callable_descriptors.length -> {
             input.exhausted = true;
             0u64
         },
         _ -> {
             let origin_start: u64 = push_name_bytes(input, origin_text);
-            match origin_start >= CANONICAL_MAX_NAMES {
+            let slot: u64 = input.callable_descriptor_count;
+            match origin_start == NAME_PUSH_FAILED || origin_start >= input.name_pool.length || slot >= input.callable_descriptors.length {
                 true -> {
                     input.exhausted = true;
                     0u64
                 },
                 false -> {
-                    let slot: u64 = input.callable_descriptor_count;
                     let descriptor_id: u64 = slot + 1u64;
                     input.callable_descriptors[slot] = PublishedMachineDescriptor {
                         id: descriptor_id,
@@ -6115,7 +6213,7 @@ public machine push_machine_descriptor(
         terminates by input.callable_descriptor_count -| index
     {
         let outcome: u64 = match {
-            index >= input.callable_descriptor_count || index >= CANONICAL_MAX_CALLABLE_DESCRIPTORS -> 0u64,
+            index >= input.callable_descriptor_count || index >= input.callable_descriptors.length -> 0u64,
             input.callable_descriptors[index].contract_id == contract_id && input.callable_descriptors[index].machine_id == machine_id ->
                 input.callable_descriptors[index].id,
             _ -> find_existing_descriptor(input, contract_id, machine_id, index + 1u64)

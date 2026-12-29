@@ -11,7 +11,7 @@ public machine remember(
     let slot: u64 = input.index_proof_count;
     let result: u32 = match {
         proof.machine_id == 0 || proof.selector == 0 || proof.extent == 0 -> 0,
-        slot >= input.index_proofs.length -> {
+        slot >= input.index_proofs.length || slot >= 4294967295u64 -> {
             input.exhausted = true;
             0
         },
@@ -33,7 +33,7 @@ public machine append(
     let slot: u64 = input.path_seg_count;
     let site: u64 = input.index_use_count;
     let result: bool8 = match {
-        slot >= input.path_segs.length -> {
+        slot >= input.path_segs.length || slot > 4294967295u64 -> {
             input.exhausted = true;
             false
         },
@@ -72,9 +72,9 @@ public machine operand(
     let result: u64 = match {
         size == 0 -> start,
         start > input.path_segs.length || size > input.path_segs.length - start || start > destination || size > destination - start || destination > input.path_segs.length ->
-            |codec|::CANONICAL_MAX_PATH_SEGS,
+            input.path_segs.length,
         !has_checked(@input.path_segs[start..start + size], size) -> start,
-        !copy_operand(input, start, size) -> |codec|::CANONICAL_MAX_PATH_SEGS,
+        !copy_operand(input, start, size) -> input.path_segs.length,
         _ -> destination
     };
     result
@@ -189,7 +189,7 @@ public machine measured_operand(
             let source: |codec|::PublishedStructArg = input.struct_args[argument];
             let first: u64 = operand(input, source.first_seg, source.seg_count);
             match {
-                first >= |codec|::CANONICAL_MAX_PATH_SEGS -> input.struct_args.length,
+                first >= input.path_segs.length || first > 4294967295u64 -> input.struct_args.length,
                 first == source.first_seg as u64 -> argument,
                 destination >= input.struct_args.length -> input.struct_args.length,
                 _ -> {

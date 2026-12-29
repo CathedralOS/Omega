@@ -166,7 +166,7 @@ public machine append_integer_argument(
         |types|::FixedArrayLength::Literal { value } -> {
             mutable bytes: [u8; 32];
             let length: u64 = format_integer_argument(@mutable bytes[..], value);
-            length > 0 && length <= bytes.length && |publish|::push_name_bytes(input, @bytes[0..length]) < |publish|::CANONICAL_MAX_NAMES
+            length > 0 && length <= bytes.length && |publish|::push_name_bytes(input, @bytes[0..length]) < input.name_pool.length && !input.exhausted
         },
         _ -> false
     };
@@ -199,7 +199,7 @@ public machine append_arguments(
                         let length: u64 = format_integer_argument(@mutable bytes[..], value);
                         match {
                             length == 0 || length > bytes.length -> false,
-                            |publish|::push_name_bytes(input, @bytes[0..length]) >= |publish|::CANONICAL_MAX_NAMES -> false,
+                            |publish|::push_name_bytes(input, @bytes[0..length]) >= input.name_pool.length || input.exhausted -> false,
                             _ -> append(pool, receiver, input, index + 1, count)
                         }
                     },

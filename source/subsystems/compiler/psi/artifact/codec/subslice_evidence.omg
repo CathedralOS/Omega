@@ -268,7 +268,7 @@ public machine push_suffix_guarded(
     let outcome: bool8 = match {
         machine_id == 0u64 || obligation == 0u64 || start == 0u64 || length == 0u64 || start == length -> false,
         !interval_ok && !guarded -> false,
-        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        input.evidence_seal_count >= input.evidence_seals.length -> false,
         _ -> {
             mutable payload: |integer|::Payload;
             payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
@@ -319,7 +319,7 @@ public machine push_range_guarded(
     let outcome: bool8 = match {
         end == length -> push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, guarded),
         machine_id == 0u64 || obligation == 0u64 || start == 0u64 || end == 0u64 || length == 0u64 || start == length -> false,
-        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        input.evidence_seal_count >= input.evidence_seals.length -> false,
         start == end -> {
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0i128, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);

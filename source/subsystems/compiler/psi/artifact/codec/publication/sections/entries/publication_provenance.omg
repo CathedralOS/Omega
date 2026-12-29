@@ -63,7 +63,7 @@ machine publish_provenance(
     metadata: @mutable |pub_entry|::PublishedEntryMetadata,
     prov_bfs: @mutable |provenance|::ProvBfsScratch
 ) -> bool8
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires input.machine_count <= input.machines.length
 {
     let outcome: bool8 = match {
         input.candidate_count != rows.length || rows.length > providers.length -> false,
@@ -98,14 +98,14 @@ machine populate_provenance(
     metadata: @mutable |pub_entry|::PublishedEntryMetadata,
     machine_index: u64
 ) -> bool8
-    requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires machine_index <= input.machine_count, input.machine_count <= input.machines.length
     terminates by input.machine_count - machine_index
 {
     let outcome: bool8 = match machine_index == input.machine_count {
         true -> true,
         false -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-            match spec.name_start <= |canon|::CANONICAL_MAX_NAMES && spec.name_len <= |canon|::CANONICAL_MAX_NAMES - spec.name_start {
+            match spec.name_start <= input.name_pool.length && spec.name_len <= input.name_pool.length - spec.name_start {
                 true -> {
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                     mutable empty_span: |source_text|::SourceSpan;

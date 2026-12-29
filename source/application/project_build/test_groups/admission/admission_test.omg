@@ -34,6 +34,20 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as scopes;
 
+machine open_pub(
+) -> |frontend|::ApplicationPublicationWorkspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let created: |frontend|::ApplicationPublicationWorkspaceCreateOutcome = |frontend|::application_publication_workspace_create();
+    transition created {
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
 public trait RegistrationTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
@@ -712,7 +726,7 @@ machine check_entries(
     check(unrelated != 0);
     let helper: u32 = machine_symbol(@$product_ws, "test_helper");
     check(left != 0 && right != 0 && helper != 0 && left != right);
-    mutable workspace: |frontend|::ApplicationPublicationWorkspace;
+    mutable workspace: |frontend|::ApplicationPublicationWorkspace = open_pub();
     mutable bytes: [u8; 32768];
     check(|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
     check(!|frontend|::publish_checked_application("left", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
@@ -873,6 +887,7 @@ machine check_entries(
         @mutable bytes[..]
     );
     check(!stale.ok && stale.written == 0);
+    |frontend|::application_publication_workspace_release(move workspace);
 }
 
 machine run_registrations_in_workspace(
@@ -896,7 +911,7 @@ machine run_registrations_in_workspace(
         },
         |installed|::SessionBuffersOutcome::Ok { buffers as owned_sb } -> {
             mutable session_buffers: |installed|::SessionBuffers = move owned_sb;
-            mutable workspace: |frontend|::ApplicationPublicationWorkspace;
+            mutable workspace: |frontend|::ApplicationPublicationWorkspace = open_pub();
             mutable bytes: [u8; 32768];
             let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(
                 issuer as u64,
@@ -918,7 +933,8 @@ machine run_registrations_in_workspace(
                     |installed|::release_session_buffers(move session_buffers);
                     crash Trap;
                 }
-            }
+            };
+            |frontend|::application_publication_workspace_release(move workspace);
         }
     };
 }
@@ -1149,7 +1165,7 @@ machine check_direct_selection(
     );
     let member: u32 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, "check"), |symbols|::KIND_STATE);
     let symbol: u32 = machine_symbol(product_ws, "direct");
-    mutable publication: |frontend|::ApplicationPublicationWorkspace;
+    mutable publication: |frontend|::ApplicationPublicationWorkspace = open_pub();
     mutable bytes: [u8; 32768];
     let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
         source,
@@ -1164,6 +1180,7 @@ machine check_direct_selection(
     check(result.ok && result.written > 0 && |fixture|::published_symbol(product_ws, result.entry_machine_id) == symbol);
     let app: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 2, product_ws, @mutable publication, @mutable bytes[..]);
     check(app.ok && app.written > 0 && |fixture|::published_symbol(product_ws, app.entry_machine_id) == machine_symbol(product_ws, "main"));
+    |frontend|::application_publication_workspace_release(move publication);
 }
 
 machine fill_descending_rows(

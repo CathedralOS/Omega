@@ -298,7 +298,7 @@ machine emit_projected_element_view_write(
             let index_value: u64 = |arenas_mod|::val_remap_at(arenas, b - 1);
             match {
                 declared == 0 || |collection_views|::scalar_slice(@typed.pool, type_id) -> invalid,
-                source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
+                source.access != |declaration|::ACCESS_MUTABLE_BORROW || source.id == 0 -> invalid,
                 index_instruction.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                 path.root != root || path.count == 0 || |arenas_mod|::value_places_at(arenas, root).storage != declared || |arenas_mod|::needs_value_at(arenas, root) ->
                     invalid,
@@ -382,7 +382,7 @@ machine emit_scalar_view_write(
             match {
                 bytes && tag != |structural|::OP_BYTE_SEQUENCE_LENGTH -> invalid,
                 !bytes && (declared == 0 || !|collection_views|::scalar_slice(@typed.pool, ty)) -> invalid,
-                source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
+                source.access != |declaration|::ACCESS_MUTABLE_BORROW || source.id == 0 -> invalid,
                 inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                 |checked_verdict|::index_minimum_length_at(verdict, slot) == 0 && limit == 0 -> invalid,
                 index_val == 0 || !|scalar_body|::same_type(|value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, b - 1)), measured.scalar_type) ->
@@ -485,7 +485,7 @@ machine emit_record_view_write(
                 declared == 0 || declared > workspace.input.structural_types.length || |collection_views|::scalar_slice(@typed.pool, type_id) || !|projection|::nominal(@typed.pool, instruction.type_id as u32) ->
                     invalid,
                 workspace.input.structural_types[declared - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
-                source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
+                source.access != |declaration|::ACCESS_MUTABLE_BORROW || source.id == 0 -> invalid,
                 instruction.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 place.id == 0 || place.id == source.id || place.access != |declaration|::ACCESS_OWNED || place.storage != declared -> invalid,
                 |checked_verdict|::index_minimum_length_at(verdict, slot) == 0 && limit == 0 -> invalid,
@@ -516,24 +516,53 @@ machine emit_record_view_write(
                         true -> invalid,
                         false -> {
                             mutable path: |projection|::Projection;
-                            path.segments[0] = |canonical_publish|::PublishedPathSeg {
-                                tag: |declaration|::SEG_RUNTIME_INDEX,
-                                u64_a: index_value,
-                                u64_b: obligation,
-                                ..
-                            };
-                            path.count = 1;
-                            mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
-                                state,
-                                |block_state|::increment_u64_clamped(state.next_op_id),
-                                |block_state|::increment_u64_clamped(state.next_value_id)
-                            );
-                            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
-                            |place_updates|::emit_replacement(typed, program, slot, |projection|::whole(source), @path, next, workspace, arenas)
+                            let seg_count: u64 = source.seg_count as u64;
+                            let first_seg: u64 = source.first_seg as u64;
+                            let copied_prefix: bool8 = copy_source_segments(@workspace.input.path_segs[..], first_seg, seg_count, @mutable path, 0u64);
+                            match !copied_prefix || seg_count >= path.segments.length {
+                                true -> invalid,
+                                false -> {
+                                    path.segments[seg_count] = |canonical_publish|::PublishedPathSeg {
+                                        tag: |declaration|::SEG_RUNTIME_INDEX,
+                                        u64_a: index_value,
+                                        u64_b: obligation,
+                                        ..
+                                    };
+                                    path.count = seg_count + 1u64;
+                                    mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    );
+                                    next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+                                    |place_updates|::emit_replacement(typed, program, slot, source.id, @path, next, workspace, arenas)
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    };
+    outcome
+}
+
+machine copy_source_segments(
+    source_segs: @[|canonical_publish|::PublishedPathSeg],
+    first: u64,
+    count: u64,
+    out_path: @mutable |projection|::Projection,
+    offset: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset
+{
+    let outcome: bool8 = match {
+        offset == count -> true,
+        count >= out_path.segments.length || first > source_segs.length || count > source_segs.length - first -> false,
+        _ -> {
+            out_path.segments[offset] = source_segs[first + offset];
+            copy_source_segments(source_segs, first, count, out_path, offset + 1u64)
         }
     };
     outcome

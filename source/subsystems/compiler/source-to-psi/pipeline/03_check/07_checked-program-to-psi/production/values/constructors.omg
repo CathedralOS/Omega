@@ -179,7 +179,7 @@ machine append_value(
                 scalar_value: value,
                 ..
             };
-            match place != 0 && argument_value < input.struct_args.length {
+            match place != 0 && argument_value < input.struct_args.length && argument_value <= 4294967295u64 {
                 true -> {
                     input.struct_args[argument_value] = |codec|::PublishedStructArg { place_id: place, access: |tags|::ACCESS_OWNED, .. };
                     input.struct_arg_count = argument_value + 1;

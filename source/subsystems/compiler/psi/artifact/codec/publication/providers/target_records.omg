@@ -20,23 +20,23 @@ public data Record [copy] {
     target_count: u64;
 }
 
-public data Layouts {
+public data Layouts<'storage> {
     count: u64;
-    records: [Record; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    records: @'storage mutable [Record];
     target_count: u64;
-    targets: [|selected|::RecordRealization; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    targets: @'storage mutable [|selected|::RecordRealization];
     field_count: u64;
-    schema_fields: [|selected|::SchemaField; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
-    storage: [|selected|::RequiredStorage; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    schema_fields: @'storage mutable [|selected|::SchemaField];
+    storage: @'storage mutable [|selected|::RequiredStorage];
     retired_count: u64;
-    retired: [u64; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    retired: @'storage mutable [u64];
     fragment_count: u64;
-    fragments: [|types|::BitFragmentRec; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    fragments: @'storage mutable [|types|::BitFragmentRec];
 }
 
-public data Prepared {
-    by_type: [u32; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
-    applications: [|selected|::RecordApplication; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+public data Prepared<'storage> {
+    by_type: @'storage mutable [u32];
+    applications: @'storage mutable [|selected|::RecordApplication];
 }
 
 machine prepare(
@@ -83,18 +83,23 @@ machine prepare(
                             _ -> {
                                 let policy: u32 = intern(input, scratch, row.policy_start, row.policy_len);
                                 let plan: u32 = intern(input, scratch, row.plan_start, row.plan_len);
-                                let id: u32 = (index + 1) as u32;
-                                scratch.layouts.by_type[slot] = id;
-                                scratch.layouts.applications[index] = |selected|::RecordApplication {
-                                    id: id,
-                                    record: record.id,
-                                    schema: source.id,
-                                    policy_identity: policy,
-                                    plan_identity: plan
-                                };
-                                match policy != 0 && plan != 0 {
-                                    true -> walk(input, scratch, index + 1),
-                                    false -> false
+                                match index < 4294967295u64 {
+                                    false -> false,
+                                    true -> {
+                                        let id: u32 = (index + 1) as u32;
+                                        scratch.layouts.by_type[slot] = id;
+                                        scratch.layouts.applications[index] = |selected|::RecordApplication {
+                                            id: id,
+                                            record: record.id,
+                                            schema: source.id,
+                                            policy_identity: policy,
+                                            plan_identity: plan
+                                        };
+                                        match policy != 0 && plan != 0 {
+                                            true -> walk(input, scratch, index + 1),
+                                            false -> false
+                                        }
+                                    }
                                 }
                             }
                         }

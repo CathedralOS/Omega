@@ -42,10 +42,10 @@ public machine prepare(
     surface: @[u8],
     base: u64,
     physical: Formals,
-    storage: Formals
+    storage: Formals,
+    names: @mutable [|wire|::ByteSpan]
 ) -> Pair {
-    mutable names: [|wire|::ByteSpan; 256];
-    let decoded: |header|::Decoded = |header|::decode_surface(surface, 0, 0, 0, @mutable names[..]);
+    let decoded: |header|::Decoded = |header|::decode_surface(surface, 0, 0, 0, names);
     let count: u64 = decoded.identity_count as u64;
     let outcome: Pair = match {
         decoded.code != |wire|::OK || count > names.length || decoded.value.receiver_count == 0 -> Pair { .. },
@@ -273,9 +273,19 @@ machine parameters(
 
 // A schema keeps its two references in local order. ABI definitions are
 // shared across schemas and must be written in ascending signature order.
-public data Catalog {
+public data Catalog<'storage> {
     count: u64;
-    rows: [Signature; 256];
+    rows: @'storage mutable [Signature];
+}
+
+public machine include_pair_slices(
+    rows: @mutable [Signature],
+    count: @mutable u64,
+    pool: @[u8],
+    pair: Pair
+) -> bool8 {
+    pair.first.id != 0 && pair.first.id < pair.second.id && pair.first.physical != pair.second.physical && include_slice(rows, count, pool, pair.first, 0)
+        && include_slice(rows, count, pool, pair.second, 0)
 }
 
 public machine include_pair(
@@ -283,34 +293,34 @@ public machine include_pair(
     pool: @[u8],
     pair: Pair
 ) -> bool8 {
-    pair.first.id != 0 && pair.first.id < pair.second.id && pair.first.physical != pair.second.physical && include(catalog, pool, pair.first, 0)
-        && include(catalog, pool, pair.second, 0)
+    include_pair_slices(@mutable catalog.rows[..], @mutable catalog.count, pool, pair)
 }
 
-machine include(
-    catalog: @mutable Catalog,
+machine include_slice(
+    rows: @mutable [Signature],
+    count: @mutable u64,
     pool: @[u8],
     key: Signature,
     slot: u64
 ) -> bool8
-    requires slot <= 256
-    terminates by 256 - slot
+    requires slot <= rows.length
+    terminates by rows.length - slot
 {
     let outcome: bool8 = match {
-        slot >= catalog.rows.length || catalog.count > catalog.rows.length -> false,
-        slot == catalog.count -> {
-            catalog.rows[slot] = key;
-            catalog.count = slot + 1;
+        slot >= rows.length || $count > rows.length -> false,
+        slot == $count -> {
+            rows[slot] = key;
+            $count = slot + 1;
             true
         },
         _ -> {
-            let current: Signature = catalog.rows[slot];
+            let current: Signature = rows[slot];
             match {
                 current.id == key.id -> agrees(pool, current, key),
-                current.id < key.id -> include(catalog, pool, key, slot + 1),
+                current.id < key.id -> include_slice(rows, count, pool, key, slot + 1),
                 _ -> {
-                    catalog.rows[slot] = key;
-                    include(catalog, pool, current, slot + 1)
+                    rows[slot] = key;
+                    include_slice(rows, count, pool, current, slot + 1)
                 }
             }
         }

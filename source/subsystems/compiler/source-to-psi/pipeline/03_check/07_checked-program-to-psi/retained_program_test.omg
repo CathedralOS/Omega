@@ -5,6 +5,8 @@ use {psi_artifact_codec}/publication/machines/graph/recursive_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine check(
     ok: bool8
@@ -21,36 +23,45 @@ machine check(
 }
 
 machine seal(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8]
 ) -> u64
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    check(workspace.input.retired_machines == workspace.input.machine_count && workspace.input.op_count == 0 && workspace.input.struct_op_count == 0
-        && workspace.input.blocks.count == 0);
-    let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
+    check(workspace.input.state.retired_machines == workspace.input.state.machine_count && workspace.input.state.op_count == 0 && workspace.input.state.struct_op_count == 0
+        && workspace.input.state.blocks_count == 0);
+    let written: |codec|::CanonicalPublishResult = |stage|::publish_arena_v4(workspace, bytes);
     check(written.ok && written.written != 0);
     written.written
 }
 
 public machine verify_progress(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8],
     expected: @[u8]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     _ = seal(workspace, bytes);
     mutable encoded: [u8; 48];
-    let end: u64 = |recursive_calls|::write(
-        @workspace.input.recursion,
-        @workspace.scratch.calls.progress,
-        @mutable encoded[..],
-        0,
-        workspace.input.machine_count
-    ).next_pos;
-    check(expected.length <= 12 && end == expected.length * 4 && end <= encoded.length);
-    check_words(@encoded[..end], expected, 0);
+    let end: u64 = write_progress(workspace, @mutable encoded[..]);
+    check(expected.length <= 12 && end == expected.length * 4);
+    match end <= encoded.length {
+        true -> check_words(@encoded[..end], expected, 0),
+        false -> {
+            crash Trap;
+        }
+    };
+
+    machine write_progress(
+        workspace: @mutable |stage|::CanonicalPublishArena,
+        encoded: @mutable [u8]
+    ) -> u64 {
+        mutable ws: |stage|::CanonicalPsiPublishWorkspace = |stage|::bind_workspace(workspace);
+        |recursive_calls|::write(@ws.input.recursion, @ws.scratch.calls.progress, encoded, 0, ws.input.machine_count).next_pos
+    }
 
     machine check_words(
         encoded: @[u8],
@@ -63,8 +74,6 @@ public machine verify_progress(
     {
         match slot < encoded.length {
             true -> {
-                // All test IDs and ordinals fit in the first byte of a
-                // little-endian u32. Check the other three bytes too.
                 let index: u64 = slot / 4;
                 let byte: u8 = match {
                     index >= expected.length -> {
@@ -82,10 +91,11 @@ public machine verify_progress(
 }
 
 machine read_appended(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8],
     decoded: @mutable [|scalar|::ScalarOperation]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let length: u64 = seal(workspace, bytes);
@@ -120,9 +130,10 @@ public machine verify_published_envelope(
 }
 
 public machine verify_scalar(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable decoded: [|scalar|::ScalarOperation; 16];
@@ -131,40 +142,43 @@ public machine verify_scalar(
 }
 
 public machine verify_structural(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable decoded: [|scalar|::ScalarOperation; 16];
     read_appended(workspace, bytes, @mutable decoded[..]);
-    // The wire reader normalizes a scalar call with a borrowed record to
-    // SCALAR_CALL and records the structural arguments separately.
     check(decoded[1].kind == |scalar|::SCALAR_CALL && decoded[1].callee == 2 && decoded[1].record_arguments.count == 1);
 }
 
 public machine verify_parameter_result_bound(
-    workspace: @|stage|::CanonicalPsiPublishWorkspace,
+    workspace: @|stage|::CanonicalPublishArena,
     bound: i128
 )
     crashes? Trap
 {
-    check(workspace.input.machines[0].contract_require_count == 1 && workspace.input.machines[0].contract_ensure_count == 1);
-    let premise: |facts|::ScalarContractProp = workspace.input.contract_requires[0];
-    let conclusion: |facts|::ScalarContractProp = workspace.input.contract_ensures[0];
+    let machines: @[|codec|::PublishedMachineSpec] = |dynamic_buffer|::as_slice::<|codec|::PublishedMachineSpec>(@workspace.input.core.machines);
+    let reqs: @[|facts|::ScalarContractProp] = |dynamic_buffer|::as_slice::<|facts|::ScalarContractProp>(@workspace.input.body_b.contract_requires);
+    let enss: @[|facts|::ScalarContractProp] = |dynamic_buffer|::as_slice::<|facts|::ScalarContractProp>(@workspace.input.body_b.contract_ensures);
+    check(machines.length > 0 && reqs.length > 0 && enss.length > 0);
+    check(machines[0].contract_require_count == 1 && machines[0].contract_ensure_count == 1);
+    let premise: |facts|::ScalarContractProp = reqs[0];
+    let conclusion: |facts|::ScalarContractProp = enss[0];
     check(premise.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && premise.left_value_id == 1 && premise.right_value_id == 0 && premise.right_literal == bound);
     check(conclusion.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && conclusion.left_value_id == 2 && conclusion.right_value_id == 0 && conclusion.right_literal == bound);
 }
 
 public machine verify_appended_guarantee(
-    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    workspace: @mutable |stage|::CanonicalPublishArena,
     bytes: @mutable [u8]
 )
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // Only the appended literal producer can own this guarantee. Attaching
-    // it to the existing unit entry or the forwarding call prevents sealing.
-    check(workspace.input.machines[1].contract_ensure_count == 1 && workspace.input.machines[0].contract_ensure_count == 0 && workspace.input.machines[2].contract_ensure_count == 0);
+    let machines: @[|codec|::PublishedMachineSpec] = |dynamic_buffer|::as_slice::<|codec|::PublishedMachineSpec>(@workspace.input.core.machines);
+    check(machines.length >= 3 && machines[1].contract_ensure_count == 1 && machines[0].contract_ensure_count == 0 && machines[2].contract_ensure_count == 0);
     mutable decoded: [|scalar|::ScalarOperation; 16];
     read_appended(workspace, bytes, @mutable decoded[..]);
     check(decoded[0].kind == |scalar|::INTEGER_CONSTANT && decoded[0].constant == 4);

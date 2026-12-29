@@ -38,7 +38,7 @@ public machine test_forward_calls_and_late_refusal(
             |checks|::require_true(workspace.lowered.wave_start == 256 && workspace.lowered.wave_end == 257);
             |checks|::require_true(workspace.lowered.total_instructions > workspace.lowered.inst_count as u64);
             |checks|::require_true(workspace.verdict.wave_instruction_base >= 256);
-            |checks|::require_true(publication.input.retired_machines == 257 && publication.input.op_count == 0 && publication.input.blocks.count == 0);
+            |checks|::require_true(publication.input.state.retired_machines == 257 && publication.input.state.op_count == 0 && publication.input.state.blocks_count == 0);
         }
     };
     // A closed division would be refused in preparation before any wave.
@@ -56,7 +56,7 @@ public machine test_forward_calls_and_late_refusal(
             );
             |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
             |checks|::require_true(workspace.verdict.refusal.kind == |frontend|::STAGE06_REFUSAL_DIV_BY_ZERO && workspace.verdict.refusal.machine_index == 257);
-            |checks|::require_true(publication.input.retired_machines == 256);
+            |checks|::require_true(publication.input.state.retired_machines == 256);
         }
     };
     |frontend|::stage06_workspace_release(move workspace);

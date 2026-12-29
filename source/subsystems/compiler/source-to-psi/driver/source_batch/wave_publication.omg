@@ -25,7 +25,7 @@ public machine check_and_append(
     checker: @mutable |checking|::MachineCheckScratch,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     ownership: @|stage07|::CanonicalPublicationCustody,
-    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
+    publication: @mutable |stage07|::CanonicalPublishArena,
     stream: @mutable |stage07|::WaveStream,
     names: @mutable |build_requests|::CompanionNamePools,
     terms: u64

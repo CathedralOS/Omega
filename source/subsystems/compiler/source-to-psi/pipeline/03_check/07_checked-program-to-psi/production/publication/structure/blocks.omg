@@ -250,7 +250,7 @@ machine translate_block(
     let output_block_slot: u64 = workspace.input.blocks.count;
     let outcome: |block_state|::MachineBlockState = match {
         ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
-        output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        output_block_slot >= workspace.input.blocks.rows.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         inst_count != 0 && inst_base < program.insts.length && inst_base < arenas.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, |arenas_mod|::value_places_at(arenas, inst_base), @mutable roots, @mutable arenas.ownership) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         !mark_decomposed_places(program, inst_base, 0u64, inst_count, arenas) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -306,7 +306,7 @@ machine translate_block(
                                 && |typed_table|::is_erased_data_type(typed, |lowered_ir|::insts_at(program, (source as u64) -| 1).type_id as u32)),
                         _ -> value != 0 && |scalar_body|::same_type(scalar_type, shape.carrier)
                     };
-                    match valid && |cleanup|::return_discards(
+                    match output_block_slot < workspace.input.blocks.rows.length && valid && |cleanup|::return_discards(
                             @mutable workspace.input,
                             @roots,
                             @mutable arenas.ownership,
@@ -484,10 +484,11 @@ machine emit_external_exit(
     ops_state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
-    requires output_block_slot < |scalar_body|::MAX_BLOCKS
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
 {
     let ext_slot: u64 = workspace.input.external_exit_count;
-    let outcome: |block_state|::MachineBlockState = match ext_slot >= |canonical_publish|::CANONICAL_MAX_EXTERNAL_EXITS {
+    let outcome: |block_state|::MachineBlockState = match ext_slot >= workspace.input.external_exits.length {
         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         false -> {
             let edge_id: u64 = ops_state.next_edge_id;
@@ -529,10 +530,11 @@ machine finish_jump_exit(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires output_block_slot < |scalar_body|::MAX_BLOCKS
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
 {
     let argument_start: u64 = workspace.input.arg_count;
-    let outcome: |block_state|::MachineBlockState = match has_jump_arg && argument_start >= |canonical_publish|::CANONICAL_MAX_ARGS {
+    let outcome: |block_state|::MachineBlockState = match has_jump_arg && argument_start >= workspace.input.args.length {
         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         false -> {
             let jump_argument_count: u64 = match has_jump_arg {
@@ -586,7 +588,8 @@ machine finish_branch_exit(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState
-    requires output_block_slot < |scalar_body|::MAX_BLOCKS
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
 {
     let true_edge: u64 = ops_state.next_edge_id;
     let false_edge: u64 = |block_state|::increment_u64_clamped(true_edge);
@@ -629,7 +632,8 @@ machine finish_crash_exit(
     ops_state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
-    requires output_block_slot < |scalar_body|::MAX_BLOCKS
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
 {
     let crash_cause: u8 = match (lowered_block.term_val_a == |lowered_ir|::CRASH_TRAP) {
         true -> |crash_routes|::CRASH_CAUSE_TRAP,

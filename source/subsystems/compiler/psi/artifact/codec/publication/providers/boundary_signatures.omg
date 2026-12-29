@@ -33,8 +33,8 @@ public machine publish(
         input: @mutable |canon|::CanonicalPublishInput,
         slot: u64
     ) -> bool8
-        requires slot <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-        terminates by |canon|::CANONICAL_MAX_BOUNDARY_MACHINES - slot
+        requires slot <= input.boundary_machines.length
+        terminates by input.boundary_machines.length - slot
     {
         let outcome: bool8 = match {
             slot == input.boundary_machine_count -> true,
@@ -142,8 +142,8 @@ machine arguments(
     scalars: u64,
     structural: u64
 ) -> bool8
-    requires ordinal <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
-    terminates by |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - ordinal
+    requires ordinal <= input.boundary_param_order.length
+    terminates by input.boundary_param_order.length - ordinal
 {
     let order: u64 = row.first_param_order +| ordinal;
     let position: u64 = first +| ordinal;
@@ -151,7 +151,7 @@ machine arguments(
     let right: u64 = row.first_struct_param +| structural;
     let outcome: bool8 = match {
         ordinal == row.param_order_count -> scalars == row.scalar_param_count && structural == row.struct_param_count,
-        ordinal >= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER -> false,
+        ordinal >= input.boundary_param_order.length -> false,
         order >= input.boundary_param_order_count || order >= input.boundary_param_order.length || position >= input.interfaces.calling.parameters.length ->
             false,
         _ -> {

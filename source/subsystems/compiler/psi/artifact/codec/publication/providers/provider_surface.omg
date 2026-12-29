@@ -46,6 +46,16 @@ public data NativePublication [copy] {
     case Published(commitment: [u8; 32]);
 }
 
+public data SurfaceScratch<'storage> {
+    id_starts: @'storage mutable [u64];
+    id_lens: @'storage mutable [u64];
+    id_pool: @'storage mutable [u8];
+    order: @'storage mutable [u32];
+    spans: @'storage mutable [|wire|::ByteSpan];
+    methods: @'storage mutable [Method];
+    indices: @'storage mutable [u32];
+}
+
 // Parameters stay in declaration order. The reach set occupies the rest
 // of the span pool until the next method is appended.
 public machine declare_native_method(
@@ -104,6 +114,7 @@ machine declared_type_signature(
 // after all schema rows and receiver text have been successfully retained.
 public machine publish_native(
     input: @mutable |canon|::CanonicalPublishInput,
+    surface_scratch: @mutable SurfaceScratch,
     boundary: u64,
     service: u64,
     owner: TextSpan,
@@ -112,11 +123,12 @@ public machine publish_native(
     roster: @mutable [NativeMethod]
 ) -> NativePublication {
     mutable zero_package: [u8; 32];
-    publish_native_with_package(input, boundary, service, owner, zero_package, text, spans, roster)
+    publish_native_with_package(input, surface_scratch, boundary, service, owner, zero_package, text, spans, roster)
 }
 
 public machine publish_native_with_package(
     input: @mutable |canon|::CanonicalPublishInput,
+    surface_scratch: @mutable SurfaceScratch,
     boundary: u64,
     service: u64,
     owner: TextSpan,
@@ -126,7 +138,7 @@ public machine publish_native_with_package(
     roster: @mutable [NativeMethod]
 ) -> NativePublication {
     let result: |commitment|::DeclaredTypeSignatureResult = |service|::closed_declaration(owner, roster, spans, text);
-    let published: bool8 = result.ok && write_native_schema(input, boundary, service, view(text, owner), package_key, text, spans, @roster[..]);
+    let published: bool8 = result.ok && write_native_schema(input, surface_scratch, boundary, service, view(text, owner), package_key, text, spans, @roster[..]);
     transition published {
         true -> NativePublication::Published { commitment: result.digest },
         false -> NativePublication::Invalid
@@ -221,6 +233,7 @@ public machine append_parameter(
 
 public machine publish_fused(
     input: @mutable |canon|::CanonicalPublishInput,
+    surface_scratch: @mutable SurfaceScratch,
     target: @[u8],
     owner: @[u8],
     key: [u8; 32],
@@ -235,7 +248,7 @@ public machine publish_fused(
     let outcome: bool8 = match {
         work.arity > parameters.length || work.arity > indices.length || work.used > text.length || work.count > methods.length -> false,
         _ -> {
-            let used: u64 = encode(encoded, owner, key, @text[..work.used], @parameters[..work.arity], indices, @methods[..work.count]);
+            let used: u64 = encode(encoded, surface_scratch, owner, key, @text[..work.used], @parameters[..work.arity], indices, @methods[..work.count]);
             match {
                 used == 0 || used > encoded.length -> false,
                 _ ->
@@ -349,7 +362,7 @@ machine retain_sources(
         value: @[u8]
     ) -> |wire|::ByteSpan {
         let start: u64 = |canon|::push_name_bytes(input, value);
-        transition start < |canon|::CANONICAL_MAX_NAMES {
+        transition start != |canon|::NAME_PUSH_FAILED && start <= input.name_pool.length && value.length <= input.name_pool.length - start {
             true -> |wire|::ByteSpan { start: start, len: value.length },
             false -> |wire|::ByteSpan { .. }
         }
@@ -648,6 +661,7 @@ machine write_method(
 
 public machine encode(
     output: @mutable [u8],
+    scratch: @mutable SurfaceScratch,
     owner: @[u8],
     package_key: [u8; 32],
     text: @[u8],
@@ -655,24 +669,42 @@ public machine encode(
     parameter_ids: @mutable [u32],
     methods: @[Method]
 ) -> u64 {
-    mutable id_starts: [u64; |identities|::MAX_PROVIDER_IDENTITIES];
-    mutable id_lens: [u64; |identities|::MAX_PROVIDER_IDENTITIES];
-    mutable id_pool: [u8; |identities|::MAX_PROVIDER_POOL_BYTES];
+    encode_slices(
+        output,
+        @mutable scratch.id_starts[..],
+        @mutable scratch.id_lens[..],
+        @mutable scratch.id_pool[..],
+        @mutable scratch.order[..],
+        @mutable scratch.spans[..],
+        owner,
+        package_key,
+        text,
+        parameters,
+        parameter_ids,
+        methods
+    )
+}
+
+machine encode_slices(
+    output: @mutable [u8],
+    id_starts: @mutable [u64],
+    id_lens: @mutable [u64],
+    id_pool: @mutable [u8],
+    order: @mutable [u32],
+    spans: @mutable [|wire|::ByteSpan],
+    owner: @[u8],
+    package_key: [u8; 32],
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @mutable [u32],
+    methods: @[Method]
+) -> u64 {
     mutable cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
-    let name: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable id_starts[..],
-        @mutable id_lens[..],
-        @mutable id_pool[..],
-        @mutable cursors,
-        owner
-    );
-    mutable order: [u32; |identities|::MAX_PROVIDER_IDENTITIES];
-    mutable spans: [|wire|::ByteSpan; |identities|::MAX_PROVIDER_IDENTITIES];
+    let name: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(id_starts, id_lens, id_pool, @mutable cursors, owner);
     let total_count: u64 = methods.length;
     let outcome: u64 = match {
-        owner.length == 0 || name.raw == 0 || total_count == 0 || total_count > order.length -> 0,
-        !intern(text, parameters, parameter_ids, methods, @mutable id_starts[..], @mutable id_lens[..], @mutable id_pool[..], @mutable cursors, @mutable order[..], 0) ->
-            0,
+        owner.length == 0 || name.raw == 0 || total_count == 0 || total_count > order.length || total_count > 4294967295u64 -> 0,
+        !intern(text, parameters, parameter_ids, methods, id_starts, id_lens, id_pool, @mutable cursors, order, 0) -> 0,
         cursors.count > spans.length || cursors.count > id_starts.length || cursors.count > id_lens.length || cursors.pool_len > id_pool.length || !fill(@id_starts[..], @id_lens[..], @mutable spans[..cursors.count], 0) ->
             0,
         _ -> {
@@ -747,6 +779,7 @@ machine fill(
 // carries the package in the name itself.
 machine write_native_schema(
     input: @mutable |canon|::CanonicalPublishInput,
+    surface_scratch: @mutable SurfaceScratch,
     boundary: u64,
     service: u64,
     owner: @[u8],
@@ -759,11 +792,10 @@ machine write_native_schema(
     let start: u64 = input.name_len;
     let slot: u64 = boundary -| 1;
     let receiver: u64 = service -| 1;
-    mutable methods: [Method; MAX_METHODS];
     let outcome: bool8 = match {
         boundary == 0 || slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
         service == 0 || receiver >= input.service_count || receiver >= input.services.length -> false,
-        index >= input.interfaces.schemas.length || start > input.name_pool.length || roster.length > methods.length -> false,
+        index >= input.interfaces.schemas.length || start > input.name_pool.length || roster.length > surface_scratch.methods.length -> false,
         _ -> {
             let member: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
             let instance: |canon|::PublishedServiceSpec = input.services[receiver];
@@ -773,11 +805,24 @@ machine write_native_schema(
                 instance.parent_count != 0 || owner.length == 0 || owner.length > input.name_pool.length - start -> false,
                 _ -> {
                     let application: |bytes|::WriteResult = |bytes|::write_bytes(@mutable input.name_pool[..], start, owner);
-                    collect_native(roster, @mutable methods[..], 0);
-                    mutable indices: [u32; MAX_TEXT_BYTES];
+                    collect_native(roster, @mutable surface_scratch.methods[..], 0);
                     let body: u64 = application.next_pos;
                     let used: u64 = match application.ok && body <= input.name_pool.length {
-                        true -> encode(@mutable input.name_pool[body..], owner, package_key, text, spans, @mutable indices[..], @methods[..roster.length]),
+                        true ->
+                            encode_slices(
+                                @mutable input.name_pool[body..],
+                                @mutable surface_scratch.id_starts[..],
+                                @mutable surface_scratch.id_lens[..],
+                                @mutable surface_scratch.id_pool[..],
+                                @mutable surface_scratch.order[..],
+                                @mutable surface_scratch.spans[..],
+                                owner,
+                                package_key,
+                                text,
+                                spans,
+                                @mutable surface_scratch.indices[..],
+                                @surface_scratch.methods[..roster.length]
+                            ),
                         false -> 0
                     };
                     match used > 0 && body <= input.name_pool.length && used <= input.name_pool.length - body {

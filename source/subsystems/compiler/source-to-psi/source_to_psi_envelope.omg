@@ -1,4 +1,3 @@
-use {system}/virtual_memory/pages.omg as vm_pages;
 use driver/source_batch/wave_publication.omg;
 use driver/source_batch/program_waves.omg;
 use driver/source_batch/complexity.omg;
@@ -845,7 +844,8 @@ public data Stage06Workspace [linear] {
     prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable;
     lowered: |lowered_program|::LoweredProgram;
     verdict: |cverdict|::CheckedProgramVerdict;
-    product: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>;
+    product: |stage07_canonical|::OptionalPublishArena;
+    absent_product: |stage07_canonical|::OptionalPublishArena;
     analysis: |dynamic_buffer|::DynamicBuffer<|complexity|::ExtractionWorkspace>;
     product_ready: bool8;
     product_diagnostic: PublicationDiagnostic;
@@ -922,8 +922,8 @@ machine finish_stage06_workspace_create(
                     Stage06WorkspaceCreateOutcome::Failed
                 },
                 |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
-                    match |vm_pages|::allocate_empty_zeroed::<CanonicalPsiartWorkspace>() {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|complexity|::ExtractionWorkspace>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
                             |cverdict|::verdict_release(move verdict);
                             |lowered_program|::lowered_program_release(move lowered);
                             |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
@@ -932,33 +932,21 @@ machine finish_stage06_workspace_create(
                             |syntax|::parsed_text_release(move parsed);
                             Stage06WorkspaceCreateOutcome::Failed
                         },
-                        |vm_pages|::ZeroedAllocation::Ready { storage } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|complexity|::ExtractionWorkspace>(0) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move storage);
-                                    |cverdict|::verdict_release(move verdict);
-                                    |lowered_program|::lowered_program_release(move lowered);
-                                    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
-                                    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
-                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
-                                    |syntax|::parsed_text_release(move parsed);
-                                    Stage06WorkspaceCreateOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
-                                    Stage06WorkspaceCreateOutcome::Ok {
-                                        workspace: Stage06Workspace {
-                                            parsed: move parsed,
-                                            resolved: move resolved,
-                                            typed: move typed,
-                                            prepared: move prepared,
-                                            lowered: move lowered,
-                                            verdict: move verdict,
-                                            product: move storage,
-                                            analysis: move buffer,
-                                            product_ready: false,
-                                            product_diagnostic: PublicationDiagnostic { .. }
-                                        }
-                                    }
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                            Stage06WorkspaceCreateOutcome::Ok {
+                                workspace: Stage06Workspace {
+                                    parsed: move parsed,
+                                    resolved: move resolved,
+                                    typed: move typed,
+                                    prepared: move prepared,
+                                    lowered: move lowered,
+                                    verdict: move verdict,
+                                    product: |stage07_canonical|::OptionalPublishArena::Absent,
+                                    absent_product: |stage07_canonical|::OptionalPublishArena::Absent,
+                                    analysis: move buffer,
+                                    product_ready: false,
+                                    product_diagnostic: PublicationDiagnostic { .. }
+                                }
                             }
                     }
             }
@@ -980,11 +968,13 @@ public machine stage06_workspace_release(
         lowered,
         verdict,
         product,
+        absent_product,
         analysis,
         ..
     } = move workspace;
     |dynamic_buffer|::release::<|complexity|::ExtractionWorkspace>(move analysis);
-    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move product);
+    |stage07_canonical|::release_optional_arena(move absent_product);
+    |stage07_canonical|::release_optional_arena(move product);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move lowered);
     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
@@ -1472,12 +1462,11 @@ public machine admitted(
 // later selection.
 public machine product_columns(
     workspace: @Stage06Workspace
-) -> @[CanonicalPsiartWorkspace] {
-    let columns: @[CanonicalPsiartWorkspace] = |vm_pages|::as_slice::<CanonicalPsiartWorkspace>(@workspace.product);
+) -> @|stage07_canonical|::OptionalPublishArena {
     let available: bool8 = workspace.product_ready && |stage06_check|::is_admitted(@workspace.verdict);
     transition available {
-        true -> columns,
-        false -> @columns[..0]
+        true -> @workspace.product,
+        false -> @workspace.absent_product
     }
 }
 
@@ -1533,12 +1522,12 @@ public machine bind_product_owner(
 }
 
 machine replace_product_workspace(
-    slot: @mutable |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>,
-    replacement: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>
-) -> |vm_pages|::PageBuffer<CanonicalPsiartWorkspace>
+    slot: @mutable |stage07_canonical|::OptionalPublishArena,
+    replacement: |stage07_canonical|::OptionalPublishArena
+) -> |stage07_canonical|::OptionalPublishArena
     reaches none
 {
-    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = move $slot;
+    let previous: |stage07_canonical|::OptionalPublishArena = move $slot;
     $slot = move replacement;
     previous
 }
@@ -1548,14 +1537,17 @@ machine ensure_product_workspace(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    let outcome: bool8 = match workspace.product.count == 1u64 {
+    let outcome: bool8 = match workspace.product in |stage07_canonical|::OptionalPublishArena::Present {
         true -> true,
         false ->
-            match |vm_pages|::allocate_zeroed::<CanonicalPsiartWorkspace>(1u64) {
-                |vm_pages|::ZeroedAllocation::Failed -> false,
-                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
-                    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = replace_product_workspace(@mutable workspace.product, move storage);
-                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move previous);
+            match |stage07_canonical|::create_arena() {
+                |stage07_canonical|::CreateArenaOutcome::Failed -> false,
+                |stage07_canonical|::CreateArenaOutcome::Ok { arena } -> {
+                    let previous: |stage07_canonical|::OptionalPublishArena = replace_product_workspace(
+                        @mutable workspace.product,
+                        |stage07_canonical|::OptionalPublishArena::Present { arena: move arena }
+                    );
+                    |stage07_canonical|::release_optional_arena(move previous);
                     true
                 }
             }
@@ -1673,17 +1665,11 @@ public machine stage06_release_product(
     reaches |vmem|::OsPageMemory
 {
     workspace.product_ready = false;
-    match workspace.product.count == 0u64 {
-        true -> {},
-        false ->
-            match |vm_pages|::allocate_empty_zeroed::<CanonicalPsiartWorkspace>() {
-                |vm_pages|::ZeroedAllocation::Failed -> {},
-                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
-                    let previous: |vm_pages|::PageBuffer<CanonicalPsiartWorkspace> = replace_product_workspace(@mutable workspace.product, move storage);
-                    |vm_pages|::release_plain::<CanonicalPsiartWorkspace>(move previous);
-                }
-            }
-    };
+    let previous: |stage07_canonical|::OptionalPublishArena = replace_product_workspace(
+        @mutable workspace.product,
+        |stage07_canonical|::OptionalPublishArena::Absent
+    );
+    |stage07_canonical|::release_optional_arena(move previous);
 }
 
 public machine stage_product_waves(
@@ -1719,18 +1705,17 @@ public machine stage_product_waves(
         false ->
             match !ensure_product_workspace(workspace) {
                 true -> false,
-                false -> {
-                    let columns: @mutable [CanonicalPsiartWorkspace] = |vm_pages|::as_mut_slice::<CanonicalPsiartWorkspace>(@mutable workspace.product);
-                    match columns.length != 1 {
-                        true -> false,
-                        false ->
+                false ->
+                    match @mutable workspace.product {
+                        |stage07_canonical|::OptionalPublishArena::Absent -> false,
+                        |stage07_canonical|::OptionalPublishArena::Present { arena as product_arena } ->
                             match |stage07_canonical|::begin_waves(
                                     @workspace.lowered,
                                     @ownership,
                                     0,
                                     |typed_syntax_side_table|::TYPE_NONE,
                                     |stage07_canonical|::CallablePurpose::Product,
-                                    @mutable columns[0]
+                                    @mutable product_arena
                                 ) {
                                 |stage07_canonical|::WaveStart::Refused { .. } -> false,
                                 |stage07_canonical|::WaveStart::Ready { stream } -> {
@@ -1758,7 +1743,7 @@ public machine stage_product_waves(
                                                 @mutable scratch.machine,
                                                 @mutable workspace.verdict,
                                                 @ownership,
-                                                @mutable columns[0],
+                                                @mutable product_arena,
                                                 @mutable names,
                                                 @mutable active,
                                                 |dynamic_buffer|::as_mut_slice::<|complexity|::ExtractionWorkspace>(@mutable workspace.analysis),
@@ -1780,14 +1765,13 @@ public machine stage_product_waves(
                                                 @workspace.lowered,
                                                 @workspace.verdict,
                                                 @ownership,
-                                                @mutable columns[0],
+                                                @mutable product_arena,
                                                 move active
                                             ).ok
                                     }
                                 }
                             }
                     }
-                }
             }
     };
     match ready {
@@ -1917,7 +1901,46 @@ public machine check_refusal_kind(
     refusal.kind
 }
 
-public data CanonicalPsiartWorkspace = |stage07_canonical|::CanonicalPsiPublishWorkspace;
+public data CanonicalPsiartWorkspace = |stage07_canonical|::CanonicalPublishArena;
+
+public data CanonicalPsiartWorkspaceCreateOutcome {
+    case Ok(workspace: CanonicalPsiartWorkspace);
+    case Failed;
+}
+
+public machine canonical_psiart_workspace_create(
+) -> CanonicalPsiartWorkspaceCreateOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: CanonicalPsiartWorkspaceCreateOutcome = match |stage07_canonical|::create_arena() {
+        |stage07_canonical|::CreateArenaOutcome::Failed -> CanonicalPsiartWorkspaceCreateOutcome::Failed,
+        |stage07_canonical|::CreateArenaOutcome::Ok { arena } -> CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace: move arena }
+    };
+    outcome
+}
+
+public machine canonical_psiart_workspace_release(
+    workspace: CanonicalPsiartWorkspace
+)
+    reaches |vmem|::OsPageMemory
+{
+    |stage07_canonical|::release_arena(move workspace);
+}
+
+public machine ensure_scratch_input_for_program(
+    workspace: @mutable CanonicalPsiartWorkspace,
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    |stage07_canonical|::ensure_scratch_input_for_program(workspace, program)
+}
+
+public machine bind_target_input(
+    workspace: @mutable CanonicalPsiartWorkspace
+) -> |stage07_canonical|::NativePublicationInput {
+    |stage07_canonical|::bind_input(workspace)
+}
 
 public data CanonicalPsiartResult [copy] {
     ok: bool8;
@@ -1937,6 +1960,7 @@ public machine compile_source_to_canonical_psiart_v4(
     publish_workspace: @mutable CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiartResult
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     workspace.verdict.admitted = false;
@@ -3754,9 +3778,40 @@ machine supported_expressions(
 }
 
 // Keep the stage-specific publication tables behind the frontend's API.
-public data ApplicationPublicationWorkspace {
+public data ApplicationPublicationWorkspace [linear] {
     preflight: ApplicationPreflight;
     publication: CanonicalPsiartWorkspace;
+}
+
+public data ApplicationPublicationWorkspaceCreateOutcome {
+    case Ok(workspace: ApplicationPublicationWorkspace);
+    case Failed;
+}
+
+public machine application_publication_workspace_create(
+) -> ApplicationPublicationWorkspaceCreateOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: ApplicationPublicationWorkspaceCreateOutcome = match |stage07_canonical|::create_arena() {
+        |stage07_canonical|::CreateArenaOutcome::Failed -> ApplicationPublicationWorkspaceCreateOutcome::Failed,
+        |stage07_canonical|::CreateArenaOutcome::Ok { arena } ->
+            ApplicationPublicationWorkspaceCreateOutcome::Ok {
+                workspace: ApplicationPublicationWorkspace {
+                    preflight: ApplicationPreflight::Entry,
+                    publication: move arena
+                }
+            }
+    };
+    outcome
+}
+
+public machine application_publication_workspace_release(
+    workspace: ApplicationPublicationWorkspace
+)
+    reaches |vmem|::OsPageMemory
+{
+    let { publication, .. } = move workspace;
+    |stage07_canonical|::release_arena(move publication);
 }
 
 public data PublicationDiagnostic [copy] {
@@ -3784,18 +3839,17 @@ public machine publication_diagnostic(
 public machine product_publication_diagnostic(
     workspace: @Stage06Workspace
 ) -> PublicationDiagnostic {
-    let columns: @[CanonicalPsiartWorkspace] = |vm_pages|::as_slice::<CanonicalPsiartWorkspace>(@workspace.product);
-    transition columns.length == 1u64 {
-        true ->
+    transition @workspace.product {
+        |stage07_canonical|::OptionalPublishArena::Present { arena } ->
             PublicationDiagnostic {
-                step: columns[0].diagnostic_step,
-                code: columns[0].diagnostic_code,
-                machine_slot: columns[0].diagnostic_machine,
-                symbol: columns[0].diagnostic_symbol,
-                inst: columns[0].diagnostic_inst,
-                op: columns[0].diagnostic_op
+                step: arena.diagnostic_step,
+                code: arena.diagnostic_code,
+                machine_slot: arena.diagnostic_machine,
+                symbol: arena.diagnostic_symbol,
+                inst: arena.diagnostic_inst,
+                op: arena.diagnostic_op
             },
-        false -> workspace.product_diagnostic
+        |stage07_canonical|::OptionalPublishArena::Absent -> workspace.product_diagnostic
     }
 }
 
@@ -3804,7 +3858,7 @@ public machine product_publication_diagnostic(
 public machine build_request_sites(
     workspace: @ApplicationPublicationWorkspace
 ) -> @|build_requests|::Companions {
-    @workspace.publication.boundaries.requests
+    |stage07_canonical|::build_request_sites(@workspace.publication)
 }
 
 public machine published_native_binding_count(
@@ -3816,21 +3870,13 @@ public machine published_native_binding_count(
 public machine published_bindings(
     workspace: @ApplicationPublicationWorkspace
 ) -> @[|build_bindings|::Published] {
-    let count: u64 = workspace.publication.published_native_binding_count;
-    transition count <= workspace.publication.published_native_bindings.length {
-        true -> @workspace.publication.published_native_bindings[..count],
-        false -> @workspace.publication.published_native_bindings[..0]
-    }
+    |stage07_canonical|::published_bindings(@workspace.publication)
 }
 
 public machine published_names(
     workspace: @ApplicationPublicationWorkspace
 ) -> @[u8] {
-    let length: u64 = workspace.publication.published_native_bytes_used;
-    transition length <= workspace.publication.published_native_bytes.length {
-        true -> @workspace.publication.published_native_bytes[..length],
-        false -> @workspace.publication.published_native_bytes[..0]
-    }
+    |stage07_canonical|::published_names(@workspace.publication)
 }
 
 public data ApplicationPublication [copy] {
@@ -3874,10 +3920,10 @@ public machine publish_selected_layout(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    publish_workspace.publication.boundaries.requests.entry_id = 0;
-    publish_workspace.publication.application_target = 0;
+    |stage07_canonical|::clear_application_request(@mutable publish_workspace.publication);
     let selection: |typed_syntax_side_table|::RecordLayoutSelection = |typed_syntax_side_table|::select_record_layout(
         @workspace.resolved,
         @workspace.typed.pool,
@@ -3922,6 +3968,7 @@ machine publish_callable(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
@@ -3955,6 +4002,7 @@ public machine publish_checked_cli_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     publish_workspace.preflight = ApplicationPreflight::Entry;
@@ -3999,6 +4047,7 @@ public machine stage_checked_application(
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let entries: [|tests|::Entry; 0] = [];
@@ -4012,6 +4061,7 @@ public machine publish_checked_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let entries: [|tests|::Entry; 0] = [];
@@ -4122,6 +4172,7 @@ public machine publish_checked_adapter(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let entry: AdapterEntry = adapter_entry(source, binding, requirement, symbol, adapter, workspace);
@@ -4142,6 +4193,7 @@ public machine publish_checked_imported_adapter(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let outcome: ApplicationPublication = match target == 0 {
@@ -4164,6 +4216,7 @@ machine publish_adapter_entry(
     publication: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let outcome: ApplicationPublication = match entry.adapter == 0 {
@@ -4207,6 +4260,7 @@ machine publish_checked_test_into(
     entries: @mutable [|tests|::Entry],
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let slot: u64 = (symbol as u64) -| 1;
@@ -4297,6 +4351,7 @@ machine publish_checked_imported_test_into(
     entries: @mutable [|tests|::Entry],
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let refused: ApplicationPublication = ApplicationPublication { .. };
@@ -4443,6 +4498,7 @@ machine stage_direct(
     workspace: @Stage06Workspace,
     publish_workspace: @mutable ApplicationPublicationWorkspace
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
@@ -4477,6 +4533,7 @@ machine publish_direct(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
@@ -4554,11 +4611,11 @@ public machine publish_selected_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     // A failure before publication must invalidate the previous invocation.
-    publication.publication.boundaries.requests.entry_id = 0;
-    publication.publication.application_target = 0;
+    |stage07_canonical|::clear_application_request(@mutable publication.publication);
     let selected: u32 = selected_symbol_id(symbol, workspace.resolved.symbol_count);
     let outcome: BuildPublication = match {
         selected == 0u32 -> BuildPublication::MissingBody,
@@ -4598,8 +4655,7 @@ public machine publish_selected_build_in(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    publication.publication.boundaries.requests.entry_id = 0;
-    publication.publication.application_target = 0;
+    |stage07_canonical|::clear_application_request(@mutable publication.publication);
     let summary: |lower_batch|::ModuleResult = |lower_batch|::summarize_with_scratch(
         source,
         @workspace.parsed,
@@ -4679,8 +4735,11 @@ public machine publish_selected_build_in(
                                         |program_waves|::Outcome::VerificationFailed -> BuildPublication::VerificationFailed,
                                         |program_waves|::Outcome::Refused { status } -> BuildPublication::Refused { status: status },
                                         |program_waves|::Outcome::Published { artifact } -> {
-                                            publication.publication.boundaries.requests.entry_id = machine_id as u64;
-                                            publication.publication.boundaries.requests.fingerprint = artifact.fingerprint;
+                                            |stage07_canonical|::record_application_request(
+                                                @mutable publication.publication,
+                                                machine_id as u64,
+                                                artifact.fingerprint
+                                            );
                                             BuildPublication::Published {
                                                 machine_id: machine_id,
                                                 machine_symbol: selected,
@@ -4711,6 +4770,7 @@ machine publish_admitted_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     let admission: |build_receiver|::Admission = |build_receiver|::admit(@workspace.parsed.roots, entry, @workspace.resolved, @workspace.typed, symbol);
@@ -4735,6 +4795,7 @@ machine publish_checked_build(
     companion_names: @mutable |build_requests|::CompanionNamePools,
     output: @mutable [u8]
 ) -> BuildPublication
+    reaches |vmem|::OsPageMemory
     crashes? Trap
 {
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
@@ -4786,7 +4847,9 @@ public machine build_publication_refusal(
 
 public machine verify_canonical_psiart_v4_bytes(
     bytes: @[u8]
-) -> u64 {
+) -> u64
+    reaches |vmem|::OsPageMemory
+{
     |stage07_canonical|::verify_canonical_psiart_v4_bytes(bytes)
 }
 

@@ -14,9 +14,10 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as produ
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/providers/provider_surface.omg as surface;
 
-public data Workspace {
+public data Workspace<'storage> {
     declaration: |surface|::Declaration;
-    encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
+    encoded: @'storage mutable [u8];
+    surface_scratch: |surface|::SurfaceScratch<'storage>;
 }
 
 machine name(
@@ -734,6 +735,7 @@ machine publish_one(
                 mutable declaration_indices: [u32; SMALL_PARAMS];
                 |surface|::publish_fused(
                     input,
+                    @mutable work.surface_scratch,
                     target,
                     service_name,
                     package,
@@ -750,7 +752,7 @@ machine publish_one(
         outcome
     }
 
-    // Full-capacity fallback (176 KiB), entered only when the small fast path does not finish.
+    // Dynamic OS-page fallback (zero large stack arrays, unbounded capacity).
     machine publish_large(
         program: @|lowered_program|::LoweredProgram,
         resolved: @|symbols|::Publication,
@@ -769,44 +771,82 @@ machine publish_one(
         work: @mutable Workspace,
         input: @mutable |codec|::CanonicalPublishInput
     ) -> bool8 {
-        mutable declaration_text: [u8; |surface|::MAX_TEXT_BYTES];
-        mutable declaration_methods: [|surface|::Method; |surface|::MAX_METHODS];
-        mutable declaration_parameters: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
-        let outcome: bool8 = match members(
-                program,
-                resolved,
-                typed,
-                rows,
-                lookup,
-                boundaries,
-                applications,
-                owner,
-                receiver,
-                service_name,
-                provider,
-                work,
-                @mutable declaration_text[..],
-                @mutable declaration_methods[..],
-                @mutable declaration_parameters[..],
-                |symbols|::first_child_symbol(resolved, owner),
-                resolved.symbol_count
-            ) {
-            false -> false,
-            true -> {
-                mutable declaration_indices: [u32; |surface|::MAX_TEXT_BYTES];
-                |surface|::publish_fused(
-                    input,
-                    target,
-                    service_name,
-                    package,
-                    provider_name,
-                    @mutable work.declaration,
-                    @declaration_text[..],
-                    @declaration_methods[..],
-                    @declaration_parameters[..],
-                    @mutable declaration_indices[..],
-                    @mutable work.encoded[..]
-                )
+        let text_cap: u64 = match work.encoded.length > 16384u64 {
+            true -> work.encoded.length,
+            false -> 16384u64
+        };
+        let method_cap: u64 = match work.surface_scratch.methods.length > 256u64 {
+            true -> work.surface_scratch.methods.length,
+            false -> 256u64
+        };
+        let param_cap: u64 = text_cap;
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(text_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as text_buf } -> {
+                mutable d_text: |dynamic_buffer|::DynamicBuffer<u8> = move text_buf;
+                let ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|surface|::Method>(method_cap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as meth_buf } -> {
+                        mutable d_meth: |dynamic_buffer|::DynamicBuffer<|surface|::Method> = move meth_buf;
+                        let ok2: bool8 = match |dynamic_buffer|::allocate_zeroed::<|surface|::TextSpan>(param_cap) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as param_buf } -> {
+                                mutable d_param: |dynamic_buffer|::DynamicBuffer<|surface|::TextSpan> = move param_buf;
+                                let ok3: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(param_cap) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as idx_buf } -> {
+                                        mutable d_idx: |dynamic_buffer|::DynamicBuffer<u32> = move idx_buf;
+                                        let built: bool8 = members(
+                                            program,
+                                            resolved,
+                                            typed,
+                                            rows,
+                                            lookup,
+                                            boundaries,
+                                            applications,
+                                            owner,
+                                            receiver,
+                                            service_name,
+                                            provider,
+                                            work,
+                                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable d_text),
+                                            |dynamic_buffer|::as_mut_slice::<|surface|::Method>(@mutable d_meth),
+                                            |dynamic_buffer|::as_mut_slice::<|surface|::TextSpan>(@mutable d_param),
+                                            |symbols|::first_child_symbol(resolved, owner),
+                                            resolved.symbol_count
+                                        );
+                                        let published: bool8 = match built {
+                                            false -> false,
+                                            true ->
+                                                |surface|::publish_fused(
+                                                    input,
+                                                    @mutable work.surface_scratch,
+                                                    target,
+                                                    service_name,
+                                                    package,
+                                                    provider_name,
+                                                    @mutable work.declaration,
+                                                    |dynamic_buffer|::as_slice::<u8>(@d_text),
+                                                    |dynamic_buffer|::as_slice::<|surface|::Method>(@d_meth),
+                                                    |dynamic_buffer|::as_slice::<|surface|::TextSpan>(@d_param),
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable d_idx),
+                                                    @mutable work.encoded[..]
+                                                )
+                                        };
+                                        |dynamic_buffer|::release::<u32>(move d_idx);
+                                        published
+                                    }
+                                };
+                                |dynamic_buffer|::release::<|surface|::TextSpan>(move d_param);
+                                ok3
+                            }
+                        };
+                        |dynamic_buffer|::release::<|surface|::Method>(move d_meth);
+                        ok2
+                    }
+                };
+                |dynamic_buffer|::release::<u8>(move d_text);
+                ok
             }
         };
         outcome

@@ -289,7 +289,7 @@ machine write_fields(
                 _ -> {
                     let field: |plans|::Field = plans.fields[source];
                     input.layouts.schema_fields[argument_value] = |writer|::SchemaField {
-                        record_field: record + 1,
+                        record_field: record +| 1,
                         schema_field: input.structural_fields[schema].id,
                         key: field.key,
                         has_identity: field.has_identity,
@@ -306,7 +306,7 @@ machine write_fields(
                             INVALID,
                         start >= plans.placements.length || count > plans.placements.length - start -> INVALID,
                         _ -> {
-                            let status: u8 = write_storage(@plans.placements[start..start + count], record + 1, destination, @mutable input.layouts);
+                            let status: u8 = write_storage(@plans.placements[start..start + count], record +| 1, destination, @mutable input.layouts);
                             match status == OK {
                                 true -> write_fields(plans, plan, schema_start, input, position + 1),
                                 false -> status

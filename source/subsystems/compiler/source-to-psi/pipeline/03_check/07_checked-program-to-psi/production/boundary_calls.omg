@@ -26,17 +26,18 @@ use production/machines/machine_results.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
 use production/boundary_identity.omg as identities;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
-public data Catalog {
+public data Catalog<'storage> {
     exit_requirement: u64;
     exit_primitive: u64;
     package_key: [u8; 32];
     collect_requests: bool8;
     has_pending: bool8;
-    requests: |requests|::Companions;
-    applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
-    owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
-    owner_receivers: [u32; |codec|::CANONICAL_MAX_SERVICES];
+    requests: @'storage mutable [|requests|::Companions];
+    applications: @'storage mutable [u32];
+    owners: @'storage mutable [u32];
+    owner_receivers: @'storage mutable [u32];
 }
 
 // Reset only live counters and previously dirtied pending preparation slots so
@@ -51,14 +52,19 @@ public machine reset(
     catalog.package_key = package_key;
     catalog.collect_requests = collect_requests;
     catalog.has_pending = false;
-    catalog.requests.entry_id = 0;
-    mutable zero_fp: [u8; 32];
-    catalog.requests.fingerprint = zero_fp;
-    catalog.requests.roots.count = 0;
-    catalog.requests.providers.count = 0;
-    catalog.requests.groups.count = 0;
-    catalog.requests.count = 0;
-    catalog.requests.refused = false;
+    match catalog.requests.length > 0 {
+        true -> {
+            catalog.requests[0].entry_id = 0;
+            mutable zero_fp: [u8; 32];
+            catalog.requests[0].fingerprint = zero_fp;
+            catalog.requests[0].roots.count = 0;
+            catalog.requests[0].providers.count = 0;
+            catalog.requests[0].groups.count = 0;
+            catalog.requests[0].count = 0;
+            catalog.requests[0].refused = false;
+        },
+        false -> {}
+    };
 }
 
 machine find(
@@ -531,7 +537,7 @@ machine native_request(
                         saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> absent,
                         _ -> {
                             saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, native_names);
-                            match saved.subject.name != 0 && |roots|::remember(slot, catalog.requests.count, pending_native) {
+                            match catalog.requests.length > 0 && saved.subject.name != 0 && |roots|::remember(slot, catalog.requests[0].count, pending_native) {
                                 false -> absent,
                                 true -> |requests|::Request::PrepareNative {
                                         occurrence: instruction.selection,
@@ -546,18 +552,23 @@ machine native_request(
                     let activation: u64 = |lowered_program|::args_at(program, first) as u64;
                     let entry_position: u64 = |roots|::lookup(program, activation, instruction.selection, row.prepare, pending_native);
                     let storage_id: u64 = |native|::declared_storage(input, boundary, map, ty, locator);
-                    match {
-                        entry_position == 0 || entry_position > catalog.requests.count || entry_position > catalog.requests.calls.length || storage_id == 0 ->
-                            absent,
-                        catalog.requests.calls[entry_position - 1].machine_id != machine_id -> absent,
-                        !|roots|::consume(activation, pending_native) -> absent,
-                        _ ->
-                            |requests|::Request::CommitNative {
-                                occurrence: instruction.selection,
-                                preparation: entry_position,
-                                storage: storage_id,
-                                locator: locator
+                    match catalog.requests.length == 0 {
+                        true -> absent,
+                        false -> {
+                            let req: @|requests|::Companions = @catalog.requests[0];
+                            match {
+                                entry_position == 0 || entry_position > req.count || entry_position > req.calls.length || storage_id == 0 -> absent,
+                                req.calls[entry_position - 1].machine_id != machine_id -> absent,
+                                !|roots|::consume(activation, pending_native) -> absent,
+                                _ ->
+                                    |requests|::Request::CommitNative {
+                                        occurrence: instruction.selection,
+                                        preparation: entry_position,
+                                        storage: storage_id,
+                                        locator: locator
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -810,7 +821,7 @@ public machine emit(
                         |machine_results|::destination_type(shape)
                     );
                     match {
-                        !emitted.ok || !catalog.collect_requests -> {},
+                        !emitted.ok || !catalog.collect_requests || catalog.requests.length == 0 -> {},
                         binding || selecting || grouping -> {
                             let site: |roots|::Site = |roots|::Site {
                                 machine_id: machine_id,
@@ -827,7 +838,7 @@ public machine emit(
                                         site,
                                         @mutable pending.groups,
                                         @mutable companion_names.groups,
-                                        @mutable catalog.requests.groups
+                                        @mutable catalog.requests[0].groups
                                     ),
                                 binding ->
                                     |roots|::retain(
@@ -837,7 +848,7 @@ public machine emit(
                                         site,
                                         @mutable pending.roots,
                                         @mutable companion_names.roots,
-                                        @mutable catalog.requests.roots
+                                        @mutable catalog.requests[0].roots
                                     ),
                                 _ ->
                                     |providers|::retain(
@@ -850,12 +861,12 @@ public machine emit(
                                         input,
                                         @mutable pending.providers,
                                         @mutable companion_names.providers,
-                                        @mutable catalog.requests.providers
+                                        @mutable catalog.requests[0].providers
                                     )
                             };
                             match !kept {
                                 true -> {
-                                    catalog.requests.refused = true;
+                                    catalog.requests[0].refused = true;
                                 },
                                 false -> {}
                             }
@@ -876,7 +887,7 @@ public machine emit(
                                 @mutable companion_names.natives
                             );
                             |requests|::retain(
-                                @mutable catalog.requests,
+                                @mutable catalog.requests[0],
                                 |requests|::Call {
                                     machine_id: machine_id,
                                     operation_id: operation,
@@ -887,7 +898,7 @@ public machine emit(
                         },
                         _ ->
                             |requests|::retain(
-                                @mutable catalog.requests,
+                                @mutable catalog.requests[0],
                                 |requests|::Call {
                                     machine_id: machine_id,
                                     operation_id: operation,
@@ -1034,14 +1045,13 @@ machine declare(
                 false -> true
             };
             let name: u64 = match {
-                !core_suffix_ok -> |codec|::CANONICAL_MAX_NAMES,
-                primitive && (count != 1 || start >= input.boundary_service_ids.length || input.boundary_service_ids[start] != svc) ->
-                    |codec|::CANONICAL_MAX_NAMES,
-                root.len == 0 || leaf.len == 0 -> |codec|::CANONICAL_MAX_NAMES,
+                !core_suffix_ok -> input.name_pool.length,
+                primitive && (count != 1 || start >= input.boundary_service_ids.length || input.boundary_service_ids[start] != svc) -> input.name_pool.length,
+                root.len == 0 || leaf.len == 0 -> input.name_pool.length,
                 direct_machine -> root.start,
                 root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @package, order, scalars, structural),
                 row.member_arguments == |types|::TYPE_NONE -> root.start,
-                owner != resolved.selection_protocol -> |codec|::CANONICAL_MAX_NAMES,
+                owner != resolved.selection_protocol -> input.name_pool.length,
                 _ -> |identities|::append_application(input, root.start +| prefix.length, leaf.start, scalars, structural)
             };
             match name < input.name_len {
@@ -1124,32 +1134,9 @@ machine publish_requirement(
                 _ -> {
                     mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
                     let first: u64 = input.boundary_service_id_count;
-                    mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
-                    match !|lowered_program|::copy_service_row(rows, requirement - 1u64, @mutable row_buffer[..]) || !mark_services(
-                            @row_buffer[..],
-                            count,
-                            resolved,
-                            catalog,
-                            input,
-                            @mutable selected[..],
-                            0
-                        ) {
+                    match !|lowered_program|::copy_service_row(rows, requirement - 1u64, @mutable row_buffer[..]) {
                         true -> false,
-                        false -> {
-                            let service_limit: u64 = match input.service_count <= selected.length {
-                                true -> input.service_count,
-                                false -> selected.length
-                            };
-                            match !append_marked(
-                                    @selected[..service_limit],
-                                    @mutable input.boundary_service_ids[..],
-                                    @mutable input.boundary_service_id_count,
-                                    0
-                                ) {
-                                true -> false,
-                                false -> input.boundary_service_id_count -| first == count
-                            }
-                        }
+                        false -> mark_and_append_boundary_services(@row_buffer[..], count, first, resolved, catalog, input)
                     }
                 }
             }
@@ -1218,27 +1205,9 @@ machine publish_row(
         _ -> {
             mutable row_buffer: [u64; |lowered_program|::MAX_SERVICE_REACH];
             let first: u64 = input.machine_service_id_count;
-            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
-            match !|lowered_program|::copy_service_row(rows, slot, @mutable row_buffer[..]) || !mark_services(
-                    @row_buffer[..],
-                    count,
-                    resolved,
-                    catalog,
-                    input,
-                    @mutable selected[..],
-                    0
-                ) {
+            match !|lowered_program|::copy_service_row(rows, slot, @mutable row_buffer[..]) {
                 true -> false,
-                false -> {
-                    let service_limit: u64 = match input.service_count <= selected.length {
-                        true -> input.service_count,
-                        false -> selected.length
-                    };
-                    match !append_services(@selected[..service_limit], root, input, 0) {
-                        true -> false,
-                        false -> input.machine_service_id_count -| first == count
-                    }
-                }
+                false -> mark_and_append_services(@row_buffer[..], count, first, root, resolved, catalog, input)
             }
         }
     };
@@ -1322,8 +1291,8 @@ machine publish_parents(
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
 ) -> bool8
-    requires slot <= |codec|::CANONICAL_MAX_SERVICES
-    terminates by |codec|::CANONICAL_MAX_SERVICES - slot
+    requires slot <= input.services.length
+    terminates by input.services.length - slot
 {
     let applied: bool8 = slot < catalog.owner_receivers.length && catalog.owner_receivers[slot] != 0u32;
     let outcome: bool8 = match {
@@ -1344,28 +1313,16 @@ machine publish_parents(
         _ -> {
             let row: u64 = lookup(|lowered_program|::service_closures_slice(program), catalog.owners[slot] as u64, program.service_closure_count);
             let first: u64 = input.service_parent_count;
-            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             match {
                 row == 0 || row > program.service_closures.length -> false,
                 _ -> {
                     let closure_row: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(program, row - 1);
-                    match {
-                        !mark_services(@closure_row.symbols[..], closure_row.count, resolved, catalog, input, @mutable selected[..], 0) -> false,
-                        !selected[slot] -> false,
-                        _ -> {
-                            selected[slot] = false;
-                            let service_limit: u64 = match input.service_count <= selected.length {
-                                true -> input.service_count,
-                                false -> selected.length
-                            };
-                            match append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
-                                false -> false,
-                                true -> {
-                                    input.services[slot].first_parent = first;
-                                    input.services[slot].parent_count = input.service_parent_count -| first;
-                                    publish_parents(program, resolved, catalog, input, slot + 1)
-                                }
-                            }
+                    match mark_and_append_parents(@closure_row.symbols[..], closure_row.count, slot, resolved, catalog, input) {
+                        false -> false,
+                        true -> {
+                            input.services[slot].first_parent = first;
+                            input.services[slot].parent_count = input.service_parent_count -| first;
+                            publish_parents(program, resolved, catalog, input, slot + 1)
                         }
                     }
                 }
@@ -1425,6 +1382,190 @@ machine append_marked(
             $used = index + 1;
             append_marked(selected, ids, used, at + 1)
         }
+    };
+    outcome
+}
+
+machine mark_and_append_services(
+    symbols: @[u64],
+    count: u64,
+    first: u64,
+    root: bool8,
+    resolved: @|symbols|::Publication,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    let need: u64 = match input.services.length > 0u64 {
+        true -> input.services.length,
+        false -> 1u64
+    };
+    let outcome: bool8 = match need <= 512u64 {
+        true -> {
+            mutable selected: [bool8; 512] = zero_value::<[bool8; 512]>();
+            match !mark_services(symbols, count, resolved, catalog, input, @mutable selected[..], 0) {
+                true -> false,
+                false -> {
+                    let service_limit: u64 = match input.service_count <= selected.length {
+                        true -> input.service_count,
+                        false -> selected.length
+                    };
+                    match !append_services(@selected[..service_limit], root, input, 0) {
+                        true -> false,
+                        false -> input.machine_service_id_count -| first == count
+                    }
+                }
+            }
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
+                    let ok: bool8 = match !mark_services(
+                            symbols,
+                            count,
+                            resolved,
+                            catalog,
+                            input,
+                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable selected_buf),
+                            0
+                        ) {
+                        true -> false,
+                        false -> {
+                            let sl: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@selected_buf);
+                            let service_limit: u64 = match input.service_count <= sl.length {
+                                true -> input.service_count,
+                                false -> sl.length
+                            };
+                            match !append_services(@sl[..service_limit], root, input, 0) {
+                                true -> false,
+                                false -> input.machine_service_id_count -| first == count
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move selected_buf);
+                    ok
+                }
+            }
+    };
+    outcome
+}
+
+machine mark_and_append_parents(
+    symbols: @[u64],
+    count: u64,
+    slot: u64,
+    resolved: @|symbols|::Publication,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    let need: u64 = match input.services.length > slot {
+        true -> input.services.length,
+        false -> slot +| 1u64
+    };
+    let outcome: bool8 = match need <= 512u64 {
+        true -> {
+            mutable selected: [bool8; 512] = zero_value::<[bool8; 512]>();
+            match {
+                !mark_services(symbols, count, resolved, catalog, input, @mutable selected[..], 0) -> false,
+                slot >= selected.length || !selected[slot] -> false,
+                _ -> {
+                    selected[slot] = false;
+                    let service_limit: u64 = match input.service_count <= selected.length {
+                        true -> input.service_count,
+                        false -> selected.length
+                    };
+                    append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0)
+                }
+            }
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
+                    let ok: bool8 = match {
+                        !mark_services(symbols, count, resolved, catalog, input, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable selected_buf), 0) -> false,
+                        slot >= selected_buf.length || !|dynamic_buffer|::as_slice::<bool8>(@selected_buf)[slot] -> false,
+                        _ -> {
+                            let sl_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable selected_buf);
+                            sl_mut[slot] = false;
+                            let sl: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@selected_buf);
+                            let service_limit: u64 = match input.service_count <= sl.length {
+                                true -> input.service_count,
+                                false -> sl.length
+                            };
+                            append_marked(@sl[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0)
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move selected_buf);
+                    ok
+                }
+            }
+    };
+    outcome
+}
+
+machine mark_and_append_boundary_services(
+    symbols: @[u64],
+    count: u64,
+    first: u64,
+    resolved: @|symbols|::Publication,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool8 {
+    let need: u64 = match input.services.length > 0u64 {
+        true -> input.services.length,
+        false -> 1u64
+    };
+    let outcome: bool8 = match need <= 512u64 {
+        true -> {
+            mutable selected: [bool8; 512] = zero_value::<[bool8; 512]>();
+            match !mark_services(symbols, count, resolved, catalog, input, @mutable selected[..], 0) {
+                true -> false,
+                false -> {
+                    let service_limit: u64 = match input.service_count <= selected.length {
+                        true -> input.service_count,
+                        false -> selected.length
+                    };
+                    match !append_marked(@selected[..service_limit], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) {
+                        true -> false,
+                        false -> input.boundary_service_id_count -| first == count
+                    }
+                }
+            }
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
+                    let ok: bool8 = match !mark_services(
+                            symbols,
+                            count,
+                            resolved,
+                            catalog,
+                            input,
+                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable selected_buf),
+                            0
+                        ) {
+                        true -> false,
+                        false -> {
+                            let sl: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@selected_buf);
+                            let service_limit: u64 = match input.service_count <= sl.length {
+                                true -> input.service_count,
+                                false -> sl.length
+                            };
+                            match !append_marked(@sl[..service_limit], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) {
+                                true -> false,
+                                false -> input.boundary_service_id_count -| first == count
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move selected_buf);
+                    ok
+                }
+            }
     };
     outcome
 }

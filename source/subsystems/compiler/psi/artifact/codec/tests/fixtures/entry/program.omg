@@ -26,49 +26,59 @@ public machine add_schema(
     let declaration: |ssw|::ByteSpan = text(input, "Entry");
     let application: |ssw|::ByteSpan = text(input, "App");
     let data_span: |ssw|::ByteSpan = text(input, @surface[..]);
-    input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
-        declaration: declaration,
-        application: application,
-        surface: data_span,
-        custody: |publication|::custody_package(input.machines[0].package_key),
-        ..
+    match input.interfaces.schemas.length >= 1 && input.machines.length >= 1 {
+        true -> {
+            input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
+                declaration: declaration,
+                application: application,
+                surface: data_span,
+                custody: |publication|::custody_package(input.machines[0].package_key),
+                ..
+            };
+        },
+        false -> {}
     };
 }
 
 public machine add_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) {
-    let application: |ssw|::ByteSpan = input.interfaces.schemas[0].application;
-    let requirement: |ssw|::ByteSpan = text(input, "Entry::call");
-    let operand: |ssw|::ByteSpan = text(input, "T");
-    input.interfaces.calling.operand_count = 1;
-    input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
-        ordinal: 0u32,
-        kind: 0u8,
-        id_start: operand.start,
-        id_len: operand.len
+    match input.interfaces.schemas.length >= 1 && input.interfaces.calling.operands.length >= 1 && input.interfaces.calling.abis.length >= 1 && input.interfaces.calling.signatures.length >= 1 {
+        false -> {},
+        true -> {
+            let application: |ssw|::ByteSpan = input.interfaces.schemas[0].application;
+            let requirement: |ssw|::ByteSpan = text(input, "Entry::call");
+            let operand: |ssw|::ByteSpan = text(input, "T");
+            input.interfaces.calling.operand_count = 1;
+            input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
+                ordinal: 0u32,
+                kind: 0u8,
+                id_start: operand.start,
+                id_len: operand.len
+            };
+            let signature: u64 = match application.start <= input.name_pool.length && application.len <= input.name_pool.length - application.start {
+                true ->
+                    |abi_identity|::calling_signature_id_for_application(
+                        "Entry::call",
+                        @input.name_pool[application.start..application.start + application.len],
+                        @input.interfaces.calling.operands[0..1],
+                        @input.name_pool[..]
+                    ),
+                false -> 0
+            };
+            input.interfaces.calling.abi_count = 1;
+            input.interfaces.calling.abis[0] = |policies|::Abi {
+                id: signature,
+                requirement: requirement,
+                application: application,
+                operands: |policies|::Range { first: 0, count: 1 },
+                ..
+            };
+            input.interfaces.calling.signature_count = 1;
+            input.interfaces.calling.signatures[0] = signature;
+            bind_policy(input, 0, |policies|::Range { first: 0, count: 1 });
+        }
     };
-    let signature: u64 = match application.start <= input.name_pool.length && application.len <= input.name_pool.length - application.start {
-        true ->
-            |abi_identity|::calling_signature_id_for_application(
-                "Entry::call",
-                @input.name_pool[application.start..application.start + application.len],
-                @input.interfaces.calling.operands[0..1],
-                @input.name_pool[..]
-            ),
-        false -> 0
-    };
-    input.interfaces.calling.abi_count = 1;
-    input.interfaces.calling.abis[0] = |policies|::Abi {
-        id: signature,
-        requirement: requirement,
-        application: application,
-        operands: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    input.interfaces.calling.signature_count = 1;
-    input.interfaces.calling.signatures[0] = signature;
-    bind_policy(input, 0, |policies|::Range { first: 0, count: 1 });
 }
 
 // Populate both arrivals for a native entry. Tests of a separately
@@ -81,26 +91,32 @@ public machine add_executable_entry(
     // The default schema has no requirements. Bind the two ABI names
     // to the root receiver in the same order as the physical and storage arrivals.
     let surface: [u8; 93] = "\x02\0\0\0\x04\0\0\0\x03\0\0\0App\x05\0\0\0Entry\x0B\0\0\0Entry::call\x0C\0\0\0Entry::store\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\0\0\0\0";
-    let methods: |ssw|::ByteSpan = text(input, @surface[..]);
-    input.interfaces.schemas[0].surface = methods;
-    let added: bool8 = |canon|::append_program_entry(input, target, 0, sample_digest(7));
-    add_calling(input);
-    // Keep the ABI from the fixture and supply a second distinct ABI.
-    let requirement: |ssw|::ByteSpan = text(input, "Entry::store");
-    let storage: u64 = |abi_identity|::calling_signature_id_for_application(
-        "Entry::store",
-        "App",
-        @input.interfaces.calling.operands[0..1],
-        @input.name_pool[..]
-    );
-    input.interfaces.calling.abis[1] = input.interfaces.calling.abis[0];
-    input.interfaces.calling.abis[1].id = storage;
-    input.interfaces.calling.abis[1].requirement = requirement;
-    input.interfaces.calling.abi_count = 2;
-    input.interfaces.calling.signature_count = 2;
-    input.interfaces.calling.signatures[1] = storage;
-    input.interfaces.calling.instances[0].signatures.count = 2;
-    added && storage != 0 && storage != input.interfaces.calling.signatures[0]
+    let outcome: bool8 = match input.interfaces.schemas.length >= 1 && input.interfaces.calling.operands.length >= 1 && input.interfaces.calling.abis.length >= 2
+            && input.interfaces.calling.signatures.length >= 2 && input.interfaces.calling.instances.length >= 1 {
+        false -> false,
+        true -> {
+            let methods: |ssw|::ByteSpan = text(input, @surface[..]);
+            input.interfaces.schemas[0].surface = methods;
+            let added: bool8 = |canon|::append_program_entry(input, target, 0, sample_digest(7));
+            add_calling(input);
+            let requirement: |ssw|::ByteSpan = text(input, "Entry::store");
+            let storage: u64 = |abi_identity|::calling_signature_id_for_application(
+                "Entry::store",
+                "App",
+                @input.interfaces.calling.operands[0..1],
+                @input.name_pool[..]
+            );
+            input.interfaces.calling.abis[1] = input.interfaces.calling.abis[0];
+            input.interfaces.calling.abis[1].id = storage;
+            input.interfaces.calling.abis[1].requirement = requirement;
+            input.interfaces.calling.abi_count = 2;
+            input.interfaces.calling.signature_count = 2;
+            input.interfaces.calling.signatures[1] = storage;
+            input.interfaces.calling.instances[0].signatures.count = 2;
+            added && storage != 0 && storage != input.interfaces.calling.signatures[0]
+        }
+    };
+    outcome
 }
 
 // Only the executable policy is supplied by this two-target fixture.
@@ -125,23 +141,28 @@ machine bind_policy(
 )
     requires index <= 1
 {
-    let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
-    let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
-    input.interfaces.calling.request_count = index + 1;
-    input.interfaces.calling.requests[index] = |policies|::Request {
-        declaration: declaration,
-        custody: input.interfaces.schemas[index].custody,
-        display_name: declaration,
-        instances: |policies|::Range { first: index, count: 1 },
-        ..
-    };
-    input.interfaces.calling.instance_count = index + 1;
-    input.interfaces.calling.instances[index] = |policies|::Instance {
-        application: application,
-        declaration: 1u32,
-        machine_id: 1,
-        signatures: signatures,
-        ..
+    match index < input.interfaces.schemas.length && index < input.interfaces.calling.requests.length && index < input.interfaces.calling.instances.length {
+        false -> {},
+        true -> {
+            let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
+            let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
+            input.interfaces.calling.request_count = index + 1;
+            input.interfaces.calling.requests[index] = |policies|::Request {
+                declaration: declaration,
+                custody: input.interfaces.schemas[index].custody,
+                display_name: declaration,
+                instances: |policies|::Range { first: index, count: 1 },
+                ..
+            };
+            input.interfaces.calling.instance_count = index + 1;
+            input.interfaces.calling.instances[index] = |policies|::Instance {
+                application: application,
+                declaration: 1u32,
+                machine_id: 1,
+                signatures: signatures,
+                ..
+            };
+        }
     };
 }
 

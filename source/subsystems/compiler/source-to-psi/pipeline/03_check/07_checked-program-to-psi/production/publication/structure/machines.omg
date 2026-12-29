@@ -46,9 +46,8 @@ machine declare_program(
     |callbacks|::reset(@mutable arenas.callbacks, entry);
     let outcome: u8 = match {
         count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
-        count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
-            |publisher|::CANONICAL_PUB_CAPACITY,
-        numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
+        count > program.machines.length || count > arenas.callers.length || count > workspace.input.machines.length -> |publisher|::CANONICAL_PUB_CAPACITY,
+        numbering.base != base || base > workspace.input.machines.length - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|callbacks|::bind_summaries(@program.types, program, @mutable arenas.callbacks) -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
         _ -> {
             match program.wave_end == 0 && program.callback_edges.length == 0 && has_callbacks(program, program.inst_count as u64) && !|callbacks|::collect(
@@ -147,8 +146,7 @@ machine translate_wave(
 
     let outcome: u8 = match {
         count == 0 -> |publisher|::CANONICAL_PUB_EMPTY,
-        count > program.machines.length || count > arenas.callers.length || count > |canonical_publish|::CANONICAL_MAX_MACHINES ->
-            |publisher|::CANONICAL_PUB_CAPACITY,
+        count > program.machines.length || count > arenas.callers.length || count > workspace.input.machines.length -> |publisher|::CANONICAL_PUB_CAPACITY,
         first >= end || end > count || numbering.base +| count != workspace.input.machine_count -> |publisher|::CANONICAL_PUB_CAPACITY,
         program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
         !|arenas_mod|::begin_wave(arenas, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
@@ -256,7 +254,7 @@ machine declare_machines(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> u8
-    requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
+    requires ordinal <= limit && limit <= workspace.input.machines.length
     terminates by limit - ordinal
 {
     let destination: u64 = workspace.input.machine_count;
@@ -269,7 +267,7 @@ machine declare_machines(
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
         _ -> {
             let lowered_machine: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
-            let machine_id: u64 = destination + 1u64;
+            let machine_id: u64 = destination +| 1u64;
             workspace.diagnostic_machine = machine_slot +| 1u64;
             workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
@@ -376,7 +374,7 @@ machine declare_machines(
                                     );
                                     match {
                                         !emitted_contract.ok -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                                        first_order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER || order > |canonical_publish|::CANONICAL_MAX_MACHINE_PARAM_ORDER - first_order || first_storage > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS || places > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PARAMS - first_storage ->
+                                        first_order > workspace.input.machine_param_order.length || first_order > 4294967295u64 || order > workspace.input.machine_param_order.length - first_order || order > 4294967295u64 || first_storage > workspace.input.structural_params.length || first_storage > 4294967295u64 || places > workspace.input.structural_params.length - first_storage || places > 4294967295u64 ->
                                             |publisher|::CANONICAL_PUB_CAPACITY,
                                         _ -> {
                                             let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
@@ -510,7 +508,7 @@ machine translate_machines(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
     companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8
-    requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
+    requires ordinal <= limit && limit <= workspace.input.machines.length
     terminates by limit - ordinal
 {
     let destination: u64 = numbering.base +| ordinal;
@@ -523,7 +521,7 @@ machine translate_machines(
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
         _ -> {
             let lowered_machine: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
-            let machine_id: u64 = destination + 1u64;
+            let machine_id: u64 = destination +| 1u64;
             workspace.diagnostic_machine = machine_slot +| 1u64;
             workspace.diagnostic_symbol = lowered_machine.sym_id;
             workspace.diagnostic_inst = 0u64;
@@ -684,45 +682,55 @@ machine translate_machines(
                                         final_state.error_code != |publisher|::CANONICAL_PUB_OK -> final_state.error_code,
                                         !emitted_contract.ok || (emitted_contract.ensure_count as u64) >= initial_state.next_obligation_id ->
                                             |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
-                                        first_extension > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > |canonical_publish|::CANONICAL_MAX_BLOCK_EXTS ->
+                                        first_extension > workspace.input.block_exts.length || first_extension > 4294967295u64 || workspace.input.block_ext_count < first_extension || workspace.input.block_ext_count > workspace.input.block_exts.length || (workspace.input.block_ext_count -| first_extension) > 4294967295u64 ->
                                             |publisher|::CANONICAL_PUB_CAPACITY,
-                                        workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
+                                        first_place > 4294967295u64 || workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > workspace.input.structural_places.length || (workspace.input.structural_place_count -| first_place) > 4294967295u64 ->
                                             |publisher|::CANONICAL_PUB_CAPACITY,
                                         (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: emitted_blocks, entry_block: |boolean_edges|::block_id(@arenas.layout, local_entry_block), crash_mask: declared_mask,.. }, emitted_blocks) ->
                                             |publisher|::CANONICAL_PUB_INVALID_CFG,
                                         _ -> {
-                                            workspace.input.machines[destination].first_structural_place = first_place as u32;
-                                            workspace.input.machines[destination].first_block_ext = first_extension as u32;
-                                            workspace.input.machines[destination].block_ext_count = (workspace.input.block_ext_count -| first_extension) as u32;
-                                            workspace.input.machines[destination].result_place_id = result_place;
-                                            workspace.input.machines[destination].structural_place_count = (workspace.input.structural_place_count -| first_place) as u32;
-                                            workspace.input.machines[destination].first_block = first_output_block;
-                                            workspace.input.machines[destination].block_count = emitted_blocks;
-                                            workspace.input.machines[destination].entry_block = |boolean_edges|::block_id(@arenas.layout, local_entry_block);
-                                            workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
-                                            workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
-                                            |arenas_mod|::set_caller(
-                                                arenas,
-                                                ordinal,
-                                                |call_arguments|::Caller {
-                                                    first: initial_state.first_op,
-                                                    end: workspace.input.op_count,
-                                                    next_obligation: final_state.next_obligation_id,
-                                                    has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
+                                            let ext_count_delta: u64 = workspace.input.block_ext_count -| first_extension;
+                                            let place_count_delta: u64 = workspace.input.structural_place_count -| first_place;
+                                            match ext_count_delta <= 4294967295u64 && place_count_delta <= 4294967295u64 {
+                                                false -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                                true -> {
+                                                    workspace.input.machines[destination].first_structural_place = first_place as u32;
+                                                    workspace.input.machines[destination].first_block_ext = first_extension as u32;
+                                                    workspace.input.machines[destination].block_ext_count = ext_count_delta as u32;
+                                                    workspace.input.machines[destination].result_place_id = result_place;
+                                                    workspace.input.machines[destination].structural_place_count = place_count_delta as u32;
+                                                    workspace.input.machines[destination].first_block = first_output_block;
+                                                    workspace.input.machines[destination].block_count = emitted_blocks;
+                                                    workspace.input.machines[destination].entry_block = |boolean_edges|::block_id(
+                                                        @arenas.layout,
+                                                        local_entry_block
+                                                    );
+                                                    workspace.input.machines[destination].first_contract_ensure = emitted_contract.first_ensure;
+                                                    workspace.input.machines[destination].contract_ensure_count = emitted_contract.ensure_count;
+                                                    |arenas_mod|::set_caller(
+                                                        arenas,
+                                                        ordinal,
+                                                        |call_arguments|::Caller {
+                                                            first: initial_state.first_op,
+                                                            end: workspace.input.op_count,
+                                                            next_obligation: final_state.next_obligation_id,
+                                                            has_calls: final_state.direct_calls != 0u64 || workspace.input.boundary_machine_count != initial_boundary_count
+                                                        }
+                                                    );
+                                                    translate_machines(
+                                                        resolved,
+                                                        typed,
+                                                        verdict,
+                                                        program,
+                                                        numbering,
+                                                        ordinal + 1u64,
+                                                        limit,
+                                                        workspace,
+                                                        arenas,
+                                                        companion_names
+                                                    )
                                                 }
-                                            );
-                                            translate_machines(
-                                                resolved,
-                                                typed,
-                                                verdict,
-                                                program,
-                                                numbering,
-                                                ordinal + 1u64,
-                                                limit,
-                                                workspace,
-                                                arenas,
-                                                companion_names
-                                            )
+                                            }
                                         }
                                     }
                                 }

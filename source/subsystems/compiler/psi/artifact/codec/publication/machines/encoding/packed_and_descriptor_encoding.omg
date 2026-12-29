@@ -824,8 +824,8 @@ machine decode_concat_operands(
     left_out: @mutable ByteSequenceOperandWire,
     right_out: @mutable ByteSequenceOperandWire
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_id_count <= input.struct_ids.length
 {
     let left_tag: u8 = sop.sub_tag & 15u8;
     let right_tag: u8 = sop.sub_tag / 16u8;
@@ -904,7 +904,7 @@ machine validate_and_encode_packed_struct_op(
     sop: |canon|::PublishedStructOp,
     do_write: bool8
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let expected_arguments: u64 = packed_operand_count(sop.op_tag);
     let imm_kind: u8 = packed_immediate_kind(sop.op_tag, sop.sub_tag);
@@ -941,7 +941,7 @@ machine dispatch_descriptor_or_fxstate_struct_op(
     sop: |canon|::PublishedStructOp,
     do_write: bool8
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let op_tag: u8 = sop.op_tag;
     let fa: u64 = sop.first_a as u64;
@@ -1040,8 +1040,8 @@ public machine validate_packed_or_descriptor_struct_op(
     input: @|canon|::CanonicalPublishInput,
     sop: |canon|::PublishedStructOp
 ) -> bool8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_id_count <= input.struct_ids.length
 {
     mutable empty_out: [u8; 0] = [];
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
@@ -1053,8 +1053,8 @@ public machine validate_packed_or_descriptor_struct_op(
         writer: @mutable |decl_wire|::WireWriter,
         sop: |canon|::PublishedStructOp
     ) -> u8
-        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-        requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+        requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+        requires input.struct_id_count <= input.struct_ids.length
     {
         let outcome: u8 = match {
             sop.op_tag == OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION -> {
@@ -1076,8 +1076,8 @@ public machine encode_packed_or_descriptor_struct_op(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_id_count <= input.struct_ids.length
 {
     let outcome: u8 = match {
         sop.op_tag == OP_ESTABLISH_BYTE_SEQUENCE_CONCATENATION -> {

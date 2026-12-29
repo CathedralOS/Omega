@@ -4383,7 +4383,7 @@ machine evaluate_selected_with_artifact(
                         @buffers.bundled_buffers,
                         library_bytes,
                         child,
-                        @($child_publication),
+                        child_publication,
                         @mutable buffers.child_slots,
                         child_workspace,
                         child_slabs,
@@ -5574,33 +5574,27 @@ machine evaluate_and_accept_child(
     crashes? Trap
     crashes? Abort
 {
-    let accepted: bool8 = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
-            mutable child_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
-            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@child_pub);
-            let child_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable child_pub);
-            let outcome: |plan_core|::BuildInputResult = match child_pubs.length == 1u64 {
-                true ->
-                    evaluate_selected(
-                        selected,
-                        slot,
-                        target,
-                        library,
-                        library_bytes,
-                        child,
-                        @mutable child_pubs[0],
-                        child_workspace,
-                        child_slabs,
-                        query_slabs,
-                        child_artifact,
-                        child_vm,
-                        stage03,
-                        buffers
-                    ),
-                false -> |plan_core|::BuildInputResult::Capacity
-            };
-            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move child_pub);
+    let accepted: bool8 = match |frontend|::application_publication_workspace_create() {
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+            mutable child_pub: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+            let outcome: |plan_core|::BuildInputResult = evaluate_selected(
+                selected,
+                slot,
+                target,
+                library,
+                library_bytes,
+                child,
+                @mutable child_pub,
+                child_workspace,
+                child_slabs,
+                query_slabs,
+                child_artifact,
+                child_vm,
+                stage03,
+                buffers
+            );
+            |frontend|::application_publication_workspace_release(move child_pub);
             let ok: bool8 = accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs, query_slabs, buffers);
             |frontend|::stage06_release_build_analysis(child_workspace);
             |page_slabs|::release_reusable_slabs(child_slabs);
@@ -7036,16 +7030,18 @@ machine admit_reach(
 ) -> bool8
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |vm_pages|::allocate_zeroed::<|canonical|::CanonicalPublishInput>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> fail_child(command, path, "virtual memory allocation failed"),
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch_buf: |vm_pages|::PageBuffer<|canonical|::CanonicalPublishInput> = move owned_scratch;
-            let scratches: @mutable [|canonical|::CanonicalPublishInput] = |vm_pages|::as_mut_slice::<|canonical|::CanonicalPublishInput>(@mutable scratch_buf);
-            let result: |reach|::Result = match scratches.length == 1u64 {
-                true -> |plan_core|::product_reach(packages, package_buffers, registered, product, product_checked, @mutable scratches[0]),
-                false -> |reach|::Result::Unresolved
+    let outcome: bool8 = match |frontend|::canonical_psiart_workspace_create() {
+        |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+        |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as owned_scratch } -> {
+            mutable scratch_arena: |frontend|::CanonicalPsiartWorkspace = move owned_scratch;
+            let result: |reach|::Result = match |frontend|::ensure_scratch_input_for_program(@mutable scratch_arena, @product_checked.lowered) {
+                false -> |reach|::Result::Unresolved,
+                true -> {
+                    mutable bound_scratch: |canonical|::CanonicalPublishInput = |frontend|::bind_target_input(@mutable scratch_arena);
+                    |plan_core|::product_reach(packages, package_buffers, registered, product, product_checked, @mutable bound_scratch)
+                }
             };
-            |vm_pages|::release_plain::<|canonical|::CanonicalPublishInput>(move scratch_buf);
+            |frontend|::canonical_psiart_workspace_release(move scratch_arena);
             report_reach(command, path, packages, package_buffers, product.slot.owner, product_checked, result)
         }
     };
@@ -8385,13 +8381,17 @@ machine admit_test_dependencies<'a>(
                         ) {
                         false -> |reach|::Result::Unresolved,
                         true ->
-                            match |vm_pages|::allocate_zeroed::<|canonical|::CanonicalPublishInput>(1u64) {
-                                |vm_pages|::ZeroedAllocation::Failed -> |reach|::Result::Unresolved,
-                                |vm_pages|::ZeroedAllocation::Ready { storage as owned_scratch } -> {
-                                    mutable scratch_buf: |vm_pages|::PageBuffer<|canonical|::CanonicalPublishInput> = move owned_scratch;
-                                    let scratches: @mutable [|canonical|::CanonicalPublishInput] = |vm_pages|::as_mut_slice::<|canonical|::CanonicalPublishInput>(@mutable scratch_buf);
-                                    let checked_reach: |reach|::Result = match scratches.length == 1u64 {
-                                        true ->
+                            match |frontend|::canonical_psiart_workspace_create() {
+                                |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> |reach|::Result::Unresolved,
+                                |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as owned_scratch } -> {
+                                    mutable scratch_arena: |frontend|::CanonicalPsiartWorkspace = move owned_scratch;
+                                    let checked_reach: |reach|::Result = match |frontend|::ensure_scratch_input_for_program(
+                                            @mutable scratch_arena,
+                                            @checked.lowered
+                                        ) {
+                                        false -> |reach|::Result::Unresolved,
+                                        true -> {
+                                            mutable bound_scratch: |canonical|::CanonicalPublishInput = |frontend|::bind_target_input(@mutable scratch_arena);
                                             |reach|::check_entries(
                                                 packages,
                                                 buffers,
@@ -8399,11 +8399,11 @@ machine admit_test_dependencies<'a>(
                                                 @checked.lowered,
                                                 @checked.verdict,
                                                 |dynamic_buffer|::as_slice::<u64>(@entries),
-                                                @mutable scratches[0]
-                                            ),
-                                        false -> |reach|::Result::Unresolved
+                                                @mutable bound_scratch
+                                            )
+                                        }
                                     };
-                                    |vm_pages|::release_plain::<|canonical|::CanonicalPublishInput>(move scratch_buf);
+                                    |frontend|::canonical_psiart_workspace_release(move scratch_arena);
                                     checked_reach
                                 }
                             }
@@ -8716,9 +8716,8 @@ machine build_registered_test_groups<'a>(
             let outcome: TestGroupOutcome = match |page_slabs|::allocate_emission() {
                 |page_slabs|::EmissionAllocation::Failed -> TestGroupOutcome::Failed,
                 |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-                    mutable emission_buf: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-                    let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission_buf);
-                    let run_outcome: TestGroupOutcome = match emissions.length > 0 {
+                    mutable emission_buf: |executable|::Workspace = move owned_emission;
+                    let run_outcome: TestGroupOutcome = match true {
                         true ->
                             blocks? build_registered_test_groups_with_scratch(
                                 @mutable roster,
@@ -8728,7 +8727,7 @@ machine build_registered_test_groups<'a>(
                                 build_workspace,
                                 inventory,
                                 execution,
-                                @mutable emissions[0],
+                                @mutable emission_buf,
                                 directory,
                                 children,
                                 library_bytes,
@@ -8890,7 +8889,7 @@ machine run_build_root_stage(
                 project,
                 subject_bytes,
                 workspace,
-                @($build_publication),
+                build_publication,
                 artifact_buffer,
                 slabs,
                 root,
@@ -9148,7 +9147,7 @@ machine run_build_root_with_artifact(
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
-    build_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace],
+    build_pub: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_buf: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     display_path: @[u8],
@@ -9188,7 +9187,7 @@ machine run_build_root_with_artifact(
                         subject_bytes,
                         library_bytes,
                         workspace,
-                        build_pubs,
+                        build_pub,
                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable temp_artifact),
                         slabs,
                         display_path,
@@ -9212,7 +9211,7 @@ machine run_build_root_with_artifact(
                 subject_bytes,
                 library_bytes,
                 workspace,
-                build_pubs,
+                build_pub,
                 artifact_buf,
                 slabs,
                 display_path,
@@ -9253,8 +9252,8 @@ machine run_build_root_and_admit(
     crashes? Trap
     crashes? Abort
 {
-    let result: BuildRootOutcome = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> {
+    let result: BuildRootOutcome = match |frontend|::application_publication_workspace_create() {
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             BuildRootOutcome {
                 ok: false,
@@ -9263,9 +9262,8 @@ machine run_build_root_and_admit(
                 admission: |local|::Admission::NotApplication
             }
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
-            mutable build_pub: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
-            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@build_pub);
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+            mutable build_pub: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
             let step: BuildRootOutcome = blocks? run_build_root_with_artifact(
                 plan,
                 plan_request,
@@ -9273,7 +9271,7 @@ machine run_build_root_and_admit(
                 subject_bytes,
                 library_bytes,
                 workspace,
-                |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable build_pub),
+                @mutable build_pub,
                 artifact_buf,
                 slabs,
                 display_path,
@@ -9285,7 +9283,7 @@ machine run_build_root_and_admit(
                 request,
                 buffers
             );
-            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move build_pub);
+            |frontend|::application_publication_workspace_release(move build_pub);
             match !batch {
                 true -> |frontend|::stage06_release_product(workspace),
                 false -> {}
@@ -9303,7 +9301,7 @@ machine run_build_root_and_admit_in_slice(
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @mutable |frontend|::Stage06Workspace,
-    build_pubs: @mutable [|frontend|::ApplicationPublicationWorkspace],
+    build_pub: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_buf: @mutable [u8],
     slabs: @mutable |page_slabs|::ProjectStorage,
     display_path: @[u8],
@@ -9321,7 +9319,7 @@ machine run_build_root_and_admit_in_slice(
     crashes? Trap
     crashes? Abort
 {
-    let step: BuildRootOutcome = match build_pubs.length == 1u64 {
+    let step: BuildRootOutcome = match true {
         false ->
             BuildRootOutcome {
                 ok: false,
@@ -9336,7 +9334,7 @@ machine run_build_root_and_admit_in_slice(
                 subject_bytes,
                 library_bytes,
                 workspace,
-                @mutable build_pubs[0],
+                build_pub,
                 artifact_buf,
                 slabs,
                 display_path,
@@ -9378,7 +9376,7 @@ machine run_build_root_and_admit_in_slice(
                         outcome,
                         @project.execution,
                         @mutable buffers.root_session,
-                        @build_pubs[0],
+                        build_pub,
                         directory.target,
                         @mutable project.bound,
                         @mutable buffers.product_providers
@@ -9408,10 +9406,9 @@ machine verify_checked_default_with_emission(
     let outcome: bool8 = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> false,
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission_buf: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission_buf);
-            let verified: bool8 = match emissions.length > 0 {
-                true -> |executable|::verify_checked_default_application(workspace, slot, @mutable emissions[0], artifact_buf),
+            mutable emission_buf: |executable|::Workspace = move owned_emission;
+            let verified: bool8 = match true {
+                true -> |executable|::verify_checked_default_application(workspace, slot, @mutable emission_buf, artifact_buf),
                 false -> false
             };
             |page_slabs|::release_emission(move emission_buf);
@@ -10232,9 +10229,8 @@ machine emit_source(
     let outcome: bool8 = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> failure("omega: virtual memory allocation failed"),
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission_buf: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission_buf);
-            let emitted: bool8 = match emissions.length > 0 {
+            mutable emission_buf: |executable|::Workspace = move owned_emission;
+            let emitted: bool8 = match true {
                 true ->
                     blocks? emit_source_with_emission(
                         settlement,
@@ -10242,7 +10238,7 @@ machine emit_source(
                         project,
                         workspace,
                         bound_checked,
-                        @mutable emissions[0],
+                        @mutable emission_buf,
                         artifact_buffer,
                         retained_bytes,
                         directory,
@@ -10479,10 +10475,9 @@ public machine compile_saved(
             match |page_slabs|::allocate_emission() {
                 |page_slabs|::EmissionAllocation::Failed -> failure("omega: virtual memory allocation failed"),
                 |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-                    mutable emission_buf: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-                    let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission_buf);
-                    let emitted: bool8 = match emissions.length > 0 {
-                        true -> blocks? emit_native_saved(project, @mutable emissions[0], directory, artifact, ids, batch, |executable|::INITIAL_IMAGE_BYTES),
+                    mutable emission_buf: |executable|::Workspace = move owned_emission;
+                    let emitted: bool8 = match true {
+                        true -> blocks? emit_native_saved(project, @mutable emission_buf, directory, artifact, ids, batch, |executable|::INITIAL_IMAGE_BYTES),
                         false -> failure("omega: virtual memory allocation failed")
                     };
                     |page_slabs|::release_emission(move emission_buf);
@@ -10888,16 +10883,15 @@ machine verify_checked_bound_with_pool(
     let outcome: bool8 = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> false,
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission_buf: |vm_pages|::PageBuffer<|executable|::Workspace> = move owned_emission;
-            let emissions: @mutable [|executable|::Workspace] = |vm_pages|::as_mut_slice::<|executable|::Workspace>(@mutable emission_buf);
-            let verified: bool8 = match emissions.length > 0 {
+            mutable emission_buf: |executable|::Workspace = move owned_emission;
+            let verified: bool8 = match true {
                 true ->
                     |executable|::verify_checked_bound_application(
                         checked,
                         bound.slot,
                         |bound|::name(bound, bound_pool),
                         bound.machine_id,
-                        @mutable emissions[0],
+                        @mutable emission_buf,
                         artifact_buffer
                     ),
                 false -> false

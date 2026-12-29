@@ -106,13 +106,30 @@ public machine admits_storage(
     root: u64,
     purpose: BoundaryStorage
 ) -> bool8 {
-    mutable reached: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES] = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES]>();
     let outcome: bool8 = match {
-        root == 0 || root > input.structural_type_count || input.structural_type_count > input.structural_types.length || root > reached.length -> false,
-        _ -> {
+        root == 0 || root > input.structural_type_count || input.structural_type_count > input.structural_types.length -> false,
+        root <= 2048u64 -> {
+            mutable reached: [bool8; 2048] = zero_value::<[bool8; 2048]>();
             reached[root - 1] = true;
             walk(input, purpose, @mutable reached[..], root)
-        }
+        },
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<bool8>(root) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                    mutable reached_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
+                    let ok: bool8 = match reached_buf.length >= root {
+                        false -> false,
+                        true -> {
+                            let sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable reached_buf);
+                            sl[root - 1] = true;
+                            walk(input, purpose, sl, root)
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move reached_buf);
+                    ok
+                }
+            }
     };
     outcome
 
@@ -566,7 +583,7 @@ public machine push_declaration_path(
     symbol: u32,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
-    collect(resolved, symbol, symbol, input, |canonical_publish|::CANONICAL_MAX_MACHINES)
+    collect(resolved, symbol, symbol, input, resolved.symbol_count as u64)
 
     machine collect(
         resolved: @|resolved_table|::Publication,
@@ -692,7 +709,7 @@ public machine push_interned(
                     let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
                     let name_bytes_s: @[u8] = |resolved_table|::name_bytes_slice(@resolved.names);
                     let tail: u64 = |canonical_publish|::push_name_bytes(input, @name_bytes_s[first..end]);
-                    match start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
+                    match input.exhausted || start >= input.name_pool.length || tail >= input.name_pool.length {
                         true -> Name { full: true, .. },
                         false -> Name { start: start, len: input.name_len -| start, .. }
                     }
@@ -802,7 +819,7 @@ machine application_name(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         text: @[u8]
     ) -> bool8 {
-        |canonical_publish|::push_name_bytes(input, text) < |canonical_publish|::CANONICAL_MAX_NAMES
+        |canonical_publish|::push_name_bytes(input, text) < input.name_pool.length && !input.exhausted
     }
 
     machine argument_name(
@@ -2295,8 +2312,10 @@ machine push_erased_type_spelling(
     let symbol_id: u32 = |typed_table|::type_data_a(@typed.pool, ty);
     let outcome: Name = match {
         scalar_field(typed, ty) -> {
-            let push_name_bytes_succeeded: bool8 = |canonical_publish|::push_name_bytes(input, "named(name(") < |canonical_publish|::CANONICAL_MAX_NAMES
-                && |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, ty)) && |canonical_publish|::push_name_bytes(input, "))") < |canonical_publish|::CANONICAL_MAX_NAMES;
+            let push_name_bytes_succeeded: bool8 = |canonical_publish|::push_name_bytes(input, "named(name(") < input.name_pool.length && |canonical_publish|::push_scalar_spelling(
+                input,
+                scalar_type_for_type_id(typed, ty)
+            ) && |canonical_publish|::push_name_bytes(input, "))") < input.name_pool.length && !input.exhausted;
             match push_name_bytes_succeeded {
                 true -> Name { start: start, len: input.name_len -| start, .. },
                 false -> Name { full: true, .. }
@@ -2306,7 +2325,7 @@ machine push_erased_type_spelling(
             push_name(resolved, symbol_id, "erased::", input),
         _ -> {
             let position: u64 = |canonical_publish|::push_name_bytes(input, "erased");
-            match position < |canonical_publish|::CANONICAL_MAX_NAMES {
+            match !input.exhausted && position < input.name_pool.length {
                 true -> Name { start: position, len: input.name_len -| position, .. },
                 false -> Name { full: true, .. }
             }
@@ -2332,7 +2351,8 @@ machine emit_erased_member(
         _ -> {
             let erased_type: Name = push_erased_type_spelling(resolved, typed, applied, input);
             match {
-                erased_type.full -> Declaration::Full,
+                erased_type.full || at >= input.structural_field_erased_type_starts.length || at >= input.structural_field_erased_type_lens.length ->
+                    Declaration::Full,
                 erased_type.len == 0u64 -> Declaration::Unsupported,
                 _ -> {
                     let value: |field_wire|::FieldType = match scalar_field(typed, applied) {

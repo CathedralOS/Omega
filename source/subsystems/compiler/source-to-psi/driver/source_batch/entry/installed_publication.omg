@@ -11,6 +11,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {compiler_foundation}/native_bindings.omg as build_bindings;
 
 public data Workspace = |frontend|::CanonicalPsiartWorkspace;
+public data InputScalarSnapshot = |publisher|::InputScalarSnapshot;
 public data Candidates = |candidates|::Workspace;
 public data Surface = |projection|::LocalSurface;
 public data Shapes = |plans|::Shapes;
@@ -155,20 +156,18 @@ public machine native_count(
 public machine native_names(
     workspace: @Workspace
 ) -> @[u8] {
-    transition workspace.published_native_bytes_used <= workspace.published_native_bytes.length {
-        true -> @workspace.published_native_bytes[..workspace.published_native_bytes_used],
-        false -> @workspace.published_native_bytes[..0]
-    }
+    |publisher|::published_names(workspace)
 }
 
 public machine native_import(
     workspace: @Workspace,
     index: u64
 ) -> NativeImport {
+    let bindings: @[|build_bindings|::Published] = |publisher|::published_bindings(workspace);
     let outcome: NativeImport = match {
-        index >= workspace.published_native_binding_count || index >= workspace.published_native_bindings.length -> NativeImport::Invalid,
+        index >= bindings.length -> NativeImport::Invalid,
         _ -> {
-            let row: |build_bindings|::Published = workspace.published_native_bindings[index];
+            let row: |build_bindings|::Published = bindings[index];
             match {
                 row.boundary_id == 0 || (row.parameter_count as u64) > row.parameter_kinds.length -> NativeImport::Invalid,
                 _ ->
@@ -210,29 +209,73 @@ public machine native_import(
     }
 }
 
-public machine target_input(
+public machine machine_count(
     workspace: @Workspace
-) -> @|publisher|::NativePublicationInput {
-    @workspace.input
+) -> u64 {
+    |publisher|::input_machine_count(workspace)
 }
 
-public machine target_input_mut(
+public machine publish_entry_abis(
+    workspace: @mutable Workspace,
+    address_bits: u16
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |publisher|::publish_entry_abis(workspace, address_bits)
+}
+
+public machine bind_installed_policy(
+    workspace: @mutable Workspace,
+    entry_index: u64,
+    base: u64,
+    policy: u32,
+    machine_id: u64
+) -> bool8 {
+    |publisher|::bind_installed_policy(workspace, entry_index, base, policy, machine_id)
+}
+
+public machine ensure_test_input(
     workspace: @mutable Workspace
-) -> @mutable |publisher|::NativePublicationInput {
-    @mutable workspace.input
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |publisher|::ensure_test_arena_capacity(workspace)
+}
+
+public machine bind_target_input(
+    workspace: @mutable Workspace
+) -> |publisher|::NativePublicationInput {
+    |publisher|::bind_input(workspace)
+}
+
+public machine snapshot_target_input(
+    input: @|publisher|::NativePublicationInput
+) -> |publisher|::InputScalarSnapshot {
+    |publisher|::snapshot_input(input)
+}
+
+public machine apply_target_input_snapshot(
+    workspace: @mutable Workspace,
+    snap: |publisher|::InputScalarSnapshot
+) {
+    |publisher|::apply_input_snapshot(workspace, snap);
 }
 
 public machine encode_installed_source(
     workspace: @mutable Workspace,
     output: @mutable [u8]
-) -> |publisher|::NativePublicationResult {
+) -> |publisher|::NativePublicationResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |publisher|::encode_installed_source(workspace, output)
 }
 
 public machine encode_saved_targets(
     workspace: @mutable Workspace,
     output: @mutable [u8]
-) -> |publisher|::NativePublicationResult {
+) -> |publisher|::NativePublicationResult
+    reaches |virtual_memory|::OsPageMemory
+{
     |publisher|::encode_saved_targets(workspace, output)
 }
 

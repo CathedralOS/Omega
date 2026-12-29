@@ -746,7 +746,7 @@ machine append_ext_discard(
 ) -> bool8 {
     let outcome: bool8 = match {
         (action_tag != 1u8 && action_tag != 4u8) || place == 0u64 || ext_index >= input.block_ext_count || ext_index >= input.block_exts.length -> false,
-        input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+        input.cleanup_action_count > input.cleanup_actions.length -> false,
         input.block_exts[ext_index].term_kind != 0u8 -> false,
         _ -> {
             let current_first: u64 = match is_false {
@@ -762,7 +762,7 @@ machine append_ext_discard(
                 current_first > tail || current_count > tail - current_first -> false,
                 cleanup_range_contains(@input.cleanup_actions[..], current_first, current_first + current_count, place) -> false,
                 current_count == 0u64 -> {
-                    match tail < input.cleanup_actions.length && tail < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                    match tail < input.cleanup_actions.length && tail <= 4294967295u64 {
                         false -> false,
                         true -> {
                             input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
@@ -783,7 +783,7 @@ machine append_ext_discard(
                     }
                 },
                 current_first + current_count == tail -> {
-                    match tail < input.cleanup_actions.length && tail < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                    match tail < input.cleanup_actions.length && current_count < 4294967295u64 {
                         false -> false,
                         true -> {
                             input.cleanup_actions[tail] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
@@ -803,7 +803,7 @@ machine append_ext_discard(
                 },
                 _ -> {
                     match current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length
-                            && current_count < input.cleanup_actions.length - tail && tail <= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS && current_count < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS - tail {
+                            && current_count < input.cleanup_actions.length - tail && tail <= 4294967295u64 && current_count < 4294967295u64 {
                         false -> false,
                         true -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
@@ -841,7 +841,7 @@ machine append_edge_discard(
     let outcome: bool8 = match {
         (action_tag != 1u8 && action_tag != 4u8) || block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
-        input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+        input.cleanup_action_count > input.cleanup_actions.length -> false,
         _ -> {
             let found: u64 = find_block_ext_for_slot(input, first_extension, block_index, input.block_ext_count);
             match found != 0u64 {
@@ -849,7 +849,7 @@ machine append_edge_discard(
                 false -> {
                     let ext_slot: u64 = input.block_ext_count;
                     let cleanup_slot: u64 = input.cleanup_action_count;
-                    match ext_slot < input.block_exts.length && cleanup_slot < input.cleanup_actions.length && cleanup_slot < |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                    match ext_slot < input.block_exts.length && cleanup_slot < input.cleanup_actions.length && cleanup_slot <= 4294967295u64 {
                         false -> false,
                         true -> {
                             input.cleanup_actions[cleanup_slot] = |codec|::PublishedCleanupAction { tag: action_tag, place_id: place, .. };
@@ -897,7 +897,7 @@ machine append_projected_edge_cleanup(
     let outcome: bool8 = match {
         block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || structural_type == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
-        input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+        input.cleanup_action_count > input.cleanup_actions.length -> false,
         _ -> {
             let found: u64 = find_block_ext_for_slot(input, first_extension, block_index, input.block_ext_count);
             let relocated: bool8 = match {
@@ -911,7 +911,7 @@ machine append_projected_edge_cleanup(
                     match {
                         input.block_exts[ext_index].term_kind != 0u8 -> false,
                         current_count == 0u64 || current_first + current_count == tail -> true,
-                        current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - tail && tail <= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS && current_count <= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS - tail -> {
+                        current_first <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - current_first && tail <= input.cleanup_actions.length && current_count <= input.cleanup_actions.length - tail && tail <= 4294967295u64 && current_count <= 4294967295u64 - tail -> {
                             _ = copy_cleanup_slice(@mutable input.cleanup_actions[..], current_first, tail, 0u64, current_count);
                             input.cleanup_action_count = tail + current_count;
                             input.block_exts[ext_index].first_cleanup = tail as u32;
@@ -930,11 +930,12 @@ machine append_projected_edge_cleanup(
                     match {
                         !retired_ok -> false,
                         added == 0u64 -> true,
-                        before > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || added > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS -> false,
+                        before > input.cleanup_actions.length || added > input.cleanup_actions.length || before > 4294967295u64 || added > 4294967295u64 ->
+                            false,
                         found > 0u64 && found <= input.block_exts.length -> {
                             let ext_index: u64 = found - 1u64;
                             let prev_count: u64 = input.block_exts[ext_index].cleanup_count as u64;
-                            match prev_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                            match prev_count > input.cleanup_actions.length || prev_count > 4294967295u64 - added {
                                 true -> false,
                                 false -> {
                                     input.block_exts[ext_index].has_cleanup_override = true;
@@ -944,7 +945,13 @@ machine append_projected_edge_cleanup(
                                             input.block_exts[ext_index].cleanup_count = added as u32;
                                         },
                                         false -> {
-                                            input.block_exts[ext_index].cleanup_count = (prev_count + added) as u32;
+                                            let next_count: u64 = prev_count +| added;
+                                            match next_count <= 4294967295u64 {
+                                                true -> {
+                                                    input.block_exts[ext_index].cleanup_count = next_count as u32;
+                                                },
+                                                false -> {}
+                                            };
                                         }
                                     };
                                     true
@@ -2104,12 +2111,14 @@ machine carry_edge(
             _ -> {
                 let x: u64 = entries[a] as u64;
                 let y: u64 = entries[b] as u64;
+                let xi: u64 = x -| 1;
+                let yi: u64 = y -| 1;
                 match {
-                    x == 0 || y == 0 || x > input.struct_arg_count || y > input.struct_arg_count || x > input.struct_args.length || y > input.struct_args.length ->
+                    x == 0 || y == 0 || x > input.struct_arg_count || y > input.struct_arg_count || xi >= input.struct_args.length || yi >= input.struct_args.length ->
                         false,
                     _ -> {
-                        let one: |codec|::PublishedStructArg = input.struct_args[x - 1];
-                        let two: |codec|::PublishedStructArg = input.struct_args[y - 1];
+                        let one: |codec|::PublishedStructArg = input.struct_args[xi];
+                        let two: |codec|::PublishedStructArg = input.struct_args[yi];
                         match one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
                                 input,
                                 one.first_seg as u64,
@@ -2525,7 +2534,7 @@ machine attach_discards(
     let stop: u64 = input.cleanup_action_count;
     let outcome: bool8 = match {
         index >= input.block_ext_count || index >= input.block_exts.length -> false,
-        start > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || stop > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || stop < start -> false,
+        start > input.cleanup_actions.length || stop > input.cleanup_actions.length || stop < start || start > 4294967295u64 || stop > 4294967295u64 -> false,
         stop == start -> true,
         _ -> {
             input.block_exts[index].first_cleanup = start as u32;
@@ -2669,8 +2678,9 @@ machine write_discards(
     settle_no: bool8
 ) -> bool8 {
     let slot: u64 = input.block_ext_count;
+    let discard_count: u64 = input.cleanup_action_count -| start;
     let outcome: bool8 = match {
-        block_index >= |scalar|::MAX_BLOCKS || start >= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count < start ->
+        block_index >= input.blocks.rows.length || block_index > 4294967295u64 || start >= input.cleanup_actions.length || start > 4294967295u64 || input.cleanup_action_count > input.cleanup_actions.length || input.cleanup_action_count < start || discard_count > 4294967295u64 ->
             false,
         structural_result -> {
             let previous: u64 = slot -| 1;
@@ -2690,7 +2700,7 @@ machine write_discards(
                     false -> 0
                 },
                 cleanup_count: match settle_yes {
-                    true -> (input.cleanup_action_count -| start) as u32,
+                    true -> discard_count as u32,
                     false -> 0
                 },
                 first_cleanup_false: match settle_no {
@@ -2698,7 +2708,7 @@ machine write_discards(
                     false -> 0
                 },
                 cleanup_count_false: match settle_no {
-                    true -> (input.cleanup_action_count -| start) as u32,
+                    true -> discard_count as u32,
                     false -> 0
                 },
                 ..
@@ -3187,7 +3197,7 @@ machine append_retire_home(
     place: u64
 ) -> bool8 {
     let slot: u64 = input.cleanup_action_count;
-    let outcome: bool8 = match place == 0u64 || slot >= input.cleanup_actions.length || slot >= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS {
+    let outcome: bool8 = match place == 0u64 || slot >= input.cleanup_actions.length {
         true -> false,
         false -> {
             input.cleanup_actions[slot] = |codec|::PublishedCleanupAction { tag: 4u8, place_id: place, .. };

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn_buf;
 // Stage 02-07 envelope and publication test harness helpers for `source_batch` tests:
 // Stage 02-06 workspace openers, slice-driven positive/negative runners,
 // and canonical/application publication assertion helpers.
@@ -565,9 +566,9 @@ public machine compile_and_inspect_wave(
 {
     let streamed: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(source, workspace, publication, output);
     |test_helpers|::require_true(streamed.ok && streamed.written > 0 && streamed.written <= output.length);
-    |test_helpers|::require_true(publication.input.retired_machines == streamed.machine_count && publication.input.blocks.count == 0);
-    |test_helpers|::require_true(publication.input.op_count == 0 && publication.input.arg_count == 0 && publication.input.struct_op_count == 0
-        && publication.input.struct_arg_count == 0);
+    |test_helpers|::require_true(publication.input.state.retired_machines == streamed.machine_count && publication.input.state.blocks_count == 0);
+    |test_helpers|::require_true(publication.input.state.op_count == 0 && publication.input.state.arg_count == 0 && publication.input.state.struct_op_count == 0
+        && publication.input.state.struct_arg_count == 0);
     |test_helpers|::require_true(workspace.lowered.wave_start == 0 && workspace.lowered.wave_end == workspace.lowered.machine_count);
     mutable inspected: [u8; 32768];
     let expected: |stage07|::CanonicalPsiPublishResult = |stage07|::publish_canonical_psiart(
@@ -727,9 +728,10 @@ public machine verify_application_ok_all(
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = open_application_publication_workspace();
     mutable output_bytes: [u8; 32768];
     walk(@mutable workspace, @mutable publication, @mutable output_bytes[..], entry_name, target_kind, sources, 0u64);
+    |envelope|::application_publication_workspace_release(move publication);
     |envelope|::stage06_workspace_release(move workspace);
 
     machine walk(
@@ -779,9 +781,10 @@ public machine verify_application_verified_all(
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = open_application_publication_workspace();
     mutable output_bytes: [u8; 32768];
     walk(@mutable workspace, @mutable publication, @mutable output_bytes[..], entry_name, target_kind, expected_machines, sources, 0u64);
+    |envelope|::application_publication_workspace_release(move publication);
     |envelope|::stage06_workspace_release(move workspace);
 
     machine walk(
@@ -821,5 +824,350 @@ public machine verify_application_verified_all(
             _ = expect_application_verified(entry_name, target_kind, expected_machines, workspace, publication, output_bytes);
             walk(workspace, publication, output_bytes, entry_name, target_kind, expected_machines, sources, case_index + 1u64);
         }
+    }
+}
+
+public machine open_canonical_psiart_workspace(
+) -> |envelope|::CanonicalPsiartWorkspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::CanonicalPsiartWorkspaceCreateOutcome = |envelope|::canonical_psiart_workspace_create();
+    transition outcome {
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine open_application_publication_workspace(
+) -> |envelope|::ApplicationPublicationWorkspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |envelope|::ApplicationPublicationWorkspaceCreateOutcome = |envelope|::application_publication_workspace_create();
+    transition outcome {
+        |envelope|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace } -> move workspace,
+        |envelope|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine pub_name_pool(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> @[u8] {
+    |dyn_buf|::as_slice::<u8>(@arena.input.core.name_pool)
+}
+
+public machine pub_machines_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.core.machines.length
+}
+
+public machine pub_ops_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.core.ops.length
+}
+
+public machine pub_struct_ops_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.body_b.struct_ops.length
+}
+
+public machine pub_struct_args_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.body_a.struct_args.length
+}
+
+public machine pub_structural_types_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.struct_ty.structural_types.length
+}
+
+public machine pub_structural_fields_len(
+    arena: @|envelope|::CanonicalPsiartWorkspace
+) -> u64 {
+    arena.input.struct_ty.structural_fields.length
+}
+
+public machine pub_machine(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedMachineSpec {
+    let s: @[|stage07|::PublishedMachineSpec] = |dyn_buf|::as_slice::<|stage07|::PublishedMachineSpec>(@arena.input.core.machines);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedMachineSpec { .. }
+    }
+}
+
+public machine pub_op(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::ScalarOperation {
+    let s: @[|stage07|::ScalarOperation] = |dyn_buf|::as_slice::<|stage07|::ScalarOperation>(@arena.input.core.ops);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::ScalarOperation { .. }
+    }
+}
+
+public machine pub_struct_op(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructOp {
+    let s: @[|stage07|::PublishedStructOp] = |dyn_buf|::as_slice::<|stage07|::PublishedStructOp>(@arena.input.body_b.struct_ops);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructOp { .. }
+    }
+}
+
+public machine pub_struct_arg(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructArg {
+    let s: @[|stage07|::PublishedStructArg] = |dyn_buf|::as_slice::<|stage07|::PublishedStructArg>(@arena.input.body_a.struct_args);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructArg { .. }
+    }
+}
+
+public machine pub_struct_op_result(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructOpResult {
+    let s: @[|stage07|::PublishedStructOpResult] = |dyn_buf|::as_slice::<|stage07|::PublishedStructOpResult>(@arena.input.body_b.struct_op_results);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructOpResult { .. }
+    }
+}
+
+public machine pub_struct_id(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.body_a.struct_ids);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_structural_type(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructuralTypeSpec {
+    let s: @[|stage07|::PublishedStructuralTypeSpec] = |dyn_buf|::as_slice::<|stage07|::PublishedStructuralTypeSpec>(@arena.input.struct_ty.structural_types);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructuralTypeSpec { .. }
+    }
+}
+
+public machine pub_structural_field(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructuralField {
+    let s: @[|stage07|::PublishedStructuralField] = |dyn_buf|::as_slice::<|stage07|::PublishedStructuralField>(@arena.input.struct_ty.structural_fields);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructuralField { .. }
+    }
+}
+
+public machine pub_structural_case(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructuralCase {
+    let s: @[|stage07|::PublishedStructuralCase] = |dyn_buf|::as_slice::<|stage07|::PublishedStructuralCase>(@arena.input.struct_ty.structural_cases);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructuralCase { .. }
+    }
+}
+
+public machine pub_structural_param(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedStructuralParam {
+    let s: @[|stage07|::PublishedStructuralParam] = |dyn_buf|::as_slice::<|stage07|::PublishedStructuralParam>(@arena.input.rank.structural_params);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedStructuralParam { .. }
+    }
+}
+
+public machine pub_path_seg(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedPathSeg {
+    let s: @[|stage07|::PublishedPathSeg] = |dyn_buf|::as_slice::<|stage07|::PublishedPathSeg>(@arena.input.body_a.path_segs);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedPathSeg { .. }
+    }
+}
+
+public machine pub_evidence_seal(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedObligationSeal {
+    let s: @[|stage07|::PublishedObligationSeal] = |dyn_buf|::as_slice::<|stage07|::PublishedObligationSeal>(@arena.input.body_b.evidence_seals);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedObligationSeal { .. }
+    }
+}
+
+public machine pub_evidence_byte(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u8 {
+    let s: @[u8] = |dyn_buf|::as_slice::<u8>(@arena.input.body_b.evidence_payload_bytes);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u8
+    }
+}
+
+public machine pub_obligation_owner(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.scratch.stats.obligation_owners);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_structural_field_id_idx(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u32 {
+    let s: @[u32] = |dyn_buf|::as_slice::<u32>(@arena.scratch.map_a.structural_field_id_idx);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u32
+    }
+}
+
+public machine pub_arg(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.core.args);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_param(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedParameter {
+    let s: @[|stage07|::PublishedParameter] = |dyn_buf|::as_slice::<|stage07|::PublishedParameter>(@arena.input.core.params);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedParameter { .. }
+    }
+}
+
+public machine pub_service(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedServiceSpec {
+    let s: @[|stage07|::PublishedServiceSpec] = |dyn_buf|::as_slice::<|stage07|::PublishedServiceSpec>(@arena.input.dom_svc.services);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedServiceSpec { .. }
+    }
+}
+
+public machine pub_service_parent(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.dom_svc.service_parents);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_root_service_reach_concrete(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.dom_svc.root_service_reach_concrete);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_boundary_machine(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedBoundaryMachineSpec {
+    let s: @[|stage07|::PublishedBoundaryMachineSpec] = |dyn_buf|::as_slice::<|stage07|::PublishedBoundaryMachineSpec>(@arena.input.boundary.boundary_machines);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedBoundaryMachineSpec { .. }
+    }
+}
+
+public machine pub_boundary_service_id(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.boundary.boundary_service_ids);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_machine_service_id(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> u64 {
+    let s: @[u64] = |dyn_buf|::as_slice::<u64>(@arena.input.boundary.machine_service_ids);
+    transition index < s.length {
+        true -> s[index],
+        false -> 0u64
+    }
+}
+
+public machine pub_cleanup_action(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedCleanupAction {
+    let s: @[|stage07|::PublishedCleanupAction] = |dyn_buf|::as_slice::<|stage07|::PublishedCleanupAction>(@arena.input.body_a.cleanup_actions);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedCleanupAction { .. }
+    }
+}
+
+public machine pub_block_ext(
+    arena: @|envelope|::CanonicalPsiartWorkspace,
+    index: u64
+) -> |stage07|::PublishedBlockExt {
+    let s: @[|stage07|::PublishedBlockExt] = |dyn_buf|::as_slice::<|stage07|::PublishedBlockExt>(@arena.input.body_b.block_exts);
+    transition index < s.length {
+        true -> s[index],
+        false -> |stage07|::PublishedBlockExt { .. }
     }
 }

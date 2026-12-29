@@ -695,22 +695,22 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         |stage06|::check_lowered_program(@program, @mutable verdict);
         |test_helpers|::require_true(|stage06|::is_admitted(@verdict));
         let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+        mutable publication: |stage07|::CanonicalPublishArena = |envelope_test_helpers|::open_canonical_psiart_workspace();
         mutable artifact: [u8; 32768];
-        mutable materialized: [|stage07|::CanonicalPsiPublishWorkspace; 0];
+        let absent_frozen: |stage07|::OptionalPublishArena = |stage07|::OptionalPublishArena::Absent;
         let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
             @program,
             @verdict,
             @custody,
             "main",
-            @materialized[..],
+            @absent_frozen,
             @mutable publication,
             @mutable artifact[..]
         );
         |test_helpers|::require_true(published.result.ok);
         |test_helpers|::require_true(published.result.written > 0);
         |test_helpers|::require_true(published.result.entry_machine_id == 1);
-        |test_helpers|::require_true(publication.input.machine_count == 3);
+        |test_helpers|::require_true(publication.input.state.machine_count == 3);
         check_name(@publication, 0, "main.omg::main");
         |test_helpers|::require_true(|stage07|::select_entry(@program, "main") == 1);
         |test_helpers|::require_true(|stage07|::select_entry(@program, "main.omg::main") == 0);
@@ -728,11 +728,13 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
             @verdict,
             @custody,
             "main",
-            @materialized[..],
+            @absent_frozen,
             @mutable publication,
             @mutable artifact[..]
         );
         |test_helpers|::require_true(!stale.result.ok);
+        |stage07|::release_optional_arena(move absent_frozen);
+        |stage07|::release_arena(move publication);
 
         // Distinct source IDs cannot claim the same logical path in
         // one Product, even if the importer gives each a unique alias.
@@ -796,17 +798,16 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
     }
 
     machine check_name(
-        publication: @|stage07|::CanonicalPsiPublishWorkspace,
+        publication: @|stage07|::CanonicalPublishArena,
         index: u64,
         expected: @[u8]
     )
-        requires index < publication.input.machines.length
         crashes? Trap
     {
-        let start: u64 = publication.input.machines[index].name_start;
-        let length: u64 = publication.input.machines[index].name_len;
+        let start: u64 = |envelope_test_helpers|::pub_machine(publication, index).name_start;
+        let length: u64 = |envelope_test_helpers|::pub_machine(publication, index).name_len;
         |test_helpers|::require_true(|source_text|::source_bytes_eq(
-            @publication.input.name_pool[..],
+            |envelope_test_helpers|::pub_name_pool(publication),
             |source_text|::SourceByteRange { start: start, end: start +| length },
             expected,
             |source_text|::SourceByteRange { start: 0, end: expected.length }

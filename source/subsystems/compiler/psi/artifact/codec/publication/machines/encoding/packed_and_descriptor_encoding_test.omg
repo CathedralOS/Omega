@@ -7,6 +7,7 @@ use codec_test.omg as codec_fixture;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use publication/test_publish_storage.omg as test_storage;
 use publication/canonical_publish.omg;
 use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/machines/encoding/operation_encoding_fixture_test.omg as encoding_fixture;
@@ -117,6 +118,7 @@ machine require_write_frame_emptiness(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     buffers.input.struct_ops[0] = |canonical_publish|::PublishedStructOp { op_tag: operation_tag, sub_tag: sub_tag, .. };
     |encoding_fixture|::require_ok(|contract_digest|::publish_empty_frame(@buffers.input, machine_spec) == expected_empty_frame);
 }
@@ -127,6 +129,7 @@ public machine test_concat_descriptor_and_fxstate_round_trip(
     satisfies PackedAndDescriptorEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_packed_encoding_input(@mutable buffers.input);
 
     // 95 EstablishByteSequenceConcatenation: Whole+Whole, Field+Whole, Whole+Field, Field+Field.
@@ -291,6 +294,7 @@ public machine test_packed_simd_ops_round_trip(
     satisfies PackedAndDescriptorEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_packed_encoding_input(@mutable buffers.input);
 
     // 142 PackedIntegerBinary: plain(0), ShuffleI16x8(2), AlignRightBytesU8x16(67), AlignRightBytesU8x32(148), Permute2x128(149), max(208).
@@ -338,6 +342,7 @@ public machine test_slice_a2_negative_twins_and_opaque_write_frames(
     satisfies PackedAndDescriptorEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_packed_encoding_input(@mutable buffers.input);
 
     // 95 negative twins: bad operand tag nibble, wrong count_b, zero capacity.

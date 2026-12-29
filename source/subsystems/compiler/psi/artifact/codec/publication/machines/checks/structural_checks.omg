@@ -24,7 +24,7 @@ machine validate_param_order_counts(
     expected_structs: u64
 ) -> bool8
     requires offset <= count, first <= input.machine_param_order_count, count <= input.machine_param_order_count - first
-    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
+    requires input.machine_param_order_count <= input.machine_param_order.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -32,9 +32,9 @@ machine validate_param_order_counts(
         false -> {
             let key: u8 = input.machine_param_order[first + offset];
             match {
-                key == |contract|::PARAM_KIND_SCALAR && scalars < |canon|::CANONICAL_MAX_PARAMS ->
+                key == |contract|::PARAM_KIND_SCALAR && scalars < input.params.length ->
                     validate_param_order_counts(input, first, count, offset + 1u64, scalars + 1u64, structs, expected_scalars, expected_structs),
-                key == |contract|::PARAM_KIND_STRUCTURAL && structs < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS ->
+                key == |contract|::PARAM_KIND_STRUCTURAL && structs < input.structural_params.length ->
                     validate_param_order_counts(input, first, count, offset + 1u64, scalars, structs + 1u64, expected_scalars, expected_structs),
                 _ -> false
             }
@@ -51,7 +51,7 @@ machine has_dup_struct_param_place(
     offset: u64
 ) -> bool8
     requires offset <= limit, first <= input.structural_param_count, limit <= input.structural_param_count - first
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+    requires input.structural_param_count <= input.structural_params.length
     terminates by limit - offset
 {
     transition {
@@ -68,11 +68,11 @@ machine validate_structural_param_slice(
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.structural_param_count, count <= input.structural_param_count - first
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.structural_domain_count <= input.structural_domains.length
+    requires input.struct_id_count <= input.struct_ids.length
+    requires input.path_qual_count <= input.path_quals.length, input.path_seg_count <= input.path_segs.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -119,7 +119,7 @@ machine has_dup_struct_place(
     offset: u64
 ) -> bool8
     requires offset <= limit, first <= input.structural_place_count, limit <= input.structural_place_count - first
-    requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
+    requires input.structural_place_count <= input.structural_places.length
     terminates by limit - offset
 {
     transition {
@@ -138,12 +138,13 @@ machine validate_structural_places_slice(
     literal_ordinal: u64
 ) -> bool8
     requires offset <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
-    requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
+    requires input.structural_place_count <= input.structural_places.length
     requires spec.first_block <= input.
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS
+    blocks.count <= input.
+    blocks.rows.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -185,10 +186,10 @@ machine validate_cleanup_actions_slice(
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
-    requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.cleanup_action_count <= input.cleanup_actions.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.machine_count <= input.machines.length
+    requires input.struct_id_count <= input.struct_ids.length, input.path_seg_count <= input.path_segs.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -246,17 +247,18 @@ machine validate_case_succs_slice(
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.case_succ_count, count <= input.case_succ_count - first
-    requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-    requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
+    requires input.case_succ_count <= input.case_succs.length
+    requires input.structural_case_count <= input.structural_cases.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.machine_count <= input.machines.length
+    requires input.struct_id_count <= input.struct_ids.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_arg_count <= input.struct_args.length, input.cleanup_action_count <= input.cleanup_actions.length
     requires spec.first_block <= input.
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS
+    blocks.count <= input.
+    blocks.rows.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -300,7 +302,7 @@ machine has_dup_block_ext_slot(
     offset: u64
 ) -> bool8
     requires offset <= limit, first <= input.block_ext_count, limit <= input.block_ext_count - first
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
+    requires input.block_ext_count <= input.block_exts.length
     terminates by limit - offset
 {
     transition {
@@ -318,21 +320,22 @@ machine validate_block_exts_slice(
     offset: u64
 ) -> bool8
     requires offset <= count, first <= input.block_ext_count, count <= input.block_ext_count - first
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+    requires input.block_ext_count <= input.block_exts.length
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.structural_case_count <= input.structural_cases.length
+    requires input.structural_domain_count <= input.structural_domains.length
+    requires input.machine_count <= input.machines.length
+    requires input.struct_id_count <= input.struct_ids.length
+    requires input.path_seg_count <= input.path_segs.length, input.path_qual_count <= input.path_quals.length
+    requires input.struct_arg_count <= input.struct_args.length, input.cleanup_action_count <= input.cleanup_actions.length
+    requires input.case_succ_count <= input.case_succs.length
     requires spec.first_block <= input.
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS
+    blocks.count <= input.
+    blocks.rows.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -342,7 +345,7 @@ machine validate_block_exts_slice(
             let bslot: u64 = ext.block_slot as u64;
             let spf: u64 = ext.first_struct_param as u64;
             let spc: u64 = ext.struct_param_count as u64;
-            let slot_owned: bool8 = bslot >= spec.first_block && bslot - spec.first_block < spec.block_count && bslot < |scalar|::MAX_BLOCKS;
+            let slot_owned: bool8 = bslot >= spec.first_block && bslot - spec.first_block < spec.block_count && bslot < input.blocks.rows.length;
             match slot_owned && offset <= input.block_ext_count - first && !has_dup_block_ext_slot(input, first, offset, ext.block_slot, 0u64)
                     && spf <= input.structural_param_count && spc <= input.structural_param_count - spf {
                 false -> false,
@@ -436,20 +439,21 @@ machine validate_blocks_structural(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.op_count <= |canon|::CANONICAL_MAX_OPS, input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    requires input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-    requires input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-    requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
-    requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
+    blocks.count <= input.
+    blocks.rows.length, m_idx < input.machines.length, input.machine_count <= input.machines.length
+    requires input.op_count <= input.ops.length, input.arg_count <= input.args.length, input.name_len <= input.name_pool.length
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.structural_case_count <= input.structural_cases.length
+    requires input.structural_domain_count <= input.structural_domains.length
+    requires input.boundary_machine_count <= input.boundary_machines.length
+    requires input.external_exit_count <= input.external_exits.length
+    requires input.struct_id_count <= input.struct_ids.length
+    requires input.path_seg_count <= input.path_segs.length, input.path_qual_count <= input.path_quals.length
+    requires input.struct_arg_count <= input.struct_args.length
+    requires input.record_field_init_count <= input.record_field_inits.length
+    requires input.struct_op_result_count <= input.struct_op_results.length
+    requires input.struct_op_count <= input.struct_ops.length
+    requires input.block_ext_count <= input.block_exts.length
     terminates by spec.block_count - index
 {
     let outcome: bool8 = match index == spec.block_count {
@@ -498,29 +502,30 @@ machine validate_machine_structural_spec(
     machine_index: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> bool8
-    requires machine_index < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    requires input.param_count <= |canon|::CANONICAL_MAX_PARAMS, input.op_count <= |canon|::CANONICAL_MAX_OPS
-    requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires machine_index < input.machines.length, input.machine_count <= input.machines.length
+    requires input.param_count <= input.params.length, input.op_count <= input.ops.length
+    requires input.arg_count <= input.args.length, input.name_len <= input.name_pool.length
     requires input.
-    blocks.count <= |scalar|::MAX_BLOCKS, spec.first_block <= input.
+    blocks.count <= input.
+    blocks.rows.length, spec.first_block <= input.
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    requires input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
-    requires input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
-    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-    requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-    requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
-    requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+    requires input.structural_type_count <= input.structural_types.length
+    requires input.structural_case_count <= input.structural_cases.length
+    requires input.structural_domain_count <= input.structural_domains.length
+    requires input.boundary_machine_count <= input.boundary_machines.length
+    requires input.external_exit_count <= input.external_exits.length
+    requires input.machine_param_order_count <= input.machine_param_order.length
+    requires input.structural_place_count <= input.structural_places.length
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.struct_id_count <= input.struct_ids.length
+    requires input.path_seg_count <= input.path_segs.length, input.path_qual_count <= input.path_quals.length
+    requires input.struct_arg_count <= input.struct_args.length
+    requires input.record_field_init_count <= input.record_field_inits.length
+    requires input.cleanup_action_count <= input.cleanup_actions.length
+    requires input.struct_op_result_count <= input.struct_op_results.length
+    requires input.struct_op_count <= input.struct_ops.length
+    requires input.block_ext_count <= input.block_exts.length, input.case_succ_count <= input.case_succs.length
 {
     let pof: u64 = spec.first_param_order as u64;
     let poc: u64 = spec.param_order_count as u64;

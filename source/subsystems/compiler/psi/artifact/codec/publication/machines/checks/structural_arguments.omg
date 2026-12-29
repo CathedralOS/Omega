@@ -15,7 +15,7 @@ machine write_structural_places(
 ) -> |codec_bytes|::WriteResult {
     let first: u64 = spec.first_structural_place as u64;
     let count: u64 = spec.structural_place_count as u64;
-    let outcome: |codec_bytes|::WriteResult = match input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES && first <= input.structural_place_count
+    let outcome: |codec_bytes|::WriteResult = match input.structural_place_count <= input.structural_places.length && first <= input.structural_place_count
             && count <= input.structural_place_count - first {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
@@ -37,7 +37,7 @@ machine write_structural_places(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
-        requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
+        requires input.structural_place_count <= input.structural_places.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -67,9 +67,9 @@ machine write_structural_param_list(
     first: u64,
     count: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && first <= input.structural_param_count
-            && count <= input.structural_param_count - first && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-            && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_param_count <= input.structural_params.length && first <= input.structural_param_count
+            && count <= input.structural_param_count - first && count <= 4294967295u64 && input.struct_id_count <= input.struct_ids.length && input.path_qual_count <= input.path_quals.length
+            && input.path_seg_count <= input.path_segs.length && input.structural_domain_count <= input.structural_domains.length {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
@@ -90,9 +90,9 @@ machine write_structural_param_list(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.structural_param_count, count <= input.structural_param_count - first
-        requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-        requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-        requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+        requires input.structural_param_count <= input.structural_params.length
+        requires input.struct_id_count <= input.struct_ids.length, input.path_qual_count <= input.path_quals.length
+        requires input.path_seg_count <= input.path_segs.length, input.structural_domain_count <= input.structural_domains.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -105,7 +105,7 @@ machine write_structural_param_list(
                 let pqc: u64 = published_structural_parameter.proj_qual_count as u64;
                 mutable pqs: [|bwire|::PathQualificationWire; 16];
                 let empty_pqs: [|bwire|::PathQualificationWire; 0] = [];
-                match qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= |canon|::CANONICAL_MAX_STRUCT_IDS && qc <= |canon|::CANONICAL_MAX_STRUCT_IDS - qf
+                match qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= input.struct_ids.length && qc <= input.struct_ids.length - qf
                         && pqc <= 16u64 && |operand_paths|::materialize_path_quals(input, pqf, pqc, @mutable pqs[..]) {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
@@ -143,8 +143,8 @@ machine write_counted_struct_args(
     first: u64,
     count: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-            && first <= input.struct_arg_count && count <= input.struct_arg_count - first {
+    let outcome: |codec_bytes|::WriteResult = match input.struct_arg_count <= input.struct_args.length && input.path_seg_count <= input.path_segs.length
+            && first <= input.struct_arg_count && count <= input.struct_arg_count - first && count <= 4294967295u64 {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, count as u32);
@@ -165,7 +165,7 @@ machine write_counted_struct_args(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.struct_arg_count, count <= input.struct_arg_count - first
-        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+        requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -198,8 +198,8 @@ machine write_cleanup_action_items(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
-    requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.cleanup_action_count <= input.cleanup_actions.length
+    requires input.struct_id_count <= input.struct_ids.length, input.path_seg_count <= input.path_segs.length
     terminates by count - index
 {
     let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -212,7 +212,7 @@ machine write_cleanup_action_items(
             let obc: u64 = act.obligation_count as u64;
             mutable position: |places|::StructuralPathList;
             match |operand_paths|::materialize_operand_path(input, sf, sc, false, @mutable position) && obf <= input.struct_id_count && obc <= input.struct_id_count - obf
-                    && obf <= |canon|::CANONICAL_MAX_STRUCT_IDS && obc <= |canon|::CANONICAL_MAX_STRUCT_IDS - obf {
+                    && obf <= input.struct_ids.length && obc <= input.struct_ids.length - obf {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let wire_act: |spwire|::AffineCleanupAction = |spwire|::AffineCleanupAction {
@@ -250,8 +250,8 @@ machine write_counted_cleanup_actions(
     first: u64,
     count: u64
 ) -> |codec_bytes|::WriteResult {
-    let outcome: |codec_bytes|::WriteResult = match input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS && first <= input.cleanup_action_count
-            && count <= input.cleanup_action_count - first && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
+    let outcome: |codec_bytes|::WriteResult = match input.cleanup_action_count <= input.cleanup_actions.length && first <= input.cleanup_action_count
+            && count <= input.cleanup_action_count - first && count <= 4294967295u64 && input.struct_id_count <= input.struct_ids.length && input.path_seg_count <= input.path_segs.length {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, offset, count as u32);
@@ -275,7 +275,7 @@ machine write_nominal_cleanup_behaviors_slice(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
-    requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
+    requires input.cleanup_action_count <= input.cleanup_actions.length
     terminates by count - index
 {
     let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -326,7 +326,7 @@ machine write_nominal_cleanup_behaviors_cases(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= count_cs, first_cs <= input.case_succ_count, count_cs <= input.case_succ_count - first_cs
-    requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
+    requires input.case_succ_count <= input.case_succs.length, input.cleanup_action_count <= input.cleanup_actions.length
     terminates by count_cs - index
 {
     let outcome: |codec_bytes|::WriteResult = match index == count_cs {

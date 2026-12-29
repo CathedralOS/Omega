@@ -7165,7 +7165,6 @@ data SourceAnalyzeWorkspace {
     build_inputs: |build_sources|::Workspace;
     owner: |source_owner|::Workspace;
     roots: |planner|::EntryDeclarations;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     analysis: AnalyzeWorkspace;
 }
@@ -7336,18 +7335,26 @@ machine compile_and_analyze_source(
                                 ) {
                                 |source_owner|::Capture::Refused -> 1i32,
                                 |source_owner|::Capture::Captured { key } ->
-                                    blocks? publish_and_analyze_checked(
-                                        trace,
-                                        frontend_workspace,
-                                        |publication_api|::InspectionRequest { target: target_profile, package_key: key },
-                                        @workspace.build_inputs,
-                                        |build_sources|::source_files(@workspace.build_inputs, @owned_pages.scratch.sources),
-                                        |page_slabs|::slice_bytes(@owned_pages.product_pool),
-                                        request,
-                                        @mutable workspace.publication_workspace,
-                                        @mutable workspace.analysis,
-                                        artifact_bytes
-                                    )
+                                    match |frontend|::application_publication_workspace_create() {
+                                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> 1i32,
+                                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                                            mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                                            let pub_code: i32 = blocks? publish_and_analyze_checked(
+                                                trace,
+                                                frontend_workspace,
+                                                |publication_api|::InspectionRequest { target: target_profile, package_key: key },
+                                                @workspace.build_inputs,
+                                                |build_sources|::source_files(@workspace.build_inputs, @owned_pages.scratch.sources),
+                                                |page_slabs|::slice_bytes(@owned_pages.product_pool),
+                                                request,
+                                                @mutable pub_ws,
+                                                @mutable workspace.analysis,
+                                                artifact_bytes
+                                            );
+                                            |frontend|::application_publication_workspace_release(move pub_ws);
+                                            pub_code
+                                        }
+                                    }
                             };
                             |page_slabs|::release(move owned_pages);
                             exit_code
@@ -7459,67 +7466,79 @@ machine analyze_build_with_library_bytes(
         },
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
-            |bundled|::reset(@mutable workspace.children, @mutable build_buffers.bundled_buffers);
-            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable workspace.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable workspace.publication_workspace,
-                artifact_bytes,
-                @mutable workspace.runtime,
-                command,
-                display_path,
-                root,
-                @mutable workspace.children,
-                library_bytes,
-                @mutable workspace.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable build_buffers
-            );
-            let ready: bool8 = blocks? |project|::prepare_application(
-                command,
-                display_path,
-                logical_path,
-                plan_request,
-                outcome,
-                @workspace.build_inputs,
-                @mutable slabs.root,
-                @frontend_workspace.parsed,
-                @mutable workspace.runtime,
-                @workspace.publication_workspace,
-                inventory,
-                prefix,
-                target_profile,
-                @mutable workspace.children,
-                library_bytes,
-                root,
-                @mutable workspace.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable workspace.bound,
-                @mutable build_buffers,
-                @mutable slabs.bound_checked
-            );
-            |project|::release_build_buffers(move build_buffers);
-            match ready {
-                false -> 1i32,
-                true ->
-                    blocks? publish_and_analyze_checked(
-                        trace,
-                        @slabs.bound_checked,
-                        |publication_api|::bound_request(@slabs.bound_checked, target_profile),
-                        @workspace.child.query.inputs,
-                        |build_sources|::source_files(@workspace.child.query.inputs, @slabs.query.scratch.sources),
-                        |page_slabs|::slice_bytes(@slabs.query.product_pool),
-                        request,
-                        @mutable workspace.publication_workspace,
-                        @mutable workspace.analysis,
-                        artifact_bytes
-                    )
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                    |project|::release_build_buffers(move build_buffers);
+                    |stderr|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+                    1i32
+                },
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    |bundled|::reset(@mutable workspace.children, @mutable build_buffers.bundled_buffers);
+                    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                        plan,
+                        logical_path,
+                        inventory,
+                        @mutable workspace.build_inputs,
+                        @mutable slabs.root,
+                        frontend_workspace,
+                        @mutable pub_ws,
+                        artifact_bytes,
+                        @mutable workspace.runtime,
+                        command,
+                        display_path,
+                        root,
+                        @mutable workspace.children,
+                        library_bytes,
+                        @mutable workspace.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable build_buffers
+                    );
+                    let ready: bool8 = blocks? |project|::prepare_application(
+                        command,
+                        display_path,
+                        logical_path,
+                        plan_request,
+                        outcome,
+                        @workspace.build_inputs,
+                        @mutable slabs.root,
+                        @frontend_workspace.parsed,
+                        @mutable workspace.runtime,
+                        @pub_ws,
+                        inventory,
+                        prefix,
+                        target_profile,
+                        @mutable workspace.children,
+                        library_bytes,
+                        root,
+                        @mutable workspace.child,
+                        @mutable slabs.child,
+                        @mutable slabs.query,
+                        @mutable workspace.bound,
+                        @mutable build_buffers,
+                        @mutable slabs.bound_checked
+                    );
+                    |project|::release_build_buffers(move build_buffers);
+                    let code: i32 = match ready {
+                        false -> 1i32,
+                        true ->
+                            blocks? publish_and_analyze_checked(
+                                trace,
+                                @slabs.bound_checked,
+                                |publication_api|::bound_request(@slabs.bound_checked, target_profile),
+                                @workspace.child.query.inputs,
+                                |build_sources|::source_files(@workspace.child.query.inputs, @slabs.query.scratch.sources),
+                                |page_slabs|::slice_bytes(@slabs.query.product_pool),
+                                request,
+                                @mutable pub_ws,
+                                @mutable workspace.analysis,
+                                artifact_bytes
+                            )
+                    };
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    code
+                }
             }
         }
     };

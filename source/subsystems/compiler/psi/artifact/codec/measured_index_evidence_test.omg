@@ -99,7 +99,7 @@ machine round_trip(
 )
     crashes? Trap
 {
-    |fixtures|::require_ok(input.evidence_seal_count == 1u64);
+    |fixtures|::require_ok(input.evidence_seal_count == 1u64 && input.evidence_seals.length >= 1u64);
     let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
     |fixtures|::require_ok(seal.machine_id == 9u64 && seal.obligation_id == 17u64 && seal.payload_offset == 0u64);
     let size: u64 = input.evidence_payload_len;

@@ -237,7 +237,7 @@ machine emit_element_view(
                                             emit_element_view_borrow(typed, verdict, program, slot, slot, path, work_state, workspace, arenas),
                                         tag == 0 || (predicate && !byte) || (!length && !byte && element == 0) -> invalid,
                                         mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
-                                        read && record == 0 && (|projection|::whole(source) == 0 || (|checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64 && limit == 0)) ->
+                                        read && record == 0 && (source.id == 0 || (|checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64 && limit == 0)) ->
                                             invalid,
                                         read && instruction.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) ->
                                             invalid,
@@ -522,7 +522,7 @@ machine emit_byte_prefix(
                 end == 0 || end > slot -> invalid,
                 !|views|::shared_bytes(@typed.pool, instruction.type_id as u32) || |lowered_ir|::insts_at(program, source - 1).type_id != instruction.type_id ->
                     invalid,
-                |projection|::whole(|arenas_mod|::value_places_at(arenas, source - 1)) == 0 || |arenas_mod|::value_places_at(arenas, source - 1).access != |declaration|::ACCESS_SHARED_BORROW ->
+                |arenas_mod|::value_places_at(arenas, source - 1).id == 0 || |arenas_mod|::value_places_at(arenas, source - 1).access != |declaration|::ACCESS_SHARED_BORROW ->
                     invalid,
                 |lowered_ir|::insts_at(program, start - 1).op != |lowered_ir|::OP_CONST_UINT || |lowered_ir|::insts_at(program, start - 1).imm_u64 != 0 || |lowered_ir|::insts_at(program, start - 1).type_id != |typed_table|::TYPE_U64 ->
                     invalid,
@@ -716,7 +716,7 @@ machine emit_reference_field(
         reference_access == 0 || referent == 0 || reference_key >= arenas.storage_types.ids.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
         reference_storage_id == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
-        path.count >= 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count + 1 > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
+        path.count >= 16 || first > workspace.input.path_segs.length || first > 4294967295u64 || path.count + 1 > workspace.input.path_segs.length - first ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         !|projection|::retain_path(path, @mutable workspace.input, path.count) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
