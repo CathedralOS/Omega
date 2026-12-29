@@ -409,11 +409,8 @@ fn kinds() -> Vec<OperationKind> {
                 scalar_type: ScalarType::Boolean,
             }]
             .into(),
-            erased_proof_arguments: vec![semantic_vocabulary::ProofTerm::Mathematical {
-                type_identity: "witness".into(),
-                proof_evidence: vec![4, 7],
-            }]
-            .into(),
+            erased_proof_arguments: vec![semantic_vocabulary::ProofTerm::Formal { position: 0 }]
+                .into(),
             structural_arguments: vec![argument()].into(),
             claim_transfers: vec![super::psi::ClaimTransfer {
                 claim: ClaimId::new(2).unwrap(),
@@ -659,6 +656,16 @@ fn kinds() -> Vec<OperationKind> {
     ]
 }
 pub(super) fn blocks() -> Vec<Block> {
+    blocks_with_type(ScalarType::Integer(IntegerType::parameterized(
+        IntegerSign::Signed,
+        WidthParameter {
+            owner: MachineId::new(u64::MAX).unwrap(),
+            value: ValueId::new(u64::MAX).unwrap(),
+        },
+    )))
+}
+
+pub(super) fn blocks_with_type(scalar_type: ScalarType) -> Vec<Block> {
     let value = ValueId::new(u64::MAX).unwrap();
     let place = PlaceId::new(u64::MAX).unwrap();
     let service = ServiceId::new(42).unwrap();
@@ -759,13 +766,7 @@ pub(super) fn blocks() -> Vec<Block> {
     ];
     let scalar = ValueDeclaration {
         id: value,
-        scalar_type: ScalarType::Integer(IntegerType::parameterized(
-            IntegerSign::Signed,
-            WidthParameter {
-                owner: MachineId::new(u64::MAX).unwrap(),
-                value,
-            },
-        )),
+        scalar_type,
         qualifications: ScalarQualificationSetId::new(12),
     };
     let mut blocks: Vec<_> = terms

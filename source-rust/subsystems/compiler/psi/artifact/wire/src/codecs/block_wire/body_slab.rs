@@ -92,7 +92,7 @@ impl crate::EncodedPsiTables<'_> {
 #[test]
 fn all_body_rows_match_publication_columns() {
     use crate::EncodedPsiTables;
-    let blocks = super::fixtures::blocks();
+    let blocks = super::fixtures::blocks_with_type(semantic_vocabulary::ScalarType::Boolean);
     let mut reference: Tables<Writer> = Default::default();
     for block in &blocks {
         super::write_block_row(&mut reference, block).unwrap();
@@ -101,6 +101,20 @@ fn all_body_rows_match_publication_columns() {
     let (headers, operations) = EncodedPsiTables::encode_body_slab(&slab).unwrap();
     assert_eq!(headers, reference[BLOCKS].as_bytes());
     assert_eq!(operations, reference[OPERATIONS].as_bytes());
+    let mut check: Tables<Reader<'_>> = std::array::from_fn(|_| Reader::new(&[]));
+    check[OPERATIONS] = Reader::new(&operations);
+    for operation in blocks.iter().flat_map(|block| block.operations.iter()) {
+        let decoded = super::read_operation_row(&mut check)
+            .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
+        assert_eq!(decoded, *operation);
+    }
+    check[BLOCKS] = Reader::new(&headers);
+    check[OPERATIONS] = Reader::new(&operations);
+    for block in &blocks {
+        let decoded = super::read_block_row(&mut check)
+            .unwrap_or_else(|error| panic!("{:?}: {error:?}", block.terminator));
+        assert_eq!(decoded, *block);
+    }
     let decode = |headers: &[u8], operations: &[u8]| {
         EncodedPsiTables::decode_body_slab(blocks.len(), headers, operations)
     };
@@ -114,5 +128,19 @@ fn all_body_rows_match_publication_columns() {
     assert_eq!(
         EncodedPsiTables::encode_body_slab(&decoded).unwrap(),
         (headers, operations)
+    );
+}
+
+#[test]
+fn publication_requires_closed_widths_even_when_the_slab_can_hold_binders() {
+    let blocks = super::fixtures::blocks();
+    let slab = MachineBodySlab::from_blocks(&blocks);
+    assert_eq!(slab.materialize_blocks(), blocks);
+    let mut reference: Tables<Writer> = Default::default();
+    let expected = super::write_block_row(&mut reference, &blocks[0]).unwrap_err();
+    assert!(matches!(expected, CodecError::IntegerWidthClosure(_)));
+    assert_eq!(
+        crate::EncodedPsiTables::encode_body_slab(&slab).unwrap_err(),
+        expected
     );
 }
