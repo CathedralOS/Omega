@@ -141,6 +141,46 @@ public const OP_REGISTER_ACCESS: u8 = 65u8;
 // `selection` = source boundary service symbol ID (0 for tag 154 FxState, non-zero for 133..=137);
 // `type_id` = `TYPE_UNIT` (133/154), `TYPE_U8` (134/136), or `TYPE_U16` (135/137).
 public const OP_DESCRIPTOR_OP: u8 = 66u8;
+// Typed packed SIMD integer/float operation lowered from authored assembly
+// (wire tags 142, 143, 148, 149, 153, 156):
+// `arg_a` = packed `(wire_op_tag as u32) | ((selector as u32) << 8) | ((arg_count as u32) << 16)`;
+// `arg_b` = `args_start` in `program.args`; `imm_u64` = wire immediate (0, scalar count/control, or 8-byte shuffle lanes);
+// `selection` = 0; `type_id` = result fixed-array type (`[T; N]`).
+public const OP_PACKED_OPERATION: u8 = 67u8;
+
+public machine pack_packed_op_meta(
+    wire_op_tag: u8,
+    selector: u8,
+    arg_count: u8
+) -> u32
+    reaches none
+{
+    (wire_op_tag as u32) | ((selector as u32) << 8u32) | ((arg_count as u32) << 16u32)
+}
+
+public machine packed_op_wire_tag(
+    packed: u32
+) -> u8
+    reaches none
+{
+    (packed & 255u32) as u8
+}
+
+public machine packed_op_selector(
+    packed: u32
+) -> u8
+    reaches none
+{
+    ((packed >> 8u32) & 255u32) as u8
+}
+
+public machine packed_op_arg_count(
+    packed: u32
+) -> u64
+    reaches none
+{
+    ((packed >> 16u32) & 255u32) as u64
+}
 
 public machine pack_descriptor_op_meta(
     wire_op_tag: u8,

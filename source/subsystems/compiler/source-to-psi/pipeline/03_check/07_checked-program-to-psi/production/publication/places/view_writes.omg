@@ -210,6 +210,7 @@ machine record_uses(
         |lowered_ir|::OP_BOUNDARY_CALL -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
         |lowered_ir|::OP_REGISTER_ACCESS -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
         |lowered_ir|::OP_DESCRIPTOR_OP -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
+        |lowered_ir|::OP_PACKED_OPERATION -> mark_args(program, marks, slot, row.arg_b as u64, |lowered_ir|::packed_op_arg_count(row.arg_a)),
         |lowered_ir|::OP_ATOMIC_OP -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
         |lowered_ir|::OP_FLOAT_OPERATION -> mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),
         |lowered_ir|::OP_INDIRECT_CALL -> invalid_use(marks, slot, row.arg_a as u64) && mark_args(program, marks, slot, row.arg_b as u64, row.imm_u64),

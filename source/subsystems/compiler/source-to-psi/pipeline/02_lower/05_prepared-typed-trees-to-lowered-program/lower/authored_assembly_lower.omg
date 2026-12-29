@@ -17,6 +17,7 @@ use {syntax_trees_text}/types/types.omg as references;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
@@ -88,7 +89,7 @@ public machine fallthrough_exit(
     }
 }
 
-// Returns a 3-bit mask indicating which expression operand slots
+// Returns a 4-bit mask indicating which expression operand slots (0..=3)
 // (bit 0 = operand 0, bit 1 = operand 1, bit 2 = operand 2) are rvalue
 // source expressions that may be pre-evaluated on the Stage 05 worklist
 // when not a bare scratch register or bare local variable.
@@ -122,6 +123,31 @@ public machine assembly_source_operand_mask(
                             },
                         shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE || shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT || shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE || shape == |inline_asm|::ASM_SHAPE_FX_STATE ->
                             1u8,
+                        shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER -> {
+                            let total_sources: u64 = |packed_intrinsics|::packed_integer_inputs(payload) +| |packed_intrinsics|::packed_integer_immediates(payload);
+                            match total_sources == 1u64 {
+                                true -> 2u8,
+                                false ->
+                                    match total_sources == 2u64 {
+                                        true -> 6u8,
+                                        false ->
+                                            match total_sources == 3u64 {
+                                                true -> 14u8,
+                                                false -> {
+                                                    |lowered_program|::record_refusal(
+                                                        program,
+                                                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                        span.start as u64,
+                                                        span.end as u64,
+                                                        payload as u32
+                                                    );
+                                                    let none_mask: u8 = 0u8;
+                                                    none_mask
+                                                }
+                                            }
+                                    }
+                            }
+                        },
                         shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
                             0u8,
                         _ -> {
@@ -554,15 +580,6 @@ machine operand_handle_at(
     }
 }
 
-machine value_has_type(
-    program: @|lowered_program|::LoweredProgram,
-    value_id: u32,
-    expected_type: u32
-) -> bool8 {
-    let slot: u64 = (value_id as u64) -| 1u64;
-    value_id != |lowered_program|::VALUE_NONE && slot < (program.inst_count as u64) && slot < program.insts.length && |lowered_program|::insts_at(program, slot).type_id == expected_type
-}
-
 machine value_is_borrowed_byte_array(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_program|::LoweredProgram,
@@ -914,6 +931,7 @@ public machine emit_asm_instruction(
     pre_val_0: u32,
     pre_val_1: u32,
     pre_val_2: u32,
+    pre_val_3: u32,
     current_exit: AsmBlockExit,
     reg_state: @mutable AsmRegisterState,
     program: @mutable |lowered_program|::LoweredProgram
@@ -1009,6 +1027,7 @@ public machine emit_asm_instruction(
                                                 pre_val_0,
                                                 pre_val_1,
                                                 pre_val_2,
+                                                pre_val_3,
                                                 mspan,
                                                 reg_state,
                                                 program
@@ -1037,6 +1056,7 @@ machine emit_contract_instruction(
     pre0: u32,
     pre1: u32,
     pre2: u32,
+    pre3: u32,
     span: |relocation|::SyntaxSpan,
     reg_state: @mutable AsmRegisterState,
     program: @mutable |lowered_program|::LoweredProgram
@@ -1166,6 +1186,25 @@ machine emit_contract_instruction(
             emit_arithmetic_instruction(tables, resolved, block_id, local_start, shape, operands, generation, pre1, pre2, span, reg_state, program);
             fallthrough_exit()
         },
+        shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER -> {
+            emit_packed_integer_instruction(
+                tables,
+                resolved,
+                typed,
+                block_id,
+                local_start,
+                contract.shape_payload,
+                operands,
+                generation,
+                pre1,
+                pre2,
+                pre3,
+                span,
+                reg_state,
+                program
+            );
+            fallthrough_exit()
+        },
         _ -> {
             emit_hardware_instruction(
                 tables,
@@ -1188,6 +1227,323 @@ machine emit_contract_instruction(
         }
     };
     outcome
+}
+
+data DerefDest [copy] {
+    local_id: u32;
+    referent_type: u32;
+}
+
+// Resolves a dereference destination `$dest` where `dest` is a `@write [T; N]`
+// or `@mutable [T; N]` local/parameter. Fails closed on any non-deref,
+// non-writable, or non-fixed-array destination.
+machine resolve_packed_deref_destination(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    local_start: u32,
+    destination_handle: |relocation|::PageHandle,
+    generation: u32
+) -> DerefDest {
+    let none_dest: DerefDest = DerefDest {
+        local_id: |lowered_program|::LOCAL_NONE,
+        referent_type: |typed_table|::TYPE_NONE
+    };
+    let expr_index: u64 = destination_handle.arena_index as u64;
+    let outcome: DerefDest = match destination_handle.generation != generation || expr_index == 0u64 || expr_index > tables.expressions.count
+            || expr_index > tables.expressions.nodes.length {
+        true -> none_dest,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_index - 1u64) {
+                |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::Dereference -> {
+                    let inner: |relocation|::PageHandle = expression.operand;
+                    let inner_index: u64 = inner.arena_index as u64;
+                    match inner.generation != generation || inner_index == 0u64 || inner_index > tables.expressions.count || inner_index > resolved.expr_syms.length {
+                        true -> none_dest,
+                        false -> {
+                            let sym_id: u32 = |resolved_table|::expr_syms_get(resolved, inner_index - 1u64);
+                            let local_count: u32 = program.local_count -| local_start;
+                            let local_id: u32 = |lowered_program|::find_local_by_sym(program, local_start, local_count, sym_id);
+                            let local_slot: u64 = (local_id as u64) -| 1u64;
+                            match local_id != |lowered_program|::LOCAL_NONE && local_slot < (program.local_count as u64) && local_slot < program.locals.length {
+                                false -> none_dest,
+                                true -> {
+                                    let local_type: u32 = |lowered_program|::locals_at(program, local_slot).type_id;
+                                    let ref_kind: u8 = |typed_table|::type_kind(@typed.pool, local_type);
+                                    let ref_access: u32 = |typed_table|::type_data_b(@typed.pool, local_type);
+                                    let referent: u32 = |typed_table|::type_data_a(@typed.pool, local_type);
+                                    let writable: bool8 = ref_access == |typed_table|::REF_ACCESS_WRITE_ONLY || ref_access == |typed_table|::REF_ACCESS_MUTABLE;
+                                    match ref_kind == |typed_table|::TY_KIND_REFERENCE && writable && |typed_table|::type_kind(@typed.pool, referent) == |typed_table|::TY_KIND_ARRAY {
+                                        true -> DerefDest { local_id: local_id, referent_type: referent },
+                                        false -> none_dest
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> none_dest
+            }
+    };
+    outcome
+}
+
+machine pack_interleaved_lanes_u64(
+    lanes: [u8; 8]
+) -> u64 {
+    (lanes[0] as u64) | ((lanes[1] as u64) << 8u64) | ((lanes[2] as u64) << 16u64) | ((lanes[3] as u64) << 24u64) | ((lanes[4] as u64) << 32u64) | ((lanes[5] as u64) << 40u64) | ((lanes[6] as u64) << 48u64) | ((lanes[7] as u64) << 56u64)
+}
+
+machine packed_input_is_readable_array(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    value_id: u32
+) -> bool8 {
+    let slot: u64 = (value_id as u64) -| 1u64;
+    let outcome: bool8 = match value_id == |lowered_program|::VALUE_NONE || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let value_type: u32 = |lowered_program|::insts_at(program, slot).type_id;
+            let kind: u8 = |typed_table|::type_kind(@typed.pool, value_type);
+            match {
+                kind == |typed_table|::TY_KIND_ARRAY -> true,
+                kind == |typed_table|::TY_KIND_REFERENCE -> {
+                    let access: u32 = |typed_table|::type_data_b(@typed.pool, value_type);
+                    let referent: u32 = |typed_table|::type_data_a(@typed.pool, value_type);
+                    (access == |typed_table|::REF_ACCESS_SHARED || access == |typed_table|::REF_ACCESS_MUTABLE) && |typed_table|::type_kind(
+                        @typed.pool,
+                        referent
+                    ) == |typed_table|::TY_KIND_ARRAY
+                },
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+data PackedImmediateResult [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+machine extract_packed_immediate(
+    program: @|lowered_program|::LoweredProgram,
+    spec: |packed_intrinsics|::PackedWireSpec,
+    primitive: u16,
+    imm_val: u32
+) -> PackedImmediateResult {
+    let bad: PackedImmediateResult = PackedImmediateResult { ok: false, value: 0u64 };
+    let outcome: PackedImmediateResult = match {
+        spec.imm_mode == |packed_intrinsics|::PACKED_IMM_MODE_NONE -> PackedImmediateResult { ok: true, value: 0u64 },
+        spec.imm_mode == |packed_intrinsics|::PACKED_IMM_MODE_INTERLEAVED_LANES -> {
+            let interleaved: |packed_intrinsics|::InterleavedLanesResult = |packed_intrinsics|::packed_integer_interleaved_lanes(primitive);
+            match interleaved.found {
+                true -> PackedImmediateResult {
+                        ok: true,
+                        value: pack_interleaved_lanes_u64(interleaved.lanes)
+                    },
+                false -> bad
+            }
+        },
+        spec.imm_mode == |packed_intrinsics|::PACKED_IMM_MODE_SCALAR -> {
+            let slot: u64 = (imm_val as u64) -| 1u64;
+            match imm_val == |lowered_program|::VALUE_NONE || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+                true -> bad,
+                false -> {
+                    let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                    let valid_const: bool8 = (inst.op == |lowered_program|::OP_CONST_UINT || inst.op == |lowered_program|::OP_CONST_INT) && (inst.imm_u64 & 0x8000000000000000u64) == 0u64;
+                    match valid_const && inst.imm_u64 <= (spec.imm_max as u64) {
+                        true -> PackedImmediateResult { ok: true, value: inst.imm_u64 },
+                        false -> bad
+                    }
+                }
+            }
+        },
+        _ -> bad
+    };
+    outcome
+}
+
+// Lowers a packed SIMD integer/float authored assembly instruction
+// (`ASM_SHAPE_PACKED_INTEGER`) into `OP_PACKED_OPERATION` (67) followed by
+// `OP_STORE_LOCAL` into the `$dest` referent, failing closed on any arity,
+// destination, input-array, or immediate bound mismatch.
+machine emit_packed_integer_instruction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    block_id: u32,
+    local_start: u32,
+    primitive: u16,
+    operands: |relocation|::PageHandleSpan,
+    generation: u32,
+    pre1: u32,
+    pre2: u32,
+    pre3: u32,
+    span: |relocation|::SyntaxSpan,
+    reg_state: @AsmRegisterState,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(primitive);
+    let input_count: u64 = |packed_intrinsics|::packed_integer_inputs(primitive);
+    let imm_count: u64 = |packed_intrinsics|::packed_integer_immediates(primitive);
+    let expected_operands: u64 = 1u64 +| input_count +| imm_count;
+    match !spec.found || input_count == 0u64 || input_count > 3u64 || imm_count > 1u64 || (operands.count as u64) != expected_operands {
+        true ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, operands.count),
+        false -> {
+            let dest: DerefDest = resolve_packed_deref_destination(
+                tables,
+                resolved,
+                typed,
+                program,
+                local_start,
+                operand_handle_at(tables, operands, 0u32),
+                generation
+            );
+            let in0: u32 = resolve_source_value(
+                tables,
+                resolved,
+                block_id,
+                local_start,
+                operand_handle_at(tables, operands, 1u32),
+                pre1,
+                |typed_table|::TYPE_NONE,
+                reg_state,
+                generation,
+                program
+            );
+            let in1: u32 = match input_count >= 2u64 {
+                true ->
+                    resolve_source_value(
+                        tables,
+                        resolved,
+                        block_id,
+                        local_start,
+                        operand_handle_at(tables, operands, 2u32),
+                        pre2,
+                        |typed_table|::TYPE_NONE,
+                        reg_state,
+                        generation,
+                        program
+                    ),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            let in2: u32 = match input_count >= 3u64 {
+                true ->
+                    resolve_source_value(
+                        tables,
+                        resolved,
+                        block_id,
+                        local_start,
+                        operand_handle_at(tables, operands, 3u32),
+                        pre3,
+                        |typed_table|::TYPE_NONE,
+                        reg_state,
+                        generation,
+                        program
+                    ),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            let raw_imm_val: u32 = match imm_count == 1u64 {
+                false -> |lowered_program|::VALUE_NONE,
+                true -> {
+                    let imm_pre: u32 = match input_count == 1u64 {
+                        true -> pre2,
+                        false -> pre3
+                    };
+                    resolve_source_value(
+                        tables,
+                        resolved,
+                        block_id,
+                        local_start,
+                        operand_handle_at(tables, operands, (1u64 +| input_count) as u32),
+                        imm_pre,
+                        |typed_table|::TYPE_NONE,
+                        reg_state,
+                        generation,
+                        program
+                    )
+                }
+            };
+            let imm: PackedImmediateResult = extract_packed_immediate(program, spec, primitive, raw_imm_val);
+            let inputs_ok: bool8 = packed_input_is_readable_array(typed, program, in0) && (input_count < 2u64 || packed_input_is_readable_array(
+                typed,
+                program,
+                in1
+            )) && (input_count < 3u64 || packed_input_is_readable_array(typed, program, in2));
+            match dest.local_id == |lowered_program|::LOCAL_NONE || !inputs_ok || !imm.ok {
+                true ->
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        span.start as u64,
+                        span.end as u64,
+                        primitive as u32
+                    ),
+                false -> {
+                    let args_start: u32 = program.arg_count;
+                    let appended_ok: bool8 = match {
+                        input_count == 1u64 -> |lowered_program|::append_arg(program, in0),
+                        input_count == 2u64 -> |lowered_program|::append_arg(program, in0) && |lowered_program|::append_arg(program, in1),
+                        input_count == 3u64 ->
+                            |lowered_program|::append_arg(program, in0) && |lowered_program|::append_arg(program, in1) && |lowered_program|::append_arg(
+                                program,
+                                in2
+                            ),
+                        _ -> false
+                    };
+                    match !appended_ok {
+                        true ->
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                                span.start as u64,
+                                span.end as u64,
+                                primitive as u32
+                            ),
+                        false -> {
+                            let packed_meta: u32 = |lowered_program|::pack_packed_op_meta(spec.wire_op_tag, spec.wire_selector, input_count as u8);
+                            let result_val: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_PACKED_OPERATION,
+                                dest.referent_type,
+                                packed_meta,
+                                args_start,
+                                imm.value
+                            );
+                            match result_val == |lowered_program|::VALUE_NONE {
+                                true ->
+                                    |lowered_program|::record_refusal(
+                                        program,
+                                        |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                                        span.start as u64,
+                                        span.end as u64,
+                                        primitive as u32
+                                    ),
+                                false -> {
+                                    _ = |lowered_program|::append_inst(
+                                        program,
+                                        block_id,
+                                        |lowered_program|::OP_STORE_LOCAL,
+                                        dest.referent_type,
+                                        dest.local_id,
+                                        result_val,
+                                        0u64
+                                    );
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
 }
 
 machine emit_arithmetic_instruction(

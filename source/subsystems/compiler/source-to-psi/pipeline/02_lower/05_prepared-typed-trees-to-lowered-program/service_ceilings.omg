@@ -908,7 +908,7 @@ public machine collect_services(
                             |lowered_program|::ServiceEdge { spec_id: spec, .. }
                         )
                     },
-                    _ -> inst.op >= |lowered_program|::OP_CONST_UINT && inst.op <= |lowered_program|::OP_DECOMPOSE
+                    _ -> inst.op >= |lowered_program|::OP_CONST_UINT && inst.op <= |lowered_program|::OP_PACKED_OPERATION
                 };
                 match recorded {
                     false -> false,

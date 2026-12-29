@@ -2510,6 +2510,90 @@ public machine test_register_and_descriptor_ops_twins()
     |support|::require_true(run_descriptor_op_case(134u8, 0u8, 1u16, |lowered_types|::TYPE_U8, 99u32, 1u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
+machine run_packed_op_case(
+    wire_tag: u8,
+    selector: u8,
+    arg_count: u8,
+    imm_u64: u64,
+    use_array_result: bool8,
+    selection: u32
+) -> u8
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let arr_ty: u32 = |support|::intern_array(@mutable program, |lowered_types|::TYPE_U32, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
+    let result_ty: u32 = match use_array_result {
+        true -> arr_ty,
+        false -> |lowered_types|::TYPE_U64
+    };
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let v0: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let args_start: u32 = program.arg_count;
+    match arg_count >= 1u8 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, v0);
+        },
+        false -> {}
+    };
+    match arg_count >= 2u8 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, v0);
+        },
+        false -> {}
+    };
+    match arg_count >= 3u8 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, v0);
+        },
+        false -> {}
+    };
+    let inst_id: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_PACKED_OPERATION,
+        result_ty,
+        |lowered_program|::pack_packed_op_meta(wire_tag, selector, arg_count),
+        args_start,
+        imm_u64
+    );
+    stamp_asm_sel(@mutable program, inst_id, selection);
+    |support|::terminate_return(@mutable program, blk, |lowered_program|::VALUE_NONE);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(724u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, blk, 1u32))
+    );
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public machine test_packed_operation_check_twins()
+    satisfies HardwareOpCheckTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive twins: binary (vpaddb), interleaved shuffle (vpunpcklwd), unary+imm (vpshufd, vsqrshrun_i16x8),
+    // ternary (vudot_add), packed float binary & ternary.
+    |support|::require_true(run_packed_op_case(142u8, 3u8, 2u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(142u8, 2u8, 2u8, 0x0b030a0209010800u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(143u8, 31u8, 1u8, 0x4eu64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(143u8, 41u8, 1u8, 8u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(156u8, 4u8, 3u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(148u8, 0u8, 2u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_packed_op_case(149u8, 0u8, 3u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_NONE);
+
+    // Negative twins: unknown wire tag, out-of-range selector, mismatched arg_count,
+    // out-of-range scalar immediates, bad shuffle lane byte, non-zero selection, non-array result.
+    |support|::require_true(run_packed_op_case(200u8, 0u8, 2u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(142u8, 255u8, 2u8, 0u64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(143u8, 31u8, 2u8, 0x4eu64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(143u8, 31u8, 1u8, 256u64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(143u8, 41u8, 1u8, 9u64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(142u8, 2u8, 2u8, 0x1000000000000000u64, true, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_packed_op_case(142u8, 3u8, 2u8, 0u64, true, 99u32) == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    |support|::require_true(run_packed_op_case(142u8, 3u8, 2u8, 0u64, false, 0u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
 public machine test_lang01_register_cr4_write_invalidates_vector_state()
     satisfies HardwareOpCheckTests::run
     crashes? Trap

@@ -4823,6 +4823,31 @@ machine push_structural_home(
     outcome
 }
 
+// Allocates a fresh owned structural place and publishes a packed SIMD
+// operation (`op_tag` 142/143/148/149/153/156) with `selector`, `immediate`,
+// and `count` structural arguments starting at `first`.
+public machine push_packed_operation(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    op_tag: u8,
+    selector: u8,
+    immediate: u64,
+    first: u32,
+    count: u32
+) -> u64 {
+    let item: u64 = input.struct_op_count;
+    let place: u64 = push_structural_home(input, producer, storage, |decl_tags|::MULTIPLICITY_UNRESTRICTED, op_tag, immediate, first, count);
+    let outcome: u64 = match place == 0u64 || item >= input.struct_ops.length {
+        true -> 0u64,
+        false -> {
+            input.struct_ops[item].sub_tag = selector;
+            place
+        }
+    };
+    outcome
+}
+
 // An owned copy can take the whole aggregate or one projected leaf.
 // Shared descriptors still require a field path to their backing.
 public machine push_field_copy(

@@ -1223,3 +1223,396 @@ public machine test_multi_block_cfg_registers_arith_and_zero_flag_branches()
 
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
 }
+
+public machine test_packed_integer_simd_lowering_twins()
+    satisfies AuthoredAssemblyLoweringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Spellings buffer:
+    //  0..7:   "vpshufd"
+    //  7..13:  "vpaddd"
+    //  13..23: "vpunpcklwd"
+    //  23..32: "vudot_add"
+    //  32..38: "vpabsd"
+    //  38..41: "ret"
+    let source: @[u8] = "vpshufdvpadddvpunpcklwdvudot_addvpabsdret";
+    let decoded: @[u8] = "";
+
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "asm_simd", 0u32, 0u64, 1u64);
+    let arr4_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U32,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 4u64 }
+    );
+    let write_arr_ty: u32 = |support|::intern_type(
+        @mutable typed,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        arr4_ty,
+        |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY,
+        0u32
+    );
+    let shared_arr_ty: u32 = |support|::intern_type(
+        @mutable typed,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        arr4_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+
+    // Parameters: 0=out(@write [u32; 4]), 1=row(@[u32; 4]), 2=other(@[u32; 4]), 3=third(@[u32; 4]), 4=scalar(u64).
+    let p0_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "out", 0u32, 0u64, 1u64);
+    let p1_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "row", 1u32, 0u64, 1u64);
+    let p2_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "other", 2u32, 0u64, 1u64);
+    let p3_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "third", 3u32, 0u64, 1u64);
+    let p4_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "scalar", 4u32, 0u64, 1u64);
+    |support|::require_ok(machine_sym > 0u32 && p0_sym > 0u32 && p4_sym > 0u32 && (p4_sym as u64) <= typed.sym_types.length);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p0_sym -| 1u32) as u64, write_arr_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p1_sym -| 1u32) as u64, shared_arr_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p2_sym -| 1u32) as u64, shared_arr_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p3_sym -| 1u32) as u64, shared_arr_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (p4_sym -| 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 1u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 2u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 3u64, |machine_declarations|::StateParameterNode { .. });
+    |machine_declarations|::param_items_set(@mutable parameters, 4u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 5u32;
+
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, write_arr_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, shared_arr_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, shared_arr_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, shared_arr_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let fn_ty: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 5u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (machine_sym -| 1u32) as u64, fn_ty);
+    |support|::require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, machine_sym, 0u32, false) != |prepared_syntax_side_table|::SPEC_NONE);
+
+    // Expressions:
+    //  0: name `out`
+    //  1: name `row`
+    //  2: name `other`
+    //  3: name `third`
+    //  4: name `scalar`
+    //  5: deref `$out`
+    //  6: deref `$row` (immutable - negative twin)
+    //  7: int literal `0x4e` (valid vpshufd imm)
+    //  8: int literal `256` (invalid vpshufd imm > 255)
+    |support|::set_empty_name_node(@mutable tables.expressions, 0u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, p0_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, write_arr_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 1u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, p1_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, shared_arr_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 2u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, p2_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, shared_arr_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 3u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 3u64, p3_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, shared_arr_ty);
+    |support|::set_empty_name_node(@mutable tables.expressions, 4u64);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 4u64, p4_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        5u64,
+        |expression_values|::ExpressionNode::Unary {
+            expression: |expression_values|::TableUnaryExpression {
+                operator: |expression_values|::UnaryOperator::Dereference,
+                operand: |support|::make_handle(0u64)
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, arr4_ty);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        6u64,
+        |expression_values|::ExpressionNode::Unary {
+            expression: |expression_values|::TableUnaryExpression {
+                operator: |expression_values|::UnaryOperator::Dereference,
+                operand: |support|::make_handle(1u64)
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, arr4_ty);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        7u64,
+        |expression_values|::ExpressionNode::Integer {
+            slot: |expression_values|::store_integer(
+                @mutable tables.expressions,
+                |numbers|::IntegerLiteral { magnitude: 0x4eu64, .. },
+                |relocation|::SyntaxSpan { .. },
+                0u64
+            )
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 7u64, |prepared_syntax_side_table|::const_uint(0x4eu64));
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        8u64,
+        |expression_values|::ExpressionNode::Integer {
+            slot: |expression_values|::store_integer(
+                @mutable tables.expressions,
+                |numbers|::IntegerLiteral { magnitude: 256u64, .. },
+                |relocation|::SyntaxSpan { .. },
+                0u64
+            )
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 8u64, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::expr_const_set(@mutable prepared, 8u64, |prepared_syntax_side_table|::const_uint(256u64));
+    tables.expressions.count = 9u64;
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::AuthoredAssembly { handle: |support|::make_handle(0u64) }
+    );
+    tables.statements.count = 1u32;
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    |assembly|::asm_graphs_set(@mutable tables.statements.assembly, 0u64, |assembly|::AuthoredAssembly { blocks: |support|::make_span(0u64, 1u64),.. });
+    tables.statements.assembly.used.graphs = 1u32;
+    tables.statements.assembly.used.blocks = 1u32;
+
+    let decl: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 5u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive: 5 packed ops covering unary+imm (vpshufd), binary (vpaddd),
+    // binary interleaved shuffle (vpunpcklwd), 4-operand ternary (vudot_add),
+    // unary (vpabsd), followed by `ret`.
+    // Operands layout:
+    //  0..3:   $out, row, 0x4e
+    //  3..6:   $out, row, other
+    //  6..9:   $out, row, other
+    //  9..13:  $out, row, other, third
+    //  13..15: $out, row
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 1u64, |support|::make_handle(1u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 2u64, |support|::make_handle(7u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 3u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 4u64, |support|::make_handle(1u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 5u64, |support|::make_handle(2u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 6u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 7u64, |support|::make_handle(1u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 8u64, |support|::make_handle(2u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 9u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 10u64, |support|::make_handle(1u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 11u64, |support|::make_handle(2u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 12u64, |support|::make_handle(3u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 13u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 14u64, |support|::make_handle(1u64));
+    tables.statements.assembly.used.operands = 15u32;
+
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        0u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(0u32, 7u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(0u64, 3u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        1u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(7u32, 13u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(3u64, 3u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        2u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(13u32, 23u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(6u64, 3u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        3u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(23u32, 32u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(9u64, 4u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        4u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(32u32, 38u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(13u64, 2u64) },
+            ..
+        }
+    );
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        5u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(38u32, 41u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |relocation|::PageHandleSpan { .. } },
+            ..
+        }
+    );
+    tables.statements.assembly.used.instructions = 6u32;
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 6u64),.. });
+
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program));
+    let shuf_id: u32 = find_inst_op(@program, |lowered_program|::OP_PACKED_OPERATION, |lowered_program|::pack_packed_op_meta(143u8, 31u8, 1u8), 0u64);
+    let addd_id: u32 = find_inst_op(@program, |lowered_program|::OP_PACKED_OPERATION, |lowered_program|::pack_packed_op_meta(142u8, 8u8, 2u8), 0u64);
+    let unpk_id: u32 = find_inst_op(@program, |lowered_program|::OP_PACKED_OPERATION, |lowered_program|::pack_packed_op_meta(142u8, 2u8, 2u8), 0u64);
+    let udot_id: u32 = find_inst_op(@program, |lowered_program|::OP_PACKED_OPERATION, |lowered_program|::pack_packed_op_meta(156u8, 4u8, 3u8), 0u64);
+    let absd_id: u32 = find_inst_op(@program, |lowered_program|::OP_PACKED_OPERATION, |lowered_program|::pack_packed_op_meta(143u8, 28u8, 1u8), 0u64);
+    |support|::require_ok(shuf_id > 0u32 && addd_id > 0u32 && unpk_id > 0u32 && udot_id > 0u32 && absd_id > 0u32);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (shuf_id -| 1u32) as u64).imm_u64 == 0x4eu64);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (unpk_id -| 1u32) as u64).imm_u64 == 0x0b030a0209010800u64);
+    |support|::require_ok(|lowered_program|::insts_at(@program, (shuf_id -| 1u32) as u64).type_id == arr4_ty);
+    |support|::require_ok(find_inst_op(@program, |lowered_program|::OP_STORE_LOCAL, 1u32, 0u64) > 0u32);
+
+    // Negative twin 1: non-deref destination `vpaddd out, row, other` fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 3u64, |support|::make_handle(0u64));
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(1u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 2: immutable `@[u32; 4]` deref destination `vpaddd $row, row, other` fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 3u64, |support|::make_handle(6u64));
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 3: non-array scalar input `vpaddd $out, scalar, other` fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 3u64, |support|::make_handle(5u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 4u64, |support|::make_handle(4u64));
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 4: write-only input `vpaddd $out, out, other` fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 4u64, |support|::make_handle(0u64));
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 5: out-of-range immediate `vpshufd $out, row, 256` fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 2u64, |support|::make_handle(8u64));
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(0u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // Negative twin 6: wrong operand arity `vpaddd $out, row` (2 instead of 3) fails closed.
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 4u64, |support|::make_handle(1u64));
+    |assembly|::asm_instructions_set(
+        @mutable tables.statements.assembly,
+        1u64,
+        |assembly|::Instruction {
+            mnemonic: make_gen1_ident(7u32, 13u32),
+            operands: |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(3u64, 2u64) },
+            ..
+        }
+    );
+    |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0u64, |assembly|::Block { instructions: |support|::make_span(1u64, 1u64),.. });
+    |support|::lower_machine_with_spellings(
+        decoded,
+        source,
+        @mutable tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        decl,
+        machine_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}

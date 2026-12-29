@@ -3551,6 +3551,19 @@ machine push_assembly_source_operands(
                 match instruction.operands {
                     |assembly|::AssemblyOperands::Expressions { handles } if mask != 0u8 -> {
                         let op_base: u64 = handles.start.arena_index as u64;
+                        match (mask & 8u8) != 0u8 && handles.count >= 4u32 && op_base > 0u64 && op_base + 3u64 <= tables.statements.assembly.operands.length {
+                            true ->
+                                maybe_push_operand(
+                                    tables,
+                                    resolved,
+                                    local_start,
+                                    |assembly|::asm_operands_get(@tables.statements.assembly, op_base + 2u64),
+                                    generation,
+                                    stack,
+                                    program
+                                ),
+                            false -> {}
+                        };
                         match (mask & 4u8) != 0u8 && handles.count >= 3u32 && op_base > 0u64 && op_base + 2u64 <= tables.statements.assembly.operands.length {
                             true ->
                                 maybe_push_operand(
@@ -3868,6 +3881,10 @@ machine finish_authored_assembly(
                         |assembly|::AssemblyOperands::Expressions { handles } if (mask & 4u8) != 0u8 -> lookup_operand_val(tables, handles, 2u32, val_map),
                         _ -> |lowered_program|::VALUE_NONE
                     };
+                    let pre3: u32 = match instruction.operands {
+                        |assembly|::AssemblyOperands::Expressions { handles } if (mask & 8u8) != 0u8 -> lookup_operand_val(tables, handles, 3u32, val_map),
+                        _ -> |lowered_program|::VALUE_NONE
+                    };
                     let next_exit: |authored_assembly_lower|::AsmBlockExit = |authored_assembly_lower|::emit_asm_instruction(
                         tables,
                         resolved,
@@ -3881,6 +3898,7 @@ machine finish_authored_assembly(
                         pre0,
                         pre1,
                         pre2,
+                        pre3,
                         current_exit,
                         reg_state,
                         program

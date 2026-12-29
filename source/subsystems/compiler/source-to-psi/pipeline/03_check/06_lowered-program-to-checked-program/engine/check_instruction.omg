@@ -123,6 +123,57 @@ machine valid_descriptor_op_instruction(
     outcome
 }
 
+// Validates a typed `OP_PACKED_OPERATION` instruction (wire tags 142, 143, 148,
+// 149, 153, 156): tag, selector, operand count, immediate range, zero selection,
+// and fixed-array result carrier.
+machine valid_packed_operation_instruction(
+    facts: @|lowered_types|::LoweredTypes,
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let wire_tag: u8 = |lowered_program|::packed_op_wire_tag(instruction.arg_a);
+    let selector: u8 = |lowered_program|::packed_op_selector(instruction.arg_a);
+    let arg_count: u64 = |lowered_program|::packed_op_arg_count(instruction.arg_a);
+    let expected_args: u64 = match {
+        wire_tag == 143u8 || wire_tag == 153u8 -> 1u64,
+        wire_tag == 142u8 || wire_tag == 148u8 -> 2u64,
+        wire_tag == 156u8 || wire_tag == 149u8 -> 3u64,
+        _ -> 0u64
+    };
+    let imm_ok: bool8 = match {
+        wire_tag == 143u8 && selector <= 87u8 ->
+            match {
+                selector == 0u8 || selector == 23u8 || selector == 24u8 || selector == 29u8 || selector == 30u8 || selector == 37u8 || selector == 73u8 || selector == 86u8 ->
+                    instruction.imm_u64 <= 15u64,
+                selector == 7u8 || selector == 15u8 || selector == 20u8 || selector == 21u8 || selector == 32u8 || selector == 33u8 || selector == 38u8 || selector == 71u8 ->
+                    instruction.imm_u64 <= 31u64,
+                selector == 25u8 || selector == 26u8 -> instruction.imm_u64 <= 63u64,
+                selector == 36u8 || selector == 41u8 -> instruction.imm_u64 <= 8u64,
+                selector == 31u8 -> instruction.imm_u64 <= 255u64,
+                _ -> instruction.imm_u64 == 0u64
+            },
+        wire_tag == 142u8 && selector <= 208u8 ->
+            match {
+                selector == 2u8 -> (instruction.imm_u64 & 0xf0f0f0f0f0f0f0f0u64) == 0u64,
+                selector == 67u8 || selector == 148u8 -> instruction.imm_u64 <= 15u64,
+                selector == 149u8 -> instruction.imm_u64 <= 255u64,
+                _ -> instruction.imm_u64 == 0u64
+            },
+        wire_tag == 156u8 && selector <= 9u8 -> instruction.imm_u64 == 0u64,
+        wire_tag == 153u8 && selector <= 29u8 ->
+            match selector == 7u8 {
+                true -> instruction.imm_u64 <= 255u64,
+                false -> instruction.imm_u64 == 0u64
+            },
+        wire_tag == 148u8 && selector <= 30u8 && selector != 3u8 && selector != 7u8 -> instruction.imm_u64 == 0u64,
+        wire_tag == 149u8 && (selector == 0u8 || selector == 3u8 || (selector >= 5u8 && selector <= 8u8)) -> instruction.imm_u64 == 0u64,
+        _ -> false
+    };
+    expected_args != 0u64 && arg_count == expected_args && imm_ok && instruction.selection == 0u32 && |lowered_types|::type_kind(
+        @facts.pool,
+        instruction.type_id as u32
+    ) == |lowered_types|::TY_KIND_ARRAY
+}
+
 // Prove the active sum variant of a non-parameter, non-defaulted local when
 // its sole store in the machine is a matching `OP_CASE_INIT` and no instruction
 // in the machine takes a whole-local writable borrow or mutation escape of it.
@@ -8490,6 +8541,25 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_DESCRIPTOR_OP -> {
             match valid_descriptor_op_instruction(instruction) {
+                true ->
+                    |value_transfer|::check_arg_list(
+                        program,
+                        facts,
+                        instruction,
+                        instruction_id,
+                        block_local_slot,
+                        machine_idx,
+                        block_idx,
+                        states,
+                        workspace,
+                        verdict
+                    ),
+                false ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
+            };
+        },
+        operation_code == |lowered_program|::OP_PACKED_OPERATION -> {
+            match valid_packed_operation_instruction(facts, instruction) {
                 true ->
                     |value_transfer|::check_arg_list(
                         program,

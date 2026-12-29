@@ -1324,7 +1324,7 @@ machine emit_place(
             match {
                 // A store through a reference replaces its referent. The binding
                 // and the access granted by the caller remain unchanged.
-                instruction.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, instruction.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE -> {
+                instruction.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::owned_call_type(@typed.pool, instruction.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = local_home;
                     let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
                     match {

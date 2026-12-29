@@ -388,6 +388,21 @@ machine packed_immediate_wire_size(
     outcome
 }
 
+public machine packed_operation_expected_args(
+    op_tag: u8
+) -> u64 {
+    packed_operand_count(op_tag)
+}
+
+public machine packed_operation_valid(
+    op_tag: u8,
+    selector: u8,
+    immediate: u64
+) -> bool8 {
+    let imm_kind: u8 = packed_immediate_kind(op_tag, selector);
+    packed_operand_count(op_tag) > 0u64 && imm_kind != IMM_INVALID && packed_immediate_value_valid(imm_kind, immediate)
+}
+
 machine packed_immediate_value_valid(
     imm_kind: u8,
     immediate: u64
