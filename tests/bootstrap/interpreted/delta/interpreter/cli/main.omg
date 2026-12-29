@@ -263,10 +263,9 @@ machine parse_cli(
     ) -> CliConfig
         reaches none
     {
-        let outcome: CliConfig = match
-        state.emit_cases {
-            true -> move
-            state, false -> {
+        let outcome: CliConfig = match state.emit_cases {
+            true -> move state,
+            false -> {
                 let has_stdin: bool8 = state.stdin_path.length > 0u64;
                 let has_source: bool8 = state.source_path.length > 0u64;
                 let has_epsilon: bool8 = state.run_epsilon || state.epsilon_case.length > 0u64;
@@ -281,8 +280,7 @@ machine parse_cli(
                     false -> mark_failed(move state)
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -386,10 +384,12 @@ machine parse_cli(
             emit_dir
         } = move state;
         let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-        let dir_outcome: |byte_buffer|::BufferGrowOutcome = match arg_buffer.length <= raw.length {
-            true -> |byte_buffer|::buffer_push_slice(move directory_path, @raw[0..arg_buffer.length]),
-            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move directory_path }
+        let safe_len: u64 = match arg_buffer.length <= raw.length {
+            true -> arg_buffer.length,
+            false -> 0u64
         };
+        let valid_len: bool8 = arg_buffer.length <= raw.length;
+        let dir_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move directory_path, @raw[0..safe_len]);
         |byte_buffer|::buffer_close(move arg_buffer);
         transition dir_outcome {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
@@ -409,8 +409,9 @@ machine parse_cli(
                     emit_dir: move emit_dir
                 },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_dir } ->
-                parse_loop(
-                    arg_index +| 1u64,
+                finish_directory_arg(
+                    arg_index,
+                    valid_len,
                     CliConfig {
                         ok: ok,
                         profile_code: profile_code,
@@ -427,6 +428,22 @@ machine parse_cli(
                         emit_dir: move emit_dir
                     }
                 )
+        }
+
+        machine finish_directory_arg(
+            arg_index: u64,
+            valid_len: bool8,
+            next_state: CliConfig
+        ) -> CliConfig
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
+            crashes? Trap
+            crashes? Abort
+        {
+            transition valid_len {
+                false -> mark_failed(move next_state),
+                true -> parse_loop(arg_index +| 1u64, move next_state)
+            }
         }
     }
 
@@ -2125,7 +2142,7 @@ machine run_core_delta_cases(
                 prefix_bytes: @[u8],
                 timeout_seconds: u64
             ) -> bool8
-                requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+                requires case_index < |char_lit|::INVALID_CHARACTER_CASE_COUNT
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -2162,16 +2179,16 @@ machine run_core_delta_cases(
                     code: u64,
                     source: |byte_buffer|::ByteBuffer
                 ) -> bool8
-                    requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+                    requires case_index < |char_lit|::INVALID_CHARACTER_CASE_COUNT
                     blocks?
                     terminates?
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                     crashes? Trap
                     crashes? Abort
                 {
-                    let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-                    transition source.length <= source_raw.length && code <= 4294967295u64 {
-                        false -> blocks? run_invalid_char_loop_step_3(case_index, code, move source, source_raw),
+                    let source_raw_len: u64 = |pages|::as_slice::<u8>(@source.run).length;
+                    transition source.length <= source_raw_len && code <= 4294967295u64 {
+                        false -> blocks? run_invalid_char_loop_step_3(case_index, move source),
                         true ->
                             blocks? run_invalid_char_loop_step_4(
                                 case_index,
@@ -2183,24 +2200,20 @@ machine run_core_delta_cases(
                                 timeout_seconds,
                                 offset,
                                 code,
-                                move source,
-                                source_raw
+                                move source
                             )
                     }
 
                     machine run_invalid_char_loop_step_3(
                         case_index: u64,
-                        code: u64,
-                        source: |byte_buffer|::ByteBuffer,
-                        source_raw: @[u8]
+                        source: |byte_buffer|::ByteBuffer
                     ) -> bool8
-                        requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+                        requires case_index < |char_lit|::INVALID_CHARACTER_CASE_COUNT
                         blocks?
                         terminates?
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                         crashes? Trap
                         crashes? Abort
-                        requires !(source.length <= source_raw.length && code <= 4294967295u64)
                     {
                         |byte_buffer|::buffer_close(move source);
                         false
@@ -2216,31 +2229,39 @@ machine run_core_delta_cases(
                         timeout_seconds: u64,
                         offset: u64,
                         code: u64,
-                        source: |byte_buffer|::ByteBuffer,
-                        source_raw: @[u8]
+                        source: |byte_buffer|::ByteBuffer
                     ) -> bool8
-                        requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+                        requires case_index < |char_lit|::INVALID_CHARACTER_CASE_COUNT
+                        requires code <= 4294967295u64
                         blocks?
                         terminates?
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                         crashes? Trap
                         crashes? Abort
-                        requires source.length <= source_raw.length && code <= 4294967295u64
                     {
-                        let case_ok: bool8 = blocks? run_framed_dcout_case(
-                            emit_only,
-                            emit_dir,
-                            stem_counter,
-                            runner_path,
-                            prefix_bytes,
-                            "invalid character",
-                            @source_raw[0..source.length],
-                            1u8,
-                            1u8,
-                            code as u32,
-                            offset,
-                            timeout_seconds
-                        );
+                        let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
+                        let safe_len: u64 = match source.length <= source_raw.length {
+                            true -> source.length,
+                            false -> 0u64
+                        };
+                        let case_ok: bool8 = match source.length <= source_raw.length {
+                            false -> false,
+                            true ->
+                                blocks? run_framed_dcout_case(
+                                    emit_only,
+                                    emit_dir,
+                                    stem_counter,
+                                    runner_path,
+                                    prefix_bytes,
+                                    "invalid character",
+                                    @source_raw[0..safe_len],
+                                    1u8,
+                                    1u8,
+                                    code as u32,
+                                    offset,
+                                    timeout_seconds
+                                )
+                        };
                         |byte_buffer|::buffer_close(move source);
                         transition case_ok {
                             false -> false,
@@ -2529,9 +2550,9 @@ machine run_core_delta_cases(
                             crashes? Abort
                             requires index < expressions.length
                         {
-                            let raw: @[u8] = |pages|::as_slice::<u8>(@prog_buffer.run);
-                            transition prog_buffer.length <= raw.length {
-                                false -> blocks? trap_loop_step_7(expressions, index, move prog_buffer, raw),
+                            let raw_len: u64 = |pages|::as_slice::<u8>(@prog_buffer.run).length;
+                            transition prog_buffer.length <= raw_len {
+                                false -> blocks? trap_loop_step_7(expressions, index, move prog_buffer),
                                 true ->
                                     blocks? trap_loop_step_8(
                                         expressions,
@@ -2542,25 +2563,21 @@ machine run_core_delta_cases(
                                         runner_path,
                                         prefix_bytes,
                                         timeout_seconds,
-                                        move prog_buffer,
-                                        raw
+                                        move prog_buffer
                                     )
                             }
 
                             machine trap_loop_step_7(
                                 expressions: @[@[u8]],
                                 index: u64,
-                                prog_buffer: |byte_buffer|::ByteBuffer,
-                                raw: @[u8]
+                                prog_buffer: |byte_buffer|::ByteBuffer
                             ) -> bool8
-                                requires index <= expressions.length
+                                requires index < expressions.length
                                 blocks?
                                 terminates?
                                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                                 crashes? Trap
                                 crashes? Abort
-                                requires index < expressions.length
-                                requires prog_buffer.length > raw.length
                             {
                                 |byte_buffer|::buffer_close(move prog_buffer);
                                 false
@@ -2575,31 +2592,37 @@ machine run_core_delta_cases(
                                 runner_path: @[u8],
                                 prefix_bytes: @[u8],
                                 timeout_seconds: u64,
-                                prog_buffer: |byte_buffer|::ByteBuffer,
-                                raw: @[u8]
+                                prog_buffer: |byte_buffer|::ByteBuffer
                             ) -> bool8
-                                requires index <= expressions.length
+                                requires index < expressions.length
                                 blocks?
                                 terminates?
                                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
                                 crashes? Trap
                                 crashes? Abort
-                                requires index < expressions.length
-                                requires prog_buffer.length <= raw.length
                             {
-                                let case_ok: bool8 = blocks? run_framed_case(
-                                    emit_only,
-                                    emit_dir,
-                                    stem_counter,
-                                    runner_path,
-                                    prefix_bytes,
-                                    "trap expression",
-                                    @raw[0..prog_buffer.length],
-                                    "",
-                                    249u32,
-                                    "",
-                                    timeout_seconds
-                                );
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@prog_buffer.run);
+                                let safe_len: u64 = match prog_buffer.length <= raw.length {
+                                    true -> prog_buffer.length,
+                                    false -> 0u64
+                                };
+                                let case_ok: bool8 = match prog_buffer.length <= raw.length {
+                                    false -> false,
+                                    true ->
+                                        blocks? run_framed_case(
+                                            emit_only,
+                                            emit_dir,
+                                            stem_counter,
+                                            runner_path,
+                                            prefix_bytes,
+                                            "trap expression",
+                                            @raw[0..safe_len],
+                                            "",
+                                            249u32,
+                                            "",
+                                            timeout_seconds
+                                        )
+                                };
                                 |byte_buffer|::buffer_close(move prog_buffer);
                                 transition case_ok {
                                     false -> false,

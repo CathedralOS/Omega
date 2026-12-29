@@ -19,7 +19,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -35,29 +36,36 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition index == left.length {
         true -> true,
         false -> bytes_eq_loop_advance(left, right, index)
     }
 
-    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
-    requires left.length == right.length, index <= left.length
-    reaches none
-    terminates by left.length - index
-        requires index != left.length {
-            transition left[index] == right[index] {
-                true -> bytes_eq_loop(left, right, index + 1u64),
-                false -> false
-            }
+    machine bytes_eq_loop_advance(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+        requires index != left.length
+    {
+        transition left[index] == right[index] {
+            true -> bytes_eq_loop(left, right, index + 1u64),
+            false -> false
         }
+    }
 }
 
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         false -> false,
         true -> bytes_eq_loop(left, right, 0u64)
@@ -69,7 +77,8 @@ machine run_case_against_vm(
     index: u64
 ) -> bool8
     terminates?
-    reaches none {
+    reaches none
+{
     let selected_outcome: bool8 = match |bounds_cases|::build_base_case(index, @mutable workspace.case_buf) {
         false -> false,
         true -> {
@@ -118,7 +127,8 @@ machine run_case_against_vm(
 public machine test_bounds_cases_on_reference_vm()
     satisfies AlphaBoundsTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: TestWorkspace;
     // Verify case builders for all 75 base + 5 stack cases, and execute representative
     // opcode/sparse/boundary cases directly on alpha_ref_vm within Psi budget.
@@ -145,20 +155,25 @@ public machine test_bounds_cases_on_reference_vm()
         requires index <= |bounds_cases|::BASE_CASE_COUNT
         terminates by |bounds_cases|::BASE_CASE_COUNT - index
         reaches none
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index == |bounds_cases|::BASE_CASE_COUNT {
             true -> {},
             false -> check_all_base_build_advance(workspace, index)
         }
 
-        machine check_all_base_build_advance(workspace: @mutable TestWorkspace, index: u64)
-        requires index <= |bounds_cases|::BASE_CASE_COUNT
-        terminates by |bounds_cases|::BASE_CASE_COUNT - index
-        reaches none
-        crashes? Trap {
-                require_true(|bounds_cases|::build_base_case(index, @mutable workspace.case_buf));
-                check_all_base_build(workspace, index + 1u64)
-            }
+        machine check_all_base_build_advance(
+            workspace: @mutable TestWorkspace,
+            index: u64
+        )
+            requires index < |bounds_cases|::BASE_CASE_COUNT
+            terminates by |bounds_cases|::BASE_CASE_COUNT - index
+            reaches none
+            crashes? Trap
+        {
+            require_true(|bounds_cases|::build_base_case(index, @mutable workspace.case_buf));
+            check_all_base_build(workspace, index + 1u64)
+        }
     }
 
     machine check_stack_build(
@@ -168,19 +183,24 @@ public machine test_bounds_cases_on_reference_vm()
         requires index <= |bounds_cases|::STACK_CASE_COUNT
         terminates by |bounds_cases|::STACK_CASE_COUNT - index
         reaches none
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index == |bounds_cases|::STACK_CASE_COUNT {
             true -> {},
             false -> check_stack_build_advance(workspace, index)
         }
 
-        machine check_stack_build_advance(workspace: @mutable TestWorkspace, index: u64)
-        requires index <= |bounds_cases|::STACK_CASE_COUNT
-        terminates by |bounds_cases|::STACK_CASE_COUNT - index
-        reaches none
-        crashes? Trap {
-                require_true(|bounds_cases|::build_stack_case(index, @mutable workspace.case_buf));
-                check_stack_build(workspace, index + 1u64)
-            }
+        machine check_stack_build_advance(
+            workspace: @mutable TestWorkspace,
+            index: u64
+        )
+            requires index < |bounds_cases|::STACK_CASE_COUNT
+            terminates by |bounds_cases|::STACK_CASE_COUNT - index
+            reaches none
+            crashes? Trap
+        {
+            require_true(|bounds_cases|::build_stack_case(index, @mutable workspace.case_buf));
+            check_stack_build(workspace, index + 1u64)
+        }
     }
 }

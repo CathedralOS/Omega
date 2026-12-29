@@ -13,7 +13,8 @@ machine require_true(
     condition: bool8
 )
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,7 +27,8 @@ public machine test_character_programs()
     satisfies CharacterLiteralsTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |char_lib|::character_programs() {
         |char_lib|::CharacterProgramsOutcome::Failed -> {
             crash Trap;
@@ -71,7 +73,8 @@ public machine test_invalid_characters()
     satisfies CharacterLiteralsTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     check_invalid_loop(0u64)
 
     machine check_invalid_loop(
@@ -80,44 +83,48 @@ public machine test_invalid_characters()
         requires index <= |char_lib|::INVALID_CHARACTER_CASE_COUNT
         terminates by |char_lib|::INVALID_CHARACTER_CASE_COUNT - index
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         transition index < |char_lib|::INVALID_CHARACTER_CASE_COUNT {
             false -> {},
             true -> check_invalid_loop_advance(index)
         }
 
-        machine check_invalid_loop_advance(index: u64)
-        requires index <= |char_lib|::INVALID_CHARACTER_CASE_COUNT
-        terminates by |char_lib|::INVALID_CHARACTER_CASE_COUNT - index
-        crashes? Trap
-        crashes? Abort {
-                match |char_lib|::invalid_character_case(index) {
-                    |char_lib|::InvalidCharacterOutcome::Failed -> {
-                        crash Trap;
-                    },
-                    |char_lib|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
-                        let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-                        match source.length <= source_raw.length && offset < source.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move source);
-                                crash Trap;
-                            },
-                            true -> {
-                                let source_slice: @[u8] = @source_raw[0..source.length];
-                                match index < 11u64 {
-                                    true -> require_true(code == 4u64 && offset == 42u64),
-                                    false ->
-                                        match index == 15u64 {
-                                            true -> require_true(code == 3u64 && source_slice[offset] == 255u8),
-                                            false -> require_true(source_slice[offset] == 39u8)
-                                        }
-                                };
-                                |byte_buffer|::buffer_close(move source);
-                            }
+        machine check_invalid_loop_advance(
+            index: u64
+        )
+            requires index < |char_lib|::INVALID_CHARACTER_CASE_COUNT
+            terminates by |char_lib|::INVALID_CHARACTER_CASE_COUNT - index
+            crashes? Trap
+            crashes? Abort
+        {
+            match |char_lib|::invalid_character_case(index) {
+                |char_lib|::InvalidCharacterOutcome::Failed -> {
+                    crash Trap;
+                },
+                |char_lib|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
+                    let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
+                    match source.length <= source_raw.length && offset < source.length {
+                        false -> {
+                            |byte_buffer|::buffer_close(move source);
+                            crash Trap;
+                        },
+                        true -> {
+                            let source_slice: @[u8] = @source_raw[0..source.length];
+                            match index < 11u64 {
+                                true -> require_true(code == 4u64 && offset == 42u64),
+                                false ->
+                                    match index == 15u64 {
+                                        true -> require_true(code == 3u64 && source_slice[offset] == 255u8),
+                                        false -> require_true(source_slice[offset] == 39u8)
+                                    }
+                            };
+                            |byte_buffer|::buffer_close(move source);
                         }
                     }
-                };
-                check_invalid_loop(index + 1u64)
-            }
+                }
+            };
+            check_invalid_loop(index + 1u64)
+        }
     }
 }

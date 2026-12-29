@@ -370,10 +370,9 @@ machine decode_partition(
             slot_count: u64,
             count_out: @mutable [u64; 1]
         ) -> bool8
-            requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+            requires CODE_END <= tape.length, cursor < CODE_END, cursor < 2048u64, slot_count < MAX_INSTRUCTIONS
             reaches none
             terminates by MAX_INSTRUCTIONS - slot_count
-            requires cursor != CODE_END
         {
             let opcode: u8 = tape[cursor];
             let operand_bytes: u64 = opcode_width(opcode);
@@ -393,10 +392,10 @@ machine decode_partition(
                 operand_bytes: u64,
                 opcode: u8
             ) -> bool8
-                requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+                requires CODE_END <= tape.length, cursor < CODE_END, cursor < 2048u64, slot_count < MAX_INSTRUCTIONS
+                requires after_opcode <= CODE_END, operand_bytes <= 10u64, operand_bytes <= CODE_END - after_opcode
                 reaches none
                 terminates by MAX_INSTRUCTIONS - slot_count
-                requires cursor != CODE_END
             {
                 let ok: bool8 = read_operands_for_opcode(tape, after_opcode, opcode, workspace, slot_count);
                 transition ok {
@@ -415,10 +414,10 @@ machine decode_partition(
                     opcode: u8,
                     ok: bool8
                 ) -> bool8
-                    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+                    requires CODE_END <= tape.length, cursor < CODE_END, cursor < 2048u64, slot_count < MAX_INSTRUCTIONS
+                    requires after_opcode <= CODE_END, operand_bytes <= 10u64, operand_bytes <= CODE_END - after_opcode
                     reaches none
                     terminates by MAX_INSTRUCTIONS - slot_count
-                    requires cursor != CODE_END
                     requires ok
                 {
                     let next_cursor: u64 = after_opcode + operand_bytes;
@@ -442,10 +441,9 @@ machine decode_partition(
                         opcode_index: u64,
                         next_cursor: u64
                     ) -> bool8
-                        requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+                        requires CODE_END <= tape.length, next_cursor <= CODE_END, slot_count < MAX_INSTRUCTIONS
                         reaches none
                         terminates by MAX_INSTRUCTIONS - slot_count
-                        requires cursor != CODE_END
                         requires ok
                         requires opcode_index < 21u64
                     {

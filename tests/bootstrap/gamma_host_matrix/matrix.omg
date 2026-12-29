@@ -479,7 +479,7 @@ public machine parse_matrix_arguments(
                     let selected_branch: bool8 = |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help");
                     transition selected_branch {
                         true -> parse_loop_step_5(packed, spans, span_offset, move options, arg_end, arg_start, selected_branch),
-                        false -> parse_loop_step_6(packed, spans, span_offset, positional_count, move options, arg_end, arg_start, selected_branch, arg)
+                        false -> parse_loop_step_6(packed, spans, span_offset, positional_count, move options, arg_end, arg_start, selected_branch)
                     }
 
                     machine parse_loop_step_5(
@@ -534,8 +534,7 @@ public machine parse_matrix_arguments(
                         options: MatrixOptions,
                         arg_end: u64,
                         arg_start: u64,
-                        selected_branch: bool8,
-                        arg: @[u8]
+                        selected_branch: bool8
                     ) -> MatrixOptions
                         requires span_offset <= spans.length
                         terminates by spans.length - span_offset
@@ -546,7 +545,7 @@ public machine parse_matrix_arguments(
                         requires arg_start <= arg_end && arg_end <= packed.length
                         requires !(selected_branch)
                     {
-                        let selected_branch_next: bool8 = |byte_buffer|::bytes_equal(arg, "--epsilon");
+                        let selected_branch_next: bool8 = |byte_buffer|::bytes_equal(@packed[arg_start..arg_end], "--epsilon");
                         transition selected_branch_next {
                             true ->
                                 parse_loop_step_7(
@@ -570,7 +569,6 @@ public machine parse_matrix_arguments(
                                     arg_end,
                                     arg_start,
                                     selected_branch,
-                                    arg,
                                     selected_branch_next
                                 )
                         }
@@ -632,7 +630,6 @@ public machine parse_matrix_arguments(
                             arg_end: u64,
                             arg_start: u64,
                             selected_branch: bool8,
-                            arg: @[u8],
                             selected_branch_next: bool8
                         ) -> MatrixOptions
                             requires span_offset <= spans.length
@@ -645,7 +642,7 @@ public machine parse_matrix_arguments(
                             requires !(selected_branch)
                             requires !(selected_branch_next)
                         {
-                            let selected_branch_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--wire");
+                            let selected_branch_next_next: bool8 = |byte_buffer|::bytes_equal(@packed[arg_start..arg_end], "--wire");
                             transition selected_branch_next_next {
                                 true ->
                                     parse_loop_step_9(
@@ -670,7 +667,6 @@ public machine parse_matrix_arguments(
                                         arg_end,
                                         arg_start,
                                         selected_branch,
-                                        arg,
                                         selected_branch_next,
                                         selected_branch_next_next
                                     )
@@ -735,7 +731,6 @@ public machine parse_matrix_arguments(
                                 arg_end: u64,
                                 arg_start: u64,
                                 selected_branch: bool8,
-                                arg: @[u8],
                                 selected_branch_next: bool8,
                                 selected_branch_next_next: bool8
                             ) -> MatrixOptions
@@ -750,7 +745,7 @@ public machine parse_matrix_arguments(
                                 requires !(selected_branch_next)
                                 requires !(selected_branch_next_next)
                             {
-                                let selected_branch_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--seconds");
+                                let selected_branch_next_next_next: bool8 = |byte_buffer|::bytes_equal(@packed[arg_start..arg_end], "--seconds");
                                 transition selected_branch_next_next_next {
                                     true ->
                                         parse_loop_step_11(
@@ -776,7 +771,6 @@ public machine parse_matrix_arguments(
                                             arg_end,
                                             arg_start,
                                             selected_branch,
-                                            arg,
                                             selected_branch_next,
                                             selected_branch_next_next,
                                             selected_branch_next_next_next
@@ -1047,7 +1041,6 @@ public machine parse_matrix_arguments(
                                     arg_end: u64,
                                     arg_start: u64,
                                     selected_branch: bool8,
-                                    arg: @[u8],
                                     selected_branch_next: bool8,
                                     selected_branch_next_next: bool8,
                                     selected_branch_next_next_next: bool8
@@ -1064,7 +1057,7 @@ public machine parse_matrix_arguments(
                                     requires !(selected_branch_next_next)
                                     requires !(selected_branch_next_next_next)
                                 {
-                                    transition arg.length >= 10u64 {
+                                    transition arg_end - arg_start >= 10u64 {
                                         true ->
                                             parse_loop_step_13(
                                                 packed,
@@ -1075,7 +1068,6 @@ public machine parse_matrix_arguments(
                                                 arg_end,
                                                 arg_start,
                                                 selected_branch,
-                                                arg,
                                                 selected_branch_next,
                                                 selected_branch_next_next,
                                                 selected_branch_next_next_next
@@ -1090,7 +1082,6 @@ public machine parse_matrix_arguments(
                                                 arg_end,
                                                 arg_start,
                                                 selected_branch,
-                                                arg,
                                                 selected_branch_next,
                                                 selected_branch_next_next,
                                                 selected_branch_next_next_next
@@ -1106,7 +1097,6 @@ public machine parse_matrix_arguments(
                                         arg_end: u64,
                                         arg_start: u64,
                                         selected_branch: bool8,
-                                        arg: @[u8],
                                         selected_branch_next: bool8,
                                         selected_branch_next_next: bool8,
                                         selected_branch_next_next_next: bool8
@@ -1122,9 +1112,12 @@ public machine parse_matrix_arguments(
                                         requires !(selected_branch_next)
                                         requires !(selected_branch_next_next)
                                         requires !(selected_branch_next_next_next)
-                                        requires arg.length >= 10u64
+                                        requires arg_end - arg_start >= 10u64
                                     {
-                                        let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(arg, "--seconds=");
+                                        let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(
+                                            @packed[arg_start..arg_end],
+                                            "--seconds="
+                                        );
                                         transition selected_branch_next_next_next_next {
                                             true ->
                                                 parse_loop_step_16(
@@ -1136,7 +1129,6 @@ public machine parse_matrix_arguments(
                                                     arg_end,
                                                     arg_start,
                                                     selected_branch,
-                                                    arg,
                                                     selected_branch_next,
                                                     selected_branch_next_next,
                                                     selected_branch_next_next_next,
@@ -1152,7 +1144,6 @@ public machine parse_matrix_arguments(
                                                     arg_end,
                                                     arg_start,
                                                     selected_branch,
-                                                    arg,
                                                     selected_branch_next,
                                                     selected_branch_next_next,
                                                     selected_branch_next_next_next,
@@ -1169,7 +1160,6 @@ public machine parse_matrix_arguments(
                                             arg_end: u64,
                                             arg_start: u64,
                                             selected_branch: bool8,
-                                            arg: @[u8],
                                             selected_branch_next: bool8,
                                             selected_branch_next_next: bool8,
                                             selected_branch_next_next_next: bool8,
@@ -1186,10 +1176,10 @@ public machine parse_matrix_arguments(
                                             requires !(selected_branch_next)
                                             requires !(selected_branch_next_next)
                                             requires !(selected_branch_next_next_next)
-                                            requires arg.length >= 10u64
+                                            requires arg_end - arg_start >= 10u64
                                             requires selected_branch_next_next_next_next
                                         {
-                                            let selected_branch_next_next_next_next_next: |byte_buffer|::ParseU64Outcome = |byte_buffer|::parse_u64(@arg[10u64..arg.length]);
+                                            let selected_branch_next_next_next_next_next: |byte_buffer|::ParseU64Outcome = |byte_buffer|::parse_u64(@packed[arg_start + 10u64..arg_end]);
                                             transition selected_branch_next_next_next_next_next {
                                                 |byte_buffer|::ParseU64Outcome::Invalid -> fail_options(move options, 2u32, "--seconds must be positive"),
                                                 |byte_buffer|::ParseU64Outcome::Ok { value as parsed_seconds } ->
@@ -1202,7 +1192,6 @@ public machine parse_matrix_arguments(
                                                         arg_end,
                                                         arg_start,
                                                         selected_branch,
-                                                        arg,
                                                         selected_branch_next,
                                                         selected_branch_next_next,
                                                         selected_branch_next_next_next,
@@ -1220,7 +1209,6 @@ public machine parse_matrix_arguments(
                                                 arg_end: u64,
                                                 arg_start: u64,
                                                 selected_branch: bool8,
-                                                arg: @[u8],
                                                 selected_branch_next: bool8,
                                                 selected_branch_next_next: bool8,
                                                 selected_branch_next_next_next: bool8,
@@ -1238,7 +1226,7 @@ public machine parse_matrix_arguments(
                                                 requires !(selected_branch_next)
                                                 requires !(selected_branch_next_next)
                                                 requires !(selected_branch_next_next_next)
-                                                requires arg.length >= 10u64
+                                                requires arg_end - arg_start >= 10u64
                                                 requires selected_branch_next_next_next_next
                                             {
                                                 transition parsed_seconds == 0u64 {
@@ -1253,7 +1241,6 @@ public machine parse_matrix_arguments(
                                                             arg_end,
                                                             arg_start,
                                                             selected_branch,
-                                                            arg,
                                                             selected_branch_next,
                                                             selected_branch_next_next,
                                                             selected_branch_next_next_next,
@@ -1271,7 +1258,6 @@ public machine parse_matrix_arguments(
                                                     arg_end: u64,
                                                     arg_start: u64,
                                                     selected_branch: bool8,
-                                                    arg: @[u8],
                                                     selected_branch_next: bool8,
                                                     selected_branch_next_next: bool8,
                                                     selected_branch_next_next_next: bool8,
@@ -1289,7 +1275,7 @@ public machine parse_matrix_arguments(
                                                     requires !(selected_branch_next)
                                                     requires !(selected_branch_next_next)
                                                     requires !(selected_branch_next_next_next)
-                                                    requires arg.length >= 10u64
+                                                    requires arg_end - arg_start >= 10u64
                                                     requires selected_branch_next_next_next_next
                                                     requires parsed_seconds > 0u64
                                                 {
@@ -1331,7 +1317,6 @@ public machine parse_matrix_arguments(
                                             arg_end: u64,
                                             arg_start: u64,
                                             selected_branch: bool8,
-                                            arg: @[u8],
                                             selected_branch_next: bool8,
                                             selected_branch_next_next: bool8,
                                             selected_branch_next_next_next: bool8,
@@ -1348,10 +1333,13 @@ public machine parse_matrix_arguments(
                                             requires !(selected_branch_next)
                                             requires !(selected_branch_next_next)
                                             requires !(selected_branch_next_next_next)
-                                            requires arg.length >= 10u64
+                                            requires arg_end - arg_start >= 10u64
                                             requires !(selected_branch_next_next_next_next)
                                         {
-                                            let selected_branch_next_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(arg, "-");
+                                            let selected_branch_next_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(
+                                                @packed[arg_start..arg_end],
+                                                "-"
+                                            );
                                             transition selected_branch_next_next_next_next_next {
                                                 true -> fail_options(move options, 2u32, "unrecognized option"),
                                                 false ->
@@ -1364,7 +1352,6 @@ public machine parse_matrix_arguments(
                                                         arg_end,
                                                         arg_start,
                                                         selected_branch,
-                                                        arg,
                                                         selected_branch_next,
                                                         selected_branch_next_next,
                                                         selected_branch_next_next_next,
@@ -1382,7 +1369,6 @@ public machine parse_matrix_arguments(
                                                 arg_end: u64,
                                                 arg_start: u64,
                                                 selected_branch: bool8,
-                                                arg: @[u8],
                                                 selected_branch_next: bool8,
                                                 selected_branch_next_next: bool8,
                                                 selected_branch_next_next_next: bool8,
@@ -1400,11 +1386,15 @@ public machine parse_matrix_arguments(
                                                 requires !(selected_branch_next)
                                                 requires !(selected_branch_next_next)
                                                 requires !(selected_branch_next_next_next)
-                                                requires arg.length >= 10u64
+                                                requires arg_end - arg_start >= 10u64
                                                 requires !(selected_branch_next_next_next_next)
                                                 requires !(selected_branch_next_next_next_next_next)
                                             {
-                                                let positional_outcome: PositionalAssignOutcome = assign_positional(move options, positional_count, arg);
+                                                let positional_outcome: PositionalAssignOutcome = assign_positional(
+                                                    move options,
+                                                    positional_count,
+                                                    @packed[arg_start..arg_end]
+                                                );
                                                 let PositionalAssignOutcome { ok as assigned, options as updated_options } = move positional_outcome;
                                                 transition assigned && positional_count < 3u64 {
                                                     false -> move updated_options,
@@ -1423,7 +1413,6 @@ public machine parse_matrix_arguments(
                                         arg_end: u64,
                                         arg_start: u64,
                                         selected_branch: bool8,
-                                        arg: @[u8],
                                         selected_branch_next: bool8,
                                         selected_branch_next_next: bool8,
                                         selected_branch_next_next_next: bool8
@@ -1439,9 +1428,9 @@ public machine parse_matrix_arguments(
                                         requires !(selected_branch_next)
                                         requires !(selected_branch_next_next)
                                         requires !(selected_branch_next_next_next)
-                                        requires arg.length < 10u64
+                                        requires arg_end - arg_start < 10u64
                                     {
-                                        let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(arg, "-");
+                                        let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(@packed[arg_start..arg_end], "-");
                                         transition selected_branch_next_next_next_next {
                                             true -> fail_options(move options, 2u32, "unrecognized option"),
                                             false ->
@@ -1454,7 +1443,6 @@ public machine parse_matrix_arguments(
                                                     arg_end,
                                                     arg_start,
                                                     selected_branch,
-                                                    arg,
                                                     selected_branch_next,
                                                     selected_branch_next_next,
                                                     selected_branch_next_next_next,
@@ -1471,7 +1459,6 @@ public machine parse_matrix_arguments(
                                             arg_end: u64,
                                             arg_start: u64,
                                             selected_branch: bool8,
-                                            arg: @[u8],
                                             selected_branch_next: bool8,
                                             selected_branch_next_next: bool8,
                                             selected_branch_next_next_next: bool8,
@@ -1488,10 +1475,14 @@ public machine parse_matrix_arguments(
                                             requires !(selected_branch_next)
                                             requires !(selected_branch_next_next)
                                             requires !(selected_branch_next_next_next)
-                                            requires arg.length < 10u64
+                                            requires arg_end - arg_start < 10u64
                                             requires !(selected_branch_next_next_next_next)
                                         {
-                                            let positional_outcome: PositionalAssignOutcome = assign_positional(move options, positional_count, arg);
+                                            let positional_outcome: PositionalAssignOutcome = assign_positional(
+                                                move options,
+                                                positional_count,
+                                                @packed[arg_start..arg_end]
+                                            );
                                             let PositionalAssignOutcome { ok as assigned, options as updated_options } = move positional_outcome;
                                             transition assigned && positional_count < 3u64 {
                                                 false -> move updated_options,
@@ -2086,12 +2077,15 @@ machine verify_epsilon_evaluator(
         {
             let meta: |vector_cases|::ObservationMeta = |vector_cases|::observation_list_meta(list, index);
             let data_slice: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
-            let spans_ok: bool8 = meta.ok && list.data_buffer.length <= data_slice.length && meta.request_length <= list.data_buffer.length && meta.request_start <= list.data_buffer.length - meta.request_length
-                && meta.expected_length <= list.data_buffer.length && meta.expected_start <= list.data_buffer.length - meta.expected_length;
-            transition spans_ok {
+            let data_len: u64 = list.data_buffer.length;
+            let req_start: u64 = meta.request_start;
+            let req_len: u64 = meta.request_length;
+            let exp_start: u64 = meta.expected_start;
+            let exp_len: u64 = meta.expected_length;
+            transition meta.ok {
                 false -> false,
                 true ->
-                    blocks? check_all_observations_step_2(
+                    blocks? check_all_observations_check_spans(
                         row_name,
                         target_kind,
                         eval_bytes,
@@ -2100,10 +2094,61 @@ machine verify_epsilon_evaluator(
                         index,
                         count,
                         timeout_seconds,
-                        spans_ok,
                         data_slice,
-                        meta
+                        meta,
+                        data_len,
+                        req_start,
+                        req_len,
+                        exp_start,
+                        exp_len
                     )
+            }
+
+            machine check_all_observations_check_spans(
+                row_name: @[u8],
+                target_kind: u8,
+                eval_bytes: @[u8],
+                evaluator_path: @[u8],
+                list: @|vector_cases|::ObservationList,
+                index: u64,
+                count: u64,
+                timeout_seconds: u64,
+                data_slice: @[u8],
+                meta: |vector_cases|::ObservationMeta,
+                data_len: u64,
+                req_start: u64,
+                req_len: u64,
+                exp_start: u64,
+                exp_len: u64
+            ) -> bool8
+                requires index < count
+                terminates?
+                blocks?
+                reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
+                crashes? Trap
+                crashes? Abort
+            {
+                transition data_len <= data_slice.length && req_len <= data_len && req_start <= data_len - req_len && exp_len <= data_len && exp_start <= data_len - exp_len {
+                    false -> false,
+                    true ->
+                        blocks? check_all_observations_step_2(
+                            row_name,
+                            target_kind,
+                            eval_bytes,
+                            evaluator_path,
+                            list,
+                            index,
+                            count,
+                            timeout_seconds,
+                            data_slice,
+                            meta,
+                            data_len,
+                            req_start,
+                            req_len,
+                            exp_start,
+                            exp_len
+                        )
+                }
             }
 
             machine check_all_observations_step_2(
@@ -2115,21 +2160,26 @@ machine verify_epsilon_evaluator(
                 index: u64,
                 count: u64,
                 timeout_seconds: u64,
-                spans_ok: bool8,
                 data_slice: @[u8],
-                meta: |vector_cases|::ObservationMeta
+                meta: |vector_cases|::ObservationMeta,
+                data_len: u64,
+                req_start: u64,
+                req_len: u64,
+                exp_start: u64,
+                exp_len: u64
             ) -> bool8
-                requires index <= count
+                requires index < count
+                requires data_len <= data_slice.length
+                requires req_len <= data_len, req_start <= data_len - req_len
+                requires exp_len <= data_len, exp_start <= data_len - exp_len
                 terminates?
                 blocks?
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
                 crashes? Trap
                 crashes? Abort
-                requires index != count
-                requires spans_ok
             {
-                let request_slice: @[u8] = @data_slice[meta.request_start..meta.request_start + meta.request_length];
-                let expected_slice: @[u8] = @data_slice[meta.expected_start..meta.expected_start + meta.expected_length];
+                let request_slice: @[u8] = @data_slice[req_start..req_start + req_len];
+                let expected_slice: @[u8] = @data_slice[exp_start..exp_start + exp_len];
                 let execution_result: ExecOutcome = blocks? execute_program_for_kind(target_kind, eval_bytes, evaluator_path, request_slice, timeout_seconds);
                 let ExecOutcome { ok as exec_ok, exit_code, stdout_buffer } = move execution_result;
                 let out_slice: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
@@ -4216,24 +4266,22 @@ public machine run_cli(
             crashes? Abort
         {
             let start_offset: u64 = packed.length;
-            let scratch_slice: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
-            transition next_scratch.length <= scratch_slice.length {
-                false -> blocks? gather_argument_step_2(move packed, move spans, move next_scratch, scratch_slice),
-                true -> blocks? gather_argument_step_3(index, move packed, move spans, move next_scratch, scratch_slice, start_offset)
+            let scratch_len: u64 = |pages|::as_slice::<u8>(@next_scratch.run).length;
+            transition next_scratch.length <= scratch_len {
+                false -> blocks? gather_argument_step_2(move packed, move spans, move next_scratch),
+                true -> blocks? gather_argument_step_3(index, move packed, move spans, move next_scratch, start_offset)
             }
 
             machine gather_argument_step_2(
                 packed: |byte_buffer|::ByteBuffer,
                 spans: |byte_buffer|::ByteBuffer,
-                next_scratch: |byte_buffer|::ByteBuffer,
-                scratch_slice: @[u8]
+                next_scratch: |byte_buffer|::ByteBuffer
             ) -> ArgPairOutcome
                 blocks?
                 terminates?
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
-                requires next_scratch.length > scratch_slice.length
             {
                 |byte_buffer|::buffer_close(move next_scratch);
                 ArgPairOutcome { ok: false, packed: move packed, spans: move spans }
@@ -4244,7 +4292,6 @@ public machine run_cli(
                 packed: |byte_buffer|::ByteBuffer,
                 spans: |byte_buffer|::ByteBuffer,
                 next_scratch: |byte_buffer|::ByteBuffer,
-                scratch_slice: @[u8],
                 start_offset: u64
             ) -> ArgPairOutcome
                 blocks?
@@ -4252,20 +4299,23 @@ public machine run_cli(
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                 crashes? Trap
                 crashes? Abort
-                requires next_scratch.length <= scratch_slice.length
             {
-                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move packed, @scratch_slice[0..next_scratch.length]);
+                let scratch_slice: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
+                let safe_len: u64 = match next_scratch.length <= scratch_slice.length {
+                    true -> next_scratch.length,
+                    false -> 0u64
+                };
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move packed, @scratch_slice[0..safe_len]);
                 transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_packed } ->
-                        blocks? gather_argument_step_4(move spans, move next_scratch, scratch_slice, move kept_packed),
+                        blocks? gather_argument_step_4(move spans, move next_scratch, move kept_packed),
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_packed } ->
-                        blocks? gather_argument_step_5(index, move spans, move next_scratch, scratch_slice, start_offset, move next_packed)
+                        blocks? gather_argument_step_5(index, move spans, move next_scratch, start_offset, move next_packed)
                 }
 
                 machine gather_argument_step_4(
                     spans: |byte_buffer|::ByteBuffer,
                     next_scratch: |byte_buffer|::ByteBuffer,
-                    scratch_slice: @[u8],
                     kept_packed: |byte_buffer|::ByteBuffer
                 ) -> ArgPairOutcome
                     blocks?
@@ -4273,7 +4323,6 @@ public machine run_cli(
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires next_scratch.length <= scratch_slice.length
                 {
                     |byte_buffer|::buffer_close(move next_scratch);
                     ArgPairOutcome { ok: false, packed: move kept_packed, spans: move spans }
@@ -4283,7 +4332,6 @@ public machine run_cli(
                     index: u64,
                     spans: |byte_buffer|::ByteBuffer,
                     next_scratch: |byte_buffer|::ByteBuffer,
-                    scratch_slice: @[u8],
                     start_offset: u64,
                     next_packed: |byte_buffer|::ByteBuffer
                 ) -> ArgPairOutcome
@@ -4292,20 +4340,18 @@ public machine run_cli(
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                     crashes? Trap
                     crashes? Abort
-                    requires next_scratch.length <= scratch_slice.length
                 {
                     let end_offset: u64 = next_packed.length;
                     let selected_branch: |byte_buffer|::BufferGrowOutcome = push_span_16(move spans, start_offset, end_offset);
                     transition selected_branch {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_spans } ->
-                            blocks? gather_argument_step_6(move next_scratch, scratch_slice, move next_packed, move kept_spans),
+                            blocks? gather_argument_step_6(move next_scratch, move next_packed, move kept_spans),
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_spans } ->
-                            blocks? gather_argument_step_7(index, move next_scratch, scratch_slice, move next_packed, move next_spans)
+                            blocks? gather_argument_step_7(index, move next_scratch, move next_packed, move next_spans)
                     }
 
                     machine gather_argument_step_6(
                         next_scratch: |byte_buffer|::ByteBuffer,
-                        scratch_slice: @[u8],
                         next_packed: |byte_buffer|::ByteBuffer,
                         kept_spans: |byte_buffer|::ByteBuffer
                     ) -> ArgPairOutcome
@@ -4314,7 +4360,6 @@ public machine run_cli(
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                         crashes? Trap
                         crashes? Abort
-                        requires next_scratch.length <= scratch_slice.length
                     {
                         |byte_buffer|::buffer_close(move next_scratch);
                         ArgPairOutcome { ok: false, packed: move next_packed, spans: move kept_spans }
@@ -4323,7 +4368,6 @@ public machine run_cli(
                     machine gather_argument_step_7(
                         index: u64,
                         next_scratch: |byte_buffer|::ByteBuffer,
-                        scratch_slice: @[u8],
                         next_packed: |byte_buffer|::ByteBuffer,
                         next_spans: |byte_buffer|::ByteBuffer
                     ) -> ArgPairOutcome
@@ -4332,17 +4376,15 @@ public machine run_cli(
                         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                         crashes? Trap
                         crashes? Abort
-                        requires next_scratch.length <= scratch_slice.length
                     {
                         transition index < 0xFFFFFFFFFFFFFFFFu64 {
-                            false -> blocks? gather_argument_step_8(index, move next_scratch, scratch_slice, move next_packed, move next_spans),
+                            false -> blocks? gather_argument_step_8(index, move next_scratch, move next_packed, move next_spans),
                             true -> blocks? gather_argument(index + 1u64, move next_packed, move next_spans, move next_scratch)
                         }
 
                         machine gather_argument_step_8(
                             index: u64,
                             next_scratch: |byte_buffer|::ByteBuffer,
-                            scratch_slice: @[u8],
                             next_packed: |byte_buffer|::ByteBuffer,
                             next_spans: |byte_buffer|::ByteBuffer
                         ) -> ArgPairOutcome
@@ -4351,7 +4393,6 @@ public machine run_cli(
                             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
                             crashes? Trap
                             crashes? Abort
-                            requires next_scratch.length <= scratch_slice.length
                             requires index >= 0xFFFFFFFFFFFFFFFFu64
                         {
                             |byte_buffer|::buffer_close(move next_scratch);

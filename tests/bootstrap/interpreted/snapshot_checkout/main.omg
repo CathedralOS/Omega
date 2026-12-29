@@ -432,8 +432,7 @@ machine copy_one_entry(
             );
             transition link_res {
                 |filesystem|::IoResult::Error { .. } -> blocks? read_and_copy_link_finish(source_path, destination_path, move target_buffer),
-                |filesystem|::IoResult::Ok { count } ->
-                    blocks? read_and_copy_link_advance(source_path, destination_path, move target_buffer, count, cap, writable)
+                |filesystem|::IoResult::Ok { count } -> blocks? read_and_copy_link_advance(source_path, destination_path, move target_buffer, count, cap)
             }
 
             machine read_and_copy_link_finish(
@@ -457,8 +456,7 @@ machine copy_one_entry(
                 destination_path: @[u8],
                 target_buffer: |byte_buffer|::ByteBuffer,
                 count: u64,
-                cap: u64,
-                writable: @mutable [u8]
+                cap: u64
             ) -> bool8
                 requires |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(destination_path)
                 blocks?
@@ -469,7 +467,7 @@ machine copy_one_entry(
             {
                 transition count >= cap {
                     true -> blocks? read_and_copy_link_step_2(source_path, destination_path, move target_buffer, count, cap),
-                    false -> blocks? read_and_copy_link_step_3(source_path, destination_path, move target_buffer, count, cap, writable)
+                    false -> blocks? read_and_copy_link_step_3(source_path, destination_path, move target_buffer, count, cap)
                 }
 
                 machine read_and_copy_link_step_2(
@@ -562,8 +560,7 @@ machine copy_one_entry(
                     destination_path: @[u8],
                     target_buffer: |byte_buffer|::ByteBuffer,
                     count: u64,
-                    cap: u64,
-                    writable: @mutable [u8]
+                    cap: u64
                 ) -> bool8
                     requires |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(destination_path)
                     blocks?
@@ -573,11 +570,39 @@ machine copy_one_entry(
                     crashes? Abort
                     requires count < cap
                 {
-                    let created: bool8 = blocks? create_checked_symlink(@writable[0..count], destination_path);
-                    |byte_buffer|::buffer_close(move target_buffer);
-                    transition created {
-                        true -> true,
-                        false -> blocks? fallback_copy_symlink_target(source_path, destination_path)
+                    let raw_len: u64 = |pages|::as_slice::<u8>(@target_buffer.run).length;
+                    transition count <= raw_len {
+                        false -> blocks? read_and_copy_link_finish(source_path, destination_path, move target_buffer),
+                        true -> blocks? read_and_copy_link_create(source_path, destination_path, move target_buffer, count)
+                    }
+
+                    machine read_and_copy_link_create(
+                        source_path: @[u8],
+                        destination_path: @[u8],
+                        target_buffer: |byte_buffer|::ByteBuffer,
+                        count: u64
+                    ) -> bool8
+                        requires |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(destination_path)
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+                        crashes? Trap
+                        crashes? Abort
+                    {
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
+                        let safe_count: u64 = match count <= raw.length {
+                            true -> count,
+                            false -> 0u64
+                        };
+                        let created: bool8 = match count <= raw.length {
+                            true -> blocks? create_checked_symlink(@raw[0..safe_count], destination_path),
+                            false -> false
+                        };
+                        |byte_buffer|::buffer_close(move target_buffer);
+                        transition created {
+                            true -> true,
+                            false -> blocks? fallback_copy_symlink_target(source_path, destination_path)
+                        }
                     }
                 }
             }
