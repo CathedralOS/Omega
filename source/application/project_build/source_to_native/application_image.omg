@@ -8,7 +8,6 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // results, so it cannot stand in for entry-contract admission here.
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega_page_slab}/page_slab.omg;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -102,6 +101,7 @@ public machine verify_checked_default_application(
     workspace: @mutable Workspace,
     artifact_buf: @mutable [u8]
 ) -> bool8
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: bool8 = match {
@@ -129,6 +129,7 @@ public machine verify_checked_bound_application(
     workspace: @mutable Workspace,
     artifact_buf: @mutable [u8]
 ) -> bool8
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let published: |frontend|::ApplicationPublication = publish_bound_application(checked, slot, name, expected, @mutable workspace.publication, artifact_buf);
@@ -629,6 +630,53 @@ machine grow_inspection(
     ) && grow_column::<u64>(@mutable scalar.arguments, rows)
 }
 
+machine verify_portable_with_slots(
+    published: |frontend|::ApplicationPublication,
+    target: u8,
+    omit_proof_certificates: bool8,
+    artifact: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    verification: @mutable |verify|::VerificationState
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Outcome = match alloc_manifest_scratch(nonempty(artifact.length), nonempty(identity_slots.length)) {
+        ManifestScratchOutcome::Failed -> Outcome::PublicationFailed,
+        ManifestScratchOutcome::Ok { bufs as ready_scratch } -> {
+            mutable manifest_scratch: ManifestScratchBuffers = move ready_scratch;
+            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+            policy.bodies = |verify|::BodyInspection::Catalog;
+            let verify_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+                artifact,
+                @policy,
+                identity_slots,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable manifest_scratch.decl),
+                |dynamic_buffer|::as_mut_slice::<|evidence|::GoalLink>(@mutable manifest_scratch.goals),
+                verification
+            );
+            release_manifest_scratch(move manifest_scratch);
+            match verify_result {
+                |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
+                    match reason {
+                        |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
+                        _ -> Outcome::PublicationFailed
+                    },
+                |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                    match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint) {
+                        true ->
+                            Outcome::Portable {
+                                length: |envelope|::portable_output_length(published.written, summary.proof_ledger_len, omit_proof_certificates),
+                                manifest: summary.artifact_identity
+                            },
+                        false -> Outcome::IdentityMismatch
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 // Check the completed publication before retaining its written prefix. The
 // manifest must describe the same bytes and target as the selected entry.
 public machine verify_portable_application(
@@ -637,30 +685,43 @@ public machine verify_portable_application(
     omit_proof_certificates: bool8,
     workspace: @mutable Workspace,
     artifact_buf: @[u8]
-) -> Outcome {
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: Outcome = match {
         !published.ok || published.written == 0 || published.written > artifact_buf.length -> Outcome::PublicationFailed,
         _ -> {
-            mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-            policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.bodies = |verify|::BodyInspection::Catalog;
-            match |verify|::verify_psiart_v4_module(@artifact_buf[..published.written], @policy, @mutable workspace.verification) {
-                |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
-                    match reason {
-                        |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
-                        _ -> Outcome::PublicationFailed
-                    },
-                |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
-                    match summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint) {
-                        true -> {
-                            Outcome::Portable {
-                                length: |envelope|::portable_output_length(published.written, summary.proof_ledger_len, omit_proof_certificates),
-                                manifest: summary.artifact_identity
-                            }
-                        },
-                        false -> Outcome::IdentityMismatch
+            let artifact: @[u8] = @artifact_buf[..published.written];
+            let identity_slot_capacity: u64 = sized_identity_slots(artifact);
+            match identity_slot_capacity <= 256u64 {
+                true -> {
+                    mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
+                    verify_portable_with_slots(
+                        published,
+                        target,
+                        omit_proof_certificates,
+                        artifact,
+                        @mutable stack_identity_slots[..identity_slot_capacity],
+                        @mutable workspace.verification
+                    )
+                },
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated_identity_slots } -> {
+                            mutable identity_slot_buffer: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move allocated_identity_slots;
+                            let verified: Outcome = verify_portable_with_slots(
+                                published,
+                                target,
+                                omit_proof_certificates,
+                                artifact,
+                                |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
+                                @mutable workspace.verification
+                            );
+                            |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
+                            verified
+                        }
                     }
-                }
             }
         }
     };
@@ -728,13 +789,12 @@ public machine emit_saved_with_slots(
 machine sized_identity_slots(
     artifact: @[u8]
 ) -> u64
-    ensures result >= 1u64, result <= |prefix|::MAX_DECODE_IDENTITIES
+    ensures result >= 1u64
 {
     let needed: u64 = |records|::identity_slots(artifact, |closed|::default_load_limits());
-    transition {
-        needed == 0u64 -> |prefix|::MAX_DECODE_IDENTITIES,
-        needed > |prefix|::MAX_DECODE_IDENTITIES -> |prefix|::MAX_DECODE_IDENTITIES,
-        _ -> needed
+    transition needed == 0u64 {
+        true -> 1u64,
+        false -> needed
     }
 }
 
@@ -826,7 +886,12 @@ public machine verify_saved_for_execution(
 data VerifiedBlockBuffers [linear] {
     machines: |dynamic_buffer|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
     block_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarBlock>;
-    slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
+    block_parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    block_literals: |dynamic_buffer|::DynamicBuffer<u8>;
+    record_rows: |dynamic_buffer|::DynamicBuffer<|inputs|::Input>;
+    proof_rows: |dynamic_buffer|::DynamicBuffer<[u64; 4]>;
+    runtime_index_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::RuntimeIndex>;
+    record_result_rows: |dynamic_buffer|::DynamicBuffer<|inputs|::RecordResult>;
 }
 
 data VerifiedBlockBuffersOutcome {
@@ -839,10 +904,98 @@ machine release_verified_block_buffers(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let VerifiedBlockBuffers { machines, block_rows, slab } = move buffers;
+    let VerifiedBlockBuffers {
+        machines,
+        block_rows,
+        block_parameters,
+        block_literals,
+        record_rows,
+        proof_rows,
+        runtime_index_rows,
+        record_result_rows
+    } = move buffers;
     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
     |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
-    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
+    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+    |dynamic_buffer|::release::<u8>(move block_literals);
+    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+    |dynamic_buffer|::release::<|scalar_body|::RuntimeIndex>(move runtime_index_rows);
+    |dynamic_buffer|::release::<|inputs|::RecordResult>(move record_result_rows);
+}
+
+machine alloc_verified_block_buffers_tail(
+    machines: |dynamic_buffer|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
+    block_rows: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarBlock>,
+    block_parameters: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarValue>,
+    block_literals: |dynamic_buffer|::DynamicBuffer<u8>,
+    input_capacity: u64,
+    proof_capacity: u64,
+    runtime_index_capacity: u64,
+    record_result_capacity: u64
+) -> VerifiedBlockBuffersOutcome
+    requires input_capacity >= 1u64, proof_capacity >= 1u64, runtime_index_capacity >= 1u64, record_result_capacity >= 1u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VerifiedBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|inputs|::Input>(input_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+            |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+            |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+            |dynamic_buffer|::release::<u8>(move block_literals);
+            VerifiedBlockBuffersOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as record_rows } ->
+            match |dynamic_buffer|::allocate_zeroed::<[u64; 4]>(proof_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+                    |dynamic_buffer|::release::<u8>(move block_literals);
+                    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                    VerifiedBlockBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as proof_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::RuntimeIndex>(runtime_index_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+                            |dynamic_buffer|::release::<u8>(move block_literals);
+                            |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                            |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                            VerifiedBlockBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as runtime_index_rows } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|inputs|::RecordResult>(record_result_capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                                    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+                                    |dynamic_buffer|::release::<u8>(move block_literals);
+                                    |dynamic_buffer|::release::<|inputs|::Input>(move record_rows);
+                                    |dynamic_buffer|::release::<[u64; 4]>(move proof_rows);
+                                    |dynamic_buffer|::release::<|scalar_body|::RuntimeIndex>(move runtime_index_rows);
+                                    VerifiedBlockBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as record_result_rows } ->
+                                    VerifiedBlockBuffersOutcome::Ok {
+                                        bufs: VerifiedBlockBuffers {
+                                            machines: move machines,
+                                            block_rows: move block_rows,
+                                            block_parameters: move block_parameters,
+                                            block_literals: move block_literals,
+                                            record_rows: move record_rows,
+                                            proof_rows: move proof_rows,
+                                            runtime_index_rows: move runtime_index_rows,
+                                            record_result_rows: move record_result_rows
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }
 
 machine alloc_verified_block_buffers_exact(
@@ -855,60 +1008,84 @@ machine alloc_verified_block_buffers_exact(
     runtime_index_capacity: u64,
     record_result_capacity: u64
 ) -> VerifiedBlockBuffersOutcome
-    requires machine_capacity >= 1u64, machine_capacity <= |canonical|::CANONICAL_MAX_MACHINES, block_capacity >= 1u64, block_capacity <= |scalar_body|::MAX_BLOCKS, block_parameter_capacity >= 1u64, block_parameter_capacity <= |scalar_body|::MAX_BLOCK_PARAMS, literal_byte_capacity >= 1u64, literal_byte_capacity <= |scalar_body|::MAX_BYTE_LITERAL_POOL, input_capacity >= 1u64, input_capacity <= |inputs|::MAX_INPUTS, proof_capacity >= 1u64, proof_capacity <= |scalar_body|::MAX_COLD_PROOFS, runtime_index_capacity >= 1u64, runtime_index_capacity <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, record_result_capacity >= 1u64, record_result_capacity <= |scalar_body|::MAX_COLD_RECORD_RESULTS
+    requires machine_capacity >= 1u64, block_capacity >= 1u64, block_parameter_capacity >= 1u64, literal_byte_capacity >= 1u64, input_capacity >= 1u64, proof_capacity >= 1u64, runtime_index_capacity >= 1u64, record_result_capacity >= 1u64
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: VerifiedBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(machine_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as m_buf } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machines } ->
             match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarBlock>(block_capacity) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
                     VerifiedBlockBuffersOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
-                    match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
-                u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
-                    block_parameter_capacity,
-                    literal_byte_capacity,
-                    input_capacity,
-                    proof_capacity,
-                    runtime_index_capacity,
-                    record_result_capacity,
-                    1u64,
-                    1u64
-                ) {
-                    |page_slab|::PageHetero8Outcome::Failed -> {
-                        |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
-                        |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move br_buf);
-                        VerifiedBlockBuffersOutcome::Failed
-                    },
-                    |page_slab|::PageHetero8Outcome::Ok { slab } -> VerifiedBlockBuffersOutcome::Ok {
-                        bufs: VerifiedBlockBuffers {
-                            machines: move m_buf,
-                            block_rows: move br_buf,
-                            slab: move slab
-                        }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_rows } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar_body|::ScalarValue>(block_parameter_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                            VerifiedBlockBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_parameters } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(literal_byte_capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                                    |dynamic_buffer|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                                    |dynamic_buffer|::release::<|scalar_body|::ScalarValue>(move block_parameters);
+                                    VerifiedBlockBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_literals } ->
+                                    alloc_verified_block_buffers_tail(
+                                        move machines,
+                                        move block_rows,
+                                        move block_parameters,
+                                        move block_literals,
+                                        input_capacity,
+                                        proof_capacity,
+                                        runtime_index_capacity,
+                                        record_result_capacity
+                                    )
+                            }
                     }
-                }
             }
     };
     outcome
 }
 
 machine alloc_verified_block_buffers(
+    artifact_bytes: u64
 ) -> VerifiedBlockBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
+    let initial_column_rows: u64 = initial_rows(artifact_bytes);
+    let initial_block_rows: u64 = nonempty(artifact_bytes / 64u64);
+    let initial_literal_bytes: u64 = nonempty(artifact_bytes / 16u64);
     alloc_verified_block_buffers_exact(
-        |canonical|::CANONICAL_MAX_MACHINES,
-        |scalar_body|::MAX_BLOCKS,
-        |scalar_body|::MAX_BLOCK_PARAMS,
-        |scalar_body|::MAX_BYTE_LITERAL_POOL,
-        |inputs|::MAX_INPUTS,
-        |scalar_body|::MAX_COLD_PROOFS,
-        |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-        |scalar_body|::MAX_COLD_RECORD_RESULTS
+        initial_column_rows,
+        initial_block_rows,
+        initial_column_rows,
+        initial_literal_bytes,
+        initial_column_rows,
+        initial_column_rows,
+        initial_column_rows,
+        initial_column_rows
+    )
+}
+
+machine grow_verified_block_buffers(
+    verified: @mutable VerifiedBlockBuffers,
+    rows: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    grow_column::<|scalar_inspection|::MachineSummary>(@mutable verified.machines, rows) && grow_column::<|scalar_body|::ScalarBlock>(
+        @mutable verified.block_rows,
+        rows
+    ) && grow_column::<|scalar_body|::ScalarValue>(@mutable verified.block_parameters, rows) && grow_column::<u8>(@mutable verified.block_literals, rows)
+        && grow_column::<|inputs|::Input>(@mutable verified.record_rows, rows) && grow_column::<[u64; 4]>(@mutable verified.proof_rows, rows)
+        && grow_column::<|scalar_body|::RuntimeIndex>(@mutable verified.runtime_index_rows, rows) && grow_column::<|inputs|::RecordResult>(
+        @mutable verified.record_result_rows,
+        rows
     )
 }
 
@@ -1005,12 +1182,11 @@ machine admit_for_emit(
                     verification
                 ) {
                 |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
-                    Admission::Refused {
-                        outcome: match reason {
-                            |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,
-                            |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
-                            _ -> Outcome::PublicationFailed
-                        }
+                    match reason {
+                        |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Admission::Refused { outcome: Outcome::ManifestMismatch },
+                        |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Admission::Refused { outcome: Outcome::MissingEntryContract },
+                        |refusals|::VerifyRefusal::ScalarClosureUnsupported -> Admission::RetryCapacity { outcome: Outcome::PublicationFailed },
+                        _ -> Admission::Refused { outcome: Outcome::PublicationFailed }
                     },
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
                     Admission::Ready {
@@ -1025,6 +1201,7 @@ machine admit_for_emit(
 
 data Admission [copy] {
     case Refused(outcome: Outcome);
+    case RetryCapacity(outcome: Outcome);
     case Ready(entry: u64, fingerprint: [u8; 32]);
 }
 
@@ -1051,17 +1228,18 @@ machine admit_for_emit_with_grow(
         identity_slots,
         |dynamic_buffer|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
         |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-        |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
-        |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
-        |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
-        |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable vbufs.slab.tree.lo.hi.b),
-        |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.slab.tree.hi.lo.a),
-        |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.slab.tree.hi.lo.b),
+        |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable vbufs.block_literals),
+        |dynamic_buffer|::as_mut_slice::<|inputs|::Input>(@mutable vbufs.record_rows),
+        |dynamic_buffer|::as_mut_slice::<[u64; 4]>(@mutable vbufs.proof_rows),
+        |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+        |dynamic_buffer|::as_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.record_result_rows),
         ibufs,
         sbufs,
         verification
     );
     let can_grow: bool8 = match admission {
+        Admission::RetryCapacity { .. } -> true,
         Admission::Refused { outcome } ->
             match outcome {
                 Outcome::EmissionFailed { stage, code, site as _ } -> stage == |native|::BRIDGE_STAGE_DECODE && code == |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
@@ -1078,7 +1256,7 @@ machine admit_for_emit_with_grow(
                 true -> rows + rows,
                 false -> artifact.length
             };
-            match next > rows && next <= artifact.length && grow_inspection(ibufs, sbufs, next) {
+            match next > rows && next <= artifact.length && grow_verified_block_buffers(vbufs, next) && grow_inspection(ibufs, sbufs, next) {
                 true -> admit_for_emit_with_grow(artifact, origin, imports, target, identity_slots, vbufs, ibufs, sbufs, verification, next),
                 false -> admission
             }
@@ -1116,11 +1294,8 @@ machine decode_and_emit_with_grow(
             rows
         ) {
         Admission::Refused { outcome } -> outcome,
+        Admission::RetryCapacity { outcome } -> outcome,
         Admission::Ready { entry, fingerprint } -> {
-            let block_literals: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b);
-            let record_rows: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a);
-            let proof_rows: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable vbufs.slab.tree.lo.hi.b);
-            let rr_rows: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.slab.tree.hi.lo.b);
             let emitted: |native|::Emission = |native|::compile_program(
                 imports,
                 target,
@@ -1136,12 +1311,12 @@ machine decode_and_emit_with_grow(
                 |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable sbufs.operations),
                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable sbufs.arguments),
                 |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
-                @block_literals[..],
-                @record_rows[..],
-                @proof_rows[..],
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.slab.tree.hi.lo.a),
-                @rr_rows[..],
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_parameters),
+                |dynamic_buffer|::as_slice::<u8>(@vbufs.block_literals),
+                |dynamic_buffer|::as_slice::<|inputs|::Input>(@vbufs.record_rows),
+                |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
+                |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
+                |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
                 @mutable workspace.backend_workspace,
                 @mutable workspace.wasm_workspace,
                 image
@@ -1241,7 +1416,7 @@ machine emit_with_slots(
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected_outcome: Outcome = match alloc_verified_block_buffers() {
+    let selected_outcome: Outcome = match alloc_verified_block_buffers(artifact.length) {
         VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
         VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
             mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
