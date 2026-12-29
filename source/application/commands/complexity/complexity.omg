@@ -473,7 +473,7 @@ machine analyze_extraction(
         true -> fail_analysis(),
         false -> {
             let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
-                depth_limit: |complexity_work|::MAX_DEPTH,
+                depth_limit: |complexity_work|::WALK_DEPTH_LIMIT,
                 max_steps: effective_limit
             };
             let report: |complexity_rep|::ComplexityReport = |source_tools|::analyze_complexity_report(
