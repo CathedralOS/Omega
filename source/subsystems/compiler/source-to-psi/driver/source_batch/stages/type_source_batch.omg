@@ -214,6 +214,14 @@ public machine type_resolved_file(
 ) {
     |type_declarations|::init_typed_side_table(resolved, typed);
     |typed_syntax_side_table|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
+    match roots.tables.type_references.argument_count > |typed_syntax_side_table|::PAGE_ROW_LIMIT {
+        true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        false ->
+            match |typed_syntax_side_table|::ensure_domain_indices_len(typed, roots.tables.type_references.argument_count) {
+                true -> {},
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+    };
     let item_count: u64 = roots.count;
     match item_count <= roots.items.length {
         false -> {},
@@ -306,6 +314,14 @@ public machine type_file_headers(
 ) {
     |type_declarations|::init_typed_side_table(resolved, typed);
     |typed_syntax_side_table|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
+    match roots.tables.type_references.argument_count > |typed_syntax_side_table|::PAGE_ROW_LIMIT {
+        true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        false ->
+            match |typed_syntax_side_table|::ensure_domain_indices_len(typed, roots.tables.type_references.argument_count) {
+                true -> {},
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+    };
     let item_count: u64 = roots.count;
     match item_count <= roots.items.length {
         false -> {},
@@ -1605,40 +1621,74 @@ machine type_signatures(
             kind: |machine_decl|::ClauseKind,
             facts: u32
         ) -> u8 {
-            let outcome: u8 = match {
-                kind in |machine_decl|::ClauseKind::Ensures || kind in |machine_decl|::ClauseKind::Requires -> 0u8,
-                kind in |machine_decl|::ClauseKind::Crashes ->
-                    match kind {
-                        |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                            let cause_bit: u8 = match cause == 1u32 {
-                                true -> |typed_syntax_side_table|::BOUNDARY_CRASH_TRAP,
-                                false ->
-                                    match cause == 2u32 {
-                                        true -> |typed_syntax_side_table|::BOUNDARY_CRASH_ABORT,
-                                        false -> 0u8
-                                    }
-                            };
-                            match {
-                                cause_bit == 0u8 -> 255u8,
-                                // Conditional optional crashes (`crashes? Trap cond`) conservatively require
-                                // unconditional caller coverage (`BOUNDARY_CRASH_TRAP` / `BOUNDARY_CRASH_ABORT`).
-                                // Conditional guaranteed crashes (`crashes Trap cond`) stay fail-closed.
-                                modality == 1u8 -> cause_bit,
-                                modality == 2u8 && facts == 0 -> cause_bit | |typed_syntax_side_table|::BOUNDARY_CRASH_GUARANTEED,
-                                _ -> 255u8
+            let outcome: u8 = match kind {
+                |machine_decl|::ClauseKind::Ensures -> 0u8,
+                |machine_decl|::ClauseKind::Requires -> 0u8,
+                |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                    let cause_bit: u8 = match cause == 1u32 {
+                        true -> |typed_syntax_side_table|::BOUNDARY_CRASH_TRAP,
+                        false ->
+                            match cause == 2u32 {
+                                true -> |typed_syntax_side_table|::BOUNDARY_CRASH_ABORT,
+                                false -> 0u8
                             }
-                        },
+                    };
+                    match {
+                        cause_bit == 0u8 -> 255u8,
+                        // Conditional optional crashes (`crashes? Trap cond`) conservatively require
+                        // unconditional caller coverage (`BOUNDARY_CRASH_TRAP` / `BOUNDARY_CRASH_ABORT`).
+                        // Conditional guaranteed crashes (`crashes Trap cond`) stay fail-closed.
+                        modality == 1u8 -> cause_bit,
+                        modality == 2u8 && facts == 0 -> cause_bit | |typed_syntax_side_table|::BOUNDARY_CRASH_GUARANTEED,
                         _ -> 255u8
+                    }
+                },
+                |machine_decl|::ClauseKind::CallbackDelegation { axis, mapped } ->
+                    match axis <= 4u8 && (mapped || facts == 0) {
+                        true -> 0u8,
+                        false -> 255u8
                     },
-                facts != 0 -> 255u8,
-                // The retained method carries its termination guarantee to Stage 06.
-                kind in |machine_decl|::ClauseKind::TerminatesQuestion -> 0u8,
-                // Stage 05 retains separate reach and synchronous entry rows.
-                // Stage 06 checks both at calls and at provider admission.
-                kind in |machine_decl|::ClauseKind::Invokes -> 0u8,
-                kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
-                    0u8,
-                _ -> 255u8
+                |machine_decl|::ClauseKind::TerminatesBy -> 0u8,
+                |machine_decl|::ClauseKind::TerminatesQuestion ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Invokes ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::ReachesNone ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Reaches ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Suspends ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Blocks ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Stack ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    },
+                |machine_decl|::ClauseKind::Verbatim ->
+                    match facts == 0 {
+                        true -> 0u8,
+                        false -> 255u8
+                    }
             };
             outcome
         }
@@ -2293,9 +2343,12 @@ public data TypedRange [copy] {
     generation: u32;
     module_scope: u32;
     syntax_extent: |resolved_syntax_side_table|::SyntaxExtent;
+    has_domain_indices_count: bool8;
+    domain_indices_count: u64;
     static_types: ColumnSpan;
     static_fields: ColumnSpan;
     type_ref_types: ColumnSpan;
+    domain_indices: ColumnSpan;
     fact_indices: ColumnSpan;
     fact_values: ColumnSpan;
     fact_targets: ColumnSpan;
@@ -2317,6 +2370,7 @@ public data TypedBatch [linear] {
     tags: |dynamic_buffer|::DynamicBuffer<u8>;
     indices: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandleSpan>;
     values: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandle>;
+    domain_indices: |dynamic_buffer|::DynamicBuffer<|typed_syntax_side_table|::DomainIndex>;
 }
 
 public data BatchAllocation {
@@ -2341,6 +2395,7 @@ public data TypedPage<'owner> [copy] {
     static_types: @'owner [u32];
     static_fields: @'owner [u32];
     type_ref_types: @'owner [u32];
+    domain_indices: @'owner [|typed_syntax_side_table|::DomainIndex];
     fact_indices: @'owner [|relocation|::PageHandleSpan];
     fact_values: @'owner [|relocation|::PageHandle];
     fact_targets: @'owner [u32];
@@ -2393,14 +2448,26 @@ public machine create_batch(
                                             BatchAllocation::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as values } ->
-                                            BatchAllocation::Ready {
-                                                storage: TypedBatch {
-                                                    ranges: move ranges,
-                                                    words: move words,
-                                                    tags: move tags,
-                                                    indices: move indices,
-                                                    values: move values
-                                                }
+                                            match |dynamic_buffer|::allocate::<|typed_syntax_side_table|::DomainIndex>(0) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|relocation|::PageHandle>(move values);
+                                                    |dynamic_buffer|::release::<|relocation|::PageHandleSpan>(move indices);
+                                                    |dynamic_buffer|::release::<u8>(move tags);
+                                                    |dynamic_buffer|::release::<u32>(move words);
+                                                    |dynamic_buffer|::release::<TypedRange>(move ranges);
+                                                    BatchAllocation::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_indices } ->
+                                                    BatchAllocation::Ready {
+                                                        storage: TypedBatch {
+                                                            ranges: move ranges,
+                                                            words: move words,
+                                                            tags: move tags,
+                                                            indices: move indices,
+                                                            values: move values,
+                                                            domain_indices: move domain_indices
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -2415,7 +2482,8 @@ public machine release_batch(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { ranges, words, tags, indices, values } = move storage;
+    let { ranges, words, tags, indices, values, domain_indices } = move storage;
+    |dynamic_buffer|::release::<|typed_syntax_side_table|::DomainIndex>(move domain_indices);
     |dynamic_buffer|::release::<|relocation|::PageHandle>(move values);
     |dynamic_buffer|::release::<|relocation|::PageHandleSpan>(move indices);
     |dynamic_buffer|::release::<u8>(move tags);
@@ -2432,6 +2500,7 @@ public machine begin_batch(
     |dynamic_buffer|::clear::<u8>(@mutable storage.tags);
     |dynamic_buffer|::clear::<|relocation|::PageHandleSpan>(@mutable storage.indices);
     |dynamic_buffer|::clear::<|relocation|::PageHandle>(@mutable storage.values);
+    |dynamic_buffer|::clear::<|typed_syntax_side_table|::DomainIndex>(@mutable storage.domain_indices);
     |dynamic_buffer|::resize_zeroed_in_place::<TypedRange>(@mutable storage.ranges, files)
 }
 
@@ -2465,6 +2534,10 @@ public machine page_at<'owner>(
     let static_types: @'owner [u32] = column::<u32>(@storage.words, row.static_types);
     let static_fields: @'owner [u32] = column::<u32>(@storage.words, row.static_fields);
     let type_reference_types: @'owner [u32] = column::<u32>(@storage.words, row.type_ref_types);
+    let domain_indices: @'owner [|typed_syntax_side_table|::DomainIndex] = column::<|typed_syntax_side_table|::DomainIndex>(
+        @storage.domain_indices,
+        row.domain_indices
+    );
     let fact_indices: @'owner [|relocation|::PageHandleSpan] = column::<|relocation|::PageHandleSpan>(@storage.indices, row.fact_indices);
     let fact_values: @'owner [|relocation|::PageHandle] = column::<|relocation|::PageHandle>(@storage.values, row.fact_values);
     let fact_targets: @'owner [u32] = column::<u32>(@storage.words, row.fact_targets);
@@ -2484,10 +2557,10 @@ public machine page_at<'owner>(
         core_exprs_written: row.core_exprs_written,
         expr_dirty: row.expr_dirty,
         valid: row.present && static_types.length == row.static_types.len && static_fields.length == row.static_fields.len && type_reference_types.length == row.type_ref_types.len
-            && fact_indices.length == row.fact_indices.len && fact_values.length == row.fact_values.len && fact_targets.length == row.fact_targets.len
-            && expression_types.length == row.expr_types.len && member_fields.length == row.member_fields.len && initializer_fields.length == row.initializer_fields.len
-            && selection_ids.length == row.selection_ids.len && call_targets.length == row.call_targets.len && inferred_calls.length == row.inferred_calls.len
-            && default_trait_applications.length == row.default_trait_applications.len && membership_domains.length == row.membership_domains.len
+            && domain_indices.length == row.domain_indices.len && fact_indices.length == row.fact_indices.len && fact_values.length == row.fact_values.len
+            && fact_targets.length == row.fact_targets.len && expression_types.length == row.expr_types.len && member_fields.length == row.member_fields.len
+            && initializer_fields.length == row.initializer_fields.len && selection_ids.length == row.selection_ids.len && call_targets.length == row.call_targets.len
+            && inferred_calls.length == row.inferred_calls.len && default_trait_applications.length == row.default_trait_applications.len && membership_domains.length == row.membership_domains.len
             && expression_meaning_kinds.length == row.expr_meaning_kinds.len && expression_result_routes.length == row.expr_result_routes.len,
         start: row.start,
         expr_count: row.len,
@@ -2500,6 +2573,7 @@ public machine page_at<'owner>(
         static_types: static_types,
         static_fields: static_fields,
         type_ref_types: type_reference_types,
+        domain_indices: domain_indices,
         fact_indices: fact_indices,
         fact_values: fact_values,
         fact_targets: fact_targets,
@@ -2911,6 +2985,32 @@ machine write_optional_column<Element [copy]>(
     outcome
 }
 
+machine write_domain_indices_column(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<|typed_syntax_side_table|::DomainIndex>,
+    span: @mutable ColumnSpan,
+    source: @[|typed_syntax_side_table|::DomainIndex],
+    count: u64,
+    fresh: bool8
+) -> bool8 {
+    let outcome: bool8 = match {
+        count > source.length -> false,
+        fresh || span.len != count -> {
+            span.start = pool.length;
+            span.len = count;
+            |dynamic_buffer|::extend_from_slice_in_place::<|typed_syntax_side_table|::DomainIndex>(pool, @source[..count])
+        },
+        _ ->
+            |slice|::copy_range::<|typed_syntax_side_table|::DomainIndex>(
+                source,
+                |dynamic_buffer|::as_mut_slice::<|typed_syntax_side_table|::DomainIndex>(pool),
+                0,
+                span.start,
+                count
+            )
+    };
+    outcome
+}
+
 machine write_page_tracked(
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     storage: @mutable TypedBatch,
@@ -2957,6 +3057,15 @@ machine write_page_tracked(
         match known {
             true -> rows.type_references,
             false -> typed.type_ref_types.length
+        },
+        fresh
+    ) && write_domain_indices_column(
+        @mutable storage.domain_indices,
+        @mutable row.domain_indices,
+        |typed_syntax_side_table|::domain_indices_slice(typed),
+        match row.has_domain_indices_count {
+            true -> row.domain_indices_count,
+            false -> typed.domain_indices.length
         },
         fresh
     ) && write_column::<|relocation|::PageHandleSpan>(
@@ -3159,7 +3268,8 @@ machine reserve_empty_page(
         @mutable storage.words,
         @mutable row.type_ref_types,
         rows.type_references
-    ) && reserve_zeroed_column::<|relocation|::PageHandleSpan>(@mutable storage.indices, @mutable row.fact_indices, rows.facts) && reserve_zeroed_column::<|relocation|::PageHandle>(
+    ) && reserve_zeroed_column::<|typed_syntax_side_table|::DomainIndex>(@mutable storage.domain_indices, @mutable row.domain_indices, row.domain_indices_count)
+        && reserve_zeroed_column::<|relocation|::PageHandleSpan>(@mutable storage.indices, @mutable row.fact_indices, rows.facts) && reserve_zeroed_column::<|relocation|::PageHandle>(
         @mutable storage.values,
         @mutable row.fact_values,
         rows.facts
@@ -3258,6 +3368,7 @@ machine clear_typed_fixed_columns(
     |dynamic_buffer|::clear::<u32>(@mutable typed.static_types);
     |dynamic_buffer|::clear::<u32>(@mutable typed.static_fields);
     |dynamic_buffer|::clear::<u32>(@mutable typed.type_ref_types);
+    |dynamic_buffer|::clear::<|typed_syntax_side_table|::DomainIndex>(@mutable typed.domain_indices);
     |dynamic_buffer|::clear::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices);
     |dynamic_buffer|::clear::<|relocation|::PageHandle>(@mutable typed.fact_values);
     |dynamic_buffer|::clear::<u32>(@mutable typed.fact_targets);
@@ -3384,7 +3495,7 @@ machine load_columns(
     match {
         !page.valid || count > page.expr_count ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.static_fields, page.static_fields, page.static_fields.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_expr_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32) || !restore_expr_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }, full, core_dirty) || !restore_expr_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }, full, core_dirty) ->
+        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.static_fields, page.static_fields, page.static_fields.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|typed_syntax_side_table|::DomainIndex>(@mutable typed.domain_indices, page.domain_indices, page.domain_indices.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_expr_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32) || !restore_expr_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }, full, core_dirty) || !restore_expr_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }, full, core_dirty) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             typed.syntax_extent = page.syntax_extent;
@@ -3512,6 +3623,10 @@ machine visit(
     let expressions: u64 = roots.tables.expressions.count;
     let fresh: bool8 = phase in Pass::Aliases && !work.retry;
     let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE;
+    let domain_indices_count: u64 = match skipped {
+        true -> 0u64,
+        false -> roots.tables.type_references.argument_count
+    };
     let extent: |resolved_syntax_side_table|::SyntaxExtent = match skipped {
         true -> |resolved_syntax_side_table|::syntax_extent(0, 0, 0, 0),
         false -> |resolve_batch|::syntax_extent(roots)
@@ -3528,9 +3643,16 @@ machine visit(
                 member_owner: binding.member_owner,
                 syntax_extent: extent,
                 bounded_expressions: true,
+                has_domain_indices_count: true,
+                domain_indices_count: domain_indices_count,
                 ..
             },
-        false -> range_at(storage, index)
+        false -> {
+            mutable prior_row: TypedRange = range_at(storage, index);
+            prior_row.has_domain_indices_count = true;
+            prior_row.domain_indices_count = domain_indices_count;
+            prior_row
+        }
     };
     let outcome: ModuleResult = match {
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
@@ -3541,13 +3663,15 @@ machine visit(
         phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
         skipped && !fresh -> ModuleResult::Complete,
         !skipped && count != |resolve_batch|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: source_id },
-        fresh && !begin_file(typed, expressions, extent) -> ModuleResult::Capacity,
+        domain_indices_count > |typed_syntax_side_table|::PAGE_ROW_LIMIT -> ModuleResult::InvalidPage { source_id: source_id },
+        fresh && !begin_file(typed, expressions, domain_indices_count, extent) -> ModuleResult::Capacity,
         skipped ->
             match publish_expressions(typed, storage, index, row, true) {
                 false -> ModuleResult::Capacity,
                 true -> ModuleResult::Complete
             },
         !fresh && !restore_file(storage, index, expressions, typed) -> ModuleResult::InvalidPage { source_id: source_id },
+        !fresh && !|typed_syntax_side_table|::ensure_domain_indices_len(typed, domain_indices_count) -> ModuleResult::Capacity,
         _ -> {
             let loaded_dirty: u32 = match fresh {
                 true -> 0u32,
@@ -3648,6 +3772,7 @@ machine visit(
 machine begin_file(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     count: u64,
+    domain_indices_count: u64,
     extent: |resolved_syntax_side_table|::SyntaxExtent
 ) -> bool8 {
     let outcome: bool8 = match extent {
@@ -3656,7 +3781,10 @@ machine begin_file(
             let ready: bool8 = |typed_syntax_side_table|::ensure_static_len(typed, rows.static_arguments) && |typed_syntax_side_table|::ensure_type_ref_len(
                 typed,
                 rows.type_references
-            ) && |typed_syntax_side_table|::ensure_fact_len(typed, rows.facts) && |typed_syntax_side_table|::ensure_expr_len(typed, count);
+            ) && |typed_syntax_side_table|::ensure_domain_indices_len(typed, domain_indices_count) && |typed_syntax_side_table|::ensure_fact_len(
+                typed,
+                rows.facts
+            ) && |typed_syntax_side_table|::ensure_expr_len(typed, count);
             match ready {
                 false -> false,
                 true -> {

@@ -1031,9 +1031,12 @@ machine clear_syntax_columns(
     typed: @mutable TypedSyntaxSideTable
 ) {
     |dynamic_buffer|::clear::<u32>(@mutable typed.fact_targets);
+    |dynamic_buffer|::clear::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices);
+    |dynamic_buffer|::clear::<|relocation|::PageHandle>(@mutable typed.fact_values);
     |dynamic_buffer|::clear::<u32>(@mutable typed.static_types);
     |dynamic_buffer|::clear::<u32>(@mutable typed.static_fields);
     |dynamic_buffer|::clear::<u32>(@mutable typed.type_ref_types);
+    |dynamic_buffer|::clear::<DomainIndex>(@mutable typed.domain_indices);
 }
 
 machine clear_syntax_rows(
@@ -1046,10 +1049,20 @@ machine clear_syntax_rows(
             let static_count: u64 = rows.static_arguments;
             let type_reference_count: u64 = rows.type_references;
             let facts_cleared: bool8 = |symbols|::clear_ids(fact_targets_mut_slice(typed), facts_count);
+            let fact_indices_ok: bool8 = facts_count <= typed.fact_indices.length;
+            let fact_values_ok: bool8 = facts_count <= typed.fact_values.length;
+            match facts_cleared && fact_indices_ok && fact_values_ok {
+                true -> {
+                    clear_buffer_prefix::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, facts_count);
+                    clear_buffer_prefix::<|relocation|::PageHandle>(@mutable typed.fact_values, facts_count);
+                },
+                false -> {}
+            };
             let static_types_cleared: bool8 = |symbols|::clear_ids(static_types_mut_slice(typed), static_count);
             let static_fields_cleared: bool8 = |symbols|::clear_ids(static_fields_mut_slice(typed), static_count);
             let type_refs_cleared: bool8 = |symbols|::clear_ids(type_ref_types_mut_slice(typed), type_reference_count);
-            facts_cleared && static_types_cleared && static_fields_cleared && type_refs_cleared
+            clear_buffer_prefix::<DomainIndex>(@mutable typed.domain_indices, typed.domain_indices.length);
+            facts_cleared && fact_indices_ok && fact_values_ok && static_types_cleared && static_fields_cleared && type_refs_cleared
         }
     };
     match cleared {
@@ -1377,6 +1390,15 @@ public machine ensure_type_ref_len(
     reaches |virtual_memory|::OsPageMemory
 {
     |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.type_ref_types, needed)
+}
+
+public machine ensure_domain_indices_len(
+    typed: @mutable TypedSyntaxSideTable,
+    needed: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<DomainIndex>(@mutable typed.domain_indices, needed)
 }
 
 public machine ensure_fact_len(

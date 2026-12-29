@@ -66,15 +66,18 @@ machine direct_clauses(
             let allowed: bool8 = match clause.kind {
                 |machines|::ClauseKind::Requires -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
                 |machines|::ClauseKind::Ensures -> |closed_contracts|::proven_on(roots, @typed.pool, fact_values, expr_types, expr_const, clause.facts),
-                |machines|::ClauseKind::ReachesNone -> true,
-                |machines|::ClauseKind::TerminatesQuestion -> true,
+                |machines|::ClauseKind::ReachesNone -> clause.facts.count == 0,
+                |machines|::ClauseKind::Reaches -> false,
+                |machines|::ClauseKind::Invokes -> clause.facts.count == 0,
+                |machines|::ClauseKind::Stack -> clause.facts.count == 0,
+                |machines|::ClauseKind::TerminatesQuestion -> clause.facts.count == 0,
                 |machines|::ClauseKind::TerminatesBy -> true,
-                |machines|::ClauseKind::Suspends -> true,
-                |machines|::ClauseKind::Blocks -> true,
-                |machines|::ClauseKind::Verbatim -> true,
+                |machines|::ClauseKind::Suspends -> clause.facts.count == 0,
+                |machines|::ClauseKind::Blocks -> clause.facts.count == 0,
+                |machines|::ClauseKind::Verbatim -> clause.facts.count == 0,
+                |machines|::ClauseKind::CallbackDelegation { axis, mapped } -> axis <= 4u8 && (mapped || clause.facts.count == 0),
                 |machines|::ClauseKind::Crashes { cause, modality } ->
-                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lowered_program|::CRASH_TRAP || cause == |lowered_program|::CRASH_ABORT),
-                _ -> false
+                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lowered_program|::CRASH_TRAP || cause == |lowered_program|::CRASH_ABORT)
             };
             match allowed {
                 true -> direct_clauses(roots, typed, fact_values, expr_types, expr_const, first + 1, count - 1),
