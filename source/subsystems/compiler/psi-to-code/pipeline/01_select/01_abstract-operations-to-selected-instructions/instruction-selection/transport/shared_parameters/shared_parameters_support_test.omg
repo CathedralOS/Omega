@@ -1,0 +1,604 @@
+use dissolve_and_slot_sharing.omg;
+use shared_parameters.omg;
+
+data EulerDominatorScratch72 [copy] {
+    visited: [bool8; 72];
+    dfs_node: [u32; 72];
+    dfs_edge: [u32; 72];
+    rpo: [u32; 72];
+    rpo_num: [u32; 72];
+    idom: [u32; 72];
+    child_targets: [u32; 72];
+    dom_tin: [u32; 72];
+    dom_tout: [u32; 72];
+}
+
+data LoopRecord [copy] {
+    words: [u64; 12];
+}
+
+data InlineRecord [copy] {
+    words: [u64; 6];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine cfg_edge_span(
+    start_index: u32,
+    edge_count: u32
+) -> |shared_parameters|::CfgEdgeSpan {
+    |shared_parameters|::CfgEdgeSpan { start_index: start_index, edge_count: edge_count }
+}
+
+machine slot_descriptor(
+    has_opaque_edge: bool8,
+    edge_start: u32,
+    edge_count: u32
+) -> |shared_parameters|::SlotDescriptor {
+    |shared_parameters|::SlotDescriptor {
+        unwritten: true,
+        has_case_dispatch: false,
+        has_opaque_edge: has_opaque_edge,
+        edge_start: edge_start,
+        edge_count: edge_count
+    }
+}
+
+machine slot_edge(
+    kind: u8,
+    target_id: u32
+) -> |shared_parameters|::SlotEdge {
+    |shared_parameters|::SlotEdge { kind: kind, target_id: target_id }
+}
+
+machine slot_layout_info(
+    slot_id: u32,
+    block_index: u32,
+    byte_size: u32,
+    structural_type_id: u32,
+    access_kind: |shared_parameters|::StructuralAccessKind,
+    kind_discriminant: u8,
+    address_promotable: bool8
+) -> |dissolve_and_slot_sharing|::SlotLayoutInfo {
+    |dissolve_and_slot_sharing|::SlotLayoutInfo {
+        slot_id: slot_id,
+        block_index: block_index,
+        byte_size: byte_size,
+        alignment: 8u16,
+        structural_type_id: structural_type_id,
+        access_kind: access_kind,
+        kind_discriminant: kind_discriminant,
+        address_promotable: address_promotable
+    }
+}
+
+machine memory_access_row(
+    instruction_id: u32,
+    origin_kind: u8,
+    origin_id: u32,
+    role_kind: u8,
+    slot_id: u32,
+    place_id: u32
+) -> |dissolve_and_slot_sharing|::MemoryAccessRow {
+    |dissolve_and_slot_sharing|::MemoryAccessRow {
+        instruction_id: instruction_id,
+        origin_kind: origin_kind,
+        origin_id: origin_id,
+        role_kind: role_kind,
+        slot_id: slot_id,
+        place_id: place_id
+    }
+}
+
+machine copy_instruction_row(
+    instruction_id: u32,
+    opcode_class: u8
+) -> |dissolve_and_slot_sharing|::CopyInstRow {
+    |dissolve_and_slot_sharing|::CopyInstRow {
+        instruction_id: instruction_id,
+        opcode_class: opcode_class,
+        ..
+    }
+}
+
+machine solve_small_graph(
+    slots: @[|shared_parameters|::SlotDescriptor],
+    edges: @[|shared_parameters|::SlotEdge],
+    pass1_output: @mutable [|shared_parameters|::RootLatticeValue],
+    pass2_output: @mutable [|shared_parameters|::RootLatticeValue],
+    anchors: @mutable [bool8]
+)
+    requires slots.length <= 4u64 && edges.length <= 7u64
+    requires pass1_output.length == slots.length && pass2_output.length == slots.length && anchors.length == slots.length
+{
+    mutable counts: [u64; 4];
+    mutable offsets: [u64; 5];
+    mutable targets: [u64; 7];
+    mutable worklist: [u64; 16];
+    mutable queued: [bool8; 4];
+    |shared_parameters|::solve_two_tier_roots_worklist(
+        slots,
+        edges,
+        pass1_output,
+        pass2_output,
+        anchors,
+        @mutable counts[..slots.length],
+        @mutable offsets[..slots.length + 1u64],
+        @mutable targets[..],
+        @mutable worklist[..],
+        @mutable queued[..slots.length]
+    );
+}
+
+machine check_distinct_roots(
+    opaque: bool8
+)
+    crashes? Trap
+{
+    // Two different sources feed slot 2. Its first incoming edge alone
+    // would make it look interchangeable with slot 0.
+    let edge_kind: u8 = match opaque {
+        true -> |shared_parameters|::EDGE_OPAQUE,
+        false -> |shared_parameters|::EDGE_INVARIANT
+    };
+    let slots: [|shared_parameters|::SlotDescriptor; 3] = [
+        slot_descriptor(opaque, 0u32, 1u32),
+        slot_descriptor(opaque, 1u32, 1u32),
+        slot_descriptor(false, 2u32, 2u32)
+    ];
+    let edges: [|shared_parameters|::SlotEdge; 4] = [
+        slot_edge(edge_kind, 7u32),
+        slot_edge(edge_kind, 9u32),
+        slot_edge(|shared_parameters|::EDGE_BLOCK_SLOT, 0u32),
+        slot_edge(|shared_parameters|::EDGE_BLOCK_SLOT, 1u32)
+    ];
+    mutable pass1_output: [|shared_parameters|::RootLatticeValue; 3];
+    mutable pass2_output: [|shared_parameters|::RootLatticeValue; 3];
+    mutable anchors: [bool8; 3];
+    solve_small_graph(@slots[..], @edges[..], @mutable pass1_output[..], @mutable pass2_output[..], @mutable anchors[..]);
+    match opaque {
+        true -> require_true(anchors[0u64] && anchors[1u64] && pass2_output[2u64].tag == |shared_parameters|::LATTICE_BOTTOM),
+        false ->
+            require_true(pass1_output[0u64].root_id == 7u32 && pass1_output[1u64].root_id == 9u32 && pass1_output[2u64].tag == |shared_parameters|::LATTICE_BOTTOM)
+    };
+}
+
+machine compute_dominators_euler_in_scratch(
+    successor_spans: @[|shared_parameters|::CfgEdgeSpan],
+    successor_pool: @[u32],
+    predecessor_spans: @[|shared_parameters|::CfgEdgeSpan],
+    predecessor_pool: @[u32],
+    entry_block_index: u64,
+    scratch: @mutable EulerDominatorScratch72
+) -> u64
+    requires predecessor_spans.length == successor_spans.length
+    requires successor_spans.length <= 72u64
+{
+    let block_count: u64 = successor_spans.length;
+    |shared_parameters|::compute_dominators_euler(
+        successor_spans,
+        successor_pool,
+        predecessor_spans,
+        predecessor_pool,
+        entry_block_index,
+        @mutable scratch.visited[..block_count],
+        @mutable scratch.dfs_node[..block_count],
+        @mutable scratch.dfs_edge[..block_count],
+        @mutable scratch.rpo[..block_count],
+        @mutable scratch.rpo_num[..block_count],
+        @mutable scratch.idom[..block_count],
+        @mutable scratch.child_targets[..block_count],
+        @mutable scratch.dom_tin[..block_count],
+        @mutable scratch.dom_tout[..block_count]
+    )
+}
+
+machine euler_dominates_in_scratch(
+    scratch: @EulerDominatorScratch72,
+    block_count: u64,
+    dominator_block: u64,
+    target_block: u64
+) -> bool8
+    requires block_count <= 72u64
+{
+    |shared_parameters|::dominates_euler(@scratch.dom_tin[..block_count], @scratch.dom_tout[..block_count], dominator_block, target_block)
+}
+
+machine fill_72_block_cfg_chain(
+    successor_spans: @mutable [|shared_parameters|::CfgEdgeSpan],
+    successor_pool: @mutable [u32],
+    predecessor_spans: @mutable [|shared_parameters|::CfgEdgeSpan],
+    predecessor_pool: @mutable [u32],
+    block_index: u64
+)
+    requires successor_spans.length == 72u64 && predecessor_spans.length == 72u64
+    requires successor_pool.length == 72u64 && predecessor_pool.length == 72u64
+    requires block_index <= 65u64
+    terminates by 65u64 - block_index
+{
+    match block_index < 65u64 {
+        false -> {},
+        true -> {
+            let next_block: u32 = (block_index + 1u64) as u32;
+            successor_spans[block_index] = cfg_edge_span(block_index as u32, 1u32);
+            successor_pool[block_index] = next_block;
+            predecessor_spans[block_index + 1u64] = cfg_edge_span(block_index as u32, 1u32);
+            predecessor_pool[block_index] = block_index as u32;
+            fill_72_block_cfg_chain(successor_spans, successor_pool, predecessor_spans, predecessor_pool, block_index + 1u64)
+        }
+    };
+}
+
+// 72-block CFG exceeding the legacy 64-block bitset limit:
+// chain 0 -> 1 -> ... -> 65, diamond 65 -> {66, 67} -> 68, loop 68 -> {69, 70}, 69 -> 68, block 71 unreachable.
+machine compute_72_block_fixture_dominators(
+    scratch: @mutable EulerDominatorScratch72
+) -> u64 {
+    mutable successor_spans: [|shared_parameters|::CfgEdgeSpan; 72];
+    mutable successor_pool: [u32; 72];
+    mutable predecessor_spans: [|shared_parameters|::CfgEdgeSpan; 72];
+    mutable predecessor_pool: [u32; 72];
+    predecessor_spans[0u64] = cfg_edge_span(0u32, 0u32);
+    fill_72_block_cfg_chain(@mutable successor_spans[..], @mutable successor_pool[..], @mutable predecessor_spans[..], @mutable predecessor_pool[..], 0u64);
+    successor_spans[65u64] = cfg_edge_span(65u32, 2u32);
+    successor_pool[65u64] = 66u32;
+    successor_pool[66u64] = 67u32;
+    successor_spans[66u64] = cfg_edge_span(67u32, 1u32);
+    successor_pool[67u64] = 68u32;
+    successor_spans[67u64] = cfg_edge_span(68u32, 1u32);
+    successor_pool[68u64] = 68u32;
+    successor_spans[68u64] = cfg_edge_span(69u32, 2u32);
+    successor_pool[69u64] = 69u32;
+    successor_pool[70u64] = 70u32;
+    successor_spans[69u64] = cfg_edge_span(71u32, 1u32);
+    successor_pool[71u64] = 68u32;
+    successor_spans[70u64] = cfg_edge_span(72u32, 0u32);
+    successor_spans[71u64] = cfg_edge_span(72u32, 0u32);
+
+    predecessor_spans[66u64] = cfg_edge_span(65u32, 1u32);
+    predecessor_pool[65u64] = 65u32;
+    predecessor_spans[67u64] = cfg_edge_span(66u32, 1u32);
+    predecessor_pool[66u64] = 65u32;
+    predecessor_spans[68u64] = cfg_edge_span(67u32, 3u32);
+    predecessor_pool[67u64] = 66u32;
+    predecessor_pool[68u64] = 67u32;
+    predecessor_pool[69u64] = 69u32;
+    predecessor_spans[69u64] = cfg_edge_span(70u32, 1u32);
+    predecessor_pool[70u64] = 68u32;
+    predecessor_spans[70u64] = cfg_edge_span(71u32, 1u32);
+    predecessor_pool[71u64] = 68u32;
+    predecessor_spans[71u64] = cfg_edge_span(72u32, 0u32);
+
+    compute_dominators_euler_in_scratch(@successor_spans[..], @successor_pool[..], @predecessor_spans[..], @predecessor_pool[..], 0u64, scratch)
+}
+
+machine check_standard_owned_copy_dissolvable(
+    byte_size: u32,
+    range_start: u32,
+    range_end: u32,
+    exposure: |dissolve_and_slot_sharing|::CopyExposure,
+    unwritten: bool8,
+    instructions: @[|dissolve_and_slot_sharing|::CopyInstRow],
+    accesses: @[|dissolve_and_slot_sharing|::MemoryAccessRow]
+) -> bool8 {
+    |dissolve_and_slot_sharing|::check_owned_copy_dissolvable(
+        true,
+        byte_size,
+        byte_size,
+        5u32,
+        30u32,
+        80u32,
+        40u32,
+        range_start,
+        range_end,
+        exposure,
+        unwritten,
+        instructions,
+        accesses
+    )
+}
+
+machine expect_copy_decision(
+    instructions: @[|dissolve_and_slot_sharing|::CopyInstRow],
+    byte_size: u32,
+    unwritten: bool8,
+    expected: bool8
+)
+    crashes? Trap
+{
+    mutable empty_accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1];
+    require_true(check_standard_owned_copy_dissolvable(
+        byte_size,
+        10u32,
+        12u32,
+        |dissolve_and_slot_sharing|::CopyExposure { .. },
+        unwritten,
+        instructions,
+        @empty_accesses[0u64..0u64]
+    ) == expected);
+}
+
+machine reject_exposure(
+    instructions: @[|dissolve_and_slot_sharing|::CopyInstRow],
+    exposure: |dissolve_and_slot_sharing|::CopyExposure
+)
+    crashes? Trap
+{
+    mutable empty_accesses: [|dissolve_and_slot_sharing|::MemoryAccessRow; 1];
+    require_true(!check_standard_owned_copy_dissolvable(96u32, 10u32, 12u32, exposure, true, instructions, @empty_accesses[0u64..0u64]));
+}
+
+machine fill_72_slots_and_roots(
+    slots: @mutable [|dissolve_and_slot_sharing|::SlotLayoutInfo],
+    roots: @mutable [|shared_parameters|::RootLatticeValue],
+    slot_index: u64
+)
+    requires slots.length == 72u64 && roots.length == 72u64 && slot_index <= 72u64
+    terminates by 72u64 - slot_index
+{
+    match slot_index < 72u64 {
+        false -> {},
+        true -> {
+            slots[slot_index] = slot_layout_info(
+                (1000u64 + slot_index) as u32,
+                slot_index as u32,
+                16u32,
+                7u32,
+                |shared_parameters|::StructuralAccessKind::SharedBorrow,
+                |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                false
+            );
+            roots[slot_index] = |shared_parameters|::lattice_bottom();
+            match slot_index == 0u64 {
+                true -> {
+                    slots[0u64] = slot_layout_info(
+                        1000u32,
+                        0u32,
+                        8u32,
+                        7u32,
+                        |shared_parameters|::StructuralAccessKind::SharedBorrow,
+                        |dissolve_and_slot_sharing|::SLOT_KIND_ADDRESS,
+                        true
+                    );
+                    roots[0u64] = |shared_parameters|::lattice_invariant(99u32);
+                },
+                false ->
+                    match slot_index >= 1u64 && slot_index <= 35u64 {
+                        true -> {
+                            roots[slot_index] = |shared_parameters|::lattice_invariant(42u32);
+                        },
+                        false -> {}
+                    }
+            };
+            fill_72_slots_and_roots(slots, roots, slot_index + 1u64)
+        }
+    };
+}
+
+machine fill_80_copy_instructions(
+    instructions: @mutable [|dissolve_and_slot_sharing|::CopyInstRow],
+    instruction_index: u64
+)
+    requires instructions.length == 80u64 && instruction_index <= 80u64
+    terminates by 80u64 - instruction_index
+{
+    match instruction_index < 80u64 {
+        false -> {},
+        true -> {
+            instructions[instruction_index] = copy_instruction_row(
+                (100u64 + instruction_index) as u32,
+                |dissolve_and_slot_sharing|::COPY_INST_LOAD_OR_STORE_OR_OFFSET
+            );
+            fill_80_copy_instructions(instructions, instruction_index + 1u64)
+        }
+    };
+}
+
+machine change_snapshot(
+    snapshot: @mutable LoopRecord
+) {
+    snapshot.words[0u64] = 101u64;
+    snapshot.words[11u64] = 202u64;
+}
+
+// The three records take the same backedge. Only the fixed record is
+// invariant. The other two swap, and a mutable copy must remain private.
+machine rotate_records(
+    fixed: LoopRecord,
+    left: LoopRecord,
+    right: LoopRecord,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    mutable snapshot: LoopRecord = left;
+    change_snapshot(@mutable snapshot);
+    let snapshot_valid: bool8 = snapshot.words[0u64] == 101u64 && snapshot.words[11u64] == 202u64 && left.words[0u64] != 101u64;
+    transition snapshot_valid && remaining > 0u64 {
+        true -> rotate_records(fixed, right, left, remaining - 1u64),
+        false ->
+            snapshot_valid && fixed.words[11u64] == 53u64 && left.words[0u64] == 7u64 && right.words[0u64] == 3u64 && left.words[11u64] == 19u64
+                && right.words[11u64] == 11u64
+    }
+}
+
+machine change_inline_snapshot(
+    snapshot: @mutable InlineRecord
+) {
+    snapshot.words[5u64] = 41u64;
+}
+
+// Inline copies can pass the cached address of their result directly to
+// a call. The original record must still be intact after the call returns.
+machine preserve_inline_record(
+    original: InlineRecord,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    mutable snapshot: InlineRecord = original;
+    change_inline_snapshot(@mutable snapshot);
+    let snapshot_valid: bool8 = snapshot.words[5u64] == 41u64 && original.words[5u64] == 23u64;
+    transition snapshot_valid && remaining > 0u64 {
+        true -> preserve_inline_record(original, remaining - 1u64),
+        false -> snapshot_valid
+    }
+}
+
+machine fill_160_slot_sharing_fixture(
+    slots: @mutable [|dissolve_and_slot_sharing|::SlotLayoutInfo],
+    roots: @mutable [|shared_parameters|::RootLatticeValue],
+    slot_index: u64
+)
+    requires slots.length == 160u64 && roots.length == 160u64 && slot_index <= 160u64
+    terminates by 160u64 - slot_index
+{
+    match slot_index < 160u64 {
+        false -> {},
+        true -> {
+            let slot_identifier: u32 = (1000u64 + slot_index) as u32;
+            match slot_index < 80u64 {
+                true -> {
+                    let block_index: u32 = match slot_index == 1u64 {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    slots[slot_index] = slot_layout_info(
+                        slot_identifier,
+                        block_index,
+                        16u32,
+                        7u32,
+                        |shared_parameters|::StructuralAccessKind::Owned,
+                        |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                        false
+                    );
+                    roots[slot_index] = |shared_parameters|::lattice_invariant((79u64 - slot_index) as u32);
+                },
+                false ->
+                    match slot_index < 156u64 {
+                        true -> {
+                            let base_index: u64 = slot_index - 80u64;
+                            let kind_discriminant: u8 = match slot_index == 155u64 {
+                                true -> |dissolve_and_slot_sharing|::SLOT_KIND_ADDRESS,
+                                false -> |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE
+                            };
+                            slots[slot_index] = slot_layout_info(
+                                slot_identifier,
+                                1u32,
+                                16u32,
+                                7u32,
+                                |shared_parameters|::StructuralAccessKind::Owned,
+                                kind_discriminant,
+                                false
+                            );
+                            roots[slot_index] = |shared_parameters|::lattice_invariant((79u64 - base_index) as u32);
+                        },
+                        false ->
+                            match slot_index == 156u64 {
+                                true -> {
+                                    slots[slot_index] = slot_layout_info(
+                                        slot_identifier,
+                                        0u32,
+                                        16u32,
+                                        7u32,
+                                        |shared_parameters|::StructuralAccessKind::Owned,
+                                        |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                                        true
+                                    );
+                                    roots[slot_index] = |shared_parameters|::lattice_invariant(999u32);
+                                },
+                                false ->
+                                    match slot_index == 157u64 {
+                                        true -> {
+                                            slots[slot_index] = slot_layout_info(
+                                                slot_identifier,
+                                                1u32,
+                                                16u32,
+                                                7u32,
+                                                |shared_parameters|::StructuralAccessKind::Owned,
+                                                |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                                                false
+                                            );
+                                            roots[slot_index] = |shared_parameters|::lattice_anchor(0u32);
+                                        },
+                                        false ->
+                                            match slot_index == 158u64 {
+                                                true -> {
+                                                    slots[slot_index] = slot_layout_info(
+                                                        slot_identifier,
+                                                        2u32,
+                                                        16u32,
+                                                        7u32,
+                                                        |shared_parameters|::StructuralAccessKind::Owned,
+                                                        |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                                                        false
+                                                    );
+                                                    roots[slot_index] = |shared_parameters|::lattice_anchor(1u32);
+                                                },
+                                                false -> {
+                                                    slots[slot_index] = slot_layout_info(
+                                                        slot_identifier,
+                                                        1u32,
+                                                        16u32,
+                                                        7u32,
+                                                        |shared_parameters|::StructuralAccessKind::Owned,
+                                                        |dissolve_and_slot_sharing|::SLOT_KIND_WHOLE_VALUE,
+                                                        false
+                                                    );
+                                                    roots[slot_index] = |shared_parameters|::lattice_anchor(156u32);
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            fill_160_slot_sharing_fixture(slots, roots, slot_index + 1u64)
+        }
+    };
+}
+
+machine initialize_1100_root_chains(
+    slots_output: @mutable [|shared_parameters|::SlotDescriptor],
+    edges_output: @mutable [|shared_parameters|::SlotEdge],
+    slot_index: u64
+)
+    requires slots_output.length == 1100u64
+    requires edges_output.length == 1101u64
+    requires slot_index <= 1099u64
+    terminates by 1099u64 - slot_index
+{
+    match slot_index == 1099u64 {
+        true -> {},
+        false -> {
+            match slot_index == 0u64 {
+                true -> {
+                    slots_output[0u64] = slot_descriptor(false, 0u32, 1u32);
+                    edges_output[0u64] = slot_edge(|shared_parameters|::EDGE_INVARIANT, 77u32);
+                },
+                false ->
+                    match slot_index == 550u64 {
+                        true -> {
+                            slots_output[550u64] = slot_descriptor(true, 550u32, 1u32);
+                            edges_output[550u64] = slot_edge(|shared_parameters|::EDGE_OPAQUE, 0u32);
+                        },
+                        false -> {
+                            slots_output[slot_index] = slot_descriptor(false, slot_index as u32, 1u32);
+                            edges_output[slot_index] = slot_edge(|shared_parameters|::EDGE_BLOCK_SLOT, (slot_index - 1u64) as u32);
+                        }
+                    }
+            };
+            initialize_1100_root_chains(slots_output, edges_output, slot_index + 1u64)
+        }
+    };
+}

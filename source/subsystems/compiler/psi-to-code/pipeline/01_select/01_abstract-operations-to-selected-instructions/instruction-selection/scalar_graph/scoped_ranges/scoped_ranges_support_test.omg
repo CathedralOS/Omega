@@ -1,0 +1,594 @@
+use scoped_ranges.omg;
+use fact_transport.omg;
+
+data SmallFactTransportScratch [copy] {
+    register_ranges_output: [|fact_transport|::RegisterRangeEntry; 16];
+    block_offsets_output: [u64; 8];
+    block_entries_output: [|fact_transport|::RegisterRangeEntry; 16];
+    summaries: [|fact_transport|::RegisterDefSummary; 8];
+    pre_trap: [bool8; 8];
+    unnormalized: [bool8; 8];
+    canonical: [bool8; 8];
+    parameter_offsets: [u64; 9];
+    parameter_cursors: [u64; 8];
+    parameter_arguments: [u64; 4];
+    pred_offsets: [u64; 6];
+    pred_cursors: [u64; 5];
+    pred_edges: [|fact_transport|::SelectedIncomingEdge; 4];
+    single_definitions: [|fact_transport|::SingleDefReg; 8];
+}
+
+data LargeFactTransportScratch [copy] {
+    register_ranges_output: [|fact_transport|::RegisterRangeEntry; 160];
+    block_offsets_output: [u64; 81];
+    block_entries_output: [|fact_transport|::RegisterRangeEntry; 4];
+    summaries: [|fact_transport|::RegisterDefSummary; 160];
+    pre_trap: [bool8; 160];
+    unnormalized: [bool8; 160];
+    canonical: [bool8; 160];
+    parameter_offsets: [u64; 161];
+    parameter_cursors: [u64; 160];
+    parameter_arguments: [u64; 4];
+    pred_offsets: [u64; 81];
+    pred_cursors: [u64; 80];
+    pred_edges: [|fact_transport|::SelectedIncomingEdge; 79];
+    single_definitions: [|fact_transport|::SingleDefReg; 160];
+}
+
+machine closed_interval(
+    min_value: i64,
+    max_value: i64
+) -> |scoped_ranges|::ClosedInterval {
+    |scoped_ranges|::ClosedInterval { min_value: min_value, max_value: max_value }
+}
+
+machine some_interval(
+    min_value: i64,
+    max_value: i64
+) -> |scoped_ranges|::OptionalInterval {
+    |scoped_ranges|::OptionalInterval {
+        present: true,
+        interval: closed_interval(min_value, max_value)
+    }
+}
+
+machine none_interval(
+) -> |scoped_ranges|::OptionalInterval {
+    |scoped_ranges|::OptionalInterval { present: false, interval: closed_interval(0i64, 0i64) }
+}
+
+machine refinement_entry(
+    value_id: u32,
+    min_value: i64,
+    max_value: i64
+) -> |scoped_ranges|::RefinementEntry {
+    |scoped_ranges|::RefinementEntry {
+        value_id: value_id,
+        interval: closed_interval(min_value, max_value)
+    }
+}
+
+machine condition_def(
+    kind: |scoped_ranges|::ConditionDefKind,
+    predicate: |scoped_ranges|::ComparisonPredicate,
+    left_value_id: u32,
+    right_value_id: u32
+) -> |scoped_ranges|::ConditionDefEntry {
+    |scoped_ranges|::ConditionDefEntry {
+        kind: kind,
+        predicate: predicate,
+        left_value_id: left_value_id,
+        right_value_id: right_value_id,
+        invert_flag: false
+    }
+}
+
+machine vreg_spec(
+    id: u64,
+    origin_kind: |fact_transport|::VRegOriginKind,
+    source_value: u64,
+    origin_instruction: u64,
+    origin_block: u64,
+    has_entry_fixed_view: bool8,
+    integer_bits: u64,
+    integer_signed: bool8
+) -> |fact_transport|::VirtualRegisterSpec {
+    |fact_transport|::VirtualRegisterSpec {
+        id: id,
+        origin_kind: origin_kind,
+        source_value: source_value,
+        origin_instruction: origin_instruction,
+        origin_block: origin_block,
+        has_entry_fixed_view: has_entry_fixed_view,
+        reg_class: 0u64,
+        scalar_kind: |fact_transport|::ScalarTypeKind::Integer,
+        int_bits: integer_bits,
+        int_signed: integer_signed
+    }
+}
+
+machine operand_spec(
+    virtual_register: u64,
+    reads: bool8,
+    writes: bool8
+) -> |fact_transport|::SelectedOperandSpec {
+    |fact_transport|::SelectedOperandSpec {
+        virtual_register: virtual_register,
+        reads: reads,
+        writes: writes,
+        reg_class: 0u64
+    }
+}
+
+machine selected_inst_spec(
+    id: u64,
+    kind: |fact_transport|::SelectedInstKind,
+    ext_signed: bool8,
+    ext_bits: u64,
+    op_start: u64,
+    op_len: u64,
+    prov_val_len: u64
+) -> |fact_transport|::SelectedInstSpec {
+    |fact_transport|::SelectedInstSpec {
+        id: id,
+        kind: kind,
+        ext_signed: ext_signed,
+        ext_bits: ext_bits,
+        op_start: op_start,
+        op_len: op_len,
+        prov_val_start: 0u64,
+        prov_val_len: prov_val_len
+    }
+}
+
+machine selected_successor_spec(
+    target_block: u64,
+    has_psi_edge: bool8,
+    psi_edge: u64,
+    role: |fact_transport|::SelectedSuccessorRole,
+    source_target: u64,
+    bind_start: u64,
+    bind_len: u64
+) -> |fact_transport|::SelectedSuccessorSpec {
+    |fact_transport|::SelectedSuccessorSpec {
+        target_block: target_block,
+        has_psi_edge: has_psi_edge,
+        psi_edge: psi_edge,
+        role: role,
+        source_target: source_target,
+        bind_start: bind_start,
+        bind_len: bind_len
+    }
+}
+
+machine selected_block_spec(
+    id: u64,
+    origin_kind: |fact_transport|::SelectedBlockOriginKind,
+    origin_source_block: u64,
+    origin_edge_id: u64,
+    inst_len: u64,
+    terminator_inst_idx: u64,
+    succ_start: u64,
+    succ_len: u64
+) -> |fact_transport|::SelectedBlockSpec {
+    |fact_transport|::SelectedBlockSpec {
+        id: id,
+        origin_kind: origin_kind,
+        origin_source_block: origin_source_block,
+        origin_edge_id: origin_edge_id,
+        inst_start: 0u64,
+        inst_len: inst_len,
+        terminator_inst_idx: terminator_inst_idx,
+        succ_start: succ_start,
+        succ_len: succ_len
+    }
+}
+
+machine source_block_refinement(
+    source_block_id: u64,
+    value_id: u64,
+    min_value: i64,
+    max_value: i64
+) -> |fact_transport|::SourceBlockRefinement {
+    |fact_transport|::SourceBlockRefinement {
+        source_block_id: source_block_id,
+        value_id: value_id,
+        range: closed_interval(min_value, max_value)
+    }
+}
+
+machine project_small_transport(
+    virtual_registers: @[|fact_transport|::VirtualRegisterSpec],
+    blocks: @[|fact_transport|::SelectedBlockSpec],
+    instructions: @[|fact_transport|::SelectedInstSpec],
+    operands: @[|fact_transport|::SelectedOperandSpec],
+    prov_values: @[u64],
+    successors: @[|fact_transport|::SelectedSuccessorSpec],
+    bindings: @[|fact_transport|::EdgeBindingSpec],
+    source_edges: @[|fact_transport|::SourceEdgeSpec],
+    definition_ranges: @[|fact_transport|::DefValueRange],
+    refinements: @[|fact_transport|::SourceBlockRefinement],
+    normalize_entry_integers: bool8,
+    seeded_canonical: @[bool8],
+    disqualified: @[u64],
+    disqualified_count: u64,
+    scratch: @mutable SmallFactTransportScratch
+) -> |fact_transport|::FactTransportResult
+    requires virtual_registers.length <= 8u64 &&
+    blocks.length <= 5u64
+{
+    let vreg_count: u64 = virtual_registers.length;
+    let block_count: u64 = blocks.length;
+    |fact_transport|::project_function_selection_transport_into(
+        virtual_registers,
+        blocks,
+        instructions,
+        operands,
+        prov_values,
+        successors,
+        bindings,
+        0u64,
+        0u64,
+        source_edges,
+        definition_ranges,
+        refinements,
+        normalize_entry_integers,
+        seeded_canonical,
+        disqualified,
+        disqualified_count,
+        @mutable scratch.register_ranges_output[..],
+        @mutable scratch.block_offsets_output[..],
+        @mutable scratch.block_entries_output[..],
+        @mutable scratch.summaries[0u64..vreg_count],
+        @mutable scratch.pre_trap[0u64..vreg_count],
+        @mutable scratch.unnormalized[0u64..vreg_count],
+        @mutable scratch.canonical[0u64..vreg_count],
+        @mutable scratch.parameter_offsets[0u64..(vreg_count + 1u64)],
+        @mutable scratch.parameter_cursors[0u64..vreg_count],
+        @mutable scratch.parameter_arguments[..],
+        @mutable scratch.pred_offsets[0u64..(block_count + 1u64)],
+        @mutable scratch.pred_cursors[0u64..block_count],
+        @mutable scratch.pred_edges[..],
+        @mutable scratch.single_definitions[0u64..vreg_count]
+    )
+}
+
+machine project_large_transport(
+    virtual_registers: @[|fact_transport|::VirtualRegisterSpec],
+    blocks: @[|fact_transport|::SelectedBlockSpec],
+    instructions: @[|fact_transport|::SelectedInstSpec],
+    successors: @[|fact_transport|::SelectedSuccessorSpec],
+    source_edges: @[|fact_transport|::SourceEdgeSpec],
+    definition_ranges: @[|fact_transport|::DefValueRange],
+    refinements: @[|fact_transport|::SourceBlockRefinement],
+    seeded_canonical: @[bool8],
+    summaries_cap: u64,
+    pred_edges_cap: u64,
+    scratch: @mutable LargeFactTransportScratch
+) -> |fact_transport|::FactTransportResult
+    requires summaries_cap <= 160u64 && pred_edges_cap <= 79u64
+{
+    let empty_operands: [|fact_transport|::SelectedOperandSpec; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_bindings: [|fact_transport|::EdgeBindingSpec; 0] = [];
+    |fact_transport|::project_function_selection_transport_into(
+        virtual_registers,
+        blocks,
+        instructions,
+        @empty_operands[..],
+        @empty_u64[..],
+        successors,
+        @empty_bindings[..],
+        0u64,
+        0u64,
+        source_edges,
+        definition_ranges,
+        refinements,
+        false,
+        seeded_canonical,
+        @empty_u64[..],
+        0u64,
+        @mutable scratch.register_ranges_output[..],
+        @mutable scratch.block_offsets_output[..],
+        @mutable scratch.block_entries_output[..],
+        @mutable scratch.summaries[0u64..summaries_cap],
+        @mutable scratch.pre_trap[..],
+        @mutable scratch.unnormalized[..],
+        @mutable scratch.canonical[..],
+        @mutable scratch.parameter_offsets[..],
+        @mutable scratch.parameter_cursors[..],
+        @mutable scratch.parameter_arguments[..],
+        @mutable scratch.pred_offsets[..],
+        @mutable scratch.pred_cursors[..],
+        @mutable scratch.pred_edges[0u64..pred_edges_cap],
+        @mutable scratch.single_definitions[..]
+    )
+}
+
+machine has_register_range_loop(
+    entries: @[|fact_transport|::RegisterRangeEntry],
+    entry_count: u64,
+    index: u64,
+    register_id: u64,
+    min_value: i64,
+    max_value: i64
+) -> bool8
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index >= entry_count {
+        true -> false,
+        false -> {
+            let entry: |fact_transport|::RegisterRangeEntry = entries[index];
+            match entry.register_id == register_id && entry.range.min_value == min_value && entry.range.max_value == max_value {
+                true -> true,
+                false -> has_register_range_loop(entries, entry_count, index + 1u64, register_id, min_value, max_value)
+            }
+        }
+    };
+    outcome
+}
+
+machine has_register_range(
+    entries: @[|fact_transport|::RegisterRangeEntry],
+    entry_count: u64,
+    register_id: u64,
+    min_value: i64,
+    max_value: i64
+) -> bool8 {
+    transition entry_count <= entries.length {
+        true -> has_register_range_loop(entries, entry_count, 0u64, register_id, min_value, max_value),
+        false -> false
+    }
+}
+
+machine init_300_cfg_chain_loop(
+    spans: @mutable [|scoped_ranges|::CfgSuccSpan],
+    pool: @mutable [u32],
+    index: u64
+)
+    requires spans.length == 300u64 && pool.length == 300u64 && index <= 300u64
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
+        false -> {},
+        true -> {
+            spans[index] = |scoped_ranges|::CfgSuccSpan { start_index: index as u32, edge_count: 1u32 };
+            pool[index] = match index < 299u64 {
+                true -> (index + 1u64) as u32,
+                false -> 1u32
+            };
+            init_300_cfg_chain_loop(spans, pool, index + 1u64)
+        }
+    };
+}
+
+machine init_160_vregs_loop(
+    virtual_registers: @mutable [|fact_transport|::VirtualRegisterSpec],
+    definition_ranges: @mutable [|fact_transport|::DefValueRange],
+    seeded: @mutable [bool8],
+    index: u64
+)
+    requires virtual_registers.length == 160u64 && definition_ranges.length == 160u64 && seeded.length == 160u64 && index <= 160u64
+    terminates by 160u64 - index
+{
+    match index < 160u64 {
+        false -> {},
+        true -> {
+            virtual_registers[index] = vreg_spec(index, |fact_transport|::VRegOriginKind::EntryParameter, index, 0u64, 0u64, true, 64u64, true);
+            definition_ranges[index] = |fact_transport|::DefValueRange { value_id: index, range: closed_interval(0i64, 100i64) };
+            seeded[index] = true;
+            init_160_vregs_loop(virtual_registers, definition_ranges, seeded, index + 1u64)
+        }
+    };
+}
+
+machine init_80_blocks_chain_loop(
+    blocks: @mutable [|fact_transport|::SelectedBlockSpec],
+    successors: @mutable [|fact_transport|::SelectedSuccessorSpec],
+    source_edges: @mutable [|fact_transport|::SourceEdgeSpec],
+    index: u64
+)
+    requires
+    blocks.length == 80u64 && successors.length == 79u64 && source_edges.length == 79u64 && index <= 80u64
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
+        false -> {},
+        true -> {
+            let has_next: bool8 = index < 79u64;
+            match has_next {
+                true -> {
+                    successors[index] = selected_successor_spec(
+                        index + 1u64,
+                        true,
+                        index + 1u64,
+                        |fact_transport|::SelectedSuccessorRole::Semantic,
+                        index + 1u64,
+                        0u64,
+                        0u64
+                    );
+                    source_edges[index] = |fact_transport|::SourceEdgeSpec {
+                        from_block: index,
+                        edge_id: index + 1u64,
+                        to_block: index + 1u64
+                    };
+                },
+                false -> {}
+            };
+            let succ_start: u64 = match has_next {
+                true -> index,
+                false -> 0u64
+            };
+            let succ_len: u64 = match has_next {
+                true -> 1u64,
+                false -> 0u64
+            };
+            blocks[index] = selected_block_spec(index, |fact_transport|::SelectedBlockOriginKind::Source, index, 0u64, 0u64, 0u64, succ_start, succ_len);
+            init_80_blocks_chain_loop(blocks, successors, source_edges, index + 1u64)
+        }
+    };
+}
+
+machine insert_32_scrambled_refinements(
+    entries: @mutable [|scoped_ranges|::RefinementEntry],
+    count: u64,
+    step: u64
+) -> u64
+    requires entries.length == 32u64 && count <= entries.length && step <= 32u64
+    ensures result <= entries.length
+    terminates by 32u64 - step
+{
+    let outcome: u64 = match step < 32u64 {
+        false -> count,
+        true -> {
+            let value_id: u32 = (((step * 11u64) + 7u64) % 32u64) as u32;
+            let next_count: u64 = |scoped_ranges|::upsert_refinement(entries, count, value_id, closed_interval(0i64, 100i64));
+            insert_32_scrambled_refinements(entries, next_count, step + 1u64)
+        }
+    };
+    outcome
+}
+
+machine verify_sorted_32_refinements(
+    entries: @[|scoped_ranges|::RefinementEntry],
+    index: u64
+) -> bool8
+    requires entries.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
+        false -> true,
+        true ->
+            match entries[index].value_id == (index as u32) {
+                false -> false,
+                true -> verify_sorted_32_refinements(entries, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine init_rpo_positions(
+    positions: @mutable [u64],
+    index: u64
+)
+    requires positions.length == 65u64 && index <= 64u64
+    terminates by 64u64 - index
+{
+    match index < 64u64 {
+        false -> {},
+        true -> {
+            positions[index] = index;
+            init_rpo_positions(positions, index + 1u64)
+        }
+    };
+}
+
+machine clear_64_flags(
+    flags: @mutable [bool8],
+    index: u64
+)
+    requires flags.length == 64u64 && index <= 64u64
+    terminates by 64u64 - index
+{
+    match index < 64u64 {
+        false -> {},
+        true -> {
+            flags[index] = false;
+            clear_64_flags(flags, index + 1u64)
+        }
+    };
+}
+
+machine push_32_even_to_next(
+    rpo_position: @[u64],
+    current: @mutable [u64],
+    in_current: @mutable [bool8],
+    next_pass: @mutable [u64],
+    in_next: @mutable [bool8],
+    step: u64,
+    counts: |scoped_ranges|::RpoWorklistCounts
+) -> |scoped_ranges|::RpoWorklistCounts
+    requires counts.current_len <= current.length && counts.next_len <= next_pass.length && step <= 32u64
+    ensures result.current_len <= current.length && result.next_len <= next_pass.length
+    terminates by 32u64 - step
+{
+    let outcome: |scoped_ranges|::RpoWorklistCounts = match step < 32u64 {
+        false -> counts,
+        true -> {
+            let block: u64 = (((31u64 - step) * 9u64) % 32u64) * 2u64;
+            let updated: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
+                block,
+                63u64,
+                rpo_position,
+                false,
+                current,
+                in_current,
+                next_pass,
+                in_next,
+                counts
+            );
+            push_32_even_to_next(rpo_position, current, in_current, next_pass, in_next, step + 1u64, updated)
+        }
+    };
+    outcome
+}
+
+machine push_32_odd_to_current(
+    rpo_position: @[u64],
+    current: @mutable [u64],
+    in_current: @mutable [bool8],
+    next_pass: @mutable [u64],
+    in_next: @mutable [bool8],
+    step: u64,
+    counts: |scoped_ranges|::RpoWorklistCounts
+) -> |scoped_ranges|::RpoWorklistCounts
+    requires counts.current_len <= current.length && counts.next_len <= next_pass.length && step <= 32u64
+    ensures result.current_len <= current.length && result.next_len <= next_pass.length
+    terminates by 32u64 - step
+{
+    let outcome: |scoped_ranges|::RpoWorklistCounts = match step < 32u64 {
+        false -> counts,
+        true -> {
+            let block: u64 = ((((31u64 - step) * 7u64) % 32u64) * 2u64) + 1u64;
+            let updated: |scoped_ranges|::RpoWorklistCounts = |scoped_ranges|::schedule_rpo_worklist_block(
+                block,
+                0u64,
+                rpo_position,
+                true,
+                current,
+                in_current,
+                next_pass,
+                in_next,
+                counts
+            );
+            push_32_odd_to_current(rpo_position, current, in_current, next_pass, in_next, step + 1u64, updated)
+        }
+    };
+    outcome
+}
+
+machine drain_64_ascending(
+    current: @mutable [u64],
+    in_current: @mutable [bool8],
+    current_length: u64,
+    expected: u64
+) -> bool8
+    requires current.length == 64u64 && current_length <= current.length && expected <= 64u64
+    terminates by 64u64 - expected
+{
+    let outcome: bool8 = match expected < 64u64 {
+        false -> {
+            let empty_pop: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(current, in_current, current_length);
+            !empty_pop.present && current_length == 0u64
+        },
+        true -> {
+            let popped: |scoped_ranges|::RpoPopOutcome = |scoped_ranges|::pop_min_rpo_worklist_block(current, in_current, current_length);
+            match popped.present && popped.rpo_pos == expected {
+                false -> false,
+                true -> drain_64_ascending(current, in_current, popped.current_len, expected + 1u64)
+            }
+        }
+    };
+    outcome
+}

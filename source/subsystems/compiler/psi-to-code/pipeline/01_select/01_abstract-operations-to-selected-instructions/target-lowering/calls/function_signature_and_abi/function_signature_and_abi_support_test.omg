@@ -1,0 +1,383 @@
+use scalar_and_structural_shapes.omg as abi_shapes;
+use signature_and_contract_preparation.omg as signature_preparation;
+
+data SignaturePrepScratch [copy] {
+    scratch_scalar_shapes: [|abi_shapes|::ValueShape; 8];
+    scratch_formals: [|abi_shapes|::StructuralFormalInput; 8];
+    scratch_signature_shapes: [|abi_shapes|::ValueShape; 8];
+    prepared_scalars: [|signature_preparation|::PreparedScalarParameter; 8];
+    prepared_structurals: [|signature_preparation|::PreparedStructuralParameter; 8];
+}
+
+machine fixed_integer_descriptor(
+    bits: u16,
+    is_signed: bool8,
+    is_closed: bool8
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_FIXED,
+        integer_sign: match is_signed {
+            true -> |abi_shapes|::INTEGER_SIGN_SIGNED,
+            false -> |abi_shapes|::INTEGER_SIGN_UNSIGNED
+        },
+        integer_bits: bits,
+        is_closed: is_closed,
+        ..
+    }
+}
+
+machine address_integer_descriptor(
+    bits: u16,
+    integer_sign: u8
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_ADDRESS,
+        integer_sign: integer_sign,
+        integer_bits: bits,
+        is_closed: true,
+        ..
+    }
+}
+
+machine unbounded_integer_descriptor(
+    bits: u16
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,
+        integer_carrier: |abi_shapes|::INTEGER_CARRIER_UNBOUNDED,
+        integer_sign: |abi_shapes|::INTEGER_SIGN_SIGNED,
+        integer_bits: bits,
+        is_closed: true,
+        ..
+    }
+}
+
+machine boolean_descriptor(
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_BOOLEAN,
+        integer_bits: 1u16,
+        is_closed: true,
+        ..
+    }
+}
+
+machine callable_descriptor(
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_CALLABLE,
+        integer_bits: 64u16,
+        is_closed: true,
+        ..
+    }
+}
+
+machine float_descriptor(
+    float_format: u8
+) -> |abi_shapes|::ScalarTypeDescriptor {
+    |abi_shapes|::ScalarTypeDescriptor {
+        scalar_kind: |abi_shapes|::SCALAR_KIND_IEEE_FLOAT,
+        float_format: float_format,
+        is_closed: true,
+        ..
+    }
+}
+
+machine value_shape(
+    value_class: u8,
+    byte_size: u32,
+    alignment: u16
+) -> |abi_shapes|::ValueShape {
+    |abi_shapes|::ValueShape {
+        value_class: value_class,
+        byte_size: byte_size,
+        alignment: alignment
+    }
+}
+
+machine structural_layout_entry(
+    structural_type: u32,
+    shape_kind: u8,
+    has_scalar_storage: bool8,
+    is_internal_vector128: bool8,
+    stored_layout_error: u8,
+    stored_shape: |abi_shapes|::ValueShape,
+    has_slice_element: bool8,
+    slice_element_type: u32
+) -> |abi_shapes|::StructuralTypeLayoutEntry {
+    |abi_shapes|::StructuralTypeLayoutEntry {
+        structural_type: structural_type,
+        shape_kind: shape_kind,
+        has_scalar_storage: has_scalar_storage,
+        is_internal_vector128: is_internal_vector128,
+        stored_layout_error: stored_layout_error,
+        stored_shape: stored_shape,
+        has_slice_element: has_slice_element,
+        slice_element_type: slice_element_type
+    }
+}
+
+machine derive_structural_signature_void(
+    formals: @[|abi_shapes|::StructuralFormalInput],
+    formal_count: u64,
+    catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    calling_policy: u8,
+    disable_vector128: bool8,
+    derived_shapes: @mutable [|abi_shapes|::ValueShape]
+) -> |abi_shapes|::DerivedSignatureResult {
+    let empty_scalars: [|abi_shapes|::ValueShape; 0] = [];
+    |abi_shapes|::derive_structural_call_signature(
+        @empty_scalars[..],
+        0u64,
+        formals,
+        formal_count,
+        false,
+        |abi_shapes|::empty_value_shape(),
+        catalog,
+        catalog_count,
+        calling_policy,
+        disable_vector128,
+        derived_shapes
+    )
+}
+
+machine region_source(
+    source_alignment: u16,
+    source_region_offset: u64,
+    source_region_bytes: u64,
+    source_layout_available: bool8,
+    source_is_byte_window_eligible: bool8
+) -> |abi_shapes|::NativeRegionSourceDescriptor {
+    |abi_shapes|::NativeRegionSourceDescriptor {
+        source_alignment: source_alignment,
+        source_region_offset: source_region_offset,
+        source_region_bytes: source_region_bytes,
+        source_layout_available: source_layout_available,
+        source_is_byte_window_eligible: source_is_byte_window_eligible
+    }
+}
+
+machine region_target(
+    target_byte_size: u64,
+    target_alignment: u16,
+    target_layout_available: bool8,
+    target_contains_invalid_carrier: bool8
+) -> |abi_shapes|::NativeRegionTargetDescriptor {
+    |abi_shapes|::NativeRegionTargetDescriptor {
+        target_byte_size: target_byte_size,
+        target_alignment: target_alignment,
+        target_layout_available: target_layout_available,
+        target_contains_invalid_carrier: target_contains_invalid_carrier
+    }
+}
+
+machine fixed_window(
+    range_start: u64,
+    range_end: u64
+) -> |abi_shapes|::WindowSliceDescriptor {
+    |abi_shapes|::WindowSliceDescriptor {
+        has_fixed_range: true,
+        range_start: range_start,
+        range_end: range_end
+    }
+}
+
+machine evaluated_call_plan(
+    calling_policy: u8,
+    parameter_count: u64,
+    has_result: bool8,
+    result_shape: |abi_shapes|::ValueShape
+) -> |signature_preparation|::EvaluatedCallPlan {
+    |signature_preparation|::EvaluatedCallPlan {
+        calling_policy: calling_policy,
+        parameter_count: parameter_count,
+        has_result: has_result,
+        result_shape: result_shape
+    }
+}
+
+machine scalar_function_result(
+    scalar_value_id: u32,
+    scalar_type: |abi_shapes|::ScalarTypeDescriptor
+) -> |signature_preparation|::FunctionResultInput {
+    |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_SCALAR,
+        scalar_value_id: scalar_value_id,
+        scalar_type: scalar_type,
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    }
+}
+
+machine structural_function_result(
+    structural_type: u32,
+    structural_home_valid: bool8,
+    structural_home_shape: |abi_shapes|::ValueShape
+) -> |signature_preparation|::FunctionResultInput {
+    |signature_preparation|::FunctionResultInput {
+        result_kind: |signature_preparation|::FUNCTION_RESULT_STRUCTURAL,
+        scalar_value_id: 0u32,
+        scalar_type: boolean_descriptor(),
+        structural_type: structural_type,
+        structural_home_valid: structural_home_valid,
+        structural_home_shape: structural_home_shape
+    }
+}
+
+machine non_scalar_function_result(
+    result_kind: u8
+) -> |signature_preparation|::FunctionResultInput {
+    |signature_preparation|::FunctionResultInput {
+        result_kind: result_kind,
+        scalar_value_id: 0u32,
+        scalar_type: boolean_descriptor(),
+        structural_type: 0u32,
+        structural_home_valid: false,
+        structural_home_shape: |abi_shapes|::empty_value_shape()
+    }
+}
+
+machine prepare_signature_in_scratch(
+    calling_policy: u8,
+    scalars: @[|signature_preparation|::ScalarParameterInput],
+    scalar_count: u64,
+    structurals: @[|signature_preparation|::StructuralParameterInput],
+    structural_count: u64,
+    result_input: |signature_preparation|::FunctionResultInput,
+    catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    has_scalar_abi: bool8,
+    active_plan: |signature_preparation|::EvaluatedCallPlan,
+    plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch: @mutable SignaturePrepScratch
+) -> |signature_preparation|::PreparedSignatureResult {
+    |signature_preparation|::prepare_function_signature(
+        1u32,
+        calling_policy,
+        false,
+        scalars,
+        scalar_count,
+        structurals,
+        structural_count,
+        result_input,
+        catalog,
+        catalog_count,
+        has_scalar_abi,
+        active_plan,
+        plan_shapes,
+        @mutable scratch.scratch_scalar_shapes[..],
+        @mutable scratch.scratch_formals[..],
+        @mutable scratch.scratch_signature_shapes[..],
+        @mutable scratch.prepared_scalars[..],
+        @mutable scratch.prepared_structurals[..]
+    )
+}
+
+machine derive_mixed_abi_in_scratch(
+    calling_policy: u8,
+    scalars: @[|signature_preparation|::ScalarParameterInput],
+    scalar_count: u64,
+    structurals: @[|signature_preparation|::StructuralParameterInput],
+    structural_count: u64,
+    result_input: |signature_preparation|::FunctionResultInput,
+    catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
+    catalog_count: u64,
+    active_plan: |signature_preparation|::EvaluatedCallPlan,
+    plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch: @mutable SignaturePrepScratch
+) -> |signature_preparation|::MixedStructuralScalarAbiResult {
+    |signature_preparation|::derive_mixed_structural_scalar_function_abi(
+        1u32,
+        calling_policy,
+        false,
+        scalars,
+        scalar_count,
+        structurals,
+        structural_count,
+        result_input,
+        catalog,
+        catalog_count,
+        active_plan,
+        plan_shapes,
+        @mutable scratch.scratch_scalar_shapes[..],
+        @mutable scratch.scratch_formals[..],
+        @mutable scratch.scratch_signature_shapes[..],
+        @mutable scratch.prepared_scalars[..],
+        @mutable scratch.prepared_structurals[..]
+    )
+}
+
+machine derive_fixed_scalar_abi_in_scratch(
+    structural_parameter_count: u64,
+    entry_claim_count: u64,
+    scalars: @[|signature_preparation|::ScalarParameterInput],
+    scalar_count: u64,
+    result_input: |signature_preparation|::FunctionResultInput,
+    active_plan: |signature_preparation|::EvaluatedCallPlan,
+    plan_shapes: @[|abi_shapes|::ValueShape],
+    scratch: @mutable SignaturePrepScratch
+) -> |signature_preparation|::FixedScalarAbiResult {
+    |signature_preparation|::derive_fixed_scalar_function_abi(
+        1u32,
+        structural_parameter_count,
+        entry_claim_count,
+        scalars,
+        scalar_count,
+        result_input,
+        active_plan,
+        plan_shapes,
+        @mutable scratch.scratch_scalar_shapes[..],
+        @mutable scratch.prepared_scalars[..]
+    )
+}
+
+machine optimization_node(
+    has_psi_operation: bool8,
+    psi_operation: u32,
+    definition_count: u32,
+    single_definition_value: u32,
+    work_units: u64
+) -> |signature_preparation|::OptimizationNodeSummary {
+    |signature_preparation|::OptimizationNodeSummary {
+        has_psi_operation: has_psi_operation,
+        psi_operation: psi_operation,
+        definition_count: definition_count,
+        single_definition_value: single_definition_value,
+        work_units: work_units,
+        effect_input: 3u32,
+        effect_output: 3u32,
+        ownership_count: 0u32
+    }
+}
+
+machine boundary_call_operation(
+    psi_operation: u32,
+    boundary_id: u32,
+    scalar_argument_count: u32
+) -> |signature_preparation|::BoundaryCallOperationEntry {
+    |signature_preparation|::BoundaryCallOperationEntry {
+        is_boundary_call: true,
+        psi_operation: psi_operation,
+        boundary_id: boundary_id,
+        scalar_argument_count: scalar_argument_count
+    }
+}
+
+machine function_contract_input(
+    source_machine: u32,
+    unit_machine: u32,
+    target_machine: u32,
+    declared_place_count: u32
+) -> |signature_preparation|::FunctionContractInput {
+    |signature_preparation|::FunctionContractInput {
+        source_machine: source_machine,
+        unit_machine: unit_machine,
+        target_machine: target_machine,
+        declared_place_count: declared_place_count,
+        ..
+    }
+}

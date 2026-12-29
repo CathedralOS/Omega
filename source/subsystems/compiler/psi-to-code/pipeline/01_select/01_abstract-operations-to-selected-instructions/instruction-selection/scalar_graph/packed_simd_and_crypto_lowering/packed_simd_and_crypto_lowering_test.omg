@@ -1,5 +1,6 @@
 use packed_integer_and_float.omg;
 use packed_simd_and_crypto_lowering.omg;
+use packed_simd_and_crypto_lowering_support_test.omg as test_support;
 
 public trait PackedSimdAndCryptoLoweringTests {
     machine run()
@@ -14,19 +15,6 @@ public machine run_packed_simd_and_crypto_lowering_test<const Test: PackedSimdAn
     Test();
 }
 
-machine assert_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
 public machine test_crypto_rounds_and_lane_records()
     satisfies PackedSimdAndCryptoLoweringTests::run
     crashes? Trap
@@ -39,9 +27,9 @@ public machine test_crypto_rounds_and_lane_records()
         false,
         2u64
     );
-    assert_true(aes.admitted && aes.lane_bits == 8u64 && aes.lane_count == 16u64 && aes.input_count == 2u64 && aes.total_operands == 3u64);
+    |test_support|::require_true(aes.admitted && aes.lane_bits == 8u64 && aes.lane_count == 16u64 && aes.input_count == 2u64 && aes.total_operands == 3u64);
 
-    let aes_no_hw: |packed_simd_and_crypto_lowering|::CryptoRoundPlan = |packed_simd_and_crypto_lowering|::plan_crypto_round(
+    let aes_without_hardware: |packed_simd_and_crypto_lowering|::CryptoRoundPlan = |packed_simd_and_crypto_lowering|::plan_crypto_round(
         |packed_simd_and_crypto_lowering|::CryptoRoundKind::AesDecryptLast,
         false,
         true,
@@ -49,7 +37,7 @@ public machine test_crypto_rounds_and_lane_records()
         false,
         2u64
     );
-    assert_true(!aes_no_hw.admitted);
+    |test_support|::require_true(!aes_without_hardware.admitted);
 
     let sha2: |packed_simd_and_crypto_lowering|::CryptoRoundPlan = |packed_simd_and_crypto_lowering|::plan_crypto_round(
         |packed_simd_and_crypto_lowering|::CryptoRoundKind::Sha256Rounds2,
@@ -59,7 +47,7 @@ public machine test_crypto_rounds_and_lane_records()
         false,
         3u64
     );
-    assert_true(sha2.admitted && sha2.lane_bits == 32u64 && sha2.lane_count == 4u64 && sha2.input_count == 3u64 && sha2.total_operands == 4u64);
+    |test_support|::require_true(sha2.admitted && sha2.lane_bits == 32u64 && sha2.lane_count == 4u64 && sha2.input_count == 3u64 && sha2.total_operands == 4u64);
 
     let sha_bad_arguments: |packed_simd_and_crypto_lowering|::CryptoRoundPlan = |packed_simd_and_crypto_lowering|::plan_crypto_round(
         |packed_simd_and_crypto_lowering|::CryptoRoundKind::Sha256Rounds2,
@@ -69,12 +57,12 @@ public machine test_crypto_rounds_and_lane_records()
         false,
         2u64
     );
-    assert_true(!sha_bad_arguments.admitted);
+    |test_support|::require_true(!sha_bad_arguments.admitted);
 
-    assert_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
-    assert_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 4u64, true, 32u64, 32u64, 16u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 4u64, false, 32u64, 32u64, 16u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(2u64, 16u64, true, 8u64, 8u64, 16u64));
+    |test_support|::require_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
+    |test_support|::require_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 4u64, true, 32u64, 32u64, 16u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 4u64, false, 32u64, 32u64, 16u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(2u64, 16u64, true, 8u64, 8u64, 16u64));
 }
 
 public machine test_f32x8_int256_and_128_register_routes()
@@ -85,45 +73,46 @@ public machine test_f32x8_int256_and_128_register_routes()
         |packed_simd_and_crypto_lowering|::F32x8OpKind::Splat,
         true
     );
-    assert_true(splat_avx.input_count == 1u64 && splat_avx.input_bytes == 4u64 && splat_avx.result_bytes == 32u64 && splat_avx.uses_vector256
+    |test_support|::require_true(splat_avx.input_count == 1u64 && splat_avx.input_bytes == 4u64 && splat_avx.result_bytes == 32u64 && splat_avx.uses_vector256
         && splat_avx.fallback_halves == 0u64);
 
     let fma_neon: |packed_simd_and_crypto_lowering|::F32x8LoweringPlan = |packed_simd_and_crypto_lowering|::plan_f32x8_lowering(
         |packed_simd_and_crypto_lowering|::F32x8OpKind::Fma,
         false
     );
-    assert_true(fma_neon.input_count == 3u64 && fma_neon.input_bytes == 32u64 && fma_neon.result_bytes == 32u64 && !fma_neon.uses_vector256 && fma_neon.fallback_halves == 2u64);
+    |test_support|::require_true(fma_neon.input_count == 3u64 && fma_neon.input_bytes == 32u64 && fma_neon.result_bytes == 32u64 && !fma_neon.uses_vector256
+        && fma_neon.fallback_halves == 2u64);
 
     let hsum_neon: |packed_simd_and_crypto_lowering|::F32x8LoweringPlan = |packed_simd_and_crypto_lowering|::plan_f32x8_lowering(
         |packed_simd_and_crypto_lowering|::F32x8OpKind::Hsum,
         false
     );
-    assert_true(hsum_neon.result_bytes == 4u64 && hsum_neon.fallback_halves == 8u64);
+    |test_support|::require_true(hsum_neon.result_bytes == 4u64 && hsum_neon.fallback_halves == 8u64);
 
-    let bcast: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
+    let broadcast_plan: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
         |packed_simd_and_crypto_lowering|::Int256OpFamily::BroadcastPairI16x4,
         false
     );
-    assert_true(bcast.input_count == 2u64 && bcast.input_bytes == 8u64 && bcast.result_bytes == 32u64);
+    |test_support|::require_true(broadcast_plan.input_count == 2u64 && broadcast_plan.input_bytes == 8u64 && broadcast_plan.result_bytes == 32u64);
 
-    let half: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
+    let extract_half_plan: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
         |packed_simd_and_crypto_lowering|::Int256OpFamily::ExtractHalf16,
         false
     );
-    assert_true(half.input_bytes == 32u64 && half.result_bytes == 16u64);
+    |test_support|::require_true(extract_half_plan.input_bytes == 32u64 && extract_half_plan.result_bytes == 16u64);
 
     let usdot_vnni: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
         |packed_simd_and_crypto_lowering|::Int256OpFamily::TernaryUsdot,
         true
     );
-    assert_true(usdot_vnni.input_count == 3u64 && usdot_vnni.vnni_scratch_count == 0u64);
+    |test_support|::require_true(usdot_vnni.input_count == 3u64 && usdot_vnni.vnni_scratch_count == 0u64);
     let usdot_avx2: |packed_simd_and_crypto_lowering|::Int256LoweringPlan = |packed_simd_and_crypto_lowering|::plan_int256_lowering(
         |packed_simd_and_crypto_lowering|::Int256OpFamily::TernaryUsdot,
         false
     );
-    assert_true(usdot_avx2.vnni_scratch_count == 2u64);
+    |test_support|::require_true(usdot_avx2.vnni_scratch_count == 2u64);
 
-    let r_gpr: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
+    let route_gpr: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
         true,
         16u64,
         true,
@@ -134,13 +123,9 @@ public machine test_f32x8_int256_and_128_register_routes()
         false,
         true
     );
-    match r_gpr {
-        |packed_simd_and_crypto_lowering|::Packed128RegRoute::ReturnInGprPair -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let r_local: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
+    |test_support|::require_true(route_gpr in |packed_simd_and_crypto_lowering|::Packed128RegRoute::ReturnInGprPair);
+
+    let route_local: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
         true,
         16u64,
         true,
@@ -151,13 +136,9 @@ public machine test_f32x8_int256_and_128_register_routes()
         false,
         true
     );
-    match r_local {
-        |packed_simd_and_crypto_lowering|::Packed128RegRoute::LocalVectorOnly -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let r_store: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
+    |test_support|::require_true(route_local in |packed_simd_and_crypto_lowering|::Packed128RegRoute::LocalVectorOnly);
+
+    let route_store: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
         true,
         8u64,
         true,
@@ -168,13 +149,9 @@ public machine test_f32x8_int256_and_128_register_routes()
         false,
         true
     );
-    match r_store {
-        |packed_simd_and_crypto_lowering|::Packed128RegRoute::RegisterWithStore -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let r_mem: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
+    |test_support|::require_true(route_store in |packed_simd_and_crypto_lowering|::Packed128RegRoute::RegisterWithStore);
+
+    let route_memory: |packed_simd_and_crypto_lowering|::Packed128RegRoute = |packed_simd_and_crypto_lowering|::classify_packed_128_route(
         true,
         32u64,
         true,
@@ -185,22 +162,17 @@ public machine test_f32x8_int256_and_128_register_routes()
         true,
         true
     );
-    match r_mem {
-        |packed_simd_and_crypto_lowering|::Packed128RegRoute::MemoryFallback -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(route_memory in |packed_simd_and_crypto_lowering|::Packed128RegRoute::MemoryFallback);
 }
 
 public machine test_wide_512_dispatch_and_argument_preconditions()
     satisfies PackedSimdAndCryptoLoweringTests::run
     crashes? Trap
 {
-    assert_true(|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 11u64, 32u64, 32u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(false, 10u64, 11u64, 32u64, 32u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 10u64, 32u64, 32u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 11u64, 16u64, 32u64));
+    |test_support|::require_true(|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 11u64, 32u64, 32u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(false, 10u64, 11u64, 32u64, 32u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 10u64, 32u64, 32u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_packed_argument_preconditions(true, 10u64, 11u64, 16u64, 32u64));
 
     let fma512_zmm: |packed_simd_and_crypto_lowering|::WideVectorDispatchPlan = |packed_simd_and_crypto_lowering|::plan_wide_float_dispatch(
         true,
@@ -208,13 +180,8 @@ public machine test_wide_512_dispatch_and_argument_preconditions()
         true,
         true
     );
-    match fma512_zmm.tier {
-        |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx512Zmm -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(fma512_zmm.vector_bytes == 64u64 && fma512_zmm.chunk_count == 1u64 && fma512_zmm.needs_destructive_accumulator_copy);
+    |test_support|::require_true((fma512_zmm.tier in |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx512Zmm) && fma512_zmm.vector_bytes == 64u64
+        && fma512_zmm.chunk_count == 1u64 && fma512_zmm.needs_destructive_accumulator_copy);
 
     let add512_avx2: |packed_simd_and_crypto_lowering|::WideVectorDispatchPlan = |packed_simd_and_crypto_lowering|::plan_wide_float_dispatch(
         true,
@@ -222,13 +189,8 @@ public machine test_wide_512_dispatch_and_argument_preconditions()
         false,
         true
     );
-    match add512_avx2.tier {
-        |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx2Ymm256 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(add512_avx2.vector_bytes == 64u64 && add512_avx2.chunk_count == 2u64 && !add512_avx2.needs_destructive_accumulator_copy);
+    |test_support|::require_true((add512_avx2.tier in |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx2Ymm256) && add512_avx2.vector_bytes == 64u64
+        && add512_avx2.chunk_count == 2u64 && !add512_avx2.needs_destructive_accumulator_copy);
 
     let add512_neon: |packed_simd_and_crypto_lowering|::WideVectorDispatchPlan = |packed_simd_and_crypto_lowering|::plan_wide_float_dispatch(
         true,
@@ -236,31 +198,15 @@ public machine test_wide_512_dispatch_and_argument_preconditions()
         false,
         false
     );
-    match add512_neon.tier {
-        |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Vector128Chunks -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(add512_neon.vector_bytes == 64u64 && add512_neon.chunk_count == 4u64);
+    |test_support|::require_true((add512_neon.tier in |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Vector128Chunks) && add512_neon.vector_bytes == 64u64
+        && add512_neon.chunk_count == 4u64);
 
     let usdot512_vnni: |packed_simd_and_crypto_lowering|::WideVectorDispatchPlan = |packed_simd_and_crypto_lowering|::plan_wide_int_dispatch(true, true, true);
-    match usdot512_vnni.tier {
-        |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx512Zmm -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(usdot512_vnni.vector_bytes == 64u64 && usdot512_vnni.chunk_count == 1u64 && usdot512_vnni.needs_destructive_accumulator_copy);
+    |test_support|::require_true((usdot512_vnni.tier in |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx512Zmm) && usdot512_vnni.vector_bytes == 64u64
+        && usdot512_vnni.chunk_count == 1u64 && usdot512_vnni.needs_destructive_accumulator_copy);
 
     let usdot512_avx2: |packed_simd_and_crypto_lowering|::WideVectorDispatchPlan = |packed_simd_and_crypto_lowering|::plan_wide_int_dispatch(true, false, true);
-    match usdot512_avx2.tier {
-        |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx2Ymm256 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    assert_true(usdot512_avx2.chunk_count == 2u64);
+    |test_support|::require_true((usdot512_avx2.tier in |packed_simd_and_crypto_lowering|::WideVectorExecutionTier::Avx2Ymm256) && usdot512_avx2.chunk_count == 2u64);
 }
 
 public machine test_packed_simd_and_crypto_lowering_entrypoints()
@@ -269,11 +215,11 @@ public machine test_packed_simd_and_crypto_lowering_entrypoints()
 {
     // packed_integer_and_float
     let emission_state: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(7u32);
-    assert_true(emission_state.next_virtual_register == 7u32 && emission_state.instruction_count == 0u64);
+    |test_support|::require_true(emission_state.next_virtual_register == 7u32 && emission_state.instruction_count == 0u64);
     let blank: |packed_integer_and_float|::EmittedInstruction = |packed_integer_and_float|::blank_emitted_instruction();
-    assert_true(blank.operand_count == 0u8 && blank.sub_opcode == 0u32);
+    |test_support|::require_true(blank.operand_count == 0u8 && blank.sub_opcode == 0u32);
 
     // packed_simd_and_crypto_lowering
-    assert_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
-    assert_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, false, 8u64, 8u64, 16u64));
+    |test_support|::require_true(|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
+    |test_support|::require_true(!|packed_simd_and_crypto_lowering|::validate_crypto_lane_record(1u64, 16u64, false, 8u64, 8u64, 16u64));
 }

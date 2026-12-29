@@ -1,6 +1,7 @@
 use packed_integer_and_float.omg;
-use packed_integer_and_float/memory_and_fragments.omg as pif_mem_frag;
+use packed_integer_and_float/memory_and_fragments.omg;
 use packed_simd_and_crypto_lowering.omg as base_lowering;
+use packed_simd_and_crypto_lowering_support_test.omg as test_support;
 
 public trait PackedIntegerAndFloatLoweringTests {
     machine run()
@@ -15,168 +16,72 @@ public machine run_packed_integer_and_float_lowering_test<const Test: PackedInte
     Test();
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine instruction_at(
-    instructions: @[|packed_integer_and_float|::EmittedInstruction],
-    index: u64
-) -> |packed_integer_and_float|::EmittedInstruction
-    crashes? Trap
-{
-    transition index < instructions.length {
-        true -> instructions[index],
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine access_at(
-    memory_accesses: @[|packed_integer_and_float|::EmittedMemoryAccess],
-    index: u64
-) -> |packed_integer_and_float|::EmittedMemoryAccess
-    crashes? Trap
-{
-    transition index < memory_accesses.length {
-        true -> memory_accesses[index],
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine diagnostic_matches_ok(
-    diagnostic: |packed_integer_and_float|::LoweringDiagnostic
-) -> bool8 {
-    transition diagnostic {
-        |packed_integer_and_float|::LoweringDiagnostic::Ok -> true,
-        _ -> false
-    }
-}
-
-machine fill_blank_instructions(
-    instructions: @mutable [|packed_integer_and_float|::EmittedInstruction],
-    index: u64
-)
-    requires index <= instructions.length
-    terminates by instructions.length - index
-{
-    match (index < instructions.length) {
-        false -> done(),
-        true -> {
-            instructions[index] = |packed_integer_and_float|::blank_emitted_instruction();
-            fill_blank_instructions(instructions, index + 1u64)
-        }
-    };
-
-    machine done() {
-    }
-}
-
-machine fill_blank_accesses(
-    memory_accesses: @mutable [|packed_integer_and_float|::EmittedMemoryAccess],
-    index: u64
-)
-    requires index <= memory_accesses.length
-    terminates by memory_accesses.length - index
-{
-    match (index < memory_accesses.length) {
-        false -> done(),
-        true -> {
-            memory_accesses[index] = |packed_integer_and_float|::blank_memory_access();
-            fill_blank_accesses(memory_accesses, index + 1u64)
-        }
-    };
-
-    machine done() {
-    }
-}
-
 public machine test_lane_geometry_shuffle_patterns_and_feature_gates()
     satisfies PackedIntegerAndFloatLoweringTests::run
     crashes? Trap
 {
     let info_i8x16: |packed_integer_and_float|::PackedLaneFormatInfo = |packed_integer_and_float|::packed_lane_format_info(|packed_integer_and_float|::PackedLaneFormat::I8x16);
-    require_true(info_i8x16.lane_bits == 8u32 && info_i8x16.lane_count == 16u32 && info_i8x16.byte_size == 16u32 && info_i8x16.is_signed && !info_i8x16.is_float);
+    |test_support|::require_true(info_i8x16.lane_bits == 8u32 && info_i8x16.lane_count == 16u32 && info_i8x16.byte_size == 16u32 && info_i8x16.is_signed
+        && !info_i8x16.is_float);
 
     let info_u64x2: |packed_integer_and_float|::PackedLaneFormatInfo = |packed_integer_and_float|::packed_lane_format_info(|packed_integer_and_float|::PackedLaneFormat::U64x2);
-    require_true(info_u64x2.lane_bits == 64u32 && info_u64x2.lane_count == 2u32 && info_u64x2.byte_size == 16u32 && !info_u64x2.is_signed && !info_u64x2.is_float);
+    |test_support|::require_true(info_u64x2.lane_bits == 64u32 && info_u64x2.lane_count == 2u32 && info_u64x2.byte_size == 16u32 && !info_u64x2.is_signed
+        && !info_u64x2.is_float);
 
     let info_f32x8: |packed_integer_and_float|::PackedLaneFormatInfo = |packed_integer_and_float|::packed_lane_format_info(|packed_integer_and_float|::PackedLaneFormat::F32x8);
-    require_true(info_f32x8.lane_bits == 32u32 && info_f32x8.lane_count == 8u32 && info_f32x8.byte_size == 32u32 && info_f32x8.is_float);
+    |test_support|::require_true(info_f32x8.lane_bits == 32u32 && info_f32x8.lane_count == 8u32 && info_f32x8.byte_size == 32u32 && info_f32x8.is_float);
 
     let info_f32x16: |packed_integer_and_float|::PackedLaneFormatInfo = |packed_integer_and_float|::packed_lane_format_info(|packed_integer_and_float|::PackedLaneFormat::F32x16);
-    require_true(info_f32x16.lane_count == 16u32 && info_f32x16.byte_size == 64u32 && info_f32x16.is_float);
+    |test_support|::require_true(info_f32x16.lane_count == 16u32 && info_f32x16.byte_size == 64u32 && info_f32x16.is_float);
 
     let low_words: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
     let pattern_low_words: |packed_integer_and_float|::ShufflePatternKind = |packed_integer_and_float|::classify_i16x8_shuffle_pattern(@low_words[..]);
-    match pattern_low_words {
-        |packed_integer_and_float|::ShufflePatternKind::InterleaveLowWords -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(|packed_integer_and_float|::shuffle_pattern_is_fast(pattern_low_words));
+    |test_support|::require_true(pattern_low_words in |packed_integer_and_float|::ShufflePatternKind::InterleaveLowWords);
+    |test_support|::require_true(|packed_integer_and_float|::shuffle_pattern_is_fast(pattern_low_words));
 
-    let high_pair_dup: [u8; 8] = [6u8, 7u8, 14u8, 15u8, 6u8, 7u8, 14u8, 15u8];
-    let pattern_dup: |packed_integer_and_float|::ShufflePatternKind = |packed_integer_and_float|::classify_i16x8_shuffle_pattern(@high_pair_dup[..]);
-    match pattern_dup {
-        |packed_integer_and_float|::ShufflePatternKind::HighPairDuplicateHigh -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    let high_pair_duplicate: [u8; 8] = [6u8, 7u8, 14u8, 15u8, 6u8, 7u8, 14u8, 15u8];
+    let pattern_duplicate: |packed_integer_and_float|::ShufflePatternKind = |packed_integer_and_float|::classify_i16x8_shuffle_pattern(@high_pair_duplicate[..]);
+    |test_support|::require_true(pattern_duplicate in |packed_integer_and_float|::ShufflePatternKind::HighPairDuplicateHigh);
 
     let general_lanes: [u8; 8] = [7u8, 0u8, 5u8, 1u8, 12u8, 3u8, 9u8, 2u8];
     let pattern_general: |packed_integer_and_float|::ShufflePatternKind = |packed_integer_and_float|::classify_i16x8_shuffle_pattern(@general_lanes[..]);
-    require_true(!|packed_integer_and_float|::shuffle_pattern_is_fast(pattern_general));
+    |test_support|::require_true(!|packed_integer_and_float|::shuffle_pattern_is_fast(pattern_general));
 
     let short_lanes: [u8; 4] = [0u8, 8u8, 1u8, 9u8];
-    require_true(!|packed_integer_and_float|::shuffle_pattern_is_fast(|packed_integer_and_float|::classify_i16x8_shuffle_pattern(@short_lanes[..])));
+    |test_support|::require_true(!|packed_integer_and_float|::shuffle_pattern_is_fast(|packed_integer_and_float|::classify_i16x8_shuffle_pattern(@short_lanes[..])));
 
-    let x86_base: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
+    let x86_baseline: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
     let x86_avx2: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_avx2_fma_capabilities();
-    let arm_base: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
-    let arm_apple: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_apple_silicon_capabilities();
-    let wasm_caps: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::wasm64_capabilities();
+    let arm_baseline: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
+    let arm_apple_silicon: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_apple_silicon_capabilities();
+    let wasm_capabilities: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::wasm64_capabilities();
 
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        x86_base,
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        x86_baseline,
         |packed_integer_and_float|::PackedFeatureRequirement::BaselineVector
     )));
-    require_true(!diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        x86_base,
+    |test_support|::require_true(!|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        x86_baseline,
         |packed_integer_and_float|::PackedFeatureRequirement::X86Ssse3OrNeon
     )));
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
         x86_avx2,
         |packed_integer_and_float|::PackedFeatureRequirement::X86Ssse3OrNeon
     )));
-    require_true(!diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        arm_base,
+    |test_support|::require_true(!|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        arm_baseline,
         |packed_integer_and_float|::PackedFeatureRequirement::X86Avx2OrArmDotProd
     )));
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        arm_apple,
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        arm_apple_silicon,
         |packed_integer_and_float|::PackedFeatureRequirement::X86Avx2OrArmDotProd
     )));
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        arm_apple,
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        arm_apple_silicon,
         |packed_integer_and_float|::PackedFeatureRequirement::X86PclmulOrArmPmull
     )));
-    require_true(!diagnostic_matches_ok(|packed_integer_and_float|::check_packed_target_features(
-        wasm_caps,
+    |test_support|::require_true(!|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::check_packed_target_features(
+        wasm_capabilities,
         |packed_integer_and_float|::PackedFeatureRequirement::BaselineVector
     )));
 }
@@ -185,396 +90,155 @@ public machine test_packed_128_integer_and_float_lowering_routes()
     satisfies PackedIntegerAndFloatLoweringTests::run
     crashes? Trap
 {
-    let x86_base: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
+    let x86_baseline: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
     let x86_avx2: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_avx2_fma_capabilities();
     let blank_input: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::blank_packed_input();
-
-    mutable instructions: [|packed_integer_and_float|::EmittedInstruction; 32] = [
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction()
-    ];
-    mutable memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 32] = [
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access()
-    ];
+    mutable context: |test_support|::PackedEmitContext;
 
     // 1. WrappingAddI16x8 returning in a 16-byte GPR pair (2 loads + reg add + PackedToGpr64 + PackedHighToGpr64).
-    mutable state_gpr: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(100u32);
-    let add_gpr_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::WrappingAddI16x8,
-        result_place_id: 3u32,
-        result_slot_id: 7u32,
-        result_byte_size: 16u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: true,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: true,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 10u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: true,
-            register_id: 20u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_2: blank_input
-    };
-    let status_gpr: |packed_integer_and_float|::LoweringDiagnostic = |packed_integer_and_float|::lower_packed_128_instruction(
-        x86_base,
-        add_gpr_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_gpr
+    let add_gpr_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::WrappingAddI16x8,
+        3u32,
+        7u32,
+        16u32,
+        true,
+        false,
+        true,
+        |test_support|::shared_packed_input(1u32, false, 10u32, 0u32, 16u32),
+        |test_support|::shared_packed_input(2u32, true, 20u32, 0u32, 16u32)
     );
-    require_true(diagnostic_matches_ok(status_gpr));
-    require_true(state_gpr.instruction_count == 4u64 && state_gpr.memory_access_count == 1u64);
-    require_true(state_gpr.result_in_gpr_fragments && state_gpr.gpr_fragment_count == 2u8);
-    let first_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 0u64);
-    match first_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedLoad128 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let last_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
-    match last_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedHighToGpr64 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
+        x86_baseline,
+        add_gpr_request,
+        100u32,
+        @mutable context
+    )));
+    |test_support|::require_true(context.state.instruction_count == 4u64 && context.state.memory_access_count == 1u64);
+    |test_support|::require_true(context.state.result_in_gpr_fragments && context.state.gpr_fragment_count == 2u8);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 0u64).kind in |packed_integer_and_float|::SelectedOpTag::PackedLoad128);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 3u64).kind in |packed_integer_and_float|::SelectedOpTag::PackedHighToGpr64);
 
     // 2. NarrowI16x8ToU8x4Sat returning in GPRs emits PackedToGpr64 + ZeroExtendU32.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_narrow: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(200u32);
-    let narrow_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::NarrowI16x8ToU8x4Sat,
-        result_place_id: 4u32,
-        result_slot_id: 8u32,
-        result_byte_size: 4u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: true,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: true,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: true,
-            register_id: 21u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_128_instruction(
-        x86_base,
+    let narrow_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::NarrowI16x8ToU8x4Sat,
+        4u32,
+        8u32,
+        4u32,
+        true,
+        false,
+        true,
+        |test_support|::shared_packed_input(1u32, true, 21u32, 0u32, 16u32),
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
+        x86_baseline,
         narrow_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_narrow
+        200u32,
+        @mutable context
     )));
-    require_true(state_narrow.instruction_count == 3u64 && state_narrow.gpr_fragment_count == 1u8);
-    let narrow_zext: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
-    match narrow_zext.kind {
-        |packed_integer_and_float|::SelectedOpTag::ZeroExtendU32 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(context.state.instruction_count == 3u64 && context.state.gpr_fragment_count == 1u8);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 2u64).kind in |packed_integer_and_float|::SelectedOpTag::ZeroExtendU32);
 
     // 3. ReduceAddI32x4 stored to local memory emits PackedLoad128 + PackedReduceIntReg + LocalStorageAddress + StoreBytes(4).
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_reduce: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(300u32);
-    let reduce_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::ReduceAddI32x4,
-        result_place_id: 5u32,
-        result_slot_id: 9u32,
-        result_byte_size: 4u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: false,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: true,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 11u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_128_instruction(
-        x86_base,
+    let reduce_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::ReduceAddI32x4,
+        5u32,
+        9u32,
+        4u32,
+        false,
+        false,
+        true,
+        |test_support|::shared_packed_input(1u32, false, 11u32, 0u32, 16u32),
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
+        x86_baseline,
         reduce_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_reduce
+        300u32,
+        @mutable context
     )));
-    require_true(state_reduce.instruction_count == 4u64 && state_reduce.memory_access_count == 2u64);
-    let reduce_operation: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    match reduce_operation.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedReduceIntReg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let reduce_store: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
-    require_true(reduce_store.sub_opcode == 4u32);
+    |test_support|::require_true(context.state.instruction_count == 4u64 && context.state.memory_access_count == 2u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 1u64).kind in |packed_integer_and_float|::SelectedOpTag::PackedReduceIntReg);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 3u64).sub_opcode == 4u32);
 
     // 4. General ShuffleI16x8 on memory path allocates 1 scratch register (4 operands total).
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_shuffle: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(400u32);
-    let shuffle_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::ShuffleI16x8,
-        result_place_id: 6u32,
-        result_slot_id: 10u32,
-        result_byte_size: 16u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: false,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: false,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 12u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 13u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_128_instruction(
-        x86_base,
+    let shuffle_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::ShuffleI16x8,
+        6u32,
+        10u32,
+        16u32,
+        false,
+        false,
+        false,
+        |test_support|::shared_packed_input(1u32, false, 12u32, 0u32, 16u32),
+        |test_support|::shared_packed_input(2u32, false, 13u32, 0u32, 16u32)
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
+        x86_baseline,
         shuffle_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_shuffle
+        400u32,
+        @mutable context
     )));
-    require_true(state_shuffle.instruction_count == 2u64 && state_shuffle.memory_access_count == 3u64);
-    let shuffle_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    match shuffle_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedShuffleGeneralI16x8 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(shuffle_instruction.operand_count == 4u8);
+    |test_support|::require_true(context.state.instruction_count == 2u64 && context.state.memory_access_count == 3u64);
+    let shuffle_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 1u64);
+    |test_support|::require_true((shuffle_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedShuffleGeneralI16x8) && shuffle_instruction.operand_count == 4u8);
 
     // 5. LoadLeU32x4 duplicates input_0 into a 2-operand binary instruction on memory path.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_load_le: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(450u32);
-    let load_le_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::LoadLeU32x4,
-        result_place_id: 6u32,
-        result_slot_id: 10u32,
-        result_byte_size: 16u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: false,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: false,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 14u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_128_instruction(
-        x86_base,
+    let load_le_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::LoadLeU32x4,
+        6u32,
+        10u32,
+        16u32,
+        false,
+        false,
+        false,
+        |test_support|::shared_packed_input(1u32, false, 14u32, 0u32, 16u32),
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
+        x86_baseline,
         load_le_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_load_le
+        450u32,
+        @mutable context
     )));
-    let load_le_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    require_true(load_le_instruction.operand_count == 3u8 && load_le_instruction.operand_0 == 14u32 && load_le_instruction.operand_1 == 14u32);
+    let load_le_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 1u64);
+    |test_support|::require_true(load_le_instruction.operand_count == 3u8 && load_le_instruction.operand_0 == 14u32 && load_le_instruction.operand_1 == 14u32);
 
     // 6. Fail-closed diagnostics: missing F16C, aliased place, AvgU8x8 without register route.
-    mutable state_f16_fail: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(500u32);
-    let f16_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::ConvertF16x4ToF32x4,
-        result_place_id: 7u32,
-        result_slot_id: 11u32,
-        result_byte_size: 16u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: false,
-        local_vector_only: true,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: true,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 15u32,
-            byte_offset: 0u32,
-            byte_size: 8u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    match |packed_integer_and_float|::lower_packed_128_instruction(
-            x86_base,
-            f16_request,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_f16_fail
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    let f16_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::ConvertF16x4ToF32x4,
+        7u32,
+        11u32,
+        16u32,
+        false,
+        true,
+        true,
+        |test_support|::shared_packed_input(1u32, false, 15u32, 0u32, 8u32),
+        blank_input
+    );
+    |test_support|::require_true(|test_support|::lower_packed_128_in_context(x86_baseline, f16_request, 500u32, @mutable context) in |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature);
+
     // Same F16C request succeeds on AVX2+F16C and keeps result in vector register.
-    mutable state_f16_ok: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(520u32);
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_128_instruction(
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_128_in_context(
         x86_avx2,
         f16_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_f16_ok
+        520u32,
+        @mutable context
     )));
-    require_true(state_f16_ok.result_in_vector_register);
+    |test_support|::require_true(context.state.result_in_vector_register);
 
-    mutable state_avg_fail: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(550u32);
-    let avg_fail_request: |packed_integer_and_float|::Packed128LoweringRequest = |packed_integer_and_float|::Packed128LoweringRequest {
-        operation: |packed_integer_and_float|::Packed128OpKind::AvgU8x8,
-        result_place_id: 8u32,
-        result_slot_id: 12u32,
-        result_byte_size: 8u32,
-        immediate_control: 0u64,
-        shuffle_is_fast: false,
-        returns_in_gprs: false,
-        local_vector_only: false,
-        has_claims_or_qualifications: false,
-        has_reg_equivalent_key: false,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 16u32,
-            byte_offset: 0u32,
-            byte_size: 8u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 17u32,
-            byte_offset: 0u32,
-            byte_size: 8u32
-        },
-        input_2: blank_input
-    };
-    match |packed_integer_and_float|::lower_packed_128_instruction(
-            x86_base,
-            avg_fail_request,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_avg_fail
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::VectorInputWithoutRegisterRoute -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    let avg_fail_request: |packed_integer_and_float|::Packed128LoweringRequest = |test_support|::packed_128_request(
+        |packed_integer_and_float|::Packed128OpKind::AvgU8x8,
+        8u32,
+        12u32,
+        8u32,
+        false,
+        false,
+        false,
+        |test_support|::shared_packed_input(1u32, false, 16u32, 0u32, 8u32),
+        |test_support|::shared_packed_input(2u32, false, 17u32, 0u32, 8u32)
+    );
+    |test_support|::require_true(|test_support|::lower_packed_128_in_context(x86_baseline, avg_fail_request, 550u32, @mutable context) in |packed_integer_and_float|::LoweringDiagnostic::VectorInputWithoutRegisterRoute);
 }
 
 public machine test_checked_crypto_round_lowering()
@@ -582,167 +246,53 @@ public machine test_checked_crypto_round_lowering()
     crashes? Trap
 {
     let x86_avx2: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_avx2_fma_capabilities();
-    let x86_base: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
+    let x86_baseline: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_baseline_capabilities();
     let blank_input: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::blank_packed_input();
+    mutable context: |test_support|::PackedEmitContext;
 
-    mutable instructions: [|packed_integer_and_float|::EmittedInstruction; 16] = [
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction()
-    ];
-    mutable memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 16] = [
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access()
-    ];
-
-    mutable state_aes: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(600u32);
-    let aes_request: |packed_integer_and_float|::CryptoRoundLoweringRequest = |packed_integer_and_float|::CryptoRoundLoweringRequest {
-        round: |base_lowering|::CryptoRoundKind::AesEncrypt,
-        is_authored_direct: true,
-        has_side_effects_or_claims: false,
-        result_place_id: 9u32,
-        result_slot_id: 1u32,
-        result_field_count: 1u64,
-        result_array_length: 16u64,
-        result_lane_is_unsigned: true,
-        result_lane_bits: 8u64,
-        result_byte_size: 16u64,
-        argument_count: 2u64,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 30u32,
-            byte_offset: 16u32,
-            byte_size: 16u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 31u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_checked_crypto_round(
+    let aes_request: |packed_integer_and_float|::CryptoRoundLoweringRequest = |test_support|::crypto_round_request(
+        |base_lowering|::CryptoRoundKind::AesEncrypt,
+        1u32,
+        16u64,
+        8u64,
+        2u64,
+        |test_support|::shared_packed_input(1u32, false, 30u32, 16u32, 16u32),
+        |test_support|::shared_packed_input(2u32, false, 31u32, 0u32, 16u32),
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_crypto_round_in_context(
         x86_avx2,
         aes_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_aes
+        600u32,
+        @mutable context
     )));
     // AddressOffset(input_0) + LocalStorageAddress + PackedCryptoRound = 3 instructions; 2 reads + 1 write = 3 accesses.
-    require_true(state_aes.instruction_count == 3u64 && state_aes.memory_access_count == 3u64);
-    let offset_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 0u64);
-    match offset_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::AddressOffset -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let round_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
-    match round_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedCryptoRound -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(round_instruction.operand_count == 3u8);
+    |test_support|::require_true(context.state.instruction_count == 3u64 && context.state.memory_access_count == 3u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 0u64).kind in |packed_integer_and_float|::SelectedOpTag::AddressOffset);
+    let round_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 2u64);
+    |test_support|::require_true((round_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedCryptoRound) && round_instruction.operand_count == 3u8);
 
     // SHA-NI 3-input round succeeds and emits 4 operands.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_sha: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(650u32);
-    let sha_request: |packed_integer_and_float|::CryptoRoundLoweringRequest = |packed_integer_and_float|::CryptoRoundLoweringRequest {
-        round: |base_lowering|::CryptoRoundKind::Sha256Rounds2,
-        is_authored_direct: true,
-        has_side_effects_or_claims: false,
-        result_place_id: 9u32,
-        result_slot_id: 2u32,
-        result_field_count: 1u64,
-        result_array_length: 4u64,
-        result_lane_is_unsigned: true,
-        result_lane_bits: 32u64,
-        result_byte_size: 16u64,
-        argument_count: 3u64,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 32u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 33u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        },
-        input_2: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 3u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 34u32,
-            byte_offset: 0u32,
-            byte_size: 16u32
-        }
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_checked_crypto_round(
+    let sha_request: |packed_integer_and_float|::CryptoRoundLoweringRequest = |test_support|::crypto_round_request(
+        |base_lowering|::CryptoRoundKind::Sha256Rounds2,
+        2u32,
+        4u64,
+        32u64,
+        3u64,
+        |test_support|::shared_packed_input(1u32, false, 32u32, 0u32, 16u32),
+        |test_support|::shared_packed_input(2u32, false, 33u32, 0u32, 16u32),
+        |test_support|::shared_packed_input(3u32, false, 34u32, 0u32, 16u32)
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_crypto_round_in_context(
         x86_avx2,
         sha_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_sha
+        650u32,
+        @mutable context
     )));
-    let sha_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    require_true(sha_instruction.operand_count == 4u8 && state_sha.memory_access_count == 4u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 1u64).operand_count == 4u8 && context.state.memory_access_count == 4u64);
 
     // Baseline x86 without AES-NI fails closed.
-    mutable state_no_aes: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(700u32);
-    match |packed_integer_and_float|::lower_checked_crypto_round(
-            x86_base,
-            aes_request,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_no_aes
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|test_support|::lower_crypto_round_in_context(x86_baseline, aes_request, 700u32, @mutable context) in |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature);
 }
 
 public machine test_packed_f32x8_and_f32x16_lowering_tiers()
@@ -751,317 +301,121 @@ public machine test_packed_f32x8_and_f32x16_lowering_tiers()
 {
     let x86_avx512: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_avx512_capabilities();
     let x86_avx2: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::x86_64_avx2_fma_capabilities();
-    let arm_base: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
-    let wasm_caps: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::wasm64_capabilities();
+    let arm_baseline: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
+    let wasm_capabilities: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::wasm64_capabilities();
     let blank_input: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::blank_packed_input();
-
-    mutable instructions: [|packed_integer_and_float|::EmittedInstruction; 40] = [
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction()
-    ];
-    mutable memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 40] = [
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access()
-    ];
+    mutable context: |test_support|::PackedEmitContext;
 
     // 1. AVX-512 ZMM tier for FmaF32x16: LocalStorageAddress + 3x Load512 + Copy512Reg + FmaF32x16Zmm + Store512 = 7 instructions.
-    mutable state_zmm: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(800u32);
-    let fma512_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |packed_integer_and_float|::PackedF32x8LoweringRequest {
-        operation: |packed_integer_and_float|::PackedF32x8Operation::FmaF32x16,
-        result_place_id: 10u32,
-        result_slot_id: 1u32,
-        result_byte_size: 64u32,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 40u32,
-            byte_offset: 0u32,
-            byte_size: 64u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 41u32,
-            byte_offset: 0u32,
-            byte_size: 64u32
-        },
-        input_2: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 3u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 42u32,
-            byte_offset: 0u32,
-            byte_size: 64u32
-        }
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_f32x8(
+    let fma512_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |test_support|::packed_f32x8_request(
+        |packed_integer_and_float|::PackedF32x8Operation::FmaF32x16,
+        10u32,
+        1u32,
+        64u32,
+        |test_support|::shared_packed_input(1u32, false, 40u32, 0u32, 64u32),
+        |test_support|::shared_packed_input(2u32, false, 41u32, 0u32, 64u32),
+        |test_support|::shared_packed_input(3u32, false, 42u32, 0u32, 64u32)
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
         x86_avx512,
         fma512_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_zmm
+        800u32,
+        @mutable context
     )));
-    require_true(state_zmm.instruction_count == 7u64 && state_zmm.memory_access_count == 4u64);
-    let copy_zmm_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 4u64);
-    match copy_zmm_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedCopy512Reg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    let fma_zmm_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 5u64);
-    match fma_zmm_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedFmaF32x16Zmm -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(context.state.instruction_count == 7u64 && context.state.memory_access_count == 4u64);
+    let copy_zmm_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 4u64);
+    let fma_zmm_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 5u64);
+    |test_support|::require_true(copy_zmm_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedCopy512Reg);
+    |test_support|::require_true(fma_zmm_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedFmaF32x16Zmm);
     // Verify rotated operand order `[zmm_1, zmm_2, acc_copy, zmm_output]`.
-    let load_0_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    let load_1_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
-    let load_2_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
-    require_true(copy_zmm_instruction.operand_0 == load_0_instruction.operand_1);
-    require_true(fma_zmm_instruction.operand_0 == load_1_instruction.operand_1 && fma_zmm_instruction.operand_1 == load_2_instruction.operand_1
+    let load_0_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 1u64);
+    let load_1_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 2u64);
+    let load_2_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 3u64);
+    |test_support|::require_true(copy_zmm_instruction.operand_0 == load_0_instruction.operand_1);
+    |test_support|::require_true(fma_zmm_instruction.operand_0 == load_1_instruction.operand_1 && fma_zmm_instruction.operand_1 == load_2_instruction.operand_1
         && fma_zmm_instruction.operand_2 == copy_zmm_instruction.operand_1);
 
     // 2. AVX2 YMM tier splits FmaF32x16 into 2x 32-byte chunks: 1 LocalStorageAddress + 2 * (3 Load256 + 1 Fma256 + 1 Store256) = 11 instructions.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_ymm: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(900u32);
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_f32x8(
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
         x86_avx2,
         fma512_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_ymm
+        900u32,
+        @mutable context
     )));
-    require_true(state_ymm.instruction_count == 11u64 && state_ymm.memory_access_count == 8u64);
-    let second_chunk_store: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 10u64);
-    match second_chunk_store.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedStore256 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(second_chunk_store.immediate_value == 32u64);
+    |test_support|::require_true(context.state.instruction_count == 11u64 && context.state.memory_access_count == 8u64);
+    let second_chunk_store: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 10u64);
+    |test_support|::require_true((second_chunk_store.kind in |packed_integer_and_float|::SelectedOpTag::PackedStore256) && second_chunk_store.immediate_value == 32u64);
 
     // 3. AArch64 128-bit fallback for HsumF32x8: 1 LocalStorageAddress + 8 Load32 + 7 NearestIeeeFloat32Add + 1 StoreBytes(4) = 17 instructions.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_hsum: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1000u32);
-    let hsum_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |packed_integer_and_float|::PackedF32x8LoweringRequest {
-        operation: |packed_integer_and_float|::PackedF32x8Operation::HsumF32x8,
-        result_place_id: 11u32,
-        result_slot_id: 2u32,
-        result_byte_size: 4u32,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 45u32,
-            byte_offset: 0u32,
-            byte_size: 32u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_f32x8(
-        arm_base,
+    let hsum_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |test_support|::packed_f32x8_request(
+        |packed_integer_and_float|::PackedF32x8Operation::HsumF32x8,
+        11u32,
+        2u32,
+        4u32,
+        |test_support|::shared_packed_input(1u32, false, 45u32, 0u32, 32u32),
+        blank_input,
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
+        arm_baseline,
         hsum_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_hsum
+        1000u32,
+        @mutable context
     )));
-    require_true(state_hsum.instruction_count == 17u64 && state_hsum.memory_access_count == 9u64);
-    let lane_0_load: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    let lane_4_load: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 5u64);
-    let first_tree_add: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 9u64);
-    match first_tree_add.kind {
-        |packed_integer_and_float|::SelectedOpTag::NearestIeeeFloat32Add -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(first_tree_add.operand_0 == lane_0_load.operand_1 && first_tree_add.operand_1 == lane_4_load.operand_1);
+    |test_support|::require_true(context.state.instruction_count == 17u64 && context.state.memory_access_count == 9u64);
+    let lane_0_load: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 1u64);
+    let lane_4_load: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 5u64);
+    let first_tree_add: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 9u64);
+    |test_support|::require_true((first_tree_add.kind in |packed_integer_and_float|::SelectedOpTag::NearestIeeeFloat32Add) && first_tree_add.operand_0 == lane_0_load.operand_1
+        && first_tree_add.operand_1 == lane_4_load.operand_1);
 
     // 4. AArch64 scalar fallback for SplatF32x8: 1 LocalStorageAddress + 1 Load32 + 8 StoreBytes(4) = 10 instructions.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_splat: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1100u32);
-    let splat_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |packed_integer_and_float|::PackedF32x8LoweringRequest {
-        operation: |packed_integer_and_float|::PackedF32x8Operation::SplatF32x8,
-        result_place_id: 12u32,
-        result_slot_id: 3u32,
-        result_byte_size: 32u32,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 46u32,
-            byte_offset: 0u32,
-            byte_size: 4u32
-        },
-        input_1: blank_input,
-        input_2: blank_input
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_f32x8(
-        arm_base,
+    let splat_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |test_support|::packed_f32x8_request(
+        |packed_integer_and_float|::PackedF32x8Operation::SplatF32x8,
+        12u32,
+        3u32,
+        32u32,
+        |test_support|::shared_packed_input(1u32, false, 46u32, 0u32, 4u32),
+        blank_input,
+        blank_input
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
+        arm_baseline,
         splat_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_splat
+        1100u32,
+        @mutable context
     )));
-    require_true(state_splat.instruction_count == 10u64 && state_splat.memory_access_count == 9u64);
-    let last_splat_store: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 9u64);
-    require_true(last_splat_store.immediate_value == 28u64);
+    |test_support|::require_true(context.state.instruction_count == 10u64 && context.state.memory_access_count == 9u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 9u64).immediate_value == 28u64);
 
     // 5. AArch64 128-bit chunk split for FmaF32x8: 1 LocalStorageAddress + 2 * (3 Load128 + 1 FmaF32x4 + 1 Store128) = 11 instructions.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    mutable state_fma_arm: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1200u32);
-    let fma256_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |packed_integer_and_float|::PackedF32x8LoweringRequest {
-        operation: |packed_integer_and_float|::PackedF32x8Operation::FmaF32x8,
-        result_place_id: 13u32,
-        result_slot_id: 4u32,
-        result_byte_size: 32u32,
-        input_0: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 1u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 47u32,
-            byte_offset: 0u32,
-            byte_size: 32u32
-        },
-        input_1: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 2u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 48u32,
-            byte_offset: 0u32,
-            byte_size: 32u32
-        },
-        input_2: |packed_integer_and_float|::PackedInputOperand {
-            place_id: 3u32,
-            is_shared_borrow: true,
-            in_vector_register: false,
-            register_id: 49u32,
-            byte_offset: 0u32,
-            byte_size: 32u32
-        }
-    };
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_packed_f32x8(
-        arm_base,
+    let fma256_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |test_support|::packed_f32x8_request(
+        |packed_integer_and_float|::PackedF32x8Operation::FmaF32x8,
+        13u32,
+        4u32,
+        32u32,
+        |test_support|::shared_packed_input(1u32, false, 47u32, 0u32, 32u32),
+        |test_support|::shared_packed_input(2u32, false, 48u32, 0u32, 32u32),
+        |test_support|::shared_packed_input(3u32, false, 49u32, 0u32, 32u32)
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
+        arm_baseline,
         fma256_request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_fma_arm
+        1200u32,
+        @mutable context
     )));
-    require_true(state_fma_arm.instruction_count == 11u64 && state_fma_arm.memory_access_count == 8u64);
-    let arm_fma_0: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 4u64);
-    match arm_fma_0.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedFmaF32x4Reg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(context.state.instruction_count == 11u64 && context.state.memory_access_count == 8u64);
+    let arm_fma_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 4u64);
+    |test_support|::require_true(arm_fma_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedFmaF32x4Reg);
     // Verify 128-bit FMA operand order `[a, b, acc, out]`.
-    let arm_acc_load: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 1u64);
-    let arm_a_load: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
-    let arm_b_load: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 3u64);
-    require_true(arm_fma_0.operand_0 == arm_a_load.operand_1 && arm_fma_0.operand_1 == arm_b_load.operand_1 && arm_fma_0.operand_2 == arm_acc_load.operand_1);
+    let arm_accumulator_load: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 1u64);
+    let arm_lhs_load: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 2u64);
+    let arm_rhs_load: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 3u64);
+    |test_support|::require_true(arm_fma_instruction.operand_0 == arm_lhs_load.operand_1 && arm_fma_instruction.operand_1 == arm_rhs_load.operand_1
+        && arm_fma_instruction.operand_2 == arm_accumulator_load.operand_1);
 
     // 6. Wasm64 fails closed with MissingTargetFeature.
-    mutable state_wasm: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1300u32);
-    match |packed_integer_and_float|::lower_packed_f32x8(
-            wasm_caps,
-            fma256_request,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_wasm
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|test_support|::lower_packed_f32x8_in_context(wasm_capabilities, fma256_request, 1300u32, @mutable context) in |packed_integer_and_float|::LoweringDiagnostic::MissingTargetFeature);
 }
 
 public machine test_fragmented_scalar_lowering_and_masks()
@@ -1069,238 +423,101 @@ public machine test_fragmented_scalar_lowering_and_masks()
     crashes? Trap
 {
     // 1. Mask planning across AArch64, x86-64, and Wasm64.
-    let mask_id: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
+    let mask_identity: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::X86_64,
         64u64
     );
-    require_true(diagnostic_matches_ok(mask_id.diagnostic) && mask_id.is_identity && mask_id.mask_bits == |packed_integer_and_float|::MAX_U64);
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(mask_identity.diagnostic) && mask_identity.is_identity && mask_identity.mask_bits == |packed_integer_and_float|::MAX_U64);
 
     let mask_u16: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::X86_64,
         16u64
     );
-    match mask_u16.strategy {
-        |packed_integer_and_float|::SelectedOpTag::ZeroExtendU16 -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(mask_u16.strategy in |packed_integer_and_float|::SelectedOpTag::ZeroExtendU16);
 
     let mask_arm_35: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::Aarch64,
         35u64
     );
-    match mask_arm_35.strategy {
-        |packed_integer_and_float|::SelectedOpTag::BitwiseAndI64Mask -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(!mask_arm_35.needs_materialize_and);
+    |test_support|::require_true((mask_arm_35.strategy in |packed_integer_and_float|::SelectedOpTag::BitwiseAndI64Mask) && !mask_arm_35.needs_materialize_and);
 
     let mask_x86_35: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::X86_64,
         35u64
     );
-    require_true(mask_x86_35.needs_materialize_and);
+    |test_support|::require_true(mask_x86_35.needs_materialize_and);
 
     let mask_wasm_5: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::Wasm64,
         5u64
     );
-    require_true(mask_wasm_5.needs_materialize_and && mask_wasm_5.mask_bits == 31u64);
+    |test_support|::require_true(mask_wasm_5.needs_materialize_and && mask_wasm_5.mask_bits == 31u64);
 
     let mask_zero: |packed_integer_and_float|::MaskLoweringPlan = |packed_integer_and_float|::plan_mask_low_bits(
         |packed_integer_and_float|::TargetArchitecture::X86_64,
         0u64
     );
-    match mask_zero.diagnostic {
-        |packed_integer_and_float|::LoweringDiagnostic::InvalidBitFragment -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(mask_zero.diagnostic in |packed_integer_and_float|::LoweringDiagnostic::InvalidBitFragment);
 
     // 2. Container width validation.
-    let bad_container: |packed_integer_and_float|::ContainerWidthCheck = |pif_mem_frag|::validate_fragment_container(|packed_integer_and_float|::BitFragmentRecord {
-        container_byte_offset: 0u64,
-        container_width_bits: 12u64,
-        destination_lsb: 0u64,
-        source_lsb: 0u64,
-        width: 4u64
-    });
-    require_true(!bad_container.valid);
+    let invalid_container: |packed_integer_and_float|::ContainerWidthCheck = |memory_and_fragments|::validate_fragment_container(|test_support|::bit_fragment_record(
+        0u64,
+        12u64,
+        0u64,
+        0u64,
+        4u64
+    ));
+    |test_support|::require_true(!invalid_container.valid);
 
-    mutable instructions: [|packed_integer_and_float|::EmittedInstruction; 40] = [
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction(),
-        |packed_integer_and_float|::blank_emitted_instruction()
-    ];
-    mutable memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 40] = [
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access(),
-        |packed_integer_and_float|::blank_memory_access()
-    ];
+    mutable context: |test_support|::PackedEmitContext;
 
     // 3. Container exceeding 8 bytes fails closed with ContainerExceedsRegisterCarrier.
-    let local_target: |packed_integer_and_float|::StorageAccessTarget = |packed_integer_and_float|::StorageAccessTarget {
-        kind: |packed_integer_and_float|::StorageAccessKind::Local,
-        place_id: 2u32,
-        pointer_register: 50u32,
-        slot_id: 4u32,
-        base_byte_offset: 0u32
-    };
-    mutable state_wide: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1400u32);
-    match |pif_mem_frag|::lower_fragmented_load_container(
-            local_target,
-            0u32,
-            9u32,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_wide
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::ContainerExceedsRegisterCarrier -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    let local_target: |packed_integer_and_float|::StorageAccessTarget = |test_support|::storage_access_target(
+        |packed_integer_and_float|::StorageAccessKind::Local,
+        2u32,
+        50u32,
+        4u32,
+        0u32
+    );
+    |test_support|::require_true(|test_support|::lower_fragmented_load_in_context(local_target, 0u32, 9u32, 1400u32, @mutable context) in |packed_integer_and_float|::LoweringDiagnostic::ContainerExceedsRegisterCarrier);
 
     // 4. Two-fragment scalar read across Place storage with prefix calculation.
-    let place_target: |packed_integer_and_float|::StorageAccessTarget = |packed_integer_and_float|::StorageAccessTarget {
-        kind: |packed_integer_and_float|::StorageAccessKind::Place,
-        place_id: 3u32,
-        pointer_register: 51u32,
-        slot_id: 0u32,
-        base_byte_offset: 8u32
-    };
+    let place_target: |packed_integer_and_float|::StorageAccessTarget = |test_support|::storage_access_target(
+        |packed_integer_and_float|::StorageAccessKind::Place,
+        3u32,
+        51u32,
+        0u32,
+        8u32
+    );
     let fragments: [|packed_integer_and_float|::BitFragmentRecord; 2] = [
-        |packed_integer_and_float|::BitFragmentRecord {
-            container_byte_offset: 4u64,
-            container_width_bits: 8u64,
-            destination_lsb: 3u64,
-            source_lsb: 0u64,
-            width: 5u64
-        },
-        |packed_integer_and_float|::BitFragmentRecord {
-            container_byte_offset: 5u64,
-            container_width_bits: 8u64,
-            destination_lsb: 0u64,
-            source_lsb: 5u64,
-            width: 3u64
-        }
+        |test_support|::bit_fragment_record(4u64, 8u64, 3u64, 0u64, 5u64),
+        |test_support|::bit_fragment_record(5u64, 8u64, 0u64, 5u64, 3u64)
     ];
-    mutable state_read: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1500u32);
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_fragmented_scalar_read(
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_fragmented_read_in_context(
         |packed_integer_and_float|::TargetArchitecture::X86_64,
         |packed_integer_and_float|::ScalarCarrierKind::Integer,
         place_target,
         4u32,
         4u64,
         @fragments[..],
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_read
+        1500u32,
+        @mutable context
     )));
     // Fragment 0: Load8 + Shr(3) + Mask(5) = 3; Fragment 1: Load8 + Mask(3) + Shl(5) + Or = 4; CarrierNormalize = 1 -> 8 instructions.
-    require_true(state_read.instruction_count == 8u64 && state_read.memory_access_count == 2u64);
-    let read_access_0: |packed_integer_and_float|::EmittedMemoryAccess = access_at(@memory_accesses[..], 0u64);
-    let read_access_1: |packed_integer_and_float|::EmittedMemoryAccess = access_at(@memory_accesses[..], 1u64);
+    |test_support|::require_true(context.state.instruction_count == 8u64 && context.state.memory_access_count == 2u64);
     // base_byte_offset (8) + container_offset (4 and 5) = 12 and 13.
-    require_true(read_access_0.byte_offset == 12u32 && read_access_1.byte_offset == 13u32);
-    let normalize_instruction: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 7u64);
-    match normalize_instruction.kind {
-        |packed_integer_and_float|::SelectedOpTag::CarrierNormalize -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|test_support|::access_at(@context, 0u64).byte_offset == 12u32 && |test_support|::access_at(@context, 1u64).byte_offset == 13u32);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 7u64).kind in |packed_integer_and_float|::SelectedOpTag::CarrierNormalize);
 
     // 5. Two-fragment scalar write across Backing storage.
-    fill_blank_instructions(@mutable instructions[..], 0u64);
-    fill_blank_accesses(@mutable memory_accesses[..], 0u64);
-    let backing_target: |packed_integer_and_float|::StorageAccessTarget = |packed_integer_and_float|::StorageAccessTarget {
-        kind: |packed_integer_and_float|::StorageAccessKind::Backing,
-        place_id: 4u32,
-        pointer_register: 52u32,
-        slot_id: 0u32,
-        base_byte_offset: 0u32
-    };
-    mutable state_write: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1600u32);
-    require_true(diagnostic_matches_ok(|packed_integer_and_float|::lower_fragmented_scalar_write(
+    let backing_target: |packed_integer_and_float|::StorageAccessTarget = |test_support|::storage_access_target(
+        |packed_integer_and_float|::StorageAccessKind::Backing,
+        4u32,
+        52u32,
+        0u32,
+        0u32
+    );
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_fragmented_write_in_context(
         |packed_integer_and_float|::TargetArchitecture::Aarch64,
         |packed_integer_and_float|::ScalarCarrierKind::Integer,
         backing_target,
@@ -1309,202 +526,97 @@ public machine test_fragmented_scalar_lowering_and_masks()
         77u32,
         true,
         @fragments[..],
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable state_write
+        1600u32,
+        @mutable context
     )));
     // Each fragment emits 1 read + 1 write access = 4 accesses total; final access is WriteBacking with scalar flag.
-    require_true(state_write.memory_access_count == 4u64 && state_write.instruction_count == 14u64);
-    let final_write_access: |packed_integer_and_float|::EmittedMemoryAccess = access_at(@memory_accesses[..], 3u64);
-    match final_write_access.role {
-        |packed_integer_and_float|::MemoryFootprintRole::WriteBacking -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(final_write_access.is_scalar_write);
+    |test_support|::require_true(context.state.memory_access_count == 4u64 && context.state.instruction_count == 14u64);
+    let final_write_access: |packed_integer_and_float|::EmittedMemoryAccess = |test_support|::access_at(@context, 3u64);
+    |test_support|::require_true((final_write_access.role in |packed_integer_and_float|::MemoryFootprintRole::WriteBacking) && final_write_access.is_scalar_write);
 
     // 6. Unsupported scalar type and envelope underflow fail closed.
-    mutable state_bad_scalar: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1700u32);
-    match |packed_integer_and_float|::lower_fragmented_scalar_read(
-            |packed_integer_and_float|::TargetArchitecture::X86_64,
-            |packed_integer_and_float|::ScalarCarrierKind::Unsupported,
-            place_target,
-            4u32,
-            4u64,
-            @fragments[..],
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_bad_scalar
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::UnsupportedScalarType -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|test_support|::lower_fragmented_read_in_context(
+        |packed_integer_and_float|::TargetArchitecture::X86_64,
+        |packed_integer_and_float|::ScalarCarrierKind::Unsupported,
+        place_target,
+        4u32,
+        4u64,
+        @fragments[..],
+        1700u32,
+        @mutable context
+    ) in |packed_integer_and_float|::LoweringDiagnostic::UnsupportedScalarType);
 
-    mutable state_underflow: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(1750u32);
-    match |packed_integer_and_float|::lower_fragmented_scalar_write(
-            |packed_integer_and_float|::TargetArchitecture::X86_64,
-            |packed_integer_and_float|::ScalarCarrierKind::Boolean,
-            backing_target,
-            2u32,
-            4u64,
-            77u32,
-            true,
-            @fragments[..],
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable state_underflow
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::OffsetOverflow -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(|test_support|::lower_fragmented_write_in_context(
+        |packed_integer_and_float|::TargetArchitecture::X86_64,
+        |packed_integer_and_float|::ScalarCarrierKind::Boolean,
+        backing_target,
+        2u32,
+        4u64,
+        77u32,
+        true,
+        @fragments[..],
+        1750u32,
+        @mutable context
+    ) in |packed_integer_and_float|::LoweringDiagnostic::OffsetOverflow);
 }
 
 public machine test_convert_f16x8_to_f32x8_paired_and_fallback_selection()
     satisfies PackedIntegerAndFloatLoweringTests::run
     crashes? Trap
 {
-    let zero_ins: |packed_integer_and_float|::EmittedInstruction = |packed_integer_and_float|::blank_emitted_instruction();
-    let zero_acc: |packed_integer_and_float|::EmittedMemoryAccess = |packed_integer_and_float|::blank_memory_access();
-    mutable instructions: [|packed_integer_and_float|::EmittedInstruction; 24] = [
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins,
-        zero_ins
-    ];
-    mutable memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 12] = [
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc,
-        zero_acc
-    ];
-    let in_f16x8: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::PackedInputOperand {
-        place_id: 11u32,
-        is_shared_borrow: true,
-        in_vector_register: false,
-        register_id: 40u32,
-        byte_offset: 0u32,
-        byte_size: 16u32
-    };
-    let unused_in: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::PackedInputOperand {
-        place_id: 0u32,
-        is_shared_borrow: false,
-        in_vector_register: false,
-        register_id: 0u32,
-        byte_offset: 0u32,
-        byte_size: 0u32
-    };
-    let request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |packed_integer_and_float|::PackedF32x8LoweringRequest {
-        operation: |packed_integer_and_float|::PackedF32x8Operation::ConvertF16x8ToF32x8,
-        result_place_id: 12u32,
-        result_slot_id: 3u32,
-        result_byte_size: 32u32,
-        input_0: in_f16x8,
-        input_1: unused_in,
-        input_2: unused_in
-    };
+    mutable context: |test_support|::PackedEmitContext;
+    let blank_input: |packed_integer_and_float|::PackedInputOperand = |packed_integer_and_float|::blank_packed_input();
+    let request: |packed_integer_and_float|::PackedF32x8LoweringRequest = |test_support|::packed_f32x8_request(
+        |packed_integer_and_float|::PackedF32x8Operation::ConvertF16x8ToF32x8,
+        12u32,
+        3u32,
+        32u32,
+        |test_support|::shared_packed_input(11u32, false, 40u32, 0u32, 16u32),
+        blank_input,
+        blank_input
+    );
 
     // 1. AArch64 paired path: 1 LocalStorageAddress + 1 PackedLoad128 + 1 PackedConvertF16x8ToF32x8Reg + 2 PackedStore128 = 5 insns, 3 accesses.
-    mutable st_paired: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(2000u32);
-    require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::lower_packed_f32x8(
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
         |packed_integer_and_float|::aarch64_apple_silicon_capabilities(),
         request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable st_paired
+        2000u32,
+        @mutable context
     )));
-    require_true(st_paired.instruction_count == 5u64 && st_paired.memory_access_count == 3u64);
-    let ins_cvt: |packed_integer_and_float|::EmittedInstruction = instruction_at(@instructions[..], 2u64);
-    match ins_cvt.kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedConvertF16x8ToF32x8Reg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(ins_cvt.operand_count == 3u8 && ins_cvt.operand_1 != ins_cvt.operand_2);
-    require_true(instruction_at(@instructions[..], 3u64).immediate_value == 0u64);
-    require_true(instruction_at(@instructions[..], 4u64).immediate_value == 16u64);
-    require_true(access_at(@memory_accesses[..], 0u64).byte_size == 16u32);
+    |test_support|::require_true(context.state.instruction_count == 5u64 && context.state.memory_access_count == 3u64);
+    let convert_instruction: |packed_integer_and_float|::EmittedInstruction = |test_support|::instruction_at(@context, 2u64);
+    |test_support|::require_true((convert_instruction.kind in |packed_integer_and_float|::SelectedOpTag::PackedConvertF16x8ToF32x8Reg) && convert_instruction.operand_count == 3u8
+        && convert_instruction.operand_1 != convert_instruction.operand_2);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 3u64).immediate_value == 0u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 4u64).immediate_value == 16u64);
+    |test_support|::require_true(|test_support|::access_at(@context, 0u64).byte_size == 16u32);
 
     // 2. Fallback when paired key is unavailable: 2 PackedLoad64ZeroExtend + 2 PackedConvertF16x4ToF32x4Reg + 2 PackedStore128 = 7 insns, 4 accesses.
-    mutable caps_no_pair: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
-    caps_no_pair.has_packed_convert_f16x8_to_f32x8_key = false;
-    mutable st_fb: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(2100u32);
-    require_true(|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::lower_packed_f32x8(
-        caps_no_pair,
+    mutable capabilities_without_pair: |packed_integer_and_float|::TargetSimdCapabilities = |packed_integer_and_float|::aarch64_baseline_capabilities();
+    capabilities_without_pair.has_packed_convert_f16x8_to_f32x8_key = false;
+    |test_support|::require_true(|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
+        capabilities_without_pair,
         request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable st_fb
+        2100u32,
+        @mutable context
     )));
-    require_true(st_fb.instruction_count == 7u64 && st_fb.memory_access_count == 4u64);
-    match instruction_at(@instructions[..], 1u64).kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedLoad64ZeroExtend -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match instruction_at(@instructions[..], 2u64).kind {
-        |packed_integer_and_float|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    |test_support|::require_true(context.state.instruction_count == 7u64 && context.state.memory_access_count == 4u64);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 1u64).kind in |packed_integer_and_float|::SelectedOpTag::PackedLoad64ZeroExtend);
+    |test_support|::require_true(|test_support|::instruction_at(@context, 2u64).kind in |packed_integer_and_float|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg);
 
     // 3. Negative twins: x86_64 baseline without F16C refuses; wrong input/result sizes refuse.
-    mutable st_no_f16c: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(2200u32);
-    require_true(!|packed_integer_and_float|::diagnostic_is_ok(|packed_integer_and_float|::lower_packed_f32x8(
+    |test_support|::require_true(!|packed_integer_and_float|::diagnostic_is_ok(|test_support|::lower_packed_f32x8_in_context(
         |packed_integer_and_float|::x86_64_baseline_capabilities(),
         request,
-        @mutable instructions[..],
-        @mutable memory_accesses[..],
-        @mutable st_no_f16c
+        2200u32,
+        @mutable context
     )));
-    mutable bad_req: |packed_integer_and_float|::PackedF32x8LoweringRequest = request;
-    bad_req.result_byte_size = 16u32;
-    mutable st_bad_sz: |packed_integer_and_float|::EmissionState = |packed_integer_and_float|::initial_emission_state(2300u32);
-    match |packed_integer_and_float|::lower_packed_f32x8(
-            |packed_integer_and_float|::aarch64_apple_silicon_capabilities(),
-            bad_req,
-            @mutable instructions[..],
-            @mutable memory_accesses[..],
-            @mutable st_bad_sz
-        ) {
-        |packed_integer_and_float|::LoweringDiagnostic::ByteSizeMismatch -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    mutable mismatched_size_request: |packed_integer_and_float|::PackedF32x8LoweringRequest = request;
+    mismatched_size_request.result_byte_size = 16u32;
+    |test_support|::require_true(|test_support|::lower_packed_f32x8_in_context(
+        |packed_integer_and_float|::aarch64_apple_silicon_capabilities(),
+        mismatched_size_request,
+        2300u32,
+        @mutable context
+    ) in |packed_integer_and_float|::LoweringDiagnostic::ByteSizeMismatch);
 }

@@ -1,0 +1,334 @@
+use packed_integer_and_float.omg;
+use packed_integer_and_float/memory_and_fragments.omg;
+use packed_simd_and_crypto_lowering.omg as base_lowering;
+
+data PackedEmitContext [copy] {
+    instructions: [|packed_integer_and_float|::EmittedInstruction; 40];
+    memory_accesses: [|packed_integer_and_float|::EmittedMemoryAccess; 40];
+    state: |packed_integer_and_float|::EmissionState;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_blank_instructions(
+    instructions: @mutable [|packed_integer_and_float|::EmittedInstruction],
+    instruction_index: u64
+)
+    requires instruction_index <= instructions.length
+    terminates by instructions.length - instruction_index
+{
+    match instruction_index < instructions.length {
+        false -> {},
+        true -> {
+            instructions[instruction_index] = |packed_integer_and_float|::blank_emitted_instruction();
+            fill_blank_instructions(instructions, instruction_index + 1u64)
+        }
+    };
+}
+
+machine fill_blank_accesses(
+    memory_accesses: @mutable [|packed_integer_and_float|::EmittedMemoryAccess],
+    access_index: u64
+)
+    requires access_index <= memory_accesses.length
+    terminates by memory_accesses.length - access_index
+{
+    match access_index < memory_accesses.length {
+        false -> {},
+        true -> {
+            memory_accesses[access_index] = |packed_integer_and_float|::blank_memory_access();
+            fill_blank_accesses(memory_accesses, access_index + 1u64)
+        }
+    };
+}
+
+machine reset_emit_context(
+    context: @mutable PackedEmitContext,
+    first_virtual_register: u32
+) {
+    fill_blank_instructions(@mutable context.instructions[..], 0u64);
+    fill_blank_accesses(@mutable context.memory_accesses[..], 0u64);
+    context.state = |packed_integer_and_float|::initial_emission_state(first_virtual_register);
+}
+
+machine instruction_at(
+    context: @PackedEmitContext,
+    instruction_index: u64
+) -> |packed_integer_and_float|::EmittedInstruction
+    crashes? Trap
+{
+    transition instruction_index < 40u64 {
+        true -> context.instructions[instruction_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine access_at(
+    context: @PackedEmitContext,
+    access_index: u64
+) -> |packed_integer_and_float|::EmittedMemoryAccess
+    crashes? Trap
+{
+    transition access_index < 40u64 {
+        true -> context.memory_accesses[access_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine shared_packed_input(
+    place_id: u32,
+    in_vector_register: bool8,
+    register_id: u32,
+    byte_offset: u32,
+    byte_size: u32
+) -> |packed_integer_and_float|::PackedInputOperand {
+    |packed_integer_and_float|::PackedInputOperand {
+        place_id: place_id,
+        is_shared_borrow: true,
+        in_vector_register: in_vector_register,
+        register_id: register_id,
+        byte_offset: byte_offset,
+        byte_size: byte_size
+    }
+}
+
+machine packed_128_request(
+    operation: |packed_integer_and_float|::Packed128OpKind,
+    result_place_id: u32,
+    result_slot_id: u32,
+    result_byte_size: u32,
+    returns_in_gprs: bool8,
+    local_vector_only: bool8,
+    has_reg_equivalent_key: bool8,
+    input_0: |packed_integer_and_float|::PackedInputOperand,
+    input_1: |packed_integer_and_float|::PackedInputOperand
+) -> |packed_integer_and_float|::Packed128LoweringRequest {
+    |packed_integer_and_float|::Packed128LoweringRequest {
+        operation: operation,
+        result_place_id: result_place_id,
+        result_slot_id: result_slot_id,
+        result_byte_size: result_byte_size,
+        immediate_control: 0u64,
+        shuffle_is_fast: false,
+        returns_in_gprs: returns_in_gprs,
+        local_vector_only: local_vector_only,
+        has_claims_or_qualifications: false,
+        has_reg_equivalent_key: has_reg_equivalent_key,
+        input_0: input_0,
+        input_1: input_1,
+        input_2: |packed_integer_and_float|::blank_packed_input()
+    }
+}
+
+machine crypto_round_request(
+    round: |base_lowering|::CryptoRoundKind,
+    result_slot_id: u32,
+    result_array_length: u64,
+    result_lane_bits: u64,
+    argument_count: u64,
+    input_0: |packed_integer_and_float|::PackedInputOperand,
+    input_1: |packed_integer_and_float|::PackedInputOperand,
+    input_2: |packed_integer_and_float|::PackedInputOperand
+) -> |packed_integer_and_float|::CryptoRoundLoweringRequest {
+    |packed_integer_and_float|::CryptoRoundLoweringRequest {
+        round: round,
+        is_authored_direct: true,
+        has_side_effects_or_claims: false,
+        result_place_id: 9u32,
+        result_slot_id: result_slot_id,
+        result_field_count: 1u64,
+        result_array_length: result_array_length,
+        result_lane_is_unsigned: true,
+        result_lane_bits: result_lane_bits,
+        result_byte_size: 16u64,
+        argument_count: argument_count,
+        input_0: input_0,
+        input_1: input_1,
+        input_2: input_2
+    }
+}
+
+machine packed_f32x8_request(
+    operation: |packed_integer_and_float|::PackedF32x8Operation,
+    result_place_id: u32,
+    result_slot_id: u32,
+    result_byte_size: u32,
+    input_0: |packed_integer_and_float|::PackedInputOperand,
+    input_1: |packed_integer_and_float|::PackedInputOperand,
+    input_2: |packed_integer_and_float|::PackedInputOperand
+) -> |packed_integer_and_float|::PackedF32x8LoweringRequest {
+    |packed_integer_and_float|::PackedF32x8LoweringRequest {
+        operation: operation,
+        result_place_id: result_place_id,
+        result_slot_id: result_slot_id,
+        result_byte_size: result_byte_size,
+        input_0: input_0,
+        input_1: input_1,
+        input_2: input_2
+    }
+}
+
+machine storage_access_target(
+    kind: |packed_integer_and_float|::StorageAccessKind,
+    place_id: u32,
+    pointer_register: u32,
+    slot_id: u32,
+    base_byte_offset: u32
+) -> |packed_integer_and_float|::StorageAccessTarget {
+    |packed_integer_and_float|::StorageAccessTarget {
+        kind: kind,
+        place_id: place_id,
+        pointer_register: pointer_register,
+        slot_id: slot_id,
+        base_byte_offset: base_byte_offset
+    }
+}
+
+machine bit_fragment_record(
+    container_byte_offset: u64,
+    container_width_bits: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64
+) -> |packed_integer_and_float|::BitFragmentRecord {
+    |packed_integer_and_float|::BitFragmentRecord {
+        container_byte_offset: container_byte_offset,
+        container_width_bits: container_width_bits,
+        destination_lsb: destination_lsb,
+        source_lsb: source_lsb,
+        width: width
+    }
+}
+
+machine lower_packed_128_in_context(
+    capabilities: |packed_integer_and_float|::TargetSimdCapabilities,
+    request: |packed_integer_and_float|::Packed128LoweringRequest,
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |packed_integer_and_float|::lower_packed_128_instruction(
+        capabilities,
+        request,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
+
+machine lower_crypto_round_in_context(
+    capabilities: |packed_integer_and_float|::TargetSimdCapabilities,
+    request: |packed_integer_and_float|::CryptoRoundLoweringRequest,
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |packed_integer_and_float|::lower_checked_crypto_round(
+        capabilities,
+        request,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
+
+machine lower_packed_f32x8_in_context(
+    capabilities: |packed_integer_and_float|::TargetSimdCapabilities,
+    request: |packed_integer_and_float|::PackedF32x8LoweringRequest,
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |packed_integer_and_float|::lower_packed_f32x8(
+        capabilities,
+        request,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
+
+machine lower_fragmented_load_in_context(
+    target: |packed_integer_and_float|::StorageAccessTarget,
+    byte_offset: u32,
+    byte_size: u32,
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |memory_and_fragments|::lower_fragmented_load_container(
+        target,
+        byte_offset,
+        byte_size,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
+
+machine lower_fragmented_read_in_context(
+    architecture: |packed_integer_and_float|::TargetArchitecture,
+    carrier: |packed_integer_and_float|::ScalarCarrierKind,
+    target: |packed_integer_and_float|::StorageAccessTarget,
+    result_byte_size: u32,
+    declared_byte_size: u64,
+    fragments: @[|packed_integer_and_float|::BitFragmentRecord],
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |packed_integer_and_float|::lower_fragmented_scalar_read(
+        architecture,
+        carrier,
+        target,
+        result_byte_size,
+        declared_byte_size,
+        fragments,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
+
+machine lower_fragmented_write_in_context(
+    architecture: |packed_integer_and_float|::TargetArchitecture,
+    carrier: |packed_integer_and_float|::ScalarCarrierKind,
+    target: |packed_integer_and_float|::StorageAccessTarget,
+    result_byte_size: u32,
+    declared_byte_size: u64,
+    value_register: u32,
+    is_scalar_write: bool8,
+    fragments: @[|packed_integer_and_float|::BitFragmentRecord],
+    first_virtual_register: u32,
+    context: @mutable PackedEmitContext
+) -> |packed_integer_and_float|::LoweringDiagnostic {
+    reset_emit_context(context, first_virtual_register);
+    |packed_integer_and_float|::lower_fragmented_scalar_write(
+        architecture,
+        carrier,
+        target,
+        result_byte_size,
+        declared_byte_size,
+        value_register,
+        is_scalar_write,
+        fragments,
+        @mutable context.instructions[..],
+        @mutable context.memory_accesses[..],
+        @mutable context.state
+    )
+}
