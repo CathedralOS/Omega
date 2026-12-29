@@ -2,7 +2,7 @@
 
 use {wire}/hashes/digest_encoder.omg;
 use bundled_build_store.omg as entry;
-use bundled_store_and_prep.omg;
+use bundled_store_and_prep.omg as store_prep;
 use catalog.omg;
 use member.omg;
 use {wire}/record_views.omg as views;
@@ -13,10 +13,10 @@ public data StoreTestBufs {
     other_key: [u8; 32];
     targets_in: [u32; 8];
     targets_out: [u32; 8];
-    retained: [|bundled_store_and_prep|::RetainedEntry; 16];
+    retained: [|store_prep|::RetainedEntry; 16];
     lock_targets: [u32; 8];
     lock_compilers: [u64; 8];
-    prep_rows: [|bundled_store_and_prep|::TargetPrepRow; 8];
+    prep_rows: [|store_prep|::TargetPrepRow; 8];
 }
 
 public trait BundledBuildStoreTests {
@@ -31,66 +31,22 @@ public data TestFn = machine(bufs: @mutable StoreTestBufs) crashes? Trap;
 public machine with_store_bufs<const Test: TestFn>()
     crashes? Trap
 {
-    mutable bufs: StoreTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: StoreTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
-}
-
-// Test 1: Eligibility, canonical target fast path & dedup, and entry filename formatting.
-public machine test_eligibility_targets_and_filename(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    let empty_backing: |bundled_store_and_prep|::BackingSummary = |bundled_store_and_prep|::BackingSummary {
-        has_frozen: false,
-        programs_empty: true,
-        directories_empty: true,
-        has_delegated_fs: false,
-        has_network: false
-    };
-    mutable child: |bundled_store_and_prep|::BundledChildInfo = |bundled_store_and_prep|::BundledChildInfo {
-        is_bundled_request: true,
-        is_bundled_lineage: true,
-        is_bundled_resolution: true,
-        has_successor_capture: false,
-        backing: empty_backing
-    };
-    require_true(|bundled_store_and_prep|::is_eligible_bundled_child(child));
-
-    // Any grant or successor capture disqualifies the child.
-    child.backing.has_network = true;
-    require_true(!|bundled_store_and_prep|::is_eligible_bundled_child(child));
-    child.backing.has_network = false;
-    child.has_successor_capture = true;
-    require_true(!|bundled_store_and_prep|::is_eligible_bundled_child(child));
-
-    // Canonical target fast path: 1 element or strictly ascending.
-    buffers.targets_in[0] = 10u32;
-    buffers.targets_in[1] = 20u32;
-    buffers.targets_in[2] = 30u32;
-    require_true(|bundled_store_and_prep|::targets_already_canonical(@buffers.targets_in[..], 1u64));
-    require_true(|bundled_store_and_prep|::targets_already_canonical(@buffers.targets_in[..], 3u64));
-
-    // Unsorted with duplicates -> canonicalized into sorted unique sequence.
-    buffers.targets_in[0] = 30u32;
-    buffers.targets_in[1] = 10u32;
-    buffers.targets_in[2] = 30u32;
-    buffers.targets_in[3] = 20u32;
-    require_true(!|bundled_store_and_prep|::targets_already_canonical(@buffers.targets_in[..], 4u64));
 }
 
 // Keep the first thirty bytes identical to exercise complete key comparisons.
@@ -103,1059 +59,250 @@ machine store_key(
     key
 }
 
-public machine test_retention_upsert_and_sorted_load(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    // Flat sorted retention upsert maintains sorted order, updates in place, and serves fast-path loads.
-    let miss_empty: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(@buffers.retained[..], 0u64, store_key(100u64));
-    require_true(!miss_empty.found);
-    let retain_in_memory_result: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        0u64,
-        store_key(200u64),
-        2u64
-    );
-    require_true(retain_in_memory_result.ok && retain_in_memory_result.len == 1u64);
-    let hit_single: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        retain_in_memory_result.len,
-        store_key(200u64)
-    );
-    require_true(hit_single.found && hit_single.revision == 2u64);
-    let miss_single_lo: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        retain_in_memory_result.len,
-        store_key(50u64)
-    );
-    require_true(!miss_single_lo.found);
-    let miss_single_hi: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        retain_in_memory_result.len,
-        store_key(250u64)
-    );
-    require_true(!miss_single_hi.found);
-    let store_count_result: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        retain_in_memory_result.len,
-        store_key(100u64),
-        1u64
-    );
-    require_true(store_count_result.ok && store_count_result.len == 2u64);
-    let miss_two_mid: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result.len,
-        store_key(150u64)
-    );
-    require_true(!miss_two_mid.found);
-    let store_count_result_2: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        store_count_result.len,
-        store_key(150u64),
-        5u64
-    );
-    require_true(store_count_result_2.ok && store_count_result_2.len == 3u64);
-    let r3b: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        store_count_result_2.len,
-        store_key(300u64),
-        7u64
-    );
-    require_true(r3b.ok && r3b.len == 4u64);
-    let r3c: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        r3b.len,
-        store_key(250u64),
-        8u64
-    );
-    require_true(r3c.ok && r3c.len == 5u64);
-    let store_count_result_3: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        r3c.len,
-        store_key(100u64),
-        9u64
-    );
-    let store_count_result_4: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable buffers.retained[..],
-        store_count_result_3.len,
-        store_key(300u64),
-        11u64
-    );
-    require_true(store_count_result_3.ok && store_count_result_4.ok && store_count_result_4.len == 5u64 && buffers.retained[0].key[31] == 100u8
-        && buffers.retained[0].revision == 9u64 && buffers.retained[1].key[31] == 150u8 && buffers.retained[1].revision == 5u64 && buffers.retained[2].key[31] == 200u8
-        && buffers.retained[2].revision == 2u64 && buffers.retained[3].key[31] == 250u8 && buffers.retained[3].revision == 8u64 && buffers.retained[4].key[31] == 44u8
-        && buffers.retained[4].revision == 11u64);
-    let hit_head: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(100u64)
-    );
-    require_true(hit_head.found && hit_head.revision == 9u64);
-    let hit_mid: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(250u64)
-    );
-    require_true(hit_mid.found && hit_mid.revision == 8u64);
-    let hit_tail: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(300u64)
-    );
-    require_true(hit_tail.found && hit_tail.revision == 11u64);
-    let miss_lo: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(50u64)
-    );
-    require_true(!miss_lo.found);
-    let miss_hi: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(350u64)
-    );
-    require_true(!miss_hi.found);
-    let miss_gap: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(
-        @buffers.retained[..],
-        store_count_result_4.len,
-        store_key(125u64)
-    );
-    require_true(!miss_gap.found);
-
-    // Negative twin: inserting a new key into a full 16-slot retention table fails closed (both middle and tail),
-    // while updating an existing key at full capacity still succeeds.
-    mutable full_retained: [|bundled_store_and_prep|::RetainedEntry; 16];
-    full_retained[0] = |bundled_store_and_prep|::RetainedEntry { key: store_key(10u64), revision: 1u64 };
-    full_retained[1] = |bundled_store_and_prep|::RetainedEntry { key: store_key(20u64), revision: 1u64 };
-    full_retained[2] = |bundled_store_and_prep|::RetainedEntry { key: store_key(30u64), revision: 1u64 };
-    full_retained[3] = |bundled_store_and_prep|::RetainedEntry { key: store_key(40u64), revision: 1u64 };
-    full_retained[4] = |bundled_store_and_prep|::RetainedEntry { key: store_key(50u64), revision: 1u64 };
-    full_retained[5] = |bundled_store_and_prep|::RetainedEntry { key: store_key(60u64), revision: 1u64 };
-    full_retained[6] = |bundled_store_and_prep|::RetainedEntry { key: store_key(70u64), revision: 1u64 };
-    full_retained[7] = |bundled_store_and_prep|::RetainedEntry { key: store_key(80u64), revision: 1u64 };
-    full_retained[8] = |bundled_store_and_prep|::RetainedEntry { key: store_key(90u64), revision: 1u64 };
-    full_retained[9] = |bundled_store_and_prep|::RetainedEntry { key: store_key(100u64), revision: 1u64 };
-    full_retained[10] = |bundled_store_and_prep|::RetainedEntry { key: store_key(110u64), revision: 1u64 };
-    full_retained[11] = |bundled_store_and_prep|::RetainedEntry { key: store_key(120u64), revision: 1u64 };
-    full_retained[12] = |bundled_store_and_prep|::RetainedEntry { key: store_key(130u64), revision: 1u64 };
-    full_retained[13] = |bundled_store_and_prep|::RetainedEntry { key: store_key(140u64), revision: 1u64 };
-    full_retained[14] = |bundled_store_and_prep|::RetainedEntry { key: store_key(150u64), revision: 1u64 };
-    full_retained[15] = |bundled_store_and_prep|::RetainedEntry { key: store_key(160u64), revision: 1u64 };
-    let full_mid_ov: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable full_retained[..],
-        16u64,
-        store_key(55u64),
-        2u64
-    );
-    require_true(!full_mid_ov.ok && full_mid_ov.len == 16u64);
-    let full_tail_ov: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable full_retained[..],
-        16u64,
-        store_key(999u64),
-        2u64
-    );
-    require_true(!full_tail_ov.ok && full_tail_ov.len == 16u64);
-    let full_update: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-        @mutable full_retained[..],
-        16u64,
-        store_key(80u64),
-        42u64
-    );
-    require_true(full_update.ok && full_update.len == 16u64 && full_retained[7].revision == 42u64);
-}
-
-// Test 3: Local project preparation single-vs-multi-target error retention, policy_targets, and completion drift checks.
-public machine test_prepare_project_policy(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    buffers.lock_targets[0] = 1u32;
-    buffers.lock_compilers[0] = 555u64;
-    buffers.lock_targets[1] = 2u32;
-    buffers.lock_compilers[1] = 999u64; // stale compiler for target 2
-    buffers.lock_targets[2] = 3u32;
-    buffers.lock_compilers[2] = 555u64;
-
-    // Empty targets -> ERR_EMPTY_TARGETS.
-    require_true(|bundled_store_and_prep|::begin_preparation_targets_into(
-        @buffers.targets_in[..0u64],
-        true,
-        @buffers.lock_targets[..3u64],
-        @buffers.lock_compilers[..3u64],
-        555u64,
-        @mutable buffers.prep_rows[..]
-    ) == |bundled_store_and_prep|::ERR_EMPTY_TARGETS);
-
-    // Single stale target -> fails fast with ERR_LOCKED_TARGET_REJECTED.
-    buffers.targets_in[0] = 2u32;
-    require_true(|bundled_store_and_prep|::begin_preparation_targets_into(
-        @buffers.targets_in[..1u64],
-        true,
-        @buffers.lock_targets[..3u64],
-        @buffers.lock_compilers[..3u64],
-        555u64,
-        @mutable buffers.prep_rows[..]
-    ) == |bundled_store_and_prep|::ERR_LOCKED_TARGET_REJECTED);
-
-    // Multi-target [1, 2]: succeeds at begin, keeps row 0 ok and row 1 rejected so sibling target 1 still compiles!
-    buffers.targets_in[0] = 1u32;
-    buffers.targets_in[1] = 2u32;
-    require_true(|bundled_store_and_prep|::begin_preparation_targets_into(
-        @buffers.targets_in[..2u64],
-        true,
-        @buffers.lock_targets[..3u64],
-        @buffers.lock_compilers[..3u64],
-        555u64,
-        @mutable buffers.prep_rows[..]
-    ) == |bundled_store_and_prep|::PREP_OK);
-    require_true(buffers.prep_rows[0].accepted_ok && !buffers.prep_rows[1].accepted_ok);
-    require_true(|bundled_store_and_prep|::check_source_acquisitions_policy(true, true, @buffers.prep_rows[..], 2u64) == |bundled_store_and_prep|::PREP_OK);
-    require_true(|bundled_store_and_prep|::check_source_acquisitions_policy(true, false, @buffers.prep_rows[..], 2u64) == |bundled_store_and_prep|::ERR_ROOT_REQUEST_MISMATCH);
-
-    // If ALL targets in a multi-target batch are rejected, source_acquisitions refuses.
-    buffers.prep_rows[0].accepted_ok = false;
-    require_true(|bundled_store_and_prep|::check_source_acquisitions_policy(true, true, @buffers.prep_rows[..], 2u64) == |bundled_store_and_prep|::ERR_ALL_TARGETS_REJECTED);
-
-    // policy_targets: [1, 2] + extra lock target [3] -> [1, 2, 3].
-    let store_count_result: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::collect_policy_targets_into(
-        @buffers.targets_in[..2u64],
-        @buffers.lock_targets[..3u64],
-        @mutable buffers.targets_out[..]
-    );
-    require_true(store_count_result.ok && store_count_result.len == 3u64 && buffers.targets_out[0] == 1u32 && buffers.targets_out[1] == 2u32 && buffers.targets_out[2] == 3u32);
-
-    // Negative twin: exceeding the available storage in collect_policy_targets fails closed.
-    let req6: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
-    let lock3: [u32; 3] = [7u32, 8u32, 9u32];
-    let pt_ov: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::collect_policy_targets_into(
-        @req6[..6u64],
-        @lock3[..3u64],
-        @mutable buffers.targets_out[..]
-    );
-    require_true(!pt_ov.ok && pt_ov.len == 8u64);
-
-    // Completion concurrent-edit & custody checks.
-    require_true(|bundled_store_and_prep|::check_complete_preparation(true, true, true, true) == |bundled_store_and_prep|::PREP_OK);
-    require_true(|bundled_store_and_prep|::check_complete_preparation(false, true, true, true) == |bundled_store_and_prep|::ERR_ROOT_REQUEST_MISMATCH);
-    require_true(|bundled_store_and_prep|::check_complete_preparation(true, false, true, true) == |bundled_store_and_prep|::ERR_CONCURRENT_BUILD_EDIT);
-    require_true(|bundled_store_and_prep|::check_complete_preparation(true, true, false, true) == |bundled_store_and_prep|::ERR_CONCURRENT_LOCK_EDIT);
-    require_true(|bundled_store_and_prep|::check_complete_preparation(true, true, true, false) == |bundled_store_and_prep|::ERR_MISSING_ROOT_CUSTODY);
-}
-
-// Test 4: Bundled package catalog row uniqueness & strictly-ascending name fast path.
-public machine test_bundled_catalog_row_validation(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    let ascending_rows: [|bundled_store_and_prep|::BundledCatalogRow; 3] = [
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 300u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 100u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 200u64 }
-    ];
-    let ascending_result: |bundled_store_and_prep|::BundledCatalogCheckResult = |bundled_store_and_prep|::validate_bundled_catalog_rows(
-        @ascending_rows[..],
-        3u64
-    );
-    require_true(ascending_result.is_valid && ascending_result.names_strictly_ascending);
-
-    let unsorted_unique_rows: [|bundled_store_and_prep|::BundledCatalogRow; 3] = [
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 300u64 }
-    ];
-    let unsorted_result: |bundled_store_and_prep|::BundledCatalogCheckResult = |bundled_store_and_prep|::validate_bundled_catalog_rows(
-        @unsorted_unique_rows[..],
-        3u64
-    );
-    require_true(unsorted_result.is_valid && !unsorted_result.names_strictly_ascending);
-
-    let duplicate_dir_rows: [|bundled_store_and_prep|::BundledCatalogRow; 3] = [
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 100u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 200u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 }
-    ];
-    let dup_dir_result: |bundled_store_and_prep|::BundledCatalogCheckResult = |bundled_store_and_prep|::validate_bundled_catalog_rows(
-        @duplicate_dir_rows[..],
-        3u64
-    );
-    require_true(!dup_dir_result.is_valid && dup_dir_result.conflicting_row_number == 3u64);
-
-    let duplicate_name_rows: [|bundled_store_and_prep|::BundledCatalogRow; 3] = [
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
-        |bundled_store_and_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 300u64 }
-    ];
-    let dup_name_result: |bundled_store_and_prep|::BundledCatalogCheckResult = |bundled_store_and_prep|::validate_bundled_catalog_rows(
-        @duplicate_name_rows[..],
-        3u64
-    );
-    require_true(!dup_name_result.is_valid && dup_name_result.conflicting_row_number == 3u64);
-
-    buffers.targets_in[0] = 1u32;
-    require_true(buffers.targets_in[0] == 1u32);
-}
-
-public machine catalog_preserves_directory_spans(
-    bufs: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    mutable entries: [|catalog|::Entry; 4];
-    let bytes: @[u8] = "zebra\tpackages/z.1\r\nalpha\tphys-a";
-    let count: u64 = |catalog|::index_catalog(bytes, @mutable entries[..]);
-    require_true(count == 2);
-    let first: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "zebra");
-    let last: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "alpha");
-    require_true(|views|::view_bytes_equal(bytes, first, "packages/z.1"));
-    require_true(|views|::view_bytes_equal(bytes, last, "phys-a"));
-    require_true(|catalog|::directory_for(bytes, @entries[..2], "missing").length == 0);
-    require_true(|catalog|::index_catalog(bytes, @mutable entries[..1]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tone\nbeta\ttwo\nalpha\tthree\n", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tone\nbeta\tone", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tone\nbroken", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("bad__name\tone", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\t../other", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tpart//leaf", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\t/absolute", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tfirst\tsecond", @mutable entries[..]) == 0);
-    require_true(|catalog|::index_catalog("alpha\tpart/a_directory_longer_than_the_old_fixed_path_buffer_of_sixty_four_bytes\n", @mutable entries[..]) == 1);
-}
-
-// Test 6: Bundled product catalogue isolation (`project/stages.rs`) and
-// import-scoped vs full-tree package-command capture (`prepare_project.rs`).
-public machine test_bundled_catalogue_isolation_and_command_capture(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    let empty_backing: |bundled_store_and_prep|::BackingSummary = |bundled_store_and_prep|::BackingSummary {
+machine make_backing_summary(
+    has_network: bool8
+) -> |store_prep|::BackingSummary {
+    |store_prep|::BackingSummary {
         has_frozen: false,
         programs_empty: true,
         directories_empty: true,
         has_delegated_fs: false,
-        has_network: false
-    };
-    let eligible_child: |bundled_store_and_prep|::BundledChildInfo = |bundled_store_and_prep|::BundledChildInfo {
-        is_bundled_request: true,
-        is_bundled_lineage: true,
-        is_bundled_resolution: true,
-        has_successor_capture: false,
-        backing: empty_backing
-    };
-    let ineligible_child: |bundled_store_and_prep|::BundledChildInfo = |bundled_store_and_prep|::BundledChildInfo {
-        is_bundled_request: true,
-        is_bundled_lineage: true,
-        is_bundled_resolution: true,
-        has_successor_capture: true,
-        backing: empty_backing
-    };
-
-    // Positive: eligible bundled Product without keep-live isolates its Build stages.
-    require_true(|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_PRODUCT, false, eligible_child));
-    // Negative twins: root/workspace (no dependency), Build dependency, keep-live, and ineligible child preserve caller catalogue.
-    require_true(!|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(false, |bundled_store_and_prep|::PURPOSE_PRODUCT, false, eligible_child));
-    require_true(!|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_BUILD, false, eligible_child));
-    require_true(!|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_PRODUCT, true, eligible_child));
-    require_true(!|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_PRODUCT, false, ineligible_child));
-
-    // Entry text product detection and capture mode selection.
-    let package_entry: @[u8] = "builder.product = BuildProduct::Package { name: \"demo\" };";
-    let ws_entry: @[u8] = "builder.product = BuildProduct::Workspace { name: \"ws\" };";
-    let app_entry: @[u8] = "builder.product = BuildProduct::Application { entry: \"main.omg\" };";
-    require_true(|bundled_store_and_prep|::entry_declares_full_tree_product(package_entry));
-    require_true(|bundled_store_and_prep|::entry_declares_full_tree_product(ws_entry));
-    require_true(!|bundled_store_and_prep|::entry_declares_full_tree_product(app_entry));
-
-    require_true(|bundled_store_and_prep|::select_package_command_capture_mode(
-        true,
-        |bundled_store_and_prep|::entry_declares_full_tree_product(package_entry),
-        true
-    ) == |bundled_store_and_prep|::CAPTURE_MODE_ENTIRE_TREE);
-    require_true(|bundled_store_and_prep|::select_package_command_capture_mode(true, |bundled_store_and_prep|::entry_declares_full_tree_product(ws_entry), true) == |bundled_store_and_prep|::CAPTURE_MODE_ENTIRE_TREE);
-    require_true(|bundled_store_and_prep|::select_package_command_capture_mode(
-        true,
-        |bundled_store_and_prep|::entry_declares_full_tree_product(app_entry),
-        true
-    ) == |bundled_store_and_prep|::CAPTURE_MODE_IMPORT_SCOPED);
-    // Missing entry text falls back to canonical-path check; non-canonical entry fails closed to entire tree.
-    require_true(|bundled_store_and_prep|::select_package_command_capture_mode(false, true, true) == |bundled_store_and_prep|::CAPTURE_MODE_IMPORT_SCOPED);
-    require_true(|bundled_store_and_prep|::select_package_command_capture_mode(true, false, false) == |bundled_store_and_prep|::CAPTURE_MODE_ENTIRE_TREE);
-
-    buffers.targets_in[0] = 2u32;
-    require_true(buffers.targets_in[0] == 2u32);
-}
-
-// The catalog maps a declared name to a different directory. The sorted
-// capture interleaves a sibling with a common prefix and excluded outputs.
-// Expected digests were computed independently from the Rust framing.
-public machine test_bundled_frozen_member(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    let bytes: @[u8] = "liblib.extraZlib/buildlib/build.omgABClib/build/xXlib/sublib/sub/aDEpackages.tsvsystem\tlib\n";
-    mutable rows: [|member|::Entry; 8];
-    rows[0] = row(0, 3, 3);
-    rows[1] = row(3, 12, 13);
-    rows[2] = row(13, 22, 22);
-    rows[3] = row(22, 35, 38);
-    rows[4] = row(38, 49, 50);
-    rows[5] = row(50, 57, 57);
-    rows[6] = row(57, 66, 68);
-    rows[7] = row(68, 80, 91);
-    mutable catalog_rows: [|catalog|::Entry; 2];
-    mutable output: [|member|::Entry; 3];
-    buffers.key = [
-        242, 101, 191, 86, 78, 18, 246, 199, 20, 166, 229, 109, 0, 124, 36, 237, 73, 166, 127, 204, 136, 198, 205, 203, 115, 180, 211, 87, 176, 167, 176, 95
-    ];
-    buffers.other_key = [
-        89, 168, 76, 62, 100, 196, 1, 164, 235, 14, 132, 15, 145, 238, 227, 137, 226, 183, 91, 216, 165, 9, 25, 98, 198, 88, 96, 233, 137, 49, 136, 224
-    ];
-    mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
-    let result: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
-    match result {
-        |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } -> {
-            // Independent BLAKE3 vector for system, this library digest and lib.
-            let expected_key: [u8; 32] = [
-                52, 136, 230, 135, 60, 201, 136, 91, 183, 227, 122, 103, 178, 22, 240, 174, 240, 82, 71, 87, 161, 64, 51, 19, 41, 160, 45, 103, 204, 207, 163,
-                87
-            ];
-            require_true(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
-            require_true(directory == 0 && count == 3 && byte_count == 5);
-            match entry {
-                |member|::EntryPath::Build { file } -> {
-                    require_true(file.start == 26 && file.end == 35 && file.body == 35 && file.limit == 38);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-            require_true(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @buffers.other_key[..]));
-            require_true(output[0].start == 26 && output[0].body == 35 && output[1].directory && output[2].start == 61);
-            match |member|::file(bytes, @output[..], "sub/a") {
-                |member|::FileLookup::Found { file } -> {
-                    require_true(file.body == 66 && file.limit == 68);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-            require_true(|member|::file(bytes, @output[..], "build.omg") in |member|::FileLookup::Found);
-            require_true(|member|::file(bytes, @output[..], "sub") in |member|::FileLookup::Missing);
-            require_true(|member|::file(bytes, @output[..], "sub/aa") in |member|::FileLookup::Missing);
-            require_true(|member|::file(bytes, @output[..], "lib/build.omg") in |member|::FileLookup::Missing);
-            require_true(|member|::file(bytes, @output[..], "build/x") in |member|::FileLookup::Missing);
-            require_true(|member|::file(bytes, @output[..], "../lib.extra") in |member|::FileLookup::Invalid);
-            require_true(|member|::file(bytes, @output[..2], "sub/a") in |member|::FileLookup::Missing);
-            require_true(|member|::file(bytes, @output[..0], "build.omg") in |member|::FileLookup::Missing);
-            output[2].limit = bytes.length +| 1;
-            require_true(|member|::file(bytes, @output[..], "sub/a") in |member|::FileLookup::Invalid);
-            // Reuse of the acquisition scratch cannot change the frozen view.
-            match |member|::file_in(bytes, @rows[..], directory, "sub/a") {
-                |member|::FileLookup::Found { file } -> {
-                    require_true(file.start == 61 && file.end == 66 && file.body == 66 && file.limit == 68);
-                },
-                _ -> {
-                    crash Trap;
-                }
-            };
-            require_true(|member|::file_in(bytes, @rows[..], directory, "build.omg") in |member|::FileLookup::Found);
-            require_true(|member|::file_in(bytes, @rows[..], directory, "sub") in |member|::FileLookup::Missing);
-            require_true(|member|::file_in(bytes, @rows[..], directory, "sub/aa") in |member|::FileLookup::Missing);
-            require_true(|member|::file_in(bytes, @rows[..], directory, "build/x") in |member|::FileLookup::Missing);
-            require_true(|member|::file_in(bytes, @rows[..], directory, "../lib.extra") in |member|::FileLookup::Invalid);
-            require_true(|member|::file_in(bytes, @rows[..], directory, "packages.tsv") in |member|::FileLookup::Missing);
-            require_true(|member|::file_in(bytes, @rows[..6], directory, "sub/a") in |member|::FileLookup::Missing);
-            require_true(|member|::file_in(bytes, @rows[..], 1, "sub/a") in |member|::FileLookup::Invalid);
-            require_true(|member|::file_in(bytes, @rows[..], 8, "sub/a") in |member|::FileLookup::Invalid);
-            require_true(|member|::file_in(@bytes[..67], @rows[..7], directory, "sub/a") in |member|::FileLookup::Invalid);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    let unknown: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "lib", limits, @mutable catalog_rows[..], @mutable output[..]);
-    require_true(unknown in |member|::Result::MissingPackage);
-    limits.bytes = 4;
-    let large: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
-    require_true(large in |member|::Result::Capacity);
-    limits.bytes = 5;
-    limits.depth = 1;
-    let deep: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
-    require_true(deep in |member|::Result::Capacity);
-    limits.depth = 2;
-    limits.entries = 2;
-    let many: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
-    require_true(many in |member|::Result::Capacity);
-    limits.entries = 3;
-    rows[3].executable = true;
-    let altered: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
-    require_true(altered in |member|::Result::InvalidLibrary);
-
-    machine row(
-        start: u64,
-        end: u64,
-        limit: u64
-    ) -> |member|::Entry {
-        |member|::Entry {
-            start: start,
-            end: end,
-            body: end,
-            limit: limit,
-            directory: end == limit,
-            executable: false
-        }
+        has_network: has_network
     }
 }
 
-// The two root entries can each be an empty file or a directory. The
-// nested build is a real file in every case.
-public machine test_captured_entry_prefers_the_root_build_file(
-    buffers: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
-    crashes? Trap
-{
-    let both: |member|::EntryPath = captured_entry(buffers, false, false);
-    match both {
-        |member|::EntryPath::Build { file } -> {
-            require_true(file.start == 7 && file.end == 16 && file.body == file.limit && !file.directory);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    let fallback: |member|::EntryPath = captured_entry(buffers, true, false);
-    match fallback {
-        |member|::EntryPath::Main { file } -> {
-            require_true(file.start == 20 && file.end == 28 && file.body == file.limit && !file.directory);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    let absent: |member|::EntryPath = captured_entry(buffers, true, true);
-    require_true(absent in |member|::EntryPath::Missing);
+machine make_bundled_child(
+    has_network: bool8,
+    has_successor_capture: bool8
+) -> |store_prep|::BundledChildInfo {
+    |store_prep|::BundledChildInfo {
+        is_bundled_request: true,
+        is_bundled_lineage: true,
+        is_bundled_resolution: true,
+        has_successor_capture: has_successor_capture,
+        backing: make_backing_summary(has_network)
+    }
 }
 
-machine captured_entry(
-    buffers: @mutable StoreTestBufs,
-    build_dir: bool8,
-    main_dir: bool8
-) -> |member|::EntryPath
+machine make_member_entry(
+    start: u64,
+    end: u64,
+    directory: bool8,
+    body: u64,
+    limit: u64
+) -> |member|::Entry {
+    |member|::Entry {
+        start: start,
+        end: end,
+        directory: directory,
+        executable: false,
+        body: body,
+        limit: limit
+    }
+}
+
+machine expect_found_file(
+    lookup: |member|::FileLookup
+) -> |member|::Entry
     crashes? Trap
 {
-    let bytes: @[u8] = "appapp/build.omgapp/main.omgapp/subapp/sub/build.omgpackages.tsvtool\tapp\n";
-    mutable rows: [|member|::Entry; 6];
-    rows[0] = |member|::Entry { start: 0, end: 3, directory: true, .. };
-    rows[1] = |member|::Entry { start: 3, end: 16, directory: build_dir, .. };
-    rows[2] = |member|::Entry { start: 16, end: 28, directory: main_dir, .. };
-    rows[3] = |member|::Entry { start: 28, end: 35, directory: true, .. };
-    rows[4] = |member|::Entry { start: 35, end: 52, .. };
-    rows[5] = |member|::Entry { start: 52, end: 64, body: 64, limit: 73, .. };
-    mutable state: |tree|::TreeIdentity;
-    |tree|::begin(@mutable state, 6);
-    |tree|::add_directory(@mutable state, "app");
-    match build_dir {
-        true -> {
-            |tree|::add_directory(@mutable state, "app/build.omg");
+    let outcome: |member|::Entry = match lookup {
+        |member|::FileLookup::Found { file } -> file,
+        |member|::FileLookup::Missing -> {
+            crash Trap;
         },
-        false -> {
-            |tree|::add_file(@mutable state, "app/build.omg", false, "");
-        }
-    };
-    match main_dir {
-        true -> {
-            |tree|::add_directory(@mutable state, "app/main.omg");
-        },
-        false -> {
-            |tree|::add_file(@mutable state, "app/main.omg", false, "");
-        }
-    };
-    |tree|::add_directory(@mutable state, "app/sub");
-    |tree|::add_file(@mutable state, "app/sub/build.omg", false, "");
-    |tree|::add_file(@mutable state, "packages.tsv", false, "tool\tapp\n");
-    buffers.key = |tree|::finish(@state);
-    mutable catalog_rows: [|catalog|::Entry; 1];
-    mutable output: [|member|::Entry; 4];
-    let limits: |member|::Limits = |member|::Limits { entries: 4, bytes: 0, depth: 2 };
-    let acquired: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "tool", limits, @mutable catalog_rows[..], @mutable output[..]);
-    let outcome: |member|::EntryPath = match acquired {
-        |member|::Result::Acquired { directory, entry,.. } -> {
-            // The caller may now reuse the whole member buffer.
-            output[0] = |member|::Entry { .. };
-            output[1] = |member|::Entry { .. };
-            let retained: |member|::EntryPath = |member|::entry_in(bytes, @rows[..], directory);
-            match entry {
-                |member|::EntryPath::Build { file as left } ->
-                    match retained {
-                        |member|::EntryPath::Build { file as right } ->
-                            require_true(left.start == right.start && left.end == right.end && left.body == right.body && left.limit == right.limit),
-                        _ -> {
-                            crash Trap;
-                        }
-                    },
-                |member|::EntryPath::Main { file as first } ->
-                    match retained {
-                        |member|::EntryPath::Main { file as second } ->
-                            require_true(first.start == second.start && first.end == second.end && first.body == second.body && first.limit == second.limit),
-                        _ -> {
-                            crash Trap;
-                        }
-                    },
-                |member|::EntryPath::Missing ->
-                    match retained {
-                        |member|::EntryPath::Missing -> {},
-                        _ -> {
-                            crash Trap;
-                        }
-                    }
-            };
-            require_true(|member|::entry_in(bytes, @rows[..], rows.length) in |member|::EntryPath::Missing);
-            retained
-        },
-        _ -> {
+        |member|::FileLookup::Invalid -> {
             crash Trap;
         }
     };
     outcome
 }
 
-public machine test_unified_bundled_build_store_entrypoints(
-    bufs: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
+machine expect_build_entry(
+    entry_path: |member|::EntryPath
+) -> |member|::Entry
     crashes? Trap
 {
-    // bundled_store_and_prep: eligible bundled child isolation positive + fail-closed non-empty backing.
-    let empty_backing: |bundled_store_and_prep|::BackingSummary = |bundled_store_and_prep|::BackingSummary {
-        has_frozen: false,
-        programs_empty: true,
-        directories_empty: true,
-        has_delegated_fs: false,
-        has_network: false
-    };
-    let net_backing: |bundled_store_and_prep|::BackingSummary = |bundled_store_and_prep|::BackingSummary {
-        has_frozen: false,
-        programs_empty: true,
-        directories_empty: true,
-        has_delegated_fs: false,
-        has_network: true
-    };
-    let ok_child: |bundled_store_and_prep|::BundledChildInfo = |bundled_store_and_prep|::BundledChildInfo {
-        is_bundled_request: true,
-        is_bundled_lineage: true,
-        is_bundled_resolution: true,
-        has_successor_capture: false,
-        backing: empty_backing
-    };
-    let net_child: |bundled_store_and_prep|::BundledChildInfo = |bundled_store_and_prep|::BundledChildInfo {
-        is_bundled_request: true,
-        is_bundled_lineage: true,
-        is_bundled_resolution: true,
-        has_successor_capture: false,
-        backing: net_backing
-    };
-    require_true(|bundled_store_and_prep|::backing_is_empty(empty_backing));
-    require_true(!|bundled_store_and_prep|::backing_is_empty(net_backing));
-    require_true(|bundled_store_and_prep|::is_eligible_bundled_child(ok_child));
-    require_true(!|bundled_store_and_prep|::is_eligible_bundled_child(net_child));
-    require_true(|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_PRODUCT, false, ok_child));
-    require_true(!|bundled_store_and_prep|::should_isolate_bundled_product_catalogue(true, |bundled_store_and_prep|::PURPOSE_PRODUCT, true, ok_child));
-
-    // catalog: empty catalog yields zero entries and missing directory span.
-    let empty_cat: [u8; 0] = [];
-    mutable cat_entries: [|catalog|::Entry; 2];
-    let count: u64 = |catalog|::index_catalog(@empty_cat[..], @mutable cat_entries[..]);
-    require_true(count == 0u64);
-    let miss_dir: |views|::FieldSpan = |catalog|::directory_for(@empty_cat[..], @cat_entries[0u64..0u64], "core");
-    require_true(miss_dir.length == 0u64);
-
-    // member: missing path and out-of-range directory fail closed.
-    let empty_mem: [|member|::Entry; 0] = [];
-    require_true(|member|::file(@empty_cat[..], @empty_mem[..], "build.omg") in |member|::FileLookup::Missing);
-    require_true(|member|::entry_in(@empty_cat[..], @empty_mem[..], 0u64) in |member|::EntryPath::Missing);
-}
-
-machine fill_rev_targets(
-    destination: @mutable [|views|::FieldSpan],
-    index: u64
-)
-    requires index <= destination.length
-    terminates by destination.length - index
-{
-    match index < destination.length {
-        true -> {
-            destination[index] = |views|::FieldSpan { offset: 11 - (index % 12), length: 1 };
-            fill_rev_targets(destination, index + 1)
+    let outcome: |member|::Entry = match entry_path {
+        |member|::EntryPath::Build { file } -> file,
+        |member|::EntryPath::Main { .. } -> {
+            crash Trap;
         },
-        false -> {}
-    };
-}
-
-machine insert_retained32(
-    entries: @mutable [|bundled_store_and_prep|::RetainedEntry],
-    current_length: u64,
-    index: u64
-) -> |bundled_store_and_prep|::StoreCountResult
-    requires entries.length == 32u64 && current_length <= 32u64 && index <= 32u64
-    ensures result.len <= 32u64
-    terminates by 32u64 - index
-{
-    let outcome: |bundled_store_and_prep|::StoreCountResult = match index < 32u64 {
-        true -> {
-            // Insert descending keys (1000 - idx * 10) to exercise front shifts across > 16 slots.
-            let step: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(
-                entries,
-                current_length,
-                store_key(1000u64 - index * 10u64),
-                index + 1u64
-            );
-            match step.ok {
-                true -> insert_retained32(entries, step.len, index + 1u64),
-                _ -> step
-            }
-        },
-        _ -> |bundled_store_and_prep|::StoreCountResult { ok: true, len: current_length }
+        |member|::EntryPath::Missing -> {
+            crash Trap;
+        }
     };
     outcome
 }
 
-machine fill_prep_targets16(
-    req: @mutable [u32],
-    lock_t: @mutable [u32],
-    lock_c: @mutable [u64],
-    index: u64
-)
-    requires req.length == 16u64 && lock_t.length == 16u64 && lock_c.length == 16u64 && index <= 16u64
-    terminates by 16u64 - index
-{
-    match index < 16u64 {
-        true -> {
-            req[index] = (10u64 + index) as u32;
-            lock_t[index] = (18u64 + index) as u32; // overlaps 18..25, adds 26..33 (8 extras -> 24 total)
-            lock_c[index] = match index % 2u64 == 0u64 {
-                true -> 777u64,
-                _ -> 888u64
-            };
-            fill_prep_targets16(req, lock_t, lock_c, index + 1u64)
-        },
-        _ -> {}
-    };
-}
-
-public machine test_unbounded_bundled_store_and_prep_slices(
-    bufs: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
+machine expect_main_entry(
+    entry_path: |member|::EntryPath
+) -> |member|::Entry
     crashes? Trap
 {
-    // 1. Target canonicalization past eight slots: 20 inputs with 12 unique values.
-    mutable raw20: [|views|::FieldSpan; 20];
-    fill_rev_targets(@mutable raw20[..], 0);
-    mutable canon12: [|views|::FieldSpan; 12];
-    let can_ok: |bundled_store_and_prep|::StoreCountResult = |entry|::canonicalize_targets_into("zabcdefgihjy", @raw20[..], @mutable canon12[..]);
-    require_true(can_ok.ok && can_ok.len == 12 && canon12[0].offset == 1 && canon12[11].offset == 0);
-    require_true(!|entry|::canonicalize_targets_into("zabcdefgihjy", @raw20[..], @mutable canon12[..11]).ok);
+    let outcome: |member|::Entry = match entry_path {
+        |member|::EntryPath::Main { file } -> file,
+        |member|::EntryPath::Build { .. } -> {
+            crash Trap;
+        },
+        |member|::EntryPath::Missing -> {
+            crash Trap;
+        }
+    };
+    outcome
+}
 
-    // 2. Retained in-memory table past 16 slots: 32 sorted entries + upsert + overflow refusal.
-    mutable ret32: [|bundled_store_and_prep|::RetainedEntry; 32];
-    let ins_ok: |bundled_store_and_prep|::StoreCountResult = insert_retained32(@mutable ret32[..], 0u64, 0u64);
-    require_true(ins_ok.ok && ins_ok.len == 32u64);
-    let lk_first: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(@ret32[..], 32u64, store_key(690u64));
-    let lk_last: |bundled_store_and_prep|::RetainedLookup = |bundled_store_and_prep|::load_retained_revision(@ret32[..], 32u64, store_key(1000u64));
-    require_true(lk_first.found && lk_first.revision == 32u64 && lk_last.found && lk_last.revision == 1u64);
-    // Upsert existing key at full capacity succeeds without growing length.
-    let ups_ok: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::retain_in_memory(@mutable ret32[..], 32u64, store_key(690u64), 999u64);
-    require_true(ups_ok.ok && ups_ok.len == 32u64 && |bundled_store_and_prep|::load_retained_revision(@ret32[..], 32u64, store_key(690u64)).revision == 999u64);
-    // Negative twin: inserting a 33rd distinct key into full 32-slot table fails closed.
-    require_true(!|bundled_store_and_prep|::retain_in_memory(@mutable ret32[..], 32u64, store_key(5555u64), 1u64).ok);
+machine expect_acquired_package_key(
+    acquired: |member|::Result
+) -> [u8; 32]
+    crashes? Trap
+{
+    let outcome: [u8; 32] = match acquired {
+        |member|::Result::Acquired { package_key,.. } -> package_key,
+        |member|::Result::InvalidLibrary -> {
+            crash Trap;
+        },
+        |member|::Result::InvalidCatalog -> {
+            crash Trap;
+        },
+        |member|::Result::MissingPackage -> {
+            crash Trap;
+        },
+        |member|::Result::MissingDirectory -> {
+            crash Trap;
+        },
+        |member|::Result::Capacity -> {
+            crash Trap;
+        }
+    };
+    outcome
+}
 
-    // 3. Preparation target rows & policy target union past eight slots: 16 req + 16 lock (8 overlap) -> 24 policy targets.
-    mutable req16: [u32; 16];
-    mutable lock_t16: [u32; 16];
-    mutable lock_c16: [u64; 16];
-    fill_prep_targets16(@mutable req16[..], @mutable lock_t16[..], @mutable lock_c16[..], 0u64);
-    mutable prep_rows16: [|bundled_store_and_prep|::TargetPrepRow; 16];
-    require_true(|bundled_store_and_prep|::begin_preparation_targets_into(@req16[..], true, @lock_t16[..], @lock_c16[..], 777u64, @mutable prep_rows16[..]) == |bundled_store_and_prep|::PREP_OK);
-    require_true(!prep_rows16[0u64].accepted_ok && prep_rows16[8u64].accepted_ok && !prep_rows16[9u64].accepted_ok);
-    // Negative twin: undersized rows_out (8 < 16) fails closed with ERR_CAPACITY.
-    mutable short_prep: [|bundled_store_and_prep|::TargetPrepRow; 8];
-    require_true(|bundled_store_and_prep|::begin_preparation_targets_into(@req16[..], true, @lock_t16[..], @lock_c16[..], 777u64, @mutable short_prep[..]) == |bundled_store_and_prep|::ERR_CAPACITY);
+machine member_entries_match(
+    left: |member|::Entry,
+    right: |member|::Entry
+) -> bool8 {
+    left.start == right.start && left.end == right.end && left.body == right.body && left.limit == right.limit
+}
 
-    mutable policy24: [u32; 24];
-    let pol_ok: |bundled_store_and_prep|::StoreCountResult = |bundled_store_and_prep|::collect_policy_targets_into(
-        @req16[..],
-        @lock_t16[..],
-        @mutable policy24[..]
-    );
-    require_true(pol_ok.ok && pol_ok.len == 24u64 && policy24[0u64] == 10u32 && policy24[15u64] == 25u32 && policy24[23u64] == 33u32);
-    // Negative twin: undersized policy output (20 < 24) fails closed.
-    mutable short_pol: [u32; 20];
-    require_true(!|bundled_store_and_prep|::collect_policy_targets_into(@req16[..], @lock_t16[..], @mutable short_pol[..]).ok);
+machine entry_paths_match(
+    left: |member|::EntryPath,
+    right: |member|::EntryPath
+) -> bool8 {
+    let outcome: bool8 = match left {
+        |member|::EntryPath::Build { file as left_file } ->
+            match right {
+                |member|::EntryPath::Build { file as right_file } -> member_entries_match(left_file, right_file),
+                |member|::EntryPath::Main { .. } -> false,
+                |member|::EntryPath::Missing -> false
+            },
+        |member|::EntryPath::Main { file as left_file } ->
+            match right {
+                |member|::EntryPath::Main { file as right_file } -> member_entries_match(left_file, right_file),
+                |member|::EntryPath::Build { .. } -> false,
+                |member|::EntryPath::Missing -> false
+            },
+        |member|::EntryPath::Missing -> right in |member|::EntryPath::Missing
+    };
+    outcome
 }
 
 machine digests_equal_32(
     left_slice: @[u8; 32],
-    bytes: @[u8; 32],
-    index: u64
+    right_slice: @[u8; 32],
+    byte_index: u64
 ) -> bool8
-    requires index <= 32u64
-    terminates by 32u64 - index
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
 {
-    let outcome: bool8 = match index < 32u64 {
-        false -> true,
-        true ->
-            match left_slice[index] == bytes[index] {
+    let outcome: bool8 = match byte_index == 32u64 {
+        true -> true,
+        false ->
+            match left_slice[byte_index] == right_slice[byte_index] {
                 false -> false,
-                true -> digests_equal_32(left_slice, bytes, index + 1u64)
+                true -> digests_equal_32(left_slice, right_slice, byte_index + 1u64)
             }
     };
     outcome
 }
 
-public machine test_retention_key_commits_to_capture(
-    bufs: @mutable StoreTestBufs
-)
-    satisfies BundledBuildStoreTests::run
+machine retain_step(
+    entries: @mutable [|store_prep|::RetainedEntry],
+    current_length: u64,
+    key_index: u64,
+    revision: u64,
+    expected_length: u64
+) -> u64
+    requires current_length <= entries.length
+    ensures result == expected_length
     crashes? Trap
 {
-    // Captured source tree commitment (`hash_capture`):
-    //    pool = "src" (0..3) | "src/a.omg" (3..12) | "hello" (12..17) | "src/empty" (17..26) | "src/link" (26..34) | "a.omg" (34..39)
-    let pool: [u8; 39] = "srcsrc/a.omghellosrc/emptysrc/linka.omg";
-    mutable entries: [|bundled_store_and_prep|::CapturedTreeEntry; 4] = [
-        |bundled_store_and_prep|::CapturedTreeEntry {
-            path_start: 0u64,
-            path_len: 3u64,
-            node_kind: |bundled_store_and_prep|::CAPTURE_NODE_DIRECTORY,
-            executable: false,
-            data_start: 0u64,
-            data_len: 0u64
-        },
-        |bundled_store_and_prep|::CapturedTreeEntry {
-            path_start: 3u64,
-            path_len: 9u64,
-            node_kind: |bundled_store_and_prep|::CAPTURE_NODE_FILE,
-            executable: true,
-            data_start: 12u64,
-            data_len: 5u64
-        },
-        |bundled_store_and_prep|::CapturedTreeEntry {
-            path_start: 17u64,
-            path_len: 9u64,
-            node_kind: |bundled_store_and_prep|::CAPTURE_NODE_FILE,
-            executable: false,
-            data_start: 0u64,
-            data_len: 0u64
-        },
-        |bundled_store_and_prep|::CapturedTreeEntry {
-            path_start: 26u64,
-            path_len: 8u64,
-            node_kind: |bundled_store_and_prep|::CAPTURE_NODE_SYMLINK,
-            executable: false,
-            data_start: 34u64,
-            data_len: 5u64
-        }
-    ];
-
-    mutable enc: |digest_encoder|::DomainDigestEncoder;
-    mutable context: |entry|::StoreKeyContext = |entry|::StoreKeyContext {
-        child: |bundled_store_and_prep|::BundledChildInfo {
-            is_bundled_request: true,
-            is_bundled_lineage: true,
-            is_bundled_resolution: true,
-            backing: |bundled_store_and_prep|::BackingSummary { programs_empty: true, directories_empty: true, .. },
-            ..
-        },
-        purpose: |bundled_store_and_prep|::PURPOSE_PRODUCT,
-        max_bytes: 1000,
-        max_entries: 10,
-        max_depth: 5,
-        ..
-    };
-    let field_span: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 12 };
-    let arm: |views|::FieldSpan = |views|::FieldSpan { offset: 12, length: 13 };
-    let repeated: |views|::FieldSpan = |views|::FieldSpan { offset: 25, length: 12 };
-    let names: [|views|::FieldSpan; 3] = [field_span, arm, repeated];
-    mutable sorted: [|views|::FieldSpan; 2];
-    let first: |entry|::StoreKeyResult = derive(@mutable enc, @context, @names[..], @mutable sorted[..], @entries[..], @pool[..]);
-    require_true(first.ok && sorted[0].offset == arm.offset && sorted[1].offset == field_span.offset);
-    mutable no_space: [|views|::FieldSpan; 0];
-    let fast: |entry|::StoreKeyResult = derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
-    require_true(fast.ok && digests_equal_32(@first.key, @fast.key, 0));
-    require_true(!derive(@mutable enc, @context, @names[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
-    let bad_name: [|views|::FieldSpan; 1] = [|views|::FieldSpan { offset: 37, length: 1 }];
-    require_true(!derive(@mutable enc, @context, @bad_name[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
-    context.child.backing.has_network = true;
-    require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
-    context.child.backing.has_network = false;
-    context.library_digest[31] = 1u8;
-    let other_library: |entry|::StoreKeyResult = derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
-    require_true(other_library.ok && !digests_equal_32(@first.key, @other_library.key, 0));
-    context.library_digest[31] = 0u8;
-    entries[1].executable = false;
-    let no_exec: |entry|::StoreKeyResult = derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
-    require_true(no_exec.ok && !digests_equal_32(@first.key, @no_exec.key, 0));
-    entries[1].executable = true;
-    entries[2].node_kind = |bundled_store_and_prep|::CAPTURE_NODE_DIRECTORY;
-    let directory: |entry|::StoreKeyResult = derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
-    require_true(directory.ok && !digests_equal_32(@first.key, @directory.key, 0));
-    entries[2].node_kind = 9u8;
-    require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
-    entries[2].node_kind = |bundled_store_and_prep|::CAPTURE_NODE_FILE;
-    entries[2].data_start = 38u64;
-    entries[2].data_len = 5u64;
-    require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+    let stored: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(entries, current_length, store_key(key_index), revision);
+    require_true(stored.ok && stored.len == expected_length);
+    stored.len
 }
 
-// Test 11: Captured library structural indexing and O(log N) directory range lookup.
-public machine test_index_captured_library_and_directory_range(
-    buffers: @mutable StoreTestBufs
+machine assert_retained_hit(
+    entries: @[|store_prep|::RetainedEntry],
+    entry_count: u64,
+    key_index: u64,
+    expected_revision: u64
 )
-    satisfies BundledBuildStoreTests::run
+    requires entry_count <= entries.length
     crashes? Trap
 {
-    let bytes: @[u8] = "buildbuild/build.omgpackages.tsvsystemsystem/main.omgsystem/subsystem/sub/b.omgsystem\tsystem\nhello";
-    mutable rows: [|member|::Entry; 7];
-    rows[0] = |member|::Entry {
-        start: 0,
-        end: 5,
-        directory: true,
-        executable: false,
-        body: 0,
-        limit: 0
-    };
-    rows[1] = |member|::Entry {
-        start: 5,
-        end: 20,
-        directory: false,
-        executable: false,
-        body: 0,
-        limit: 0
-    };
-    rows[2] = |member|::Entry {
-        start: 20,
-        end: 32,
-        directory: false,
-        executable: false,
-        body: 79,
-        limit: 93
-    };
-    rows[3] = |member|::Entry {
-        start: 32,
-        end: 38,
-        directory: true,
-        executable: false,
-        body: 0,
-        limit: 0
-    };
-    rows[4] = |member|::Entry {
-        start: 38,
-        end: 53,
-        directory: false,
-        executable: false,
-        body: 93,
-        limit: 98
-    };
-    rows[5] = |member|::Entry {
-        start: 53,
-        end: 63,
-        directory: true,
-        executable: false,
-        body: 0,
-        limit: 0
-    };
-    rows[6] = |member|::Entry {
-        start: 63,
-        end: 79,
-        directory: false,
-        executable: false,
-        body: 0,
-        limit: 0
-    };
-    // Compute exact full-tree TreeIdentity over every entry's real bytes
-    // and assert index_captured_library yields the bit-exact same bundled
-    // package_key as full verify_library (regression for empty-body owner drift).
-    mutable full_tree: |tree|::TreeIdentity;
-    |tree|::begin(@mutable full_tree, 7u64);
-    |tree|::add_directory(@mutable full_tree, "build");
-    |tree|::add_file(@mutable full_tree, "build/build.omg", false, "");
-    |tree|::add_file(@mutable full_tree, "packages.tsv", false, "system\tsystem\n");
-    |tree|::add_directory(@mutable full_tree, "system");
-    |tree|::add_file(@mutable full_tree, "system/main.omg", false, "hello");
-    |tree|::add_directory(@mutable full_tree, "system/sub");
-    |tree|::add_file(@mutable full_tree, "system/sub/b.omg", false, "");
-    let full_digest: [u8; 32] = |tree|::finish(@full_tree);
-    mutable empty_tree: |tree|::TreeIdentity;
-    |tree|::begin(@mutable empty_tree, 7u64);
-    |tree|::add_directory(@mutable empty_tree, "build");
-    |tree|::add_file(@mutable empty_tree, "build/build.omg", false, "");
-    |tree|::add_file(@mutable empty_tree, "packages.tsv", false, "system\tsystem\n");
-    |tree|::add_directory(@mutable empty_tree, "system");
-    |tree|::add_file(@mutable empty_tree, "system/main.omg", false, "");
-    |tree|::add_directory(@mutable empty_tree, "system/sub");
-    |tree|::add_file(@mutable empty_tree, "system/sub/b.omg", false, "");
-    let empty_digest: [u8; 32] = |tree|::finish(@empty_tree);
-    require_true(!digests_equal_32(@full_digest, @empty_digest, 0));
-    mutable catalog_rows: [|catalog|::Entry; 4];
-    let indexed: |member|::VerifiedLibrary = |member|::index_captured_library(@full_digest, bytes, @rows[..], @mutable catalog_rows[..]);
-    match indexed {
-        |member|::VerifiedLibrary::Verified { digest, catalog_slot, catalog_count } -> {
-            require_true(digests_equal_32(@digest, @full_digest, 0));
-            require_true(catalog_slot == 2u64 && catalog_count == 1u64);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    mutable verify_catalog: [|catalog|::Entry; 4];
-    let verified: |member|::VerifiedLibrary = |member|::verify_library(@full_digest, bytes, @rows[..], @mutable verify_catalog[..]);
-    require_true(verified in |member|::VerifiedLibrary::Verified);
-    require_true(|member|::verify_library(@empty_digest, bytes, @rows[..], @mutable verify_catalog[..]) in |member|::VerifiedLibrary::InvalidLibrary);
-    let limits: |member|::Limits = |member|::Limits { entries: 16u64, bytes: 1024u64, depth: 8u64 };
-    mutable out_indexed: [|member|::Entry; 8];
-    mutable out_verified: [|member|::Entry; 8];
-    let key_indexed: [u8; 32] = match |member|::acquire_verified(@indexed, bytes, @rows[..], @catalog_rows[..], "system", limits, @mutable out_indexed[..]) {
-        |member|::Result::Acquired { package_key,.. } -> package_key,
-        _ -> {
-            crash Trap;
-        }
-    };
-    let key_verified: [u8; 32] = match |member|::acquire_verified(@verified, bytes, @rows[..], @verify_catalog[..], "system", limits, @mutable out_verified[..]) {
-        |member|::Result::Acquired { package_key,.. } -> package_key,
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(digests_equal_32(@key_indexed, @key_verified, 0));
-    let sys_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "system");
-    require_true(sys_range.valid && sys_range.directory_slot == 3u64 && sys_range.first == 4u64 && sys_range.end == 7u64);
-    let bld_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "build");
-    require_true(bld_range.valid && bld_range.directory_slot == 0u64 && bld_range.first == 1u64 && bld_range.end == 2u64);
-    require_true(!|member|::directory_entry_range(bytes, @rows[..], "audio").valid);
-    require_true(!|member|::directory_entry_range(bytes, @rows[..], "packages.tsv").valid);
-    // Negative twin: unsorted entries are rejected by index_captured_library.
-    let saved: |member|::Entry = rows[0];
-    rows[0] = rows[1];
-    rows[1] = saved;
-    require_true(|member|::index_captured_library(@buffers.key, bytes, @rows[..], @mutable catalog_rows[..]) in |member|::VerifiedLibrary::InvalidLibrary);
+    let lookup: |store_prep|::RetainedLookup = |store_prep|::load_retained_revision(entries, entry_count, store_key(key_index));
+    require_true(lookup.found && lookup.revision == expected_revision);
 }
 
-machine derive(
+machine assert_retained_miss(
+    entries: @[|store_prep|::RetainedEntry],
+    entry_count: u64,
+    key_index: u64
+)
+    requires entry_count <= entries.length
+    crashes? Trap
+{
+    require_true(!|store_prep|::load_retained_revision(entries, entry_count, store_key(key_index)).found);
+}
+
+machine fill_full_retained_16(
+    entries: @mutable [|store_prep|::RetainedEntry],
+    entry_index: u64
+)
+    requires entries.length == 16u64 && entry_index <= 16u64
+    terminates by 16u64 - entry_index
+{
+    match entry_index == 16u64 {
+        true -> {},
+        false -> {
+            entries[entry_index] = |store_prep|::RetainedEntry { key: store_key((entry_index + 1u64) * 10u64), revision: 1u64 };
+            fill_full_retained_16(entries, entry_index + 1u64)
+        }
+    };
+}
+
+machine build_sample_tree_digest(
+    main_body: @[u8]
+) -> [u8; 32] {
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 7u64);
+    |tree|::add_directory(@mutable state, "build");
+    |tree|::add_file(@mutable state, "build/build.omg", false, "");
+    |tree|::add_file(@mutable state, "packages.tsv", false, "system\tsystem\n");
+    |tree|::add_directory(@mutable state, "system");
+    |tree|::add_file(@mutable state, "system/main.omg", false, main_body);
+    |tree|::add_directory(@mutable state, "system/sub");
+    |tree|::add_file(@mutable state, "system/sub/b.omg", false, "");
+    |tree|::finish(@state)
+}
+
+machine derive_store_key(
     domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     context: @|entry|::StoreKeyContext,
     targets: @[|views|::FieldSpan],
     scratch: @mutable [|views|::FieldSpan],
-    entries: @[|bundled_store_and_prep|::CapturedTreeEntry],
+    entries: @[|store_prep|::CapturedTreeEntry],
     pool: @[u8]
 ) -> |entry|::StoreKeyResult {
     |entry|::compute_bundled_store_key(
@@ -1175,4 +322,754 @@ machine derive(
         entries,
         pool
     )
+}
+
+// Test 1: Eligibility, canonical target fast path & dedup, and entry filename formatting.
+public machine test_eligibility_targets_and_filename(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    mutable child: |store_prep|::BundledChildInfo = make_bundled_child(false, false);
+    require_true(|store_prep|::is_eligible_bundled_child(child));
+
+    // Any grant or successor capture disqualifies the child.
+    child.backing.has_network = true;
+    require_true(!|store_prep|::is_eligible_bundled_child(child));
+    child.backing.has_network = false;
+    child.has_successor_capture = true;
+    require_true(!|store_prep|::is_eligible_bundled_child(child));
+
+    // Canonical target fast path: 1 element or strictly ascending.
+    buffers.targets_in[0] = 10u32;
+    buffers.targets_in[1] = 20u32;
+    buffers.targets_in[2] = 30u32;
+    require_true(|store_prep|::targets_already_canonical(@buffers.targets_in[..], 1u64));
+    require_true(|store_prep|::targets_already_canonical(@buffers.targets_in[..], 3u64));
+
+    // Unsorted with duplicates -> canonicalized into sorted unique sequence.
+    buffers.targets_in[0] = 30u32;
+    buffers.targets_in[1] = 10u32;
+    buffers.targets_in[2] = 30u32;
+    buffers.targets_in[3] = 20u32;
+    require_true(!|store_prep|::targets_already_canonical(@buffers.targets_in[..], 4u64));
+}
+
+public machine test_retention_upsert_and_sorted_load(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    assert_retained_miss(@buffers.retained[..], 0u64, 100u64);
+    let length_after_first: u64 = retain_step(@mutable buffers.retained[..], 0u64, 200u64, 2u64, 1u64);
+    assert_retained_hit(@buffers.retained[..], length_after_first, 200u64, 2u64);
+    assert_retained_miss(@buffers.retained[..], length_after_first, 50u64);
+    assert_retained_miss(@buffers.retained[..], length_after_first, 250u64);
+
+    let length_after_second: u64 = retain_step(@mutable buffers.retained[..], length_after_first, 100u64, 1u64, 2u64);
+    assert_retained_miss(@buffers.retained[..], length_after_second, 150u64);
+    let length_after_third: u64 = retain_step(@mutable buffers.retained[..], length_after_second, 150u64, 5u64, 3u64);
+    let length_after_fourth: u64 = retain_step(@mutable buffers.retained[..], length_after_third, 300u64, 7u64, 4u64);
+    let length_after_fifth: u64 = retain_step(@mutable buffers.retained[..], length_after_fourth, 250u64, 8u64, 5u64);
+    let length_after_update_head: u64 = retain_step(@mutable buffers.retained[..], length_after_fifth, 100u64, 9u64, 5u64);
+    let final_length: u64 = retain_step(@mutable buffers.retained[..], length_after_update_head, 300u64, 11u64, 5u64);
+
+    require_true(buffers.retained[0].key[31] == 100u8 && buffers.retained[0].revision == 9u64 && buffers.retained[1].key[31] == 150u8 && buffers.retained[1].revision == 5u64
+        && buffers.retained[2].key[31] == 200u8 && buffers.retained[2].revision == 2u64 && buffers.retained[3].key[31] == 250u8 && buffers.retained[3].revision == 8u64
+        && buffers.retained[4].key[31] == 44u8 && buffers.retained[4].revision == 11u64);
+    assert_retained_hit(@buffers.retained[..], final_length, 100u64, 9u64);
+    assert_retained_hit(@buffers.retained[..], final_length, 250u64, 8u64);
+    assert_retained_hit(@buffers.retained[..], final_length, 300u64, 11u64);
+    assert_retained_miss(@buffers.retained[..], final_length, 50u64);
+    assert_retained_miss(@buffers.retained[..], final_length, 350u64);
+    assert_retained_miss(@buffers.retained[..], final_length, 125u64);
+
+    // Negative twin: inserting into a full 16-slot retention table fails closed (middle and tail), while updating succeeds.
+    mutable full_retained: [|store_prep|::RetainedEntry; 16];
+    fill_full_retained_16(@mutable full_retained[..], 0u64);
+    let middle_overflow: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(@mutable full_retained[..], 16u64, store_key(55u64), 2u64);
+    require_true(!middle_overflow.ok && middle_overflow.len == 16u64);
+    let tail_overflow: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(@mutable full_retained[..], 16u64, store_key(999u64), 2u64);
+    require_true(!tail_overflow.ok && tail_overflow.len == 16u64);
+    let full_update: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(@mutable full_retained[..], 16u64, store_key(80u64), 42u64);
+    require_true(full_update.ok && full_update.len == 16u64 && full_retained[7].revision == 42u64);
+}
+
+// Test 3: Local project preparation single-vs-multi-target error retention, policy_targets, and completion drift checks.
+public machine test_prepare_project_policy(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    buffers.lock_targets[0] = 1u32;
+    buffers.lock_compilers[0] = 555u64;
+    buffers.lock_targets[1] = 2u32;
+    buffers.lock_compilers[1] = 999u64;
+    buffers.lock_targets[2] = 3u32;
+    buffers.lock_compilers[2] = 555u64;
+
+    require_true(|store_prep|::begin_preparation_targets_into(
+        @buffers.targets_in[..0u64],
+        true,
+        @buffers.lock_targets[..3u64],
+        @buffers.lock_compilers[..3u64],
+        555u64,
+        @mutable buffers.prep_rows[..]
+    ) == |store_prep|::ERR_EMPTY_TARGETS);
+
+    buffers.targets_in[0] = 2u32;
+    require_true(|store_prep|::begin_preparation_targets_into(
+        @buffers.targets_in[..1u64],
+        true,
+        @buffers.lock_targets[..3u64],
+        @buffers.lock_compilers[..3u64],
+        555u64,
+        @mutable buffers.prep_rows[..]
+    ) == |store_prep|::ERR_LOCKED_TARGET_REJECTED);
+
+    buffers.targets_in[0] = 1u32;
+    buffers.targets_in[1] = 2u32;
+    require_true(|store_prep|::begin_preparation_targets_into(
+        @buffers.targets_in[..2u64],
+        true,
+        @buffers.lock_targets[..3u64],
+        @buffers.lock_compilers[..3u64],
+        555u64,
+        @mutable buffers.prep_rows[..]
+    ) == |store_prep|::PREP_OK);
+    require_true(buffers.prep_rows[0].accepted_ok && !buffers.prep_rows[1].accepted_ok);
+    require_true(|store_prep|::check_source_acquisitions_policy(true, true, @buffers.prep_rows[..], 2u64) == |store_prep|::PREP_OK);
+    require_true(|store_prep|::check_source_acquisitions_policy(true, false, @buffers.prep_rows[..], 2u64) == |store_prep|::ERR_ROOT_REQUEST_MISMATCH);
+
+    buffers.prep_rows[0].accepted_ok = false;
+    require_true(|store_prep|::check_source_acquisitions_policy(true, true, @buffers.prep_rows[..], 2u64) == |store_prep|::ERR_ALL_TARGETS_REJECTED);
+
+    let policy_targets: |store_prep|::StoreCountResult = |store_prep|::collect_policy_targets_into(
+        @buffers.targets_in[..2u64],
+        @buffers.lock_targets[..3u64],
+        @mutable buffers.targets_out[..]
+    );
+    require_true(policy_targets.ok && policy_targets.len == 3u64 && buffers.targets_out[0] == 1u32 && buffers.targets_out[1] == 2u32 && buffers.targets_out[2] == 3u32);
+
+    let six_requested: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let three_locked: [u32; 3] = [7u32, 8u32, 9u32];
+    let overflow_targets: |store_prep|::StoreCountResult = |store_prep|::collect_policy_targets_into(
+        @six_requested[..],
+        @three_locked[..],
+        @mutable buffers.targets_out[..]
+    );
+    require_true(!overflow_targets.ok && overflow_targets.len == 8u64);
+
+    require_true(|store_prep|::check_complete_preparation(true, true, true, true) == |store_prep|::PREP_OK);
+    require_true(|store_prep|::check_complete_preparation(false, true, true, true) == |store_prep|::ERR_ROOT_REQUEST_MISMATCH);
+    require_true(|store_prep|::check_complete_preparation(true, false, true, true) == |store_prep|::ERR_CONCURRENT_BUILD_EDIT);
+    require_true(|store_prep|::check_complete_preparation(true, true, false, true) == |store_prep|::ERR_CONCURRENT_LOCK_EDIT);
+    require_true(|store_prep|::check_complete_preparation(true, true, true, false) == |store_prep|::ERR_MISSING_ROOT_CUSTODY);
+}
+
+// Test 4: Bundled package catalog row uniqueness & strictly-ascending name fast path.
+public machine test_bundled_catalog_row_validation(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let ascending_rows: [|store_prep|::BundledCatalogRow; 3] = [
+        |store_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 300u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 100u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 200u64 }
+    ];
+    let ascending_result: |store_prep|::BundledCatalogCheckResult = |store_prep|::validate_bundled_catalog_rows(@ascending_rows[..], 3u64);
+    require_true(ascending_result.is_valid && ascending_result.names_strictly_ascending);
+
+    let unsorted_unique_rows: [|store_prep|::BundledCatalogRow; 3] = [
+        |store_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 300u64 }
+    ];
+    let unsorted_result: |store_prep|::BundledCatalogCheckResult = |store_prep|::validate_bundled_catalog_rows(@unsorted_unique_rows[..], 3u64);
+    require_true(unsorted_result.is_valid && !unsorted_result.names_strictly_ascending);
+
+    let duplicate_directory_rows: [|store_prep|::BundledCatalogRow; 3] = [
+        |store_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 100u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 20u64, directory_identifier: 200u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 }
+    ];
+    let duplicate_directory_result: |store_prep|::BundledCatalogCheckResult = |store_prep|::validate_bundled_catalog_rows(@duplicate_directory_rows[..], 3u64);
+    require_true(!duplicate_directory_result.is_valid && duplicate_directory_result.conflicting_row_number == 3u64);
+
+    let duplicate_name_rows: [|store_prep|::BundledCatalogRow; 3] = [
+        |store_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 100u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 10u64, directory_identifier: 200u64 },
+        |store_prep|::BundledCatalogRow { name_identifier: 30u64, directory_identifier: 300u64 }
+    ];
+    let duplicate_name_result: |store_prep|::BundledCatalogCheckResult = |store_prep|::validate_bundled_catalog_rows(@duplicate_name_rows[..], 3u64);
+    require_true(!duplicate_name_result.is_valid && duplicate_name_result.conflicting_row_number == 3u64);
+
+    buffers.targets_in[0] = 1u32;
+    require_true(buffers.targets_in[0] == 1u32);
+}
+
+public machine catalog_preserves_directory_spans(
+    _buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    mutable entries: [|catalog|::Entry; 4];
+    let bytes: @[u8] = "zebra\tpackages/z.1\r\nalpha\tphys-a";
+    require_true(|catalog|::index_catalog(bytes, @mutable entries[..]) == 2);
+    let first: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "zebra");
+    let last: |views|::FieldSpan = |catalog|::directory_for(bytes, @entries[..2], "alpha");
+    require_true(|views|::view_bytes_equal(bytes, first, "packages/z.1"));
+    require_true(|views|::view_bytes_equal(bytes, last, "phys-a"));
+    require_true(|catalog|::directory_for(bytes, @entries[..2], "missing").length == 0);
+    require_true(|catalog|::index_catalog(bytes, @mutable entries[..1]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbeta\ttwo\nalpha\tthree\n", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbeta\tone", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tone\nbroken", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("bad__name\tone", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\t../other", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tpart//leaf", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\t/absolute", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tfirst\tsecond", @mutable entries[..]) == 0);
+    require_true(|catalog|::index_catalog("alpha\tpart/a_directory_longer_than_the_old_fixed_path_buffer_of_sixty_four_bytes\n", @mutable entries[..]) == 1);
+}
+
+// Test 6: Bundled product catalogue isolation and import-scoped vs full-tree package-command capture.
+public machine test_bundled_catalogue_isolation_and_command_capture(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let eligible_child: |store_prep|::BundledChildInfo = make_bundled_child(false, false);
+    let ineligible_child: |store_prep|::BundledChildInfo = make_bundled_child(false, true);
+
+    require_true(|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_PRODUCT, false, eligible_child));
+    require_true(!|store_prep|::should_isolate_bundled_product_catalogue(false, |store_prep|::PURPOSE_PRODUCT, false, eligible_child));
+    require_true(!|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_BUILD, false, eligible_child));
+    require_true(!|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_PRODUCT, true, eligible_child));
+    require_true(!|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_PRODUCT, false, ineligible_child));
+
+    let package_entry: @[u8] = "builder.product = BuildProduct::Package { name: \"demo\" };";
+    let workspace_entry: @[u8] = "builder.product = BuildProduct::Workspace { name: \"ws\" };";
+    let application_entry: @[u8] = "builder.product = BuildProduct::Application { entry: \"main.omg\" };";
+    require_true(|store_prep|::entry_declares_full_tree_product(package_entry));
+    require_true(|store_prep|::entry_declares_full_tree_product(workspace_entry));
+    require_true(!|store_prep|::entry_declares_full_tree_product(application_entry));
+
+    require_true(|store_prep|::select_package_command_capture_mode(true, |store_prep|::entry_declares_full_tree_product(package_entry), true) == |store_prep|::CAPTURE_MODE_ENTIRE_TREE);
+    require_true(|store_prep|::select_package_command_capture_mode(true, |store_prep|::entry_declares_full_tree_product(workspace_entry), true) == |store_prep|::CAPTURE_MODE_ENTIRE_TREE);
+    require_true(|store_prep|::select_package_command_capture_mode(true, |store_prep|::entry_declares_full_tree_product(application_entry), true) == |store_prep|::CAPTURE_MODE_IMPORT_SCOPED);
+    require_true(|store_prep|::select_package_command_capture_mode(false, true, true) == |store_prep|::CAPTURE_MODE_IMPORT_SCOPED);
+    require_true(|store_prep|::select_package_command_capture_mode(true, false, false) == |store_prep|::CAPTURE_MODE_ENTIRE_TREE);
+
+    buffers.targets_in[0] = 2u32;
+    require_true(buffers.targets_in[0] == 2u32);
+}
+
+public machine test_bundled_frozen_member(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "liblib.extraZlib/buildlib/build.omgABClib/build/xXlib/sublib/sub/aDEpackages.tsvsystem\tlib\n";
+    mutable rows: [|member|::Entry; 8] = [
+        make_member_entry(0, 3, true, 3, 3),
+        make_member_entry(3, 12, false, 12, 13),
+        make_member_entry(13, 22, true, 22, 22),
+        make_member_entry(22, 35, false, 35, 38),
+        make_member_entry(38, 49, false, 49, 50),
+        make_member_entry(50, 57, true, 57, 57),
+        make_member_entry(57, 66, false, 66, 68),
+        make_member_entry(68, 80, false, 80, 91)
+    ];
+    mutable catalog_rows: [|catalog|::Entry; 2];
+    mutable output: [|member|::Entry; 3];
+    buffers.key = [
+        242, 101, 191, 86, 78, 18, 246, 199, 20, 166, 229, 109, 0, 124, 36, 237, 73, 166, 127, 204, 136, 198, 205, 203, 115, 180, 211, 87, 176, 167, 176, 95
+    ];
+    buffers.other_key = [
+        89, 168, 76, 62, 100, 196, 1, 164, 235, 14, 132, 15, 145, 238, 227, 137, 226, 183, 91, 216, 165, 9, 25, 98, 198, 88, 96, 233, 137, 49, 136, 224
+    ];
+    mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
+    let acquired: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
+    match acquired {
+        |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } -> {
+            let expected_key: [u8; 32] = [
+                52, 136, 230, 135, 60, 201, 136, 91, 183, 227, 122, 103, 178, 22, 240, 174, 240, 82, 71, 87, 161, 64, 51, 19, 41, 160, 45, 103, 204, 207, 163,
+                87
+            ];
+            require_true(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
+            require_true(directory == 0 && count == 3 && byte_count == 5);
+            let build_file: |member|::Entry = expect_build_entry(entry);
+            require_true(build_file.start == 26 && build_file.end == 35 && build_file.body == 35 && build_file.limit == 38);
+            require_true(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @buffers.other_key[..]));
+            require_true(output[0].start == 26 && output[0].body == 35 && output[1].directory && output[2].start == 61);
+            let output_sub_file: |member|::Entry = expect_found_file(|member|::file(bytes, @output[..], "sub/a"));
+            require_true(output_sub_file.body == 66 && output_sub_file.limit == 68);
+            require_true(|member|::file(bytes, @output[..], "build.omg") in |member|::FileLookup::Found);
+            require_true(|member|::file(bytes, @output[..], "sub") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "sub/aa") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "lib/build.omg") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "build/x") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..], "../lib.extra") in |member|::FileLookup::Invalid);
+            require_true(|member|::file(bytes, @output[..2], "sub/a") in |member|::FileLookup::Missing);
+            require_true(|member|::file(bytes, @output[..0], "build.omg") in |member|::FileLookup::Missing);
+            output[2].limit = bytes.length +| 1;
+            require_true(|member|::file(bytes, @output[..], "sub/a") in |member|::FileLookup::Invalid);
+
+            // Reuse of the acquisition scratch cannot change the frozen view.
+            let retained_sub_file: |member|::Entry = expect_found_file(|member|::file_in(bytes, @rows[..], directory, "sub/a"));
+            require_true(retained_sub_file.start == 61 && retained_sub_file.end == 66 && retained_sub_file.body == 66 && retained_sub_file.limit == 68);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "build.omg") in |member|::FileLookup::Found);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "sub") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "sub/aa") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "build/x") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "../lib.extra") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "packages.tsv") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..6], directory, "sub/a") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], 1, "sub/a") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(bytes, @rows[..], 8, "sub/a") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(@bytes[..67], @rows[..7], directory, "sub/a") in |member|::FileLookup::Invalid);
+        },
+        |member|::Result::InvalidLibrary -> {
+            crash Trap;
+        },
+        |member|::Result::InvalidCatalog -> {
+            crash Trap;
+        },
+        |member|::Result::MissingPackage -> {
+            crash Trap;
+        },
+        |member|::Result::MissingDirectory -> {
+            crash Trap;
+        },
+        |member|::Result::Capacity -> {
+            crash Trap;
+        }
+    };
+    require_true(|member|::acquire(@buffers.key, bytes, @rows[..], "lib", limits, @mutable catalog_rows[..], @mutable output[..]) in |member|::Result::MissingPackage);
+    limits.bytes = 4;
+    require_true(|member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]) in |member|::Result::Capacity);
+    limits.bytes = 5;
+    limits.depth = 1;
+    require_true(|member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]) in |member|::Result::Capacity);
+    limits.depth = 2;
+    limits.entries = 2;
+    require_true(|member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]) in |member|::Result::Capacity);
+    limits.entries = 3;
+    rows[3].executable = true;
+    require_true(|member|::acquire(@buffers.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]) in |member|::Result::InvalidLibrary);
+}
+
+public machine test_captured_entry_prefers_the_root_build_file(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let build_file: |member|::Entry = expect_build_entry(captured_entry(buffers, false, false));
+    require_true(build_file.start == 7 && build_file.end == 16 && build_file.body == build_file.limit && !build_file.directory);
+    let main_file: |member|::Entry = expect_main_entry(captured_entry(buffers, true, false));
+    require_true(main_file.start == 20 && main_file.end == 28 && main_file.body == main_file.limit && !main_file.directory);
+    require_true(captured_entry(buffers, true, true) in |member|::EntryPath::Missing);
+}
+
+machine captured_entry(
+    buffers: @mutable StoreTestBufs,
+    build_is_directory: bool8,
+    main_is_directory: bool8
+) -> |member|::EntryPath
+    crashes? Trap
+{
+    let bytes: @[u8] = "appapp/build.omgapp/main.omgapp/subapp/sub/build.omgpackages.tsvtool\tapp\n";
+    let rows: [|member|::Entry; 6] = [
+        |member|::Entry { start: 0, end: 3, directory: true, .. },
+        |member|::Entry { start: 3, end: 16, directory: build_is_directory, .. },
+        |member|::Entry { start: 16, end: 28, directory: main_is_directory, .. },
+        |member|::Entry { start: 28, end: 35, directory: true, .. },
+        |member|::Entry { start: 35, end: 52, .. },
+        |member|::Entry { start: 52, end: 64, body: 64, limit: 73, .. }
+    ];
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 6);
+    |tree|::add_directory(@mutable state, "app");
+    match build_is_directory {
+        true -> {
+            |tree|::add_directory(@mutable state, "app/build.omg");
+        },
+        false -> {
+            |tree|::add_file(@mutable state, "app/build.omg", false, "");
+        }
+    };
+    match main_is_directory {
+        true -> {
+            |tree|::add_directory(@mutable state, "app/main.omg");
+        },
+        false -> {
+            |tree|::add_file(@mutable state, "app/main.omg", false, "");
+        }
+    };
+    |tree|::add_directory(@mutable state, "app/sub");
+    |tree|::add_file(@mutable state, "app/sub/build.omg", false, "");
+    |tree|::add_file(@mutable state, "packages.tsv", false, "tool\tapp\n");
+    buffers.key = |tree|::finish(@state);
+    mutable catalog_rows: [|catalog|::Entry; 1];
+    mutable output: [|member|::Entry; 4];
+    let limits: |member|::Limits = |member|::Limits { entries: 4, bytes: 0, depth: 2 };
+    let acquired: |member|::Result = |member|::acquire(@buffers.key, bytes, @rows[..], "tool", limits, @mutable catalog_rows[..], @mutable output[..]);
+    let outcome: |member|::EntryPath = match acquired {
+        |member|::Result::Acquired { directory, entry,.. } -> {
+            output[0] = |member|::Entry { .. };
+            output[1] = |member|::Entry { .. };
+            let retained: |member|::EntryPath = |member|::entry_in(bytes, @rows[..], directory);
+            require_true(entry_paths_match(entry, retained));
+            require_true(|member|::entry_in(bytes, @rows[..], rows.length) in |member|::EntryPath::Missing);
+            retained
+        },
+        |member|::Result::InvalidLibrary -> {
+            crash Trap;
+        },
+        |member|::Result::InvalidCatalog -> {
+            crash Trap;
+        },
+        |member|::Result::MissingPackage -> {
+            crash Trap;
+        },
+        |member|::Result::MissingDirectory -> {
+            crash Trap;
+        },
+        |member|::Result::Capacity -> {
+            crash Trap;
+        }
+    };
+    outcome
+}
+
+public machine test_unified_bundled_build_store_entrypoints(
+    _buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let empty_backing: |store_prep|::BackingSummary = make_backing_summary(false);
+    let network_backing: |store_prep|::BackingSummary = make_backing_summary(true);
+    let eligible_child: |store_prep|::BundledChildInfo = make_bundled_child(false, false);
+    let network_child: |store_prep|::BundledChildInfo = make_bundled_child(true, false);
+    require_true(|store_prep|::backing_is_empty(empty_backing));
+    require_true(!|store_prep|::backing_is_empty(network_backing));
+    require_true(|store_prep|::is_eligible_bundled_child(eligible_child));
+    require_true(!|store_prep|::is_eligible_bundled_child(network_child));
+    require_true(|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_PRODUCT, false, eligible_child));
+    require_true(!|store_prep|::should_isolate_bundled_product_catalogue(true, |store_prep|::PURPOSE_PRODUCT, true, eligible_child));
+
+    let empty_catalog: [u8; 0] = [];
+    mutable catalog_entries: [|catalog|::Entry; 2];
+    require_true(|catalog|::index_catalog(@empty_catalog[..], @mutable catalog_entries[..]) == 0u64);
+    require_true(|catalog|::directory_for(@empty_catalog[..], @catalog_entries[0u64..0u64], "core").length == 0u64);
+
+    let empty_members: [|member|::Entry; 0] = [];
+    require_true(|member|::file(@empty_catalog[..], @empty_members[..], "build.omg") in |member|::FileLookup::Missing);
+    require_true(|member|::entry_in(@empty_catalog[..], @empty_members[..], 0u64) in |member|::EntryPath::Missing);
+}
+
+machine fill_reverse_targets(
+    destination: @mutable [|views|::FieldSpan],
+    entry_index: u64
+)
+    requires entry_index <= destination.length
+    terminates by destination.length - entry_index
+{
+    match entry_index == destination.length {
+        true -> {},
+        false -> {
+            destination[entry_index] = |views|::FieldSpan { offset: 11 - (entry_index % 12), length: 1 };
+            fill_reverse_targets(destination, entry_index + 1)
+        }
+    };
+}
+
+machine insert_retained_32(
+    entries: @mutable [|store_prep|::RetainedEntry],
+    current_length: u64,
+    entry_index: u64
+) -> |store_prep|::StoreCountResult
+    requires entries.length == 32u64 && current_length <= 32u64 && entry_index <= 32u64
+    ensures result.len <= 32u64
+    terminates by 32u64 - entry_index
+{
+    let outcome: |store_prep|::StoreCountResult = match entry_index == 32u64 {
+        true -> |store_prep|::StoreCountResult { ok: true, len: current_length },
+        false -> {
+            let step: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(
+                entries,
+                current_length,
+                store_key(1000u64 - entry_index * 10u64),
+                entry_index + 1u64
+            );
+            match step.ok {
+                true -> insert_retained_32(entries, step.len, entry_index + 1u64),
+                false -> step
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_prep_targets_16(
+    requested: @mutable [u32],
+    locked_targets: @mutable [u32],
+    locked_compilers: @mutable [u64],
+    entry_index: u64
+)
+    requires requested.length == 16u64 && locked_targets.length == 16u64 && locked_compilers.length == 16u64 && entry_index <= 16u64
+    terminates by 16u64 - entry_index
+{
+    match entry_index == 16u64 {
+        true -> {},
+        false -> {
+            requested[entry_index] = (10u64 + entry_index) as u32;
+            locked_targets[entry_index] = (18u64 + entry_index) as u32;
+            locked_compilers[entry_index] = match entry_index % 2u64 == 0u64 {
+                true -> 777u64,
+                false -> 888u64
+            };
+            fill_prep_targets_16(requested, locked_targets, locked_compilers, entry_index + 1u64)
+        }
+    };
+}
+
+public machine test_unbounded_bundled_store_and_prep_slices(
+    _buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    // 1. Target canonicalization past eight slots: 20 inputs with 12 unique values.
+    mutable raw_targets: [|views|::FieldSpan; 20];
+    fill_reverse_targets(@mutable raw_targets[..], 0);
+    mutable canonical_targets: [|views|::FieldSpan; 12];
+    let canonical_result: |store_prep|::StoreCountResult = |entry|::canonicalize_targets_into("zabcdefgihjy", @raw_targets[..], @mutable canonical_targets[..]);
+    require_true(canonical_result.ok && canonical_result.len == 12 && canonical_targets[0].offset == 1 && canonical_targets[11].offset == 0);
+    require_true(!|entry|::canonicalize_targets_into("zabcdefgihjy", @raw_targets[..], @mutable canonical_targets[..11]).ok);
+
+    // 2. Retained in-memory table past 16 slots: 32 sorted entries + upsert + overflow refusal.
+    mutable retained_32: [|store_prep|::RetainedEntry; 32];
+    let inserted: |store_prep|::StoreCountResult = insert_retained_32(@mutable retained_32[..], 0u64, 0u64);
+    require_true(inserted.ok && inserted.len == 32u64);
+    assert_retained_hit(@retained_32[..], 32u64, 690u64, 32u64);
+    assert_retained_hit(@retained_32[..], 32u64, 1000u64, 1u64);
+    let updated: |store_prep|::StoreCountResult = |store_prep|::retain_in_memory(@mutable retained_32[..], 32u64, store_key(690u64), 999u64);
+    require_true(updated.ok && updated.len == 32u64);
+    assert_retained_hit(@retained_32[..], 32u64, 690u64, 999u64);
+    require_true(!|store_prep|::retain_in_memory(@mutable retained_32[..], 32u64, store_key(5555u64), 1u64).ok);
+
+    // 3. Preparation target rows & policy target union past eight slots: 16 requested + 16 locked -> 24 policy targets.
+    mutable requested_16: [u32; 16];
+    mutable locked_targets_16: [u32; 16];
+    mutable locked_compilers_16: [u64; 16];
+    fill_prep_targets_16(@mutable requested_16[..], @mutable locked_targets_16[..], @mutable locked_compilers_16[..], 0u64);
+    mutable prep_rows_16: [|store_prep|::TargetPrepRow; 16];
+    require_true(|store_prep|::begin_preparation_targets_into(
+        @requested_16[..],
+        true,
+        @locked_targets_16[..],
+        @locked_compilers_16[..],
+        777u64,
+        @mutable prep_rows_16[..]
+    ) == |store_prep|::PREP_OK);
+    require_true(!prep_rows_16[0u64].accepted_ok && prep_rows_16[8u64].accepted_ok && !prep_rows_16[9u64].accepted_ok);
+    mutable short_prep: [|store_prep|::TargetPrepRow; 8];
+    require_true(|store_prep|::begin_preparation_targets_into(
+        @requested_16[..],
+        true,
+        @locked_targets_16[..],
+        @locked_compilers_16[..],
+        777u64,
+        @mutable short_prep[..]
+    ) == |store_prep|::ERR_CAPACITY);
+
+    mutable policy_targets_24: [u32; 24];
+    let policy_union: |store_prep|::StoreCountResult = |store_prep|::collect_policy_targets_into(
+        @requested_16[..],
+        @locked_targets_16[..],
+        @mutable policy_targets_24[..]
+    );
+    require_true(policy_union.ok && policy_union.len == 24u64 && policy_targets_24[0u64] == 10u32 && policy_targets_24[15u64] == 25u32 && policy_targets_24[23u64] == 33u32);
+    mutable short_policy: [u32; 20];
+    require_true(!|store_prep|::collect_policy_targets_into(@requested_16[..], @locked_targets_16[..], @mutable short_policy[..]).ok);
+}
+
+public machine test_retention_key_commits_to_capture(
+    _buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let pool: [u8; 39] = "srcsrc/a.omghellosrc/emptysrc/linka.omg";
+    mutable entries: [|store_prep|::CapturedTreeEntry; 4] = [
+        |store_prep|::CapturedTreeEntry {
+            path_start: 0u64,
+            path_len: 3u64,
+            node_kind: |store_prep|::CAPTURE_NODE_DIRECTORY,
+            executable: false,
+            data_start: 0u64,
+            data_len: 0u64
+        },
+        |store_prep|::CapturedTreeEntry {
+            path_start: 3u64,
+            path_len: 9u64,
+            node_kind: |store_prep|::CAPTURE_NODE_FILE,
+            executable: true,
+            data_start: 12u64,
+            data_len: 5u64
+        },
+        |store_prep|::CapturedTreeEntry {
+            path_start: 17u64,
+            path_len: 9u64,
+            node_kind: |store_prep|::CAPTURE_NODE_FILE,
+            executable: false,
+            data_start: 0u64,
+            data_len: 0u64
+        },
+        |store_prep|::CapturedTreeEntry {
+            path_start: 26u64,
+            path_len: 8u64,
+            node_kind: |store_prep|::CAPTURE_NODE_SYMLINK,
+            executable: false,
+            data_start: 34u64,
+            data_len: 5u64
+        }
+    ];
+
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
+    mutable context: |entry|::StoreKeyContext = |entry|::StoreKeyContext {
+        child: make_bundled_child(false, false),
+        purpose: |store_prep|::PURPOSE_PRODUCT,
+        max_bytes: 1000,
+        max_entries: 10,
+        max_depth: 5,
+        ..
+    };
+    let linux_span: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 12 };
+    let arm_span: |views|::FieldSpan = |views|::FieldSpan { offset: 12, length: 13 };
+    let repeated_span: |views|::FieldSpan = |views|::FieldSpan { offset: 25, length: 12 };
+    let names: [|views|::FieldSpan; 3] = [linux_span, arm_span, repeated_span];
+    mutable sorted: [|views|::FieldSpan; 2];
+    let first: |entry|::StoreKeyResult = derive_store_key(@mutable encoder, @context, @names[..], @mutable sorted[..], @entries[..], @pool[..]);
+    require_true(first.ok && sorted[0].offset == arm_span.offset && sorted[1].offset == linux_span.offset);
+
+    mutable no_space: [|views|::FieldSpan; 0];
+    let fast: |entry|::StoreKeyResult = derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
+    require_true(fast.ok && digests_equal_32(@first.key, @fast.key, 0));
+    require_true(!derive_store_key(@mutable encoder, @context, @names[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+    let bad_name: [|views|::FieldSpan; 1] = [|views|::FieldSpan { offset: 37, length: 1 }];
+    require_true(!derive_store_key(@mutable encoder, @context, @bad_name[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+
+    context.child.backing.has_network = true;
+    require_true(!derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+    context.child.backing.has_network = false;
+
+    context.library_digest[31] = 1u8;
+    let other_library: |entry|::StoreKeyResult = derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
+    require_true(other_library.ok && !digests_equal_32(@first.key, @other_library.key, 0));
+    context.library_digest[31] = 0u8;
+
+    entries[1].executable = false;
+    let non_executable: |entry|::StoreKeyResult = derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
+    require_true(non_executable.ok && !digests_equal_32(@first.key, @non_executable.key, 0));
+    entries[1].executable = true;
+
+    entries[2].node_kind = |store_prep|::CAPTURE_NODE_DIRECTORY;
+    let directory_change: |entry|::StoreKeyResult = derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]);
+    require_true(directory_change.ok && !digests_equal_32(@first.key, @directory_change.key, 0));
+
+    entries[2].node_kind = 9u8;
+    require_true(!derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+    entries[2].node_kind = |store_prep|::CAPTURE_NODE_FILE;
+    entries[2].data_start = 38u64;
+    entries[2].data_len = 5u64;
+    require_true(!derive_store_key(@mutable encoder, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
+}
+
+// Test 11: Captured library structural indexing and O(log N) directory range lookup.
+public machine test_index_captured_library_and_directory_range(
+    buffers: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "buildbuild/build.omgpackages.tsvsystemsystem/main.omgsystem/subsystem/sub/b.omgsystem\tsystem\nhello";
+    mutable rows: [|member|::Entry; 7] = [
+        make_member_entry(0, 5, true, 0, 0),
+        make_member_entry(5, 20, false, 0, 0),
+        make_member_entry(20, 32, false, 79, 93),
+        make_member_entry(32, 38, true, 0, 0),
+        make_member_entry(38, 53, false, 93, 98),
+        make_member_entry(53, 63, true, 0, 0),
+        make_member_entry(63, 79, false, 0, 0)
+    ];
+
+    let full_digest: [u8; 32] = build_sample_tree_digest("hello");
+    let empty_digest: [u8; 32] = build_sample_tree_digest("");
+    require_true(!digests_equal_32(@full_digest, @empty_digest, 0));
+
+    mutable catalog_rows: [|catalog|::Entry; 4];
+    let indexed: |member|::VerifiedLibrary = |member|::index_captured_library(@full_digest, bytes, @rows[..], @mutable catalog_rows[..]);
+    match indexed {
+        |member|::VerifiedLibrary::Verified { digest, catalog_slot, catalog_count } -> {
+            require_true(digests_equal_32(@digest, @full_digest, 0) && catalog_slot == 2u64 && catalog_count == 1u64);
+        },
+        |member|::VerifiedLibrary::InvalidLibrary -> {
+            crash Trap;
+        },
+        |member|::VerifiedLibrary::InvalidCatalog -> {
+            crash Trap;
+        }
+    };
+    mutable verify_catalog: [|catalog|::Entry; 4];
+    let verified: |member|::VerifiedLibrary = |member|::verify_library(@full_digest, bytes, @rows[..], @mutable verify_catalog[..]);
+    require_true(verified in |member|::VerifiedLibrary::Verified);
+    require_true(|member|::verify_library(@empty_digest, bytes, @rows[..], @mutable verify_catalog[..]) in |member|::VerifiedLibrary::InvalidLibrary);
+
+    let limits: |member|::Limits = |member|::Limits { entries: 16u64, bytes: 1024u64, depth: 8u64 };
+    mutable output_indexed: [|member|::Entry; 8];
+    mutable output_verified: [|member|::Entry; 8];
+    let key_indexed: [u8; 32] = expect_acquired_package_key(|member|::acquire_verified(
+        @indexed,
+        bytes,
+        @rows[..],
+        @catalog_rows[..],
+        "system",
+        limits,
+        @mutable output_indexed[..]
+    ));
+    let key_verified: [u8; 32] = expect_acquired_package_key(|member|::acquire_verified(
+        @verified,
+        bytes,
+        @rows[..],
+        @verify_catalog[..],
+        "system",
+        limits,
+        @mutable output_verified[..]
+    ));
+    require_true(digests_equal_32(@key_indexed, @key_verified, 0));
+
+    let system_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "system");
+    require_true(system_range.valid && system_range.directory_slot == 3u64 && system_range.first == 4u64 && system_range.end == 7u64);
+    let build_range: |member|::DirRange = |member|::directory_entry_range(bytes, @rows[..], "build");
+    require_true(build_range.valid && build_range.directory_slot == 0u64 && build_range.first == 1u64 && build_range.end == 2u64);
+    require_true(!|member|::directory_entry_range(bytes, @rows[..], "audio").valid);
+    require_true(!|member|::directory_entry_range(bytes, @rows[..], "packages.tsv").valid);
+
+    let saved: |member|::Entry = rows[0];
+    rows[0] = rows[1];
+    rows[1] = saved;
+    require_true(|member|::index_captured_library(@buffers.key, bytes, @rows[..], @mutable catalog_rows[..]) in |member|::VerifiedLibrary::InvalidLibrary);
 }

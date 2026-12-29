@@ -1,7 +1,7 @@
-use git_pin_policy.omg;
-use subject_validation.omg;
+use git_pin_policy.omg as pins;
+use subject_validation.omg as validation;
 use subject_validation_and_pins.omg as entry;
-use subject_walk.omg;
+use subject_walk.omg as walk;
 
 public trait SubjectValidationAndPinsTests {
     machine run()
@@ -9,11 +9,12 @@ public trait SubjectValidationAndPinsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -21,456 +22,356 @@ machine assert_true(
     }
 }
 
-machine empty_pkg(
-) -> |subject_validation|::SubjectPackageRow {
-    |subject_validation|::SubjectPackageRow {
-        key_id: 0u64,
-        product_authored_count: 0u64,
-        build_authored_count: 0u64
+machine make_selection_spec(
+    request_kind: u64,
+    request_target_id: u64,
+    git_selection_valid: bool8,
+    requester_lineage_kind: u64,
+    requester_lineage_id: u64,
+    requester_resolution_id: u64,
+    selected_name_id: u64,
+    selected_lineage_kind: u64,
+    selected_lineage_id: u64,
+    selected_resolution_kind: u64,
+    selected_resolution_id: u64,
+    selected_navigation: u64
+) -> |validation|::SelectionKindSpec {
+    |validation|::SelectionKindSpec {
+        request_kind: request_kind,
+        request_target_id: request_target_id,
+        git_selection_valid: git_selection_valid,
+        requester_lineage_kind: requester_lineage_kind,
+        requester_lineage_id: requester_lineage_id,
+        requester_resolution_id: requester_resolution_id,
+        selected_name_id: selected_name_id,
+        selected_lineage_kind: selected_lineage_kind,
+        selected_lineage_id: selected_lineage_id,
+        selected_resolution_kind: selected_resolution_kind,
+        selected_resolution_id: selected_resolution_id,
+        selected_nav: selected_navigation
     }
 }
 
-machine empty_edge(
-) -> |subject_validation|::SubjectEdgeRow {
-    |subject_validation|::SubjectEdgeRow {
-        requester_key: 0u64,
-        purpose: 0u64,
-        dependency_index: 0u64,
-        alias_id: 0u64
+machine make_subject_package(
+    key_id: u64,
+    product_authored_count: u64,
+    build_authored_count: u64
+) -> |validation|::SubjectPackageRow {
+    |validation|::SubjectPackageRow {
+        key_id: key_id,
+        product_authored_count: product_authored_count,
+        build_authored_count: build_authored_count
     }
 }
 
-machine empty_git_entry(
-) -> |git_pin_policy|::AcceptedGitEntry {
-    |git_pin_policy|::AcceptedGitEntry {
-        is_git_request: false,
-        locator_id: 0u64,
-        revision_id: 0u64,
-        resolution_is_git: false,
-        commit_id: 0u64,
-        tree_id: 0u64
+machine make_subject_edge(
+    requester_key: u64,
+    purpose: u64,
+    dependency_index: u64,
+    alias_id: u64
+) -> |validation|::SubjectEdgeRow {
+    |validation|::SubjectEdgeRow {
+        requester_key: requester_key,
+        purpose: purpose,
+        dependency_index: dependency_index,
+        alias_id: alias_id
     }
+}
+
+machine make_catalog_row(
+    observer_id: u64,
+    has_preparation: bool8,
+    successor_id: u64,
+    purpose: u64,
+    ordinal: u64,
+    provider_packages: u64,
+    provider_requests: u64
+) -> |validation|::CatalogDependencyRow {
+    |validation|::CatalogDependencyRow {
+        observer_id: observer_id,
+        has_preparation: has_preparation,
+        preparation_ordinal: 0u64,
+        successor_id: successor_id,
+        purpose: purpose,
+        ordinal: ordinal,
+        provider_packages: provider_packages,
+        provider_requests: provider_requests
+    }
+}
+
+machine make_git_entry(
+    locator_id: u64,
+    revision_id: u64,
+    commit_id: u64,
+    tree_id: u64
+) -> |pins|::AcceptedGitEntry {
+    |pins|::AcceptedGitEntry {
+        is_git_request: true,
+        locator_id: locator_id,
+        revision_id: revision_id,
+        resolution_is_git: true,
+        commit_id: commit_id,
+        tree_id: tree_id
+    }
+}
+
+machine make_edge_range(
+    start_edge: u64,
+    end_edge: u64
+) -> |walk|::PackageEdgeRange {
+    |walk|::PackageEdgeRange { start_edge: start_edge, end_edge: end_edge }
+}
+
+machine fill_chain_csr(
+    ranges: @mutable [|walk|::PackageEdgeRange],
+    targets: @mutable [u64],
+    entry_index: u64,
+    count: u64
+)
+    requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index == count {
+        true -> {},
+        false -> {
+            match entry_index + 1u64 < count {
+                true -> {
+                    ranges[entry_index] = make_edge_range(entry_index, entry_index + 1u64);
+                    targets[entry_index] = entry_index + 1u64;
+                },
+                false -> {
+                    ranges[entry_index] = make_edge_range(entry_index, entry_index);
+                }
+            };
+            fill_chain_csr(ranges, targets, entry_index + 1u64, count)
+        }
+    };
+}
+
+machine fill_forty_pins_and_entries(
+    accepted: @mutable [u64],
+    updates: @mutable [u64],
+    entries: @mutable [|pins|::AcceptedGitEntry],
+    entry_index: u64
+)
+    requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && entry_index <= 40u64
+    terminates by 40u64 - entry_index
+{
+    match entry_index == 40u64 {
+        true -> {},
+        false -> {
+            accepted[entry_index] = 100u64 + entry_index;
+            updates[entry_index] = 139u64 - entry_index;
+            entries[entry_index] = make_git_entry(500u64 + entry_index, 600u64 + entry_index, 7000u64 + entry_index, 8000u64 + entry_index);
+            fill_forty_pins_and_entries(accepted, updates, entries, entry_index + 1u64)
+        }
+    };
+}
+
+machine fill_forty_subject_and_catalog(
+    packages: @mutable [|validation|::SubjectPackageRow],
+    edges: @mutable [|validation|::SubjectEdgeRow],
+    catalog_rows: @mutable [|validation|::CatalogDependencyRow],
+    entry_index: u64
+)
+    requires 40u64 <= packages.length && 40u64 <= edges.length && 40u64 <= catalog_rows.length && entry_index <= 40u64
+    terminates by 40u64 - entry_index
+{
+    match entry_index == 40u64 {
+        true -> {},
+        false -> {
+            let package_key: u64 = (entry_index + 1u64) * 10u64;
+            packages[entry_index] = make_subject_package(package_key, 1u64, 0u64);
+            edges[entry_index] = make_subject_edge(package_key, 0u64, 0u64, 2000u64 + entry_index);
+            catalog_rows[entry_index] = make_catalog_row(1u64, true, 99u64, 1u64, entry_index, 1u64, 1u64);
+            fill_forty_subject_and_catalog(packages, edges, catalog_rows, entry_index + 1u64)
+        }
+    };
 }
 
 public machine test_dependency_selection_kind_rules()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    // Bundled request valid vs name mismatch
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_BUNDLED,
-        request_target_id: 10u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        selected_lineage_id: 5u64,
-        selected_resolution_kind: |subject_validation|::RES_BUNDLED,
-        selected_resolution_id: 5u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_OK);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_BUNDLED,
-        request_target_id: 10u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 11u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        selected_lineage_id: 5u64,
-        selected_resolution_kind: |subject_validation|::RES_BUNDLED,
-        selected_resolution_id: 5u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_BUNDLED_MISMATCH);
+    // Bundled request valid vs name mismatch.
+    mutable bundled_spec: |validation|::SelectionKindSpec = make_selection_spec(
+        |validation|::REQ_BUNDLED,
+        10u64,
+        false,
+        |validation|::LINEAGE_WORKSPACE,
+        1u64,
+        1u64,
+        10u64,
+        |validation|::LINEAGE_BUNDLED,
+        5u64,
+        |validation|::RES_BUNDLED,
+        5u64,
+        |validation|::NAV_ROOT
+    );
+    assert_true(|validation|::validate_dependency_selection_kind(bundled_spec) == |validation|::SEL_OK);
+    bundled_spec.selected_name_id = 11u64;
+    assert_true(|validation|::validate_dependency_selection_kind(bundled_spec) == |validation|::SEL_ERR_BUNDLED_MISMATCH);
 
-    // Path inside bundled library: same library ok, cross-library rejected
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        requester_lineage_id: 7u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        selected_lineage_id: 7u64,
-        selected_resolution_kind: |subject_validation|::RES_BUNDLED,
-        selected_resolution_id: 1u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_OK);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        requester_lineage_id: 7u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        selected_lineage_id: 8u64,
-        selected_resolution_kind: |subject_validation|::RES_BUNDLED,
-        selected_resolution_id: 1u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_BUNDLED_PATH_ESCAPED);
+    // Path inside bundled library: same library ok, cross-library or resolution-kind mismatch rejected.
+    mutable bundled_path_spec: |validation|::SelectionKindSpec = make_selection_spec(
+        |validation|::REQ_PATH,
+        0u64,
+        false,
+        |validation|::LINEAGE_BUNDLED,
+        7u64,
+        1u64,
+        10u64,
+        |validation|::LINEAGE_BUNDLED,
+        7u64,
+        |validation|::RES_BUNDLED,
+        1u64,
+        |validation|::NAV_ROOT
+    );
+    assert_true(|validation|::validate_dependency_selection_kind(bundled_path_spec) == |validation|::SEL_OK);
+    bundled_path_spec.selected_lineage_id = 8u64;
+    assert_true(|validation|::validate_dependency_selection_kind(bundled_path_spec) == |validation|::SEL_ERR_BUNDLED_PATH_ESCAPED);
+    bundled_path_spec.selected_lineage_id = 7u64;
+    bundled_path_spec.selected_resolution_kind = |validation|::RES_LOCAL;
+    assert_true(|validation|::validate_dependency_selection_kind(bundled_path_spec) == |validation|::SEL_ERR_BUNDLED_PATH_ESCAPED);
 
-    // Path inside Git repository: same lineage + same resolution + Member nav ok; Root nav rejected
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        requester_lineage_id: 42u64,
-        requester_resolution_id: 99u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_MEMBER
-    }) == |subject_validation|::SEL_OK);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        requester_lineage_id: 42u64,
-        requester_resolution_id: 99u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_GIT_MEMBER_ESCAPED);
+    // Path inside Git repository: same lineage + resolution + Member nav ok; Root nav or local resolution rejected.
+    mutable git_path_spec: |validation|::SelectionKindSpec = make_selection_spec(
+        |validation|::REQ_PATH,
+        0u64,
+        false,
+        |validation|::LINEAGE_GIT,
+        42u64,
+        99u64,
+        10u64,
+        |validation|::LINEAGE_GIT,
+        42u64,
+        |validation|::RES_GIT,
+        99u64,
+        |validation|::NAV_MEMBER
+    );
+    assert_true(|validation|::validate_dependency_selection_kind(git_path_spec) == |validation|::SEL_OK);
+    git_path_spec.selected_nav = |validation|::NAV_ROOT;
+    assert_true(|validation|::validate_dependency_selection_kind(git_path_spec) == |validation|::SEL_ERR_GIT_MEMBER_ESCAPED);
+    git_path_spec.selected_nav = |validation|::NAV_MEMBER;
+    git_path_spec.selected_resolution_kind = |validation|::RES_LOCAL;
+    assert_true(|validation|::validate_dependency_selection_kind(git_path_spec) == |validation|::SEL_ERR_GIT_MEMBER_ESCAPED);
 
-    // Git request: lineage & resolution check + git selection gate
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_GIT,
-        request_target_id: 42u64,
-        git_selection_valid: true,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_OK);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_GIT,
-        request_target_id: 42u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_GIT_SELECTION);
+    // Local workspace path with Git resolution fails closed.
+    let local_git_mismatch: |validation|::SelectionKindSpec = make_selection_spec(
+        |validation|::REQ_PATH,
+        0u64,
+        false,
+        |validation|::LINEAGE_WORKSPACE,
+        1u64,
+        1u64,
+        10u64,
+        |validation|::LINEAGE_WORKSPACE,
+        1u64,
+        |validation|::RES_GIT,
+        1u64,
+        |validation|::NAV_ROOT
+    );
+    assert_true(|validation|::validate_dependency_selection_kind(local_git_mismatch) == |validation|::SEL_ERR_LOCAL_PATH_NAV);
 
-    // Negative twins: resolution-kind mismatch across REQ_PATH branches and unknown selected_nav in REQ_GIT fail closed.
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        requester_lineage_id: 7u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_BUNDLED,
-        selected_lineage_id: 7u64,
-        selected_resolution_kind: |subject_validation|::RES_LOCAL,
-        selected_resolution_id: 1u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_BUNDLED_PATH_ESCAPED);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        selected_lineage_id: 1u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 1u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_LOCAL_PATH_NAV);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        requester_lineage_id: 42u64,
-        requester_resolution_id: 99u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_LOCAL,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_MEMBER
-    }) == |subject_validation|::SEL_ERR_GIT_MEMBER_ESCAPED);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_GIT,
-        request_target_id: 42u64,
-        git_selection_valid: true,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: 99u64
-    }) == |subject_validation|::SEL_ERR_GIT_SOURCE_MISMATCH);
+    // Git request: lineage & resolution check + git selection gate + unknown selected_nav refusal.
+    mutable git_request_spec: |validation|::SelectionKindSpec = make_selection_spec(
+        |validation|::REQ_GIT,
+        42u64,
+        true,
+        |validation|::LINEAGE_WORKSPACE,
+        1u64,
+        1u64,
+        10u64,
+        |validation|::LINEAGE_GIT,
+        42u64,
+        |validation|::RES_GIT,
+        99u64,
+        |validation|::NAV_ROOT
+    );
+    assert_true(|validation|::validate_dependency_selection_kind(git_request_spec) == |validation|::SEL_OK);
+    git_request_spec.git_selection_valid = false;
+    assert_true(|validation|::validate_dependency_selection_kind(git_request_spec) == |validation|::SEL_ERR_GIT_SELECTION);
+    git_request_spec.git_selection_valid = true;
+    git_request_spec.selected_nav = 99u64;
+    assert_true(|validation|::validate_dependency_selection_kind(git_request_spec) == |validation|::SEL_ERR_GIT_SOURCE_MISMATCH);
 }
 
 public machine test_subject_order_and_alias_uniqueness()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    let subject_package_row: |subject_validation|::SubjectPackageRow = empty_pkg();
-    let subject_edge_row: |subject_validation|::SubjectEdgeRow = empty_edge();
-
-    // Valid 2-package closure: pkg 10 has 2 product deps (aliases 100, 101) + 1 build dep (alias 100 - allowed across purpose!)
-    let pkgs: [|subject_validation|::SubjectPackageRow; 16] = [
-        |subject_validation|::SubjectPackageRow {
-            key_id: 10u64,
-            product_authored_count: 2u64,
-            build_authored_count: 1u64
-        },
-        |subject_validation|::SubjectPackageRow {
-            key_id: 20u64,
-            product_authored_count: 0u64,
-            build_authored_count: 0u64
-        },
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row,
-        subject_package_row
+    let packages: [|validation|::SubjectPackageRow; 2] = [
+        make_subject_package(10u64, 2u64, 1u64),
+        make_subject_package(20u64, 0u64, 0u64)
     ];
-    let edges_ok: [|subject_validation|::SubjectEdgeRow; 32] = [
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 0u64,
-            alias_id: 100u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 1u64,
-            alias_id: 101u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 1u64,
-            dependency_index: 0u64,
-            alias_id: 100u64
-        },
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row,
-        subject_edge_row
+    let valid_edges: [|validation|::SubjectEdgeRow; 3] = [
+        make_subject_edge(10u64, 0u64, 0u64, 100u64),
+        make_subject_edge(10u64, 0u64, 1u64, 101u64),
+        make_subject_edge(10u64, 1u64, 0u64, 100u64)
     ];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 2u64, @edges_ok[..], 3u64, 16u64, 32u64) == |subject_validation|::SUBJ_OK);
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@packages[..], 2u64, @valid_edges[..], 3u64, 16u64, 32u64) == |validation|::SUBJ_OK);
 
-    // Duplicate alias within same (requester, purpose) rejected
-    let edges_dup: [|subject_validation|::SubjectEdgeRow; 3] = [
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 0u64,
-            alias_id: 100u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 1u64,
-            alias_id: 100u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 1u64,
-            dependency_index: 0u64,
-            alias_id: 100u64
-        }
+    let duplicate_edges: [|validation|::SubjectEdgeRow; 3] = [
+        make_subject_edge(10u64, 0u64, 0u64, 100u64),
+        make_subject_edge(10u64, 0u64, 1u64, 100u64),
+        make_subject_edge(10u64, 1u64, 0u64, 100u64)
     ];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 2u64, @edges_dup[..], 3u64, 16u64, 32u64) == |subject_validation|::SUBJ_ERR_DUPLICATE_ALIAS);
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@packages[..], 2u64, @duplicate_edges[..], 3u64, 16u64, 32u64) == |validation|::SUBJ_ERR_DUPLICATE_ALIAS);
 
-    // Empty-edges single-package closure succeeds via fast path
-    let pkgs_empty: [|subject_validation|::SubjectPackageRow; 1] = [|subject_validation|::SubjectPackageRow { key_id: 10u64, product_authored_count: 0u64, build_authored_count: 0u64 }];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs_empty[..], 1u64, @edges_ok[..], 0u64, 16u64, 32u64) == |subject_validation|::SUBJ_OK);
+    let empty_packages: [|validation|::SubjectPackageRow; 1] = [make_subject_package(10u64, 0u64, 0u64)];
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@empty_packages[..], 1u64, @valid_edges[..], 0u64, 16u64, 32u64) == |validation|::SUBJ_OK);
 
-    // 3+ aliases in one purpose exercises the multi-alias uniqueness loop cleanly.
-    let pkgs_three: [|subject_validation|::SubjectPackageRow; 1] = [|subject_validation|::SubjectPackageRow { key_id: 10u64, product_authored_count: 3u64, build_authored_count: 0u64 }];
-    let edges_three_dup: [|subject_validation|::SubjectEdgeRow; 3] = [
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 0u64,
-            alias_id: 100u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 1u64,
-            alias_id: 101u64
-        },
-        |subject_validation|::SubjectEdgeRow {
-            requester_key: 10u64,
-            purpose: 0u64,
-            dependency_index: 2u64,
-            alias_id: 100u64
-        }
+    let three_alias_packages: [|validation|::SubjectPackageRow; 1] = [make_subject_package(10u64, 3u64, 0u64)];
+    let three_alias_edges: [|validation|::SubjectEdgeRow; 3] = [
+        make_subject_edge(10u64, 0u64, 0u64, 100u64),
+        make_subject_edge(10u64, 0u64, 1u64, 101u64),
+        make_subject_edge(10u64, 0u64, 2u64, 100u64)
     ];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs_three[..], 1u64, @edges_three_dup[..], 3u64, 16u64, 32u64) == |subject_validation|::SUBJ_ERR_DUPLICATE_ALIAS);
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@three_alias_packages[..], 1u64, @three_alias_edges[..], 3u64, 16u64, 32u64) == |validation|::SUBJ_ERR_DUPLICATE_ALIAS);
 
-    // Catalog dependency coordinate order, preparation successor consistency, and limits.
-    let cat_ok: [|subject_validation|::CatalogDependencyRow; 2] = [
-        |subject_validation|::CatalogDependencyRow {
-            observer_id: 1u64,
-            has_preparation: true,
-            preparation_ordinal: 0u64,
-            successor_id: 77u64,
-            purpose: 0u64,
-            ordinal: 0u64,
-            provider_packages: 1u64,
-            provider_requests: 0u64
-        },
-        |subject_validation|::CatalogDependencyRow {
-            observer_id: 1u64,
-            has_preparation: true,
-            preparation_ordinal: 0u64,
-            successor_id: 77u64,
-            purpose: 0u64,
-            ordinal: 1u64,
-            provider_packages: 1u64,
-            provider_requests: 1u64
-        }
+    let valid_catalog: [|validation|::CatalogDependencyRow; 2] = [
+        make_catalog_row(1u64, true, 77u64, 0u64, 0u64, 1u64, 0u64),
+        make_catalog_row(1u64, true, 77u64, 0u64, 1u64, 1u64, 1u64)
     ];
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |subject_validation|::CAT_OK);
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_ok[..], 2u64, 1u64, 0u64, 4u64, 16u64) == |subject_validation|::CAT_ERR_PACKAGE_LIMIT);
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@valid_catalog[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |validation|::CAT_OK);
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@valid_catalog[..], 2u64, 1u64, 0u64, 4u64, 16u64) == |validation|::CAT_ERR_PACKAGE_LIMIT);
 
-    let cat_conflict: [|subject_validation|::CatalogDependencyRow; 2] = [
-        cat_ok[0u64],
-        |subject_validation|::CatalogDependencyRow {
-            observer_id: 1u64,
-            has_preparation: true,
-            preparation_ordinal: 0u64,
-            successor_id: 88u64,
-            purpose: 0u64,
-            ordinal: 1u64,
-            provider_packages: 1u64,
-            provider_requests: 1u64
-        }
+    let conflicting_catalog: [|validation|::CatalogDependencyRow; 2] = [
+        valid_catalog[0u64],
+        make_catalog_row(1u64, true, 88u64, 0u64, 1u64, 1u64, 1u64)
     ];
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |subject_validation|::CAT_ERR_SUCCESSOR_CONFLICT);
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@conflicting_catalog[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |validation|::CAT_ERR_SUCCESSOR_CONFLICT);
 }
 
 public machine test_git_pin_updates_and_exact_revision_policy()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    let accepted_pkgs: [u64; 3] = [10u64, 20u64, 30u64];
-    let upd_ok: [u64; 2] = [10u64, 30u64];
-    let upd_dup: [u64; 2] = [10u64, 10u64];
-    let upd_unk: [u64; 2] = [10u64, 99u64];
-    assert_true(|git_pin_policy|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_ok[..], 2u64) == |git_pin_policy|::UPD_OK);
-    assert_true(|git_pin_policy|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_dup[..], 2u64) == |git_pin_policy|::UPD_ERR_DUPLICATE_PACKAGE);
-    assert_true(|git_pin_policy|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_unk[..], 2u64) == |git_pin_policy|::UPD_ERR_UNKNOWN_PACKAGE);
+    let accepted_packages: [u64; 3] = [10u64, 20u64, 30u64];
+    let valid_updates: [u64; 2] = [10u64, 30u64];
+    let duplicate_updates: [u64; 2] = [10u64, 10u64];
+    let unknown_updates: [u64; 2] = [10u64, 99u64];
+    assert_true(|pins|::validate_git_pin_updates_in_slice(@accepted_packages[..], 3u64, @valid_updates[..], 2u64) == |pins|::UPD_OK);
+    assert_true(|pins|::validate_git_pin_updates_in_slice(@accepted_packages[..], 3u64, @duplicate_updates[..], 2u64) == |pins|::UPD_ERR_DUPLICATE_PACKAGE);
+    assert_true(|pins|::validate_git_pin_updates_in_slice(@accepted_packages[..], 3u64, @unknown_updates[..], 2u64) == |pins|::UPD_ERR_UNKNOWN_PACKAGE);
 
-    let upd_lins: [u64; 1] = [77u64];
-    let entries_ok: [|git_pin_policy|::AcceptedGitEntry; 2] = [
-        |git_pin_policy|::AcceptedGitEntry {
-            is_git_request: true,
-            locator_id: 1u64,
-            revision_id: 2u64,
-            resolution_is_git: true,
-            commit_id: 500u64,
-            tree_id: 600u64
-        },
-        |git_pin_policy|::AcceptedGitEntry {
-            is_git_request: true,
-            locator_id: 1u64,
-            revision_id: 2u64,
-            resolution_is_git: true,
-            commit_id: 500u64,
-            tree_id: 600u64
-        }
+    let update_lineages: [u64; 1] = [77u64];
+    let consistent_entries: [|pins|::AcceptedGitEntry; 2] = [
+        make_git_entry(1u64, 2u64, 500u64, 600u64),
+        make_git_entry(1u64, 2u64, 500u64, 600u64)
     ];
-    let entries_conflict: [|git_pin_policy|::AcceptedGitEntry; 2] = [
-        |git_pin_policy|::AcceptedGitEntry {
-            is_git_request: true,
-            locator_id: 1u64,
-            revision_id: 2u64,
-            resolution_is_git: true,
-            commit_id: 500u64,
-            tree_id: 600u64
-        },
-        |git_pin_policy|::AcceptedGitEntry {
-            is_git_request: true,
-            locator_id: 1u64,
-            revision_id: 2u64,
-            resolution_is_git: true,
-            commit_id: 501u64,
-            tree_id: 600u64
-        }
+    let conflicting_entries: [|pins|::AcceptedGitEntry; 2] = [
+        make_git_entry(1u64, 2u64, 500u64, 600u64),
+        make_git_entry(1u64, 2u64, 501u64, 600u64)
     ];
 
-    // Pinned offline with consistent entries -> exact pinned commit + tree, Offline acquisition
-    let r_pin: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    let pinned_outcome: |pins|::GitPinOutcome = |pins|::resolve_git_exact_revision_in_slice(
         true,
         true,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @upd_lins[..],
+        |pins|::ACQ_PIN_DEFAULT,
+        @update_lineages[..],
         1u64,
-        @entries_ok[..],
+        @consistent_entries[..],
         2u64,
         55u64,
         1u64,
@@ -478,66 +379,59 @@ public machine test_git_pin_updates_and_exact_revision_policy()
         false,
         0u64
     );
-    assert_true(r_pin.status == |git_pin_policy|::PIN_RES_EXACT_PINNED && r_pin.commit_id == 500u64 && r_pin.has_tree && r_pin.tree_id == 600u64
-        && r_pin.acquisition == |git_pin_policy|::ACQ_OFFLINE);
+    assert_true(pinned_outcome.status == |pins|::PIN_RES_EXACT_PINNED && pinned_outcome.commit_id == 500u64 && pinned_outcome.has_tree && pinned_outcome.tree_id == 600u64
+        && pinned_outcome.acquisition == |pins|::ACQ_OFFLINE);
 
-    // Pinned lineage listed in updates -> bypassed online (NONE_FLOAT), rejected offline (OFFLINE_NEEDS_PIN)
-    let r_ref_on: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
         true,
         false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @upd_lins[..],
+        |pins|::ACQ_PIN_DEFAULT,
+        @update_lineages[..],
         1u64,
-        @entries_ok[..],
+        @consistent_entries[..],
         2u64,
         77u64,
         1u64,
         2u64,
         false,
         0u64
-    );
-    assert_true(r_ref_on.status == |git_pin_policy|::PIN_RES_NONE_FLOAT);
-    let r_ref_off: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    ).status == |pins|::PIN_RES_NONE_FLOAT);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
         true,
         true,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @upd_lins[..],
+        |pins|::ACQ_PIN_DEFAULT,
+        @update_lineages[..],
         1u64,
-        @entries_ok[..],
+        @consistent_entries[..],
         2u64,
         77u64,
         1u64,
         2u64,
         false,
         0u64
-    );
-    assert_true(r_ref_off.status == |git_pin_policy|::PIN_RES_ERR_OFFLINE_NEEDS_PIN);
-
-    // Disagreeing accepted entries -> DISAGREEING_REV error
-    let r_conf: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    ).status == |pins|::PIN_RES_ERR_OFFLINE_NEEDS_PIN);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
         true,
         false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @upd_lins[..],
+        |pins|::ACQ_PIN_DEFAULT,
+        @update_lineages[..],
         0u64,
-        @entries_conflict[..],
+        @conflicting_entries[..],
         2u64,
         55u64,
         1u64,
         2u64,
         false,
         0u64
-    );
-    assert_true(r_conf.status == |git_pin_policy|::PIN_RES_ERR_DISAGREEING_REV);
+    ).status == |pins|::PIN_RES_ERR_DISAGREEING_REV);
 
-    // Unpinned offline: full hex commit accepted (Offline, no tree), floating ref rejected
-    let r_hex: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    let hex_outcome: |pins|::GitPinOutcome = |pins|::resolve_git_exact_revision_in_slice(
         false,
         true,
-        |git_pin_policy|::ACQ_ALLOW_FETCH,
-        @upd_lins[..],
+        |pins|::ACQ_ALLOW_FETCH,
+        @update_lineages[..],
         0u64,
-        @entries_ok[..],
+        @consistent_entries[..],
         0u64,
         55u64,
         1u64,
@@ -545,22 +439,21 @@ public machine test_git_pin_updates_and_exact_revision_policy()
         true,
         900u64
     );
-    assert_true(r_hex.status == |git_pin_policy|::PIN_RES_EXACT_UNPINNED_HEX && r_hex.commit_id == 900u64 && !r_hex.has_tree && r_hex.acquisition == |git_pin_policy|::ACQ_OFFLINE);
-    let r_flt: |git_pin_policy|::GitPinOutcome = |git_pin_policy|::resolve_git_exact_revision_in_slice(
+    assert_true(hex_outcome.status == |pins|::PIN_RES_EXACT_UNPINNED_HEX && hex_outcome.commit_id == 900u64 && !hex_outcome.has_tree && hex_outcome.acquisition == |pins|::ACQ_OFFLINE);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
         false,
         true,
-        |git_pin_policy|::ACQ_ALLOW_FETCH,
-        @upd_lins[..],
+        |pins|::ACQ_ALLOW_FETCH,
+        @update_lineages[..],
         0u64,
-        @entries_ok[..],
+        @consistent_entries[..],
         0u64,
         55u64,
         1u64,
         2u64,
         false,
         0u64
-    );
-    assert_true(r_flt.status == |git_pin_policy|::PIN_RES_ERR_OFFLINE_NEEDS_HEX);
+    ).status == |pins|::PIN_RES_ERR_OFFLINE_NEEDS_HEX);
 }
 
 public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
@@ -568,78 +461,58 @@ public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
     crashes? Trap
 {
     mutable states: [u8; 4];
-    mutable stack: [|subject_walk|::WalkFrame; 4];
-    // 1. Empty-edges fast path: 1 package ok, 2 packages unreachable.
-    let single_ranges: [|subject_walk|::PackageEdgeRange; 2] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }
-    ];
+    mutable stack: [|walk|::WalkFrame; 4];
+
+    let single_ranges: [|walk|::PackageEdgeRange; 2] = [make_edge_range(0u64, 0u64), make_edge_range(0u64, 0u64)];
     let empty_targets: [u64; 1] = [0u64];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         1u64,
         0u64,
         @single_ranges[..],
         @empty_targets[0u64..0u64],
         @mutable states[..],
         @mutable stack[..]
-    ) == |subject_walk|::WALK_OK);
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    ) == |walk|::WALK_OK);
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         2u64,
         0u64,
         @single_ranges[..],
         @empty_targets[0u64..0u64],
         @mutable states[..],
         @mutable stack[..]
-    ) == |subject_walk|::WALK_ERR_UNREACHABLE);
+    ) == |walk|::WALK_ERR_UNREACHABLE);
 
-    // 2. Diamond DAG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {} (all 4 reachable, acyclic).
-    let diamond_ranges: [|subject_walk|::PackageEdgeRange; 4] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 2u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 2u64, end_edge: 3u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 3u64, end_edge: 4u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 4u64, end_edge: 4u64 }
+    let diamond_ranges: [|walk|::PackageEdgeRange; 4] = [
+        make_edge_range(0u64, 2u64),
+        make_edge_range(2u64, 3u64),
+        make_edge_range(3u64, 4u64),
+        make_edge_range(4u64, 4u64)
     ];
     let diamond_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
-        4u64,
-        0u64,
-        @diamond_ranges[..],
-        @diamond_targets[..],
-        @mutable states[..],
-        @mutable stack[..]
-    ) == |subject_walk|::WALK_OK);
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(4u64, 0u64, @diamond_ranges[..], @diamond_targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_OK);
 
-    // 3. Cycle: 0 -> 1 -> 2 -> 0.
-    let cycle_ranges: [|subject_walk|::PackageEdgeRange; 3] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 1u64, end_edge: 2u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 2u64, end_edge: 3u64 }
+    let cycle_ranges: [|walk|::PackageEdgeRange; 3] = [
+        make_edge_range(0u64, 1u64),
+        make_edge_range(1u64, 2u64),
+        make_edge_range(2u64, 3u64)
     ];
     let cycle_targets: [u64; 3] = [1u64, 2u64, 0u64];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
-        3u64,
-        0u64,
-        @cycle_ranges[..],
-        @cycle_targets[..],
-        @mutable states[..],
-        @mutable stack[..]
-    ) == |subject_walk|::WALK_ERR_CYCLE);
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(3u64, 0u64, @cycle_ranges[..], @cycle_targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_ERR_CYCLE);
 
-    // 4. Unreachable component: 0 -> 1, 2 isolated.
-    let disconnected_ranges: [|subject_walk|::PackageEdgeRange; 3] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 1u64, end_edge: 1u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 1u64, end_edge: 1u64 }
+    let disconnected_ranges: [|walk|::PackageEdgeRange; 3] = [
+        make_edge_range(0u64, 1u64),
+        make_edge_range(1u64, 1u64),
+        make_edge_range(1u64, 1u64)
     ];
     let disconnected_targets: [u64; 1] = [1u64];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         3u64,
         0u64,
         @disconnected_ranges[..],
         @disconnected_targets[..],
         @mutable states[..],
         @mutable stack[..]
-    ) == |subject_walk|::WALK_ERR_UNREACHABLE);
+    ) == |walk|::WALK_ERR_UNREACHABLE);
 }
 
 public machine test_duplicate_package_check_sorted_and_large_unsorted()
@@ -647,340 +520,207 @@ public machine test_duplicate_package_check_sorted_and_large_unsorted()
     crashes? Trap
 {
     mutable scratch: [u64; 24];
-
-    // 1. 24-element strictly ascending slice hits zero-work fast path.
     let ascending: [u64; 24] = [
         0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 21u64, 22u64,
         23u64
     ];
-    assert_true(|git_pin_policy|::first_duplicate_update_slice(@ascending[..], @mutable scratch[..]) == 24u64);
+    assert_true(|pins|::first_duplicate_update_slice(@ascending[..], @mutable scratch[..]) == 24u64);
 
-    // 2. 24-element unsorted unique slice (indices 1 and 20 swapped) passes via flat sorted scratch.
-    let unsorted_unique: [u64; 24] = [
-        0u64, 20u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 1u64, 21u64, 22u64,
-        23u64
-    ];
-    assert_true(|git_pin_policy|::first_duplicate_update_slice(@unsorted_unique[..], @mutable scratch[..]) == 24u64);
+    mutable unsorted_unique: [u64; 24] = ascending;
+    unsorted_unique[1u64] = 20u64;
+    unsorted_unique[20u64] = 1u64;
+    assert_true(|pins|::first_duplicate_update_slice(@unsorted_unique[..], @mutable scratch[..]) == 24u64);
 
-    // 3. 24-element unsorted duplicate at index 21 (duplicates index 4) reports index 21.
-    let unsorted_dup: [u64; 24] = [
-        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 4u64, 22u64,
-        23u64
-    ];
-    assert_true(|git_pin_policy|::first_duplicate_update_slice(@unsorted_dup[..], @mutable scratch[..]) == 21u64);
+    mutable unsorted_duplicate: [u64; 24] = ascending;
+    unsorted_duplicate[21u64] = 4u64;
+    assert_true(|pins|::first_duplicate_update_slice(@unsorted_duplicate[..], @mutable scratch[..]) == 21u64);
 
-    // 4. Small unsorted duplicate [7, 2, 9, 2] reports index 3.
-    let small_dup: [u64; 4] = [7u64, 2u64, 9u64, 2u64];
-    assert_true(|git_pin_policy|::first_duplicate_update_slice(@small_dup[..], @mutable scratch[..]) == 3u64);
+    let small_duplicate: [u64; 4] = [7u64, 2u64, 9u64, 2u64];
+    assert_true(|pins|::first_duplicate_update_slice(@small_duplicate[..], @mutable scratch[..]) == 3u64);
 }
 
 public machine test_pins_selection_catalog_and_walk_fail_closed()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    // 1. validate_git_pin_updates_in_slice and resolve_git_exact_revision_in_slice reject over-length counts and unknown pin_policy_acq.
     let zeros: [u64; 1] = [0u64];
-    let entries: [|git_pin_policy|::AcceptedGitEntry; 1] = [empty_git_entry()];
-    assert_true(|git_pin_policy|::validate_git_pin_updates_in_slice(@zeros[..], 2u64, @zeros[..], 0u64) == |git_pin_policy|::UPD_ERR_CAPACITY);
-    assert_true(|git_pin_policy|::validate_git_pin_updates_in_slice(@zeros[..], 0u64, @zeros[..], 2u64) == |git_pin_policy|::UPD_ERR_CAPACITY);
-    assert_true(|git_pin_policy|::resolve_git_exact_revision_in_slice(
-        true,
-        false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @zeros[..],
-        2u64,
-        @entries[..],
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        false,
-        0u64
-    ).status == |git_pin_policy|::PIN_RES_ERR_INVALID_INPUT);
-    assert_true(|git_pin_policy|::resolve_git_exact_revision_in_slice(
-        true,
-        false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
-        @zeros[..],
-        0u64,
-        @entries[..],
-        2u64,
-        1u64,
-        2u64,
-        3u64,
-        false,
-        0u64
-    ).status == |git_pin_policy|::PIN_RES_ERR_INVALID_INPUT);
-    assert_true(|git_pin_policy|::resolve_git_exact_revision_in_slice(true, false, 99u64, @zeros[..], 0u64, @entries[..], 0u64, 1u64, 2u64, 3u64, false, 0u64).status == |git_pin_policy|::PIN_RES_ERR_INVALID_INPUT);
-
-    // 2. Unknown request_kind and unknown selected_lineage_kind fail closed in validate_dependency_selection_kind.
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: 99u64,
-        request_target_id: 42u64,
-        git_selection_valid: true,
-        requester_lineage_kind: |subject_validation|::LINEAGE_WORKSPACE,
-        requester_lineage_id: 1u64,
-        requester_resolution_id: 1u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: |subject_validation|::LINEAGE_GIT,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_ROOT
-    }) == |subject_validation|::SEL_ERR_INVALID_KIND);
-    assert_true(|subject_validation|::validate_dependency_selection_kind(|subject_validation|::SelectionKindSpec {
-        request_kind: |subject_validation|::REQ_PATH,
-        request_target_id: 0u64,
-        git_selection_valid: false,
-        requester_lineage_kind: 99u64,
-        requester_lineage_id: 42u64,
-        requester_resolution_id: 99u64,
-        selected_name_id: 10u64,
-        selected_lineage_kind: 99u64,
-        selected_lineage_id: 42u64,
-        selected_resolution_kind: |subject_validation|::RES_GIT,
-        selected_resolution_id: 99u64,
-        selected_nav: |subject_validation|::NAV_MEMBER
-    }) == |subject_validation|::SEL_ERR_INVALID_KIND);
-
-    // 3. Invalid CatalogDependencyRow.purpose > 1 fails closed.
-    let bad_cat_row: |subject_validation|::CatalogDependencyRow = |subject_validation|::CatalogDependencyRow {
-        observer_id: 1u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        successor_id: 0u64,
-        purpose: 2u64,
-        ordinal: 0u64,
-        provider_packages: 0u64,
-        provider_requests: 0u64
+    let empty_entry: |pins|::AcceptedGitEntry = |pins|::AcceptedGitEntry {
+        is_git_request: false,
+        locator_id: 0u64,
+        revision_id: 0u64,
+        resolution_is_git: false,
+        commit_id: 0u64,
+        tree_id: 0u64
     };
-    let bad_cat: [|subject_validation|::CatalogDependencyRow; 1] = [bad_cat_row];
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@bad_cat[..], 1u64, 1u64, 0u64, 16u64, 16u64) == |subject_validation|::CAT_ERR_INVALID_PURPOSE);
+    let entries: [|pins|::AcceptedGitEntry; 1] = [empty_entry];
+    assert_true(|pins|::validate_git_pin_updates_in_slice(@zeros[..], 2u64, @zeros[..], 0u64) == |pins|::UPD_ERR_CAPACITY);
+    assert_true(|pins|::validate_git_pin_updates_in_slice(@zeros[..], 0u64, @zeros[..], 2u64) == |pins|::UPD_ERR_CAPACITY);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |pins|::ACQ_PIN_DEFAULT,
+        @zeros[..],
+        2u64,
+        @entries[..],
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        false,
+        0u64
+    ).status == |pins|::PIN_RES_ERR_INVALID_INPUT);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |pins|::ACQ_PIN_DEFAULT,
+        @zeros[..],
+        0u64,
+        @entries[..],
+        2u64,
+        1u64,
+        2u64,
+        3u64,
+        false,
+        0u64
+    ).status == |pins|::PIN_RES_ERR_INVALID_INPUT);
+    assert_true(|pins|::resolve_git_exact_revision_in_slice(true, false, 99u64, @zeros[..], 0u64, @entries[..], 0u64, 1u64, 2u64, 3u64, false, 0u64).status == |pins|::PIN_RES_ERR_INVALID_INPUT);
 
-    // 4. Corrupt root edge range fails closed even when edge_targets is empty and package_count == 1.
-    let bad_ranges: [|subject_walk|::PackageEdgeRange; 1] = [|subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 }];
+    assert_true(|validation|::validate_dependency_selection_kind(make_selection_spec(
+        99u64,
+        42u64,
+        true,
+        |validation|::LINEAGE_WORKSPACE,
+        1u64,
+        1u64,
+        10u64,
+        |validation|::LINEAGE_GIT,
+        42u64,
+        |validation|::RES_GIT,
+        99u64,
+        |validation|::NAV_ROOT
+    )) == |validation|::SEL_ERR_INVALID_KIND);
+    assert_true(|validation|::validate_dependency_selection_kind(make_selection_spec(
+        |validation|::REQ_PATH,
+        0u64,
+        false,
+        99u64,
+        42u64,
+        99u64,
+        10u64,
+        99u64,
+        42u64,
+        |validation|::RES_GIT,
+        99u64,
+        |validation|::NAV_MEMBER
+    )) == |validation|::SEL_ERR_INVALID_KIND);
+
+    let invalid_catalog: [|validation|::CatalogDependencyRow; 1] = [make_catalog_row(1u64, false, 0u64, 2u64, 0u64, 0u64, 0u64)];
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@invalid_catalog[..], 1u64, 1u64, 0u64, 16u64, 16u64) == |validation|::CAT_ERR_INVALID_PURPOSE);
+
+    let bad_ranges: [|walk|::PackageEdgeRange; 1] = [make_edge_range(0u64, 1u64)];
     let empty_targets: [u64; 1] = [0u64];
     mutable walk_states: [u8; 1];
-    mutable walk_stack: [|subject_walk|::WalkFrame; 1];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    mutable walk_stack: [|walk|::WalkFrame; 1];
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         1u64,
         0u64,
         @bad_ranges[..],
         @empty_targets[0u64..0u64],
         @mutable walk_states[..],
         @mutable walk_stack[..]
-    ) == |subject_walk|::WALK_ERR_INVALID_GRAPH);
+    ) == |walk|::WALK_ERR_INVALID_GRAPH);
 }
 
 public machine test_unified_subject_validation_and_pins_entrypoints()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    // git_pin_policy: unique updates return length; duplicate update returns offending index.
-    let uniq: [u64; 3] = [10u64, 20u64, 30u64];
-    let dups: [u64; 3] = [10u64, 20u64, 10u64];
+    let unique_updates: [u64; 3] = [10u64, 20u64, 30u64];
+    let duplicate_updates: [u64; 3] = [10u64, 20u64, 10u64];
     mutable scratch: [u64; 3];
-    assert_true(|entry|::first_duplicate_update_slice(@uniq[..], @mutable scratch[..]) == 3u64);
-    assert_true(|entry|::first_duplicate_update_slice(@dups[..], @mutable scratch[..]) == 2u64);
+    assert_true(|entry|::first_duplicate_update_slice(@unique_updates[..], @mutable scratch[..]) == 3u64);
+    assert_true(|entry|::first_duplicate_update_slice(@duplicate_updates[..], @mutable scratch[..]) == 2u64);
 
-    // subject_validation: empty catalog succeeds within limits; exceeded package limit fails closed.
-    let zero_row: |subject_validation|::CatalogDependencyRow = |subject_validation|::CatalogDependencyRow {
-        observer_id: 0u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        successor_id: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        provider_packages: 0u64,
-        provider_requests: 0u64
-    };
-    let rows: [|subject_validation|::CatalogDependencyRow; 1] = [zero_row];
-    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 0u64, 1u64, 0u64, 16u64, 16u64) == |subject_validation|::CAT_OK);
-    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 1u64, 20u64, 0u64, 16u64, 16u64) == |subject_validation|::CAT_ERR_PACKAGE_LIMIT);
+    let rows: [|validation|::CatalogDependencyRow; 1] = [make_catalog_row(0u64, false, 0u64, 0u64, 0u64, 0u64, 0u64)];
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 0u64, 1u64, 0u64, 16u64, 16u64) == |validation|::CAT_OK);
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 1u64, 20u64, 0u64, 16u64, 16u64) == |validation|::CAT_ERR_PACKAGE_LIMIT);
 
-    // subject_walk: valid single-root graph succeeds; corrupt root edge range fails closed.
-    let ok_ranges: [|subject_walk|::PackageEdgeRange; 1] = [|subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];
-    let bad_ranges: [|subject_walk|::PackageEdgeRange; 1] = [|subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 }];
+    let valid_ranges: [|walk|::PackageEdgeRange; 1] = [make_edge_range(0u64, 0u64)];
+    let invalid_ranges: [|walk|::PackageEdgeRange; 1] = [make_edge_range(0u64, 1u64)];
     let empty_targets: [u64; 1] = [0u64];
     mutable walk_states: [u8; 1];
-    mutable walk_stack: [|subject_walk|::WalkFrame; 1];
+    mutable walk_stack: [|walk|::WalkFrame; 1];
     assert_true(|entry|::validate_subject_csr_walk_with_scratch(
         1u64,
         0u64,
-        @ok_ranges[..],
+        @valid_ranges[..],
         @empty_targets[0u64..0u64],
         @mutable walk_states[..],
         @mutable walk_stack[..]
-    ) == |subject_walk|::WALK_OK);
+    ) == |walk|::WALK_OK);
     assert_true(|entry|::validate_subject_csr_walk_with_scratch(
         1u64,
         0u64,
-        @bad_ranges[..],
+        @invalid_ranges[..],
         @empty_targets[0u64..0u64],
         @mutable walk_states[..],
         @mutable walk_stack[..]
-    ) == |subject_walk|::WALK_ERR_INVALID_GRAPH);
-}
-
-machine fill_chain_csr(
-    ranges: @mutable [|subject_walk|::PackageEdgeRange],
-    targets: @mutable [u64],
-    index: u64,
-    count: u64
-)
-    requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && index <= count
-    terminates by count - index
-{
-    match index < count {
-        false -> {},
-        true -> {
-            match index + 1u64 < count {
-                true -> {
-                    ranges[index] = |subject_walk|::PackageEdgeRange { start_edge: index, end_edge: index + 1u64 };
-                    targets[index] = index + 1u64;
-                },
-                false -> {
-                    ranges[index] = |subject_walk|::PackageEdgeRange { start_edge: index, end_edge: index };
-                }
-            };
-            fill_chain_csr(ranges, targets, index + 1u64, count)
-        }
-    };
+    ) == |walk|::WALK_ERR_INVALID_GRAPH);
 }
 
 public machine test_unbounded_subject_csr_walk_and_fail_closed()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    // 48-package linear DAG (> MAX_WALK_PACKAGES = 16): 0 -> 1 -> ... -> 47 plus extra diamond edge 0 -> 47.
-    mutable ranges: [|subject_walk|::PackageEdgeRange; 48];
+    mutable ranges: [|walk|::PackageEdgeRange; 48];
     mutable targets: [u64; 49];
     fill_chain_csr(@mutable ranges[..], @mutable targets[..], 0u64, 48u64);
-    // Give node 0 two edges [0, 48) via targets[47] = 1, targets[48] = 47 so diamond revisit is also tested.
     targets[47u64] = 1u64;
     targets[48u64] = 47u64;
-    ranges[0u64] = |subject_walk|::PackageEdgeRange { start_edge: 47u64, end_edge: 49u64 };
+    ranges[0u64] = make_edge_range(47u64, 49u64);
 
     mutable states: [u8; 48];
-    mutable stack: [|subject_walk|::WalkFrame; 48];
-
-    // Pre-dirty states to verify scratch zeroing on entry.
+    mutable stack: [|walk|::WalkFrame; 48];
     states[20u64] = 1u8;
     states[47u64] = 2u8;
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |subject_walk|::WALK_OK);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_OK);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_OK);
 
-    // Reusable scratch: second run immediately succeeds without caller clearing `states`.
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |subject_walk|::WALK_OK);
-
-    // Negative twin 1: back-edge 47 -> 10 introduces a cycle -> WALK_ERR_CYCLE.
     targets[0u64] = 10u64;
-    ranges[47u64] = |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 };
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |subject_walk|::WALK_ERR_CYCLE);
-    ranges[47u64] = |subject_walk|::PackageEdgeRange { start_edge: 47u64, end_edge: 47u64 };
+    ranges[47u64] = make_edge_range(0u64, 1u64);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_ERR_CYCLE);
+    ranges[47u64] = make_edge_range(47u64, 47u64);
 
-    // Negative twin 2: cutting edge 23 -> 24 leaves nodes 24..46 unreachable -> WALK_ERR_UNREACHABLE.
-    ranges[23u64] = |subject_walk|::PackageEdgeRange { start_edge: 23u64, end_edge: 23u64 };
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |subject_walk|::WALK_ERR_UNREACHABLE);
-    ranges[23u64] = |subject_walk|::PackageEdgeRange { start_edge: 23u64, end_edge: 24u64 };
+    ranges[23u64] = make_edge_range(23u64, 23u64);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable stack[..]) == |walk|::WALK_ERR_UNREACHABLE);
+    ranges[23u64] = make_edge_range(23u64, 24u64);
 
-    // Negative twin 3: undersized states or stack slice (< 48) fails closed with WALK_ERR_INVALID_GRAPH.
     mutable short_states: [u8; 16];
-    mutable short_stack: [|subject_walk|::WalkFrame; 16];
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable short_states[..], @mutable stack[..]) == |subject_walk|::WALK_ERR_INVALID_GRAPH);
-    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable short_stack[..]) == |subject_walk|::WALK_ERR_INVALID_GRAPH);
-}
-
-machine fill_forty_pins_and_entries(
-    accepted: @mutable [u64],
-    updates: @mutable [u64],
-    entries: @mutable [|git_pin_policy|::AcceptedGitEntry],
-    index: u64
-)
-    requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && index <= 40u64
-    terminates by 40u64 - index
-{
-    match index == 40u64 {
-        true -> {},
-        false -> {
-            accepted[index] = 100u64 + index;
-            updates[index] = 139u64 - index;
-            entries[index] = |git_pin_policy|::AcceptedGitEntry {
-                is_git_request: true,
-                locator_id: 500u64 + index,
-                revision_id: 600u64 + index,
-                resolution_is_git: true,
-                commit_id: 7000u64 + index,
-                tree_id: 8000u64 + index
-            };
-            fill_forty_pins_and_entries(accepted, updates, entries, index + 1u64)
-        }
-    };
-}
-
-machine fill_forty_subject_and_catalog(
-    pkgs: @mutable [|subject_validation|::SubjectPackageRow],
-    edges: @mutable [|subject_validation|::SubjectEdgeRow],
-    cat_rows: @mutable [|subject_validation|::CatalogDependencyRow],
-    index: u64
-)
-    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cat_rows.length && index <= 40u64
-    terminates by 40u64 - index
-{
-    match index == 40u64 {
-        true -> {},
-        false -> {
-            let key: u64 = (index + 1u64) * 10u64;
-            pkgs[index] = |subject_validation|::SubjectPackageRow {
-                key_id: key,
-                product_authored_count: 1u64,
-                build_authored_count: 0u64
-            };
-            edges[index] = |subject_validation|::SubjectEdgeRow {
-                requester_key: key,
-                purpose: 0u64,
-                dependency_index: 0u64,
-                alias_id: 2000u64 + index
-            };
-            cat_rows[index] = |subject_validation|::CatalogDependencyRow {
-                observer_id: 1u64,
-                has_preparation: true,
-                preparation_ordinal: 0u64,
-                successor_id: 99u64,
-                purpose: 1u64,
-                ordinal: index,
-                provider_packages: 1u64,
-                provider_requests: 1u64
-            };
-            fill_forty_subject_and_catalog(pkgs, edges, cat_rows, index + 1u64)
-        }
-    };
+    mutable short_stack: [|walk|::WalkFrame; 16];
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable short_states[..], @mutable stack[..]) == |walk|::WALK_ERR_INVALID_GRAPH);
+    assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable short_stack[..]) == |walk|::WALK_ERR_INVALID_GRAPH);
 }
 
 public machine test_unbounded_slice_pins_subject_and_catalog_validation()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    // 1. 40 accepted packages, 40 reverse-ordered updates, and 40 accepted git entries (> legacy cap 16).
     mutable accepted: [u64; 40];
     mutable updates: [u64; 40];
-    mutable entries: [|git_pin_policy|::AcceptedGitEntry; 40];
+    mutable entries: [|pins|::AcceptedGitEntry; 40];
     fill_forty_pins_and_entries(@mutable accepted[..], @mutable updates[..], @mutable entries[..], 0u64);
 
-    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |git_pin_policy|::UPD_OK);
-    // Duplicate at tail index 39 fails closed with UPD_ERR_DUPLICATE_PACKAGE.
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |pins|::UPD_OK);
     updates[39u64] = updates[0u64];
-    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |git_pin_policy|::UPD_ERR_DUPLICATE_PACKAGE);
-    // Unknown package takes precedence over duplicate.
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |pins|::UPD_ERR_DUPLICATE_PACKAGE);
     updates[38u64] = 9999u64;
-    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |git_pin_policy|::UPD_ERR_UNKNOWN_PACKAGE);
-    // Over-length count fails closed with UPD_ERR_CAPACITY.
-    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 41u64, @updates[..], 40u64) == |git_pin_policy|::UPD_ERR_CAPACITY);
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |pins|::UPD_ERR_UNKNOWN_PACKAGE);
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 41u64, @updates[..], 40u64) == |pins|::UPD_ERR_CAPACITY);
 
-    // Resolve entry 38 (past cap 16) -> PIN_RES_EXACT_PINNED.
-    let pinned: |git_pin_policy|::GitPinOutcome = |entry|::resolve_git_exact_revision_in_slice(
+    let pinned: |pins|::GitPinOutcome = |entry|::resolve_git_exact_revision_in_slice(
         true,
         false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
+        |pins|::ACQ_PIN_DEFAULT,
         @accepted[..],
         40u64,
         @entries[..],
@@ -991,12 +731,11 @@ public machine test_unbounded_slice_pins_subject_and_catalog_validation()
         false,
         0u64
     );
-    assert_true(pinned.status == |git_pin_policy|::PIN_RES_EXACT_PINNED && pinned.commit_id == 7038u64 && pinned.tree_id == 8038u64);
-    // Lineage 139 in update_lineages (index 39 > 16) triggers refresh float.
-    let refreshed: |git_pin_policy|::GitPinOutcome = |entry|::resolve_git_exact_revision_in_slice(
+    assert_true(pinned.status == |pins|::PIN_RES_EXACT_PINNED && pinned.commit_id == 7038u64 && pinned.tree_id == 8038u64);
+    assert_true(|entry|::resolve_git_exact_revision_in_slice(
         true,
         false,
-        |git_pin_policy|::ACQ_PIN_DEFAULT,
+        |pins|::ACQ_PIN_DEFAULT,
         @accepted[..],
         40u64,
         @entries[..],
@@ -1006,86 +745,70 @@ public machine test_unbounded_slice_pins_subject_and_catalog_validation()
         638u64,
         false,
         0u64
-    );
-    assert_true(refreshed.status == |git_pin_policy|::PIN_RES_NONE_FLOAT);
+    ).status == |pins|::PIN_RES_NONE_FLOAT);
 
-    // 2. 40 subject packages, 40 edges, and 40 catalog rows (> legacy 8/16/32 caps).
-    mutable pkgs: [|subject_validation|::SubjectPackageRow; 40];
-    mutable edges: [|subject_validation|::SubjectEdgeRow; 40];
-    mutable cat_rows: [|subject_validation|::CatalogDependencyRow; 40];
-    fill_forty_subject_and_catalog(@mutable pkgs[..], @mutable edges[..], @mutable cat_rows[..], 0u64);
+    mutable packages: [|validation|::SubjectPackageRow; 40];
+    mutable edges: [|validation|::SubjectEdgeRow; 40];
+    mutable catalog_rows: [|validation|::CatalogDependencyRow; 40];
+    fill_forty_subject_and_catalog(@mutable packages[..], @mutable edges[..], @mutable catalog_rows[..], 0u64);
 
-    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |subject_validation|::SUBJ_OK);
-    // Out-of-order package at index 39 fails closed with SUBJ_ERR_PKG_ORDER.
-    pkgs[39u64].key_id = pkgs[38u64].key_id;
-    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |subject_validation|::SUBJ_ERR_PKG_ORDER);
-    pkgs[39u64].key_id = 400u64;
+    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@packages[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |validation|::SUBJ_OK);
+    packages[39u64].key_id = packages[38u64].key_id;
+    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@packages[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |validation|::SUBJ_ERR_PKG_ORDER);
+    packages[39u64].key_id = 400u64;
 
-    // 40 catalog preparation rows pass when successor matches, and fail closed on tail conflict.
-    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@cat_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |subject_validation|::CAT_OK);
-    cat_rows[39u64].successor_id = 100u64;
-    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@cat_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |subject_validation|::CAT_ERR_SUCCESSOR_CONFLICT);
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@catalog_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |validation|::CAT_OK);
+    catalog_rows[39u64].successor_id = 100u64;
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@catalog_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |validation|::CAT_ERR_SUCCESSOR_CONFLICT);
 }
 
 public machine test_large_limit_overflow_arithmetic_and_csr_walk_edge_budget_hardening()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
 {
-    let max_u64: u64 = 18446744073709551615u64;
+    let maximum_u64: u64 = 18446744073709551615u64;
 
-    // 1. `validate_subject_order_and_aliases_in_slice` accepts large limits > 1e9 (including u64::MAX)
-    //    and rejects overflowing authored counts cleanly with SUBJ_ERR_REQ_LIMIT.
-    let pkgs_ok: [|subject_validation|::SubjectPackageRow; 1] = [|subject_validation|::SubjectPackageRow { key_id: 10u64, product_authored_count: 1u64, build_authored_count: 0u64 }];
-    let edges_ok: [|subject_validation|::SubjectEdgeRow; 1] = [|subject_validation|::SubjectEdgeRow { requester_key: 10u64, purpose: 0u64, dependency_index: 0u64, alias_id: 100u64 }];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs_ok[..], 1u64, @edges_ok[..], 1u64, max_u64, max_u64) == |subject_validation|::SUBJ_OK);
+    let valid_packages: [|validation|::SubjectPackageRow; 1] = [make_subject_package(10u64, 1u64, 0u64)];
+    let valid_edges: [|validation|::SubjectEdgeRow; 1] = [make_subject_edge(10u64, 0u64, 0u64, 100u64)];
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@valid_packages[..], 1u64, @valid_edges[..], 1u64, maximum_u64, maximum_u64) == |validation|::SUBJ_OK);
 
-    let pkgs_overflow: [|subject_validation|::SubjectPackageRow; 1] = [|subject_validation|::SubjectPackageRow { key_id: 10u64, product_authored_count: max_u64, build_authored_count: 1u64 }];
-    assert_true(|subject_validation|::validate_subject_order_and_aliases_in_slice(@pkgs_overflow[..], 1u64, @edges_ok[..], 1u64, max_u64, max_u64) == |subject_validation|::SUBJ_ERR_REQ_LIMIT);
+    let overflow_packages: [|validation|::SubjectPackageRow; 1] = [make_subject_package(10u64, maximum_u64, 1u64)];
+    assert_true(|validation|::validate_subject_order_and_aliases_in_slice(@overflow_packages[..], 1u64, @valid_edges[..], 1u64, maximum_u64, maximum_u64) == |validation|::SUBJ_ERR_REQ_LIMIT);
 
-    // 2. `validate_catalog_order_and_preparation_in_slice` accepts large limits > 1e9 (including u64::MAX)
-    //    and reports CAT_ERR_PACKAGE_LIMIT vs CAT_ERR_REQUEST_LIMIT accurately at u64::MAX boundary.
-    let cat_one: [|subject_validation|::CatalogDependencyRow; 1] = [|subject_validation|::CatalogDependencyRow { observer_id: 1u64, has_preparation: false, preparation_ordinal: 0u64, successor_id: 0u64, purpose: 1u64, ordinal: 0u64, provider_packages: 1u64, provider_requests: 1u64 }];
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, 1u64, 1u64, max_u64, max_u64) == |subject_validation|::CAT_OK);
-    // Exact package overflow (u64::MAX - 1 + 1 + 1) -> CAT_ERR_PACKAGE_LIMIT.
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, max_u64 - 1u64, 1u64, max_u64, max_u64) == |subject_validation|::CAT_ERR_PACKAGE_LIMIT);
-    // Exact request overflow (u64::MAX - 1 + 1 + 1) -> CAT_ERR_REQUEST_LIMIT (not CAT_ERR_PACKAGE_LIMIT!).
-    assert_true(|subject_validation|::validate_catalog_order_and_preparation_in_slice(@cat_one[..], 1u64, 1u64, max_u64 - 1u64, max_u64, max_u64) == |subject_validation|::CAT_ERR_REQUEST_LIMIT);
+    let single_catalog: [|validation|::CatalogDependencyRow; 1] = [make_catalog_row(1u64, false, 0u64, 1u64, 0u64, 1u64, 1u64)];
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@single_catalog[..], 1u64, 1u64, 1u64, maximum_u64, maximum_u64) == |validation|::CAT_OK);
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@single_catalog[..], 1u64, maximum_u64 - 1u64, 1u64, maximum_u64, maximum_u64) == |validation|::CAT_ERR_PACKAGE_LIMIT);
+    assert_true(|validation|::validate_catalog_order_and_preparation_in_slice(@single_catalog[..], 1u64, 1u64, maximum_u64 - 1u64, maximum_u64, maximum_u64) == |validation|::CAT_ERR_REQUEST_LIMIT);
 
-    // 3. `validate_subject_csr_walk_with_scratch` handles valid 8-node transitive DAG sharing
-    //    overlapping edge_targets slices (28 edges + 7 pops = 35 steps > old budget 8*2 + 7 + 1 = 24).
     let shared_targets: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
-    let shared_ranges: [|subject_walk|::PackageEdgeRange; 8] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 1u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 2u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 3u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 4u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 5u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 6u64, end_edge: 7u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }
+    let shared_ranges: [|walk|::PackageEdgeRange; 8] = [
+        make_edge_range(0u64, 7u64),
+        make_edge_range(1u64, 7u64),
+        make_edge_range(2u64, 7u64),
+        make_edge_range(3u64, 7u64),
+        make_edge_range(4u64, 7u64),
+        make_edge_range(5u64, 7u64),
+        make_edge_range(6u64, 7u64),
+        make_edge_range(0u64, 0u64)
     ];
     mutable walk_states: [u8; 8];
-    mutable walk_stack: [|subject_walk|::WalkFrame; 8];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    mutable walk_stack: [|walk|::WalkFrame; 8];
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         8u64,
         0u64,
         @shared_ranges[..],
         @shared_targets[..],
         @mutable walk_states[..],
         @mutable walk_stack[..]
-    ) == |subject_walk|::WALK_OK);
+    ) == |walk|::WALK_OK);
 
-    // 4. Corrupted non-root edge range is caught as WALK_ERR_INVALID_GRAPH even when root has no edges.
-    let bad_nonroot_ranges: [|subject_walk|::PackageEdgeRange; 2] = [
-        |subject_walk|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 },
-        |subject_walk|::PackageEdgeRange { start_edge: 5u64, end_edge: 2u64 }
-    ];
-    assert_true(|subject_walk|::validate_subject_csr_walk_with_scratch(
+    let bad_nonroot_ranges: [|walk|::PackageEdgeRange; 2] = [make_edge_range(0u64, 0u64), make_edge_range(5u64, 2u64)];
+    assert_true(|walk|::validate_subject_csr_walk_with_scratch(
         2u64,
         0u64,
         @bad_nonroot_ranges[..],
         @shared_targets[..],
         @mutable walk_states[..],
         @mutable walk_stack[..]
-    ) == |subject_walk|::WALK_ERR_INVALID_GRAPH);
+    ) == |walk|::WALK_ERR_INVALID_GRAPH);
 }
