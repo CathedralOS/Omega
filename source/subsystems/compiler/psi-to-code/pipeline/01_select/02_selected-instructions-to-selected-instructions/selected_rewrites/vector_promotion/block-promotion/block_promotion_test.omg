@@ -21,7 +21,7 @@ machine require_true(
 {
     transition condition {
         true -> ok(),
-        _ -> fail()
+        false -> fail()
     }
 
     machine ok() {
@@ -34,7 +34,7 @@ machine require_true(
     }
 }
 
-machine blank_later_inst(
+machine make_later_instruction(
     kind: u8
 ) -> |block_promotion|::LaterInstruction {
     |block_promotion|::LaterInstruction {
@@ -54,48 +54,129 @@ machine blank_later_inst(
     }
 }
 
+machine make_copy_later_instruction(
+    source_vreg: u32,
+    destination_vreg: u32,
+    destination_is_def: bool8
+) -> |block_promotion|::LaterInstruction {
+    mutable instruction: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_COPY_I64);
+    instruction.operand_count = 2u8;
+    instruction.op0_vreg = source_vreg;
+    instruction.op1_vreg = destination_vreg;
+    instruction.op1_is_def = destination_is_def;
+    instruction
+}
+
+machine make_store_generic_later_instruction(
+    base_vreg: u32,
+    value_vreg: u32,
+    byte_offset: u32,
+    byte_size: u8
+) -> |block_promotion|::LaterInstruction {
+    mutable instruction: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_STORE_GENERIC);
+    instruction.operand_count = 2u8;
+    instruction.op0_vreg = base_vreg;
+    instruction.op1_vreg = value_vreg;
+    instruction.store_byte_offset = byte_offset;
+    instruction.store_byte_size = byte_size;
+    instruction
+}
+
+machine make_local_pointer_entry(
+    kind: u8,
+    slot_id: u32,
+    byte_offset: u32
+) -> |block_promotion|::LocalPtrEntry {
+    |block_promotion|::LocalPtrEntry { kind: kind, slot_id: slot_id, byte_offset: byte_offset }
+}
+
+machine make_repeated_symbolic_word(
+    byte_value: |symbolic_bytes|::SymByte
+) -> |symbolic_bytes|::SymWord8 {
+    |symbolic_bytes|::SymWord8 {
+        b0: byte_value,
+        b1: byte_value,
+        b2: byte_value,
+        b3: byte_value,
+        b4: byte_value,
+        b5: byte_value,
+        b6: byte_value,
+        b7: byte_value
+    }
+}
+
+machine check_consumed_only_symbolically(
+    sequence: @[|block_promotion|::LaterInstruction],
+    pointers: @[|block_promotion|::LocalPtrEntry],
+    destination_vreg: u32,
+    low_vector_word: |symbolic_bytes|::SymWord8,
+    external_offset_limit: u32
+) -> bool8 {
+    mutable multi_definition: [bool8; 8];
+    mutable escapes: [bool8; 8];
+    mutable slot_external: [bool8; 4];
+    mutable scratch: [u32; 8];
+    |block_promotion|::dst_consumed_only_symbolically(
+        sequence,
+        sequence.length,
+        pointers,
+        @multi_definition[..],
+        @escapes[..],
+        @slot_external[..],
+        destination_vreg,
+        8u8,
+        low_vector_word,
+        external_offset_limit,
+        @mutable scratch[..]
+    )
+}
+
 public machine test_symbolic_byte_algebra()
     satisfies BlockPromotionTests::run
     crashes? Trap
 {
     // Constant round-trip + sign/zero extension.
-    let c_neg1: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(128u64);
-    let sext_i8: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::extend_sym_word(c_neg1, 1u8, true);
-    let sext_value: |symbolic_bytes|::OptionalU64 = |symbolic_bytes|::sym_word_all_const_u64(sext_i8);
-    require_true(sext_value.is_some && sext_value.value == 18446744073709551488u64);
+    let constant_128: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(128u64);
+    let sign_extended_i8: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::extend_sym_word(constant_128, 1u8, true);
+    let sign_extended_value: |symbolic_bytes|::OptionalU64 = |symbolic_bytes|::sym_word_all_const_u64(sign_extended_i8);
+    require_true(sign_extended_value.is_some && sign_extended_value.value == 18446744073709551488u64);
 
-    let zext_u8: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::extend_sym_word(c_neg1, 1u8, false);
-    let zext_value: |symbolic_bytes|::OptionalU64 = |symbolic_bytes|::sym_word_all_const_u64(zext_u8);
-    require_true(zext_value.is_some && zext_value.value == 128u64);
+    let zero_extended_u8: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::extend_sym_word(constant_128, 1u8, false);
+    let zero_extended_value: |symbolic_bytes|::OptionalU64 = |symbolic_bytes|::sym_word_all_const_u64(zero_extended_u8);
+    require_true(zero_extended_value.is_some && zero_extended_value.value == 128u64);
 
     // Byte-granular shifts: left 16, right unsigned 8, right signed 8, non-byte shift rejected.
-    let gpr_w: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_gpr(5u32);
-    let shl16: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(gpr_w, |symbolic_bytes|::SHIFT_DIR_LEFT, 16u8);
-    require_true(shl16.is_some);
-    require_true(shl16.word.b0.kind == |symbolic_bytes|::SYM_BYTE_CONST && shl16.word.b0.const_value == 0u8);
-    require_true(shl16.word.b1.kind == |symbolic_bytes|::SYM_BYTE_CONST && shl16.word.b1.const_value == 0u8);
-    require_true(|symbolic_bytes|::sym_byte_equal(shl16.word.b2, |symbolic_bytes|::sym_gpr_byte(5u32, 0u8)));
-    require_true(|symbolic_bytes|::sym_byte_equal(shl16.word.b7, |symbolic_bytes|::sym_gpr_byte(5u32, 5u8)));
+    let gpr_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_gpr(5u32);
+    let shift_left_16: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(gpr_word, |symbolic_bytes|::SHIFT_DIR_LEFT, 16u8);
+    require_true(shift_left_16.is_some);
+    require_true(shift_left_16.word.b0.kind == |symbolic_bytes|::SYM_BYTE_CONST && shift_left_16.word.b0.const_value == 0u8);
+    require_true(shift_left_16.word.b1.kind == |symbolic_bytes|::SYM_BYTE_CONST && shift_left_16.word.b1.const_value == 0u8);
+    require_true(|symbolic_bytes|::sym_byte_equal(shift_left_16.word.b2, |symbolic_bytes|::sym_gpr_byte(5u32, 0u8)));
+    require_true(|symbolic_bytes|::sym_byte_equal(shift_left_16.word.b7, |symbolic_bytes|::sym_gpr_byte(5u32, 5u8)));
 
-    let shl_bad: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(gpr_w, |symbolic_bytes|::SHIFT_DIR_LEFT, 12u8);
-    require_true(!shl_bad.is_some);
+    let shift_left_bad: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(gpr_word, |symbolic_bytes|::SHIFT_DIR_LEFT, 12u8);
+    require_true(!shift_left_bad.is_some);
 
-    let shra8: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(sext_i8, |symbolic_bytes|::SHIFT_DIR_RIGHT_SIGNED, 8u8);
-    require_true(shra8.is_some && shra8.word.b7.kind == |symbolic_bytes|::SYM_BYTE_CONST && shra8.word.b7.const_value == 255u8);
+    let shift_right_signed_8: |symbolic_bytes|::OptionalSymWord8 = |symbolic_bytes|::shift_bytes_const(
+        sign_extended_i8,
+        |symbolic_bytes|::SHIFT_DIR_RIGHT_SIGNED,
+        8u8
+    );
+    require_true(shift_right_signed_8.is_some && shift_right_signed_8.word.b7.kind == |symbolic_bytes|::SYM_BYTE_CONST && shift_right_signed_8.word.b7.const_value == 255u8);
 
     // Bitwise AND mask, OR, AND, XOR identities.
-    let masked: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_and_mask_bytes(gpr_w, 65535u64, 9u32);
+    let masked: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_and_mask_bytes(gpr_word, 65535u64, 9u32);
     require_true(|symbolic_bytes|::sym_byte_equal(masked.b0, |symbolic_bytes|::sym_gpr_byte(5u32, 0u8)));
     require_true(|symbolic_bytes|::sym_byte_equal(masked.b1, |symbolic_bytes|::sym_gpr_byte(5u32, 1u8)));
     require_true(masked.b2.kind == |symbolic_bytes|::SYM_BYTE_CONST && masked.b2.const_value == 0u8);
 
     // Combine low 2 bytes of v5 with shifted high bytes via OR.
-    let combined: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_or_bytes(masked, shl16.word, 10u32);
+    let combined: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_or_bytes(masked, shift_left_16.word, 10u32);
     require_true(|symbolic_bytes|::sym_byte_equal(combined.b0, |symbolic_bytes|::sym_gpr_byte(5u32, 0u8)));
     require_true(|symbolic_bytes|::sym_byte_equal(combined.b2, |symbolic_bytes|::sym_gpr_byte(5u32, 0u8)));
 
     // Self-XOR cancels to all zero!
-    let self_xor: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_xor_bytes(gpr_w, gpr_w, 11u32);
+    let self_xor: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_xor_bytes(gpr_word, gpr_word, 11u32);
     require_true(|symbolic_bytes|::word_is_all_zero(self_xor, 8u8));
 }
 
@@ -112,38 +193,13 @@ public machine test_pending_overlap_and_slot_read_raw_later()
     require_true(!|block_promotion|::load_overlaps_pending(@pending[..], 2u64, 1u32, 32u32, 8u32));
     require_true(!|block_promotion|::load_overlaps_pending(@pending[..], 2u64, 1u32, 8u32, 8u32));
 
-    let blank_pointer: |block_promotion|::LocalPtrEntry = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_NONE,
-        slot_id: 0u32,
-        byte_offset: 0u32
-    };
-    mutable pointers: [|block_promotion|::LocalPtrEntry; 6] = [
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer
-    ];
-    pointers[1u64] = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_LOCAL,
-        slot_id: 1u32,
-        byte_offset: 0u32
-    };
-    pointers[2u64] = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_LOCAL,
-        slot_id: 2u32,
-        byte_offset: 0u32
-    };
+    mutable pointers: [|block_promotion|::LocalPtrEntry; 6];
+    pointers[1u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_LOCAL, 1u32, 0u32);
+    pointers[2u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_LOCAL, 2u32, 0u32);
 
     // CopyI64 / write-through Store / packed output write to slot 1 do NOT count as raw read of slot 1.
-    mutable copy_pointer: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_COPY_I64);
-    copy_pointer.operand_count = 2u8;
-    copy_pointer.op0_vreg = 1u32;
-    copy_pointer.op1_vreg = 3u32;
-    copy_pointer.op1_is_def = true;
-
-    mutable packed_output: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_PACKED_OP);
+    let copy_pointer: |block_promotion|::LaterInstruction = make_copy_later_instruction(1u32, 3u32, true);
+    mutable packed_output: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_PACKED_OP);
     packed_output.packed_in_count = 1u8;
     packed_output.operand_count = 2u8;
     packed_output.op0_vreg = 2u32;
@@ -154,7 +210,7 @@ public machine test_pending_overlap_and_slot_read_raw_later()
     // Slot 2 IS read as packed input at pos 0.
     require_true(|block_promotion|::slot_read_raw_later(false, false, @safe_instructions[..], 0u64, 2u64, @pointers[..], 2u32));
     // Call-like instruction conservatively reads every slot.
-    let call_only: [|block_promotion|::LaterInstruction; 1] = [blank_later_inst(|block_promotion|::LATER_INST_CALL_LIKE)];
+    let call_only: [|block_promotion|::LaterInstruction; 1] = [make_later_instruction(|block_promotion|::LATER_INST_CALL_LIKE)];
     require_true(|block_promotion|::slot_read_raw_later(false, false, @call_only[..], 0u64, 1u64, @pointers[..], 1u32));
 }
 
@@ -162,103 +218,58 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
     satisfies BlockPromotionTests::run
     crashes? Trap
 {
-    let blank_pointer: |block_promotion|::LocalPtrEntry = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_NONE,
-        slot_id: 0u32,
-        byte_offset: 0u32
-    };
-    mutable pointers: [|block_promotion|::LocalPtrEntry; 8] = [
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer
-    ];
-    pointers[1u64] = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_EXTERNAL,
-        slot_id: 0u32,
-        byte_offset: 16u32
-    };
-    pointers[2u64] = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_LOCAL,
-        slot_id: 1u32,
-        byte_offset: 0u32
-    };
-
-    let multi_definition: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let escapes: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let slot_ext: [bool8; 4] = [false, false, false, false];
-    mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable pointers: [|block_promotion|::LocalPtrEntry; 8];
+    pointers[1u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_EXTERNAL, 0u32, 16u32);
+    pointers[2u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_LOCAL, 1u32, 0u32);
 
     // v4 (loaded low 8B of vec v7) -> CopyI64 v5 -> Store8(External ptr v1, v5) => purely symbolic!
-    mutable copy_value: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_COPY_I64);
-    copy_value.operand_count = 2u8;
-    copy_value.op0_vreg = 4u32;
-    copy_value.op1_vreg = 5u32;
-    copy_value.op1_is_def = true;
+    let copy_value: |block_promotion|::LaterInstruction = make_copy_later_instruction(4u32, 5u32, true);
+    let external_store: |block_promotion|::LaterInstruction = make_store_generic_later_instruction(1u32, 5u32, 8u32, 8u8);
 
-    mutable ext_store: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_STORE_GENERIC);
-    ext_store.operand_count = 2u8;
-    ext_store.op0_vreg = 1u32;
-    ext_store.op1_vreg = 5u32;
-    ext_store.store_byte_offset = 8u32;
-    ext_store.store_byte_size = 8u8;
-
-    let low_vec_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 0u8);
-    let ok_sequence: [|block_promotion|::LaterInstruction; 2] = [copy_value, ext_store];
-    require_true(|block_promotion|::dst_consumed_only_symbolically(
-        @ok_sequence[..],
-        2u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    let low_vector_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 0u8);
+    let ok_sequence: [|block_promotion|::LaterInstruction; 2] = [copy_value, external_store];
+    require_true(check_consumed_only_symbolically(@ok_sequence[..], @pointers[..], 4u32, low_vector_word, 4095u32));
 
     // If an unrelated ALU instruction uses v5 after the store, symbolic consumption fails closed.
-    mutable bad_use: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_OTHER);
+    mutable bad_use: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_OTHER);
     bad_use.operand_count = 2u8;
     bad_use.op0_vreg = 5u32;
     bad_use.op1_vreg = 6u32;
-    let bad_sequence: [|block_promotion|::LaterInstruction; 3] = [copy_value, ext_store, bad_use];
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @bad_sequence[..],
-        3u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    let bad_sequence: [|block_promotion|::LaterInstruction; 3] = [copy_value, external_store, bad_use];
+    require_true(!check_consumed_only_symbolically(@bad_sequence[..], @pointers[..], 4u32, low_vector_word, 4095u32));
 
     // External store classification: low 8B vec -> PackedStore64; high 8B vec -> RecordVecSlice(8);
     // all-zero 8B -> RecordZero; GPR splat -> RecordGprSplat.
-    let d_packed64: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(low_vec_word, 8u8, true, true, false, 0u32, 0u8);
-    require_true(d_packed64.action == |block_promotion|::EXT_STORE_PACKED64_VEC0 && d_packed64.vec_vreg == 7u32);
+    let decision_packed64: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(
+        low_vector_word,
+        8u8,
+        true,
+        true,
+        false,
+        0u32,
+        0u8
+    );
+    require_true(decision_packed64.action == |block_promotion|::EXT_STORE_PACKED64_VEC0 && decision_packed64.vec_vreg == 7u32);
 
-    let hi_vec_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 8u8);
-    let d_hi8: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(hi_vec_word, 8u8, true, true, false, 0u32, 0u8);
-    require_true(d_hi8.action == |block_promotion|::EXT_STORE_RECORD_VEC_SLICE && d_hi8.vec_vreg == 7u32 && d_hi8.vec_byte_offset == 8u8);
+    let high_vector_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 8u8);
+    let decision_high8: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(
+        high_vector_word,
+        8u8,
+        true,
+        true,
+        false,
+        0u32,
+        0u8
+    );
+    require_true(decision_high8.action == |block_promotion|::EXT_STORE_RECORD_VEC_SLICE && decision_high8.vec_vreg == 7u32 && decision_high8.vec_byte_offset == 8u8);
 
     let zero_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(0u64);
-    let d_zero: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(zero_word, 8u8, true, true, false, 0u32, 0u8);
-    require_true(d_zero.action == |block_promotion|::EXT_STORE_RECORD_ZERO);
+    let decision_zero: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(zero_word, 8u8, true, true, false, 0u32, 0u8);
+    require_true(decision_zero.action == |block_promotion|::EXT_STORE_RECORD_ZERO);
 
     let gpr_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_gpr(3u32);
-    let d_splat: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(gpr_word, 4u8, true, true, true, 3u32, 1u8);
-    require_true(d_splat.action == |block_promotion|::EXT_STORE_RECORD_GPR_SPLAT && d_splat.splat_gpr_vreg == 3u32 && d_splat.splat_lane_bytes == 1u8);
+    let decision_splat: |block_promotion|::ExternalStoreDecision = |block_promotion|::classify_external_store(gpr_word, 4u8, true, true, true, 3u32, 1u8);
+    require_true(decision_splat.action == |block_promotion|::EXT_STORE_RECORD_GPR_SPLAT && decision_splat.splat_gpr_vreg == 3u32 && decision_splat.splat_lane_bytes == 1u8);
 
     // Inline encoded scalar codec classification.
     require_true(|block_promotion|::is_specializable_inline_codec(258u64));
@@ -268,8 +279,8 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
     require_true(|block_promotion|::classify_encoded_scalar_load_ext(264u64) == |block_promotion|::ENCODED_EXT_COPY_I64);
 
     // OOB sym_word_get returns SYM_BYTE_UNKNOWN, and unknown shift direction fails closed.
-    let oob_lane: |symbolic_bytes|::SymByte = |symbolic_bytes|::sym_word_get(zero_word, 8u8);
-    require_true(oob_lane.kind == |symbolic_bytes|::SYM_BYTE_UNKNOWN);
+    let out_of_bounds_lane: |symbolic_bytes|::SymByte = |symbolic_bytes|::sym_word_get(zero_word, 8u8);
+    require_true(out_of_bounds_lane.kind == |symbolic_bytes|::SYM_BYTE_UNKNOWN);
     require_true(!|symbolic_bytes|::shift_bytes_const(zero_word, 99u8, 8u8).is_some);
 
     // Near-u32::MAX load_overlaps_pending uses u64 intervals without saturating away overlap.
@@ -277,57 +288,21 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
     require_true(|block_promotion|::load_overlaps_pending(@high_pending[..], 1u64, 1u32, 4294967295u32, 4u32));
 
     // Unknown kind or >3 operands conservatively counts as reading local slots.
-    let unk_instruction: [|block_promotion|::LaterInstruction; 1] = [blank_later_inst(99u8)];
-    require_true(|block_promotion|::slot_read_raw_later(false, false, @unk_instruction[..], 0u64, 1u64, @pointers[..], 1u32));
-    mutable wide_instruction: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_OTHER);
+    let unknown_instruction: [|block_promotion|::LaterInstruction; 1] = [make_later_instruction(99u8)];
+    require_true(|block_promotion|::slot_read_raw_later(false, false, @unknown_instruction[..], 0u64, 1u64, @pointers[..], 1u32));
+    mutable wide_instruction: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_OTHER);
     wide_instruction.operand_count = 4u8;
     let wide_sequence: [|block_promotion|::LaterInstruction; 1] = [wide_instruction];
     require_true(|block_promotion|::slot_read_raw_later(false, false, @wide_sequence[..], 0u64, 1u64, @pointers[..], 1u32));
 
     // OOB vreg in flag_at fails closed in dst_consumed_only_symbolically.
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @ok_sequence[..],
-        2u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        99u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    require_true(!check_consumed_only_symbolically(@ok_sequence[..], @pointers[..], 99u32, low_vector_word, 4095u32));
 
     // Overflowing external-store effective offset fails closed even when ext_offset_ok_limit == u32::MAX.
-    mutable ov_pointers: [|block_promotion|::LocalPtrEntry; 2] = [
-        blank_pointer,
-        |block_promotion|::LocalPtrEntry {
-            kind: |block_promotion|::PTR_KIND_EXTERNAL,
-            slot_id: 0u32,
-            byte_offset: 4294967290u32
-        }
-    ];
-    mutable ov_store: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_STORE_GENERIC);
-    ov_store.operand_count = 2u8;
-    ov_store.op0_vreg = 1u32;
-    ov_store.op1_vreg = 4u32;
-    ov_store.store_byte_offset = 16u32;
-    ov_store.store_byte_size = 8u8;
-    let ov_sequence: [|block_promotion|::LaterInstruction; 1] = [ov_store];
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @ov_sequence[..],
-        1u64,
-        @ov_pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4294967295u32,
-        @mutable scratch[..]
-    ));
+    mutable overflow_pointers: [|block_promotion|::LocalPtrEntry; 2];
+    overflow_pointers[1u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_EXTERNAL, 0u32, 4294967290u32);
+    let overflow_sequence: [|block_promotion|::LaterInstruction; 1] = [make_store_generic_later_instruction(1u32, 4u32, 16u32, 8u8)];
+    require_true(!check_consumed_only_symbolically(@overflow_sequence[..], @overflow_pointers[..], 4u32, low_vector_word, 4294967295u32));
 }
 
 public machine test_unknown_xor_and_malformed_symbolic_consumers()
@@ -335,34 +310,19 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
     crashes? Trap
 {
     // 1. UNKNOWN ^ UNKNOWN must NOT collapse to zero (must produce symbolic dst_vreg lanes).
-    let unit_value: |symbolic_bytes|::SymByte = |symbolic_bytes|::sym_unknown();
-    let unk_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::SymWord8 {
-        b0: unit_value,
-        b1: unit_value,
-        b2: unit_value,
-        b3: unit_value,
-        b4: unit_value,
-        b5: unit_value,
-        b6: unit_value,
-        b7: unit_value
-    };
-    let unk_xor: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_xor_bytes(unk_word, unk_word, 42u32);
-    require_true(!|symbolic_bytes|::word_is_all_zero(unk_xor, 8u8));
-    require_true(|symbolic_bytes|::sym_byte_equal(unk_xor.b0, |symbolic_bytes|::sym_gpr_byte(42u32, 0u8)));
-    require_true(|symbolic_bytes|::sym_byte_equal(unk_xor.b7, |symbolic_bytes|::sym_gpr_byte(42u32, 7u8)));
+    let unknown_word: |symbolic_bytes|::SymWord8 = make_repeated_symbolic_word(|symbolic_bytes|::sym_unknown());
+    let unknown_xor: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_xor_bytes(unknown_word, unknown_word, 42u32);
+    require_true(!|symbolic_bytes|::word_is_all_zero(unknown_xor, 8u8));
+    require_true(|symbolic_bytes|::sym_byte_equal(unknown_xor.b0, |symbolic_bytes|::sym_gpr_byte(42u32, 0u8)));
+    require_true(|symbolic_bytes|::sym_byte_equal(unknown_xor.b7, |symbolic_bytes|::sym_gpr_byte(42u32, 7u8)));
 
     // Corrupt SymByte tag (> SYM_BYTE_FPR) also fails closed in OR/AND/XOR self-identities.
-    let bad_b: |symbolic_bytes|::SymByte = |symbolic_bytes|::SymByte { kind: 99u8, const_value: 0u8, vreg: 1u32, byte_index: 0u8 };
-    let bad_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::SymWord8 {
-        b0: bad_b,
-        b1: bad_b,
-        b2: bad_b,
-        b3: bad_b,
-        b4: bad_b,
-        b5: bad_b,
-        b6: bad_b,
-        b7: bad_b
-    };
+    let bad_word: |symbolic_bytes|::SymWord8 = make_repeated_symbolic_word(|symbolic_bytes|::SymByte {
+        kind: 99u8,
+        const_value: 0u8,
+        vreg: 1u32,
+        byte_index: 0u8
+    });
     let bad_xor: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_xor_bytes(bad_word, bad_word, 43u32);
     require_true(|symbolic_bytes|::sym_byte_equal(bad_xor.b0, |symbolic_bytes|::sym_gpr_byte(43u32, 0u8)));
     let bad_or: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::bitwise_or_bytes(bad_word, bad_word, 44u32);
@@ -370,101 +330,38 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
 
     // 2. Malformed StoreGeneric (3 operands with tracked op2), Store64Local (2 operands with tracked op1),
     // and CopyI64 (!op1_is_def) must all fail closed in dst_consumed_only_symbolically.
-    let blank_pointer: |block_promotion|::LocalPtrEntry = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_NONE,
-        slot_id: 0u32,
-        byte_offset: 0u32
-    };
-    mutable pointers: [|block_promotion|::LocalPtrEntry; 8] = [
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer,
-        blank_pointer
-    ];
-    pointers[1u64] = |block_promotion|::LocalPtrEntry {
-        kind: |block_promotion|::PTR_KIND_LOCAL,
-        slot_id: 1u32,
-        byte_offset: 0u32
-    };
-    let multi_definition: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let escapes: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    let slot_ext: [bool8; 4] = [false, false, false, false];
-    mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let low_vec_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 0u8);
+    mutable pointers: [|block_promotion|::LocalPtrEntry; 8];
+    pointers[1u64] = make_local_pointer_entry(|block_promotion|::PTR_KIND_LOCAL, 1u32, 0u32);
+    let low_vector_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_vec_half(7u32, 0u8);
 
-    mutable bad_store_gen: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_STORE_GENERIC);
-    bad_store_gen.operand_count = 3u8;
-    bad_store_gen.op0_vreg = 1u32;
-    bad_store_gen.op1_vreg = 2u32;
-    bad_store_gen.op2_vreg = 4u32;
-    let sequence_gen: [|block_promotion|::LaterInstruction; 1] = [bad_store_gen];
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @sequence_gen[..],
-        1u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    mutable bad_store_generic: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_STORE_GENERIC);
+    bad_store_generic.operand_count = 3u8;
+    bad_store_generic.op0_vreg = 1u32;
+    bad_store_generic.op1_vreg = 2u32;
+    bad_store_generic.op2_vreg = 4u32;
+    let sequence_generic: [|block_promotion|::LaterInstruction; 1] = [bad_store_generic];
+    require_true(!check_consumed_only_symbolically(@sequence_generic[..], @pointers[..], 4u32, low_vector_word, 4095u32));
 
-    mutable bad_store_location: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_STORE64_LOCAL);
-    bad_store_location.direct_local_slot = 1u32;
-    bad_store_location.operand_count = 2u8;
-    bad_store_location.op0_vreg = 2u32;
-    bad_store_location.op1_vreg = 4u32;
-    let sequence_location: [|block_promotion|::LaterInstruction; 1] = [bad_store_location];
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @sequence_location[..],
-        1u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    mutable bad_store_local: |block_promotion|::LaterInstruction = make_later_instruction(|block_promotion|::LATER_INST_STORE64_LOCAL);
+    bad_store_local.direct_local_slot = 1u32;
+    bad_store_local.operand_count = 2u8;
+    bad_store_local.op0_vreg = 2u32;
+    bad_store_local.op1_vreg = 4u32;
+    let sequence_local: [|block_promotion|::LaterInstruction; 1] = [bad_store_local];
+    require_true(!check_consumed_only_symbolically(@sequence_local[..], @pointers[..], 4u32, low_vector_word, 4095u32));
 
-    mutable bad_copy: |block_promotion|::LaterInstruction = blank_later_inst(|block_promotion|::LATER_INST_COPY_I64);
-    bad_copy.operand_count = 2u8;
-    bad_copy.op0_vreg = 4u32;
-    bad_copy.op1_vreg = 5u32;
-    bad_copy.op1_is_def = false;
-    let sequence_copy: [|block_promotion|::LaterInstruction; 1] = [bad_copy];
-    require_true(!|block_promotion|::dst_consumed_only_symbolically(
-        @sequence_copy[..],
-        1u64,
-        @pointers[..],
-        @multi_definition[..],
-        @escapes[..],
-        @slot_ext[..],
-        4u32,
-        8u8,
-        low_vec_word,
-        4095u32,
-        @mutable scratch[..]
-    ));
+    let sequence_copy: [|block_promotion|::LaterInstruction; 1] = [make_copy_later_instruction(4u32, 5u32, false)];
+    require_true(!check_consumed_only_symbolically(@sequence_copy[..], @pointers[..], 4u32, low_vector_word, 4095u32));
 }
 
 public machine test_block_promotion_entrypoints_wiring()
     satisfies BlockPromotionTests::run
     crashes? Trap
 {
-    let w_zero: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(0u64);
-    let w_one: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(1u64);
-    require_true(|symbolic_bytes|::word_is_all_zero(w_zero, 8u8));
-    require_true(!|symbolic_bytes|::word_is_all_zero(w_one, 8u8));
+    let zero_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(0u64);
+    let one_word: |symbolic_bytes|::SymWord8 = |symbolic_bytes|::sym_word_from_const_u64(1u64);
+    require_true(|symbolic_bytes|::word_is_all_zero(zero_word, 8u8));
+    require_true(!|symbolic_bytes|::word_is_all_zero(one_word, 8u8));
 
     require_true(|block_promotion|::is_specializable_inline_codec(8u64));
     require_true(!|block_promotion|::is_specializable_inline_codec(3u64));

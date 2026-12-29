@@ -16,17 +16,106 @@ public machine run_pair_memory_and_cleanup_test<const Test: PairMemoryAndCleanup
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
-    ensures ok
+    ensures condition
 {
-    transition ok {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_pair_instruction(
+    instruction_id: u32,
+    kind: u8,
+    base_vreg: u32,
+    value_or_destination: u32,
+    byte_offset: u32,
+    memory_bytes: u32,
+    writes_memory: bool8,
+    reads_memory: bool8,
+    writes_value_or_destination: bool8,
+    touches_vreg: u32,
+    writes_vreg: u32
+) -> |pair_memory|::PairInst {
+    |pair_memory|::PairInst {
+        id: instruction_id,
+        kind: kind,
+        base: base_vreg,
+        val_or_dst: value_or_destination,
+        byte_offset: byte_offset,
+        mem_bytes: memory_bytes,
+        writes_mem: writes_memory,
+        reads_mem: reads_memory,
+        protected: false,
+        writes_val_or_dst: writes_value_or_destination,
+        touches_vreg: touches_vreg,
+        writes_vreg: writes_vreg
+    }
+}
+
+machine make_pair_load64(
+    instruction_id: u32,
+    base_vreg: u32,
+    destination_vreg: u32,
+    byte_offset: u32
+) -> |pair_memory|::PairInst {
+    make_pair_instruction(instruction_id, 1u8, base_vreg, destination_vreg, byte_offset, 8u32, false, true, true, 0u32, 0u32)
+}
+
+machine make_pair_store(
+    instruction_id: u32,
+    kind: u8,
+    base_vreg: u32,
+    value_vreg: u32,
+    byte_offset: u32,
+    memory_bytes: u32
+) -> |pair_memory|::PairInst {
+    make_pair_instruction(instruction_id, kind, base_vreg, value_vreg, byte_offset, memory_bytes, true, false, false, 0u32, 0u32)
+}
+
+machine make_cleanup_instruction(
+    instruction_id: u32,
+    kind: u8,
+    destination_vreg: u32,
+    uses_flags: bool8,
+    clobbers_flags: bool8
+) -> |cleanup|::CleanupInst {
+    |cleanup|::CleanupInst {
+        id: instruction_id,
+        kind: kind,
+        dst: destination_vreg,
+        uses_flags: uses_flags,
+        clobbers_flags: clobbers_flags,
+        has_obligations_or_edges: false,
+        has_work: false
+    }
+}
+
+machine mark_dead_in_test(
+    instructions: @[|cleanup|::CleanupInst],
+    use_counts: @[u32],
+    multi_definition: @[bool8],
+    protected_origin: @[bool8],
+    flags_dead_into_successors: bool8,
+    is_settled: bool8,
+    removed: @mutable [bool8]
+) -> u64 {
+    |cleanup|::mark_dead_booleans_and_compares(
+        instructions,
+        use_counts,
+        multi_definition,
+        protected_origin,
+        false,
+        flags_dead_into_successors,
+        is_settled,
+        true,
+        removed
+    )
 }
 
 public machine test_pair_memory_load_store_and_remaps()
@@ -36,126 +125,23 @@ public machine test_pair_memory_load_store_and_remaps()
     require_true(|pair_memory|::intervals_disjoint(0u32, 8u32, 8u32, 8u32));
     require_true(!|pair_memory|::intervals_disjoint(0u32, 16u32, 8u32, 8u32));
 
-    let empty_origin: |pair_memory|::OriginRemap = |pair_memory|::OriginRemap {
-        active: false,
-        to_inst: 0u32,
-        moved_vreg: 0u32,
-        new_operand: 0u32
-    };
-    let empty_memory: |pair_memory|::MemRemap = |pair_memory|::MemRemap { active: false, target_is_read: false, surviving_inst: 0u32 };
     mutable instructions: [|pair_memory|::PairInst; 6] = [
         // 0: Load64 [v1 + 16] -> v10 (descending pair with inst 2)
-        |pair_memory|::PairInst {
-            id: 1u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 10u32,
-            byte_offset: 16u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
+        make_pair_load64(1u32, 1u32, 10u32, 16u32),
         // 1: Pure ALU touching unrelated v20
-        |pair_memory|::PairInst {
-            id: 2u32,
-            kind: 9u8,
-            base: 20u32,
-            val_or_dst: 21u32,
-            byte_offset: 0u32,
-            mem_bytes: 0u32,
-            writes_mem: false,
-            reads_mem: false,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 20u32,
-            writes_vreg: 21u32
-        },
+        make_pair_instruction(2u32, 9u8, 20u32, 21u32, 0u32, 0u32, false, false, true, 20u32, 21u32),
         // 2: Load64 [v1 + 8] -> v11 (pairs with inst 0 -> Load64Pair at inst 0, low_off=8, rt1=v11, rt2=v10)
-        |pair_memory|::PairInst {
-            id: 3u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 11u32,
-            byte_offset: 8u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
+        make_pair_load64(3u32, 1u32, 11u32, 8u32),
         // 3: PackedStore128 [v2 + 0] <- v30
-        |pair_memory|::PairInst {
-            id: 4u32,
-            kind: 4u8,
-            base: 2u32,
-            val_or_dst: 30u32,
-            byte_offset: 0u32,
-            mem_bytes: 16u32,
-            writes_mem: true,
-            reads_mem: false,
-            protected: false,
-            writes_val_or_dst: false,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
+        make_pair_store(4u32, 4u8, 2u32, 30u32, 0u32, 16u32),
         // 4: Disjoint store to [v2 + 32] (does not block pairing 3 & 5)
-        |pair_memory|::PairInst {
-            id: 5u32,
-            kind: 2u8,
-            base: 2u32,
-            val_or_dst: 31u32,
-            byte_offset: 32u32,
-            mem_bytes: 8u32,
-            writes_mem: true,
-            reads_mem: false,
-            protected: false,
-            writes_val_or_dst: false,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
+        make_pair_store(5u32, 2u8, 2u32, 31u32, 32u32, 8u32),
         // 5: PackedStore128 [v2 + 16] <- v32 (pairs with inst 3 -> PackedStore128Pair at inst 5, deletes inst 3)
-        |pair_memory|::PairInst {
-            id: 6u32,
-            kind: 4u8,
-            base: 2u32,
-            val_or_dst: 32u32,
-            byte_offset: 16u32,
-            mem_bytes: 16u32,
-            writes_mem: true,
-            reads_mem: false,
-            protected: false,
-            writes_val_or_dst: false,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        }
+        make_pair_store(6u32, 4u8, 2u32, 32u32, 16u32, 16u32)
     ];
-    mutable removed: [bool8; 6] = [false, false, false, false, false, false];
-    mutable origin_remaps: [|pair_memory|::OriginRemap; 8] = [
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin
-    ];
-    mutable memory_remaps: [|pair_memory|::MemRemap; 8] = [
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory
-    ];
+    mutable removed: [bool8; 6];
+    mutable origin_remaps: [|pair_memory|::OriginRemap; 8];
+    mutable memory_remaps: [|pair_memory|::MemRemap; 8];
 
     let outcome: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
         @mutable instructions[..],
@@ -200,72 +186,28 @@ public machine test_pair_memory_load_store_and_remaps()
 
     // Negative twin: undersized remap table refuses pairing instead of mutating instructions and dropping remaps.
     mutable small_pair: [|pair_memory|::PairInst; 2] = [
-        |pair_memory|::PairInst {
-            id: 1u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 10u32,
-            byte_offset: 0u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
-        |pair_memory|::PairInst {
-            id: 5u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 11u32,
-            byte_offset: 8u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        }
+        make_pair_load64(1u32, 1u32, 10u32, 0u32),
+        make_pair_load64(5u32, 1u32, 11u32, 8u32)
     ];
-    mutable small_removed: [bool8; 2] = [false, false];
-    mutable tiny_origins: [|pair_memory|::OriginRemap; 2] = [empty_origin, empty_origin];
-    mutable tiny_mems: [|pair_memory|::MemRemap; 8] = [
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory,
-        empty_memory
-    ];
+    mutable small_removed: [bool8; 2];
+    mutable tiny_origins: [|pair_memory|::OriginRemap; 2];
+    mutable tiny_memory_remaps: [|pair_memory|::MemRemap; 8];
     let blocked: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
         @mutable small_pair[..],
         @mutable small_removed[..],
         @mutable tiny_origins[..],
-        @mutable tiny_mems[..],
+        @mutable tiny_memory_remaps[..],
         false
     );
     require_true(!blocked.changed && blocked.paired_count == 0u64 && small_pair[0u64].kind == 1u8 && !small_removed[1u64]);
 
     // Negative twin (#19184): settled block refuses pairing even with full-sized remap tables.
-    mutable settled_origins: [|pair_memory|::OriginRemap; 8] = [
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin,
-        empty_origin
-    ];
+    mutable settled_origins: [|pair_memory|::OriginRemap; 8];
     let settled_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
         @mutable small_pair[..],
         @mutable small_removed[..],
         @mutable settled_origins[..],
-        @mutable tiny_mems[..],
+        @mutable tiny_memory_remaps[..],
         true
     );
     require_true(!settled_output.changed && settled_output.paired_count == 0u64 && small_pair[0u64].kind == 1u8 && !small_removed[1u64]);
@@ -277,60 +219,18 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
 {
     // 1. Dead CompareI64 + MaterializeEqual elimination with NZCV liveness.
     let instructions: [|cleanup|::CleanupInst; 4] = [
-        |cleanup|::CleanupInst {
-            id: 1u32,
-            kind: 6u8,
-            dst: 0u32,
-            uses_flags: false,
-            clobbers_flags: true,
-            has_obligations_or_edges: false,
-            has_work: false
-        },
-        |cleanup|::CleanupInst {
-            id: 2u32,
-            kind: 1u8,
-            dst: 1u32,
-            uses_flags: true,
-            clobbers_flags: false,
-            has_obligations_or_edges: false,
-            has_work: false
-        },
-        |cleanup|::CleanupInst {
-            id: 3u32,
-            kind: 7u8,
-            dst: 0u32,
-            uses_flags: false,
-            clobbers_flags: true,
-            has_obligations_or_edges: false,
-            has_work: false
-        },
-        |cleanup|::CleanupInst {
-            id: 4u32,
-            kind: 2u8,
-            dst: 2u32,
-            uses_flags: true,
-            clobbers_flags: false,
-            has_obligations_or_edges: false,
-            has_work: false
-        }
+        make_cleanup_instruction(1u32, 6u8, 0u32, false, true),
+        make_cleanup_instruction(2u32, 1u8, 1u32, true, false),
+        make_cleanup_instruction(3u32, 7u8, 0u32, false, true),
+        make_cleanup_instruction(4u32, 2u8, 2u32, true, false)
     ];
     let use_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
-    let multi_definition: [bool8; 4] = [false, false, false, false];
-    let protected_origin: [bool8; 6] = [false, false, false, false, false, false];
+    mutable multi_definition: [bool8; 4];
+    mutable protected_origin: [bool8; 6];
     mutable removed: [bool8; 4] = [true, true, true, true];
 
     // Dirty `removed` buffer is cleared before marking.
-    let dead_count: u64 = |cleanup|::mark_dead_booleans_and_compares(
-        @instructions[..],
-        @use_counts[..],
-        @multi_definition[..],
-        @protected_origin[..],
-        false,
-        true,
-        false,
-        true,
-        @mutable removed[..]
-    );
+    let dead_count: u64 = mark_dead_in_test(@instructions[..], @use_counts[..], @multi_definition[..], @protected_origin[..], true, false, @mutable removed[..]);
     require_true(dead_count == 2u64);
     require_true(removed[0u64]);
     require_true(removed[1u64]);
@@ -339,13 +239,11 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
 
     // Negative twin (#19184): settled block clears dirty `removed` and deletes nothing.
     mutable settled_removed: [bool8; 4] = [true, true, true, true];
-    let settled_dead: u64 = |cleanup|::mark_dead_booleans_and_compares(
+    let settled_dead: u64 = mark_dead_in_test(
         @instructions[..],
         @use_counts[..],
         @multi_definition[..],
         @protected_origin[..],
-        false,
-        true,
         true,
         true,
         @mutable settled_removed[..]
@@ -354,96 +252,52 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
 
     // Positive/negative twin (#19192): trailing dead compare is removed when flags are dead into successors,
     // but preserved when flags are live into a successor block even though the trailing MaterializeEqual is dead.
-    let tail_cmp_instructions: [|cleanup|::CleanupInst; 2] = [instructions[0u64], instructions[1u64]];
-    let tail_uses: [u32; 2] = [0u32, 0u32];
-    let tail_md: [bool8; 2] = [false, false];
-    mutable tail_rem: [bool8; 2] = [false, false];
-    let tail_dead_ok: u64 = |cleanup|::mark_dead_booleans_and_compares(
-        @tail_cmp_instructions[..],
+    let tail_compare_instructions: [|cleanup|::CleanupInst; 2] = [instructions[0u64], instructions[1u64]];
+    mutable tail_uses: [u32; 2];
+    mutable tail_multi_definition: [bool8; 2];
+    mutable tail_removed: [bool8; 2];
+    let tail_dead_ok: u64 = mark_dead_in_test(
+        @tail_compare_instructions[..],
         @tail_uses[..],
-        @tail_md[..],
+        @tail_multi_definition[..],
+        @protected_origin[..],
+        true,
+        false,
+        @mutable tail_removed[..]
+    );
+    require_true(tail_dead_ok == 2u64 && tail_removed[0u64] && tail_removed[1u64]);
+    let tail_live_successor: u64 = mark_dead_in_test(
+        @tail_compare_instructions[..],
+        @tail_uses[..],
+        @tail_multi_definition[..],
         @protected_origin[..],
         false,
-        true,
         false,
-        true,
-        @mutable tail_rem[..]
+        @mutable tail_removed[..]
     );
-    require_true(tail_dead_ok == 2u64 && tail_rem[0u64] && tail_rem[1u64]);
-    let tail_live_succ: u64 = |cleanup|::mark_dead_booleans_and_compares(
-        @tail_cmp_instructions[..],
-        @tail_uses[..],
-        @tail_md[..],
-        @protected_origin[..],
-        false,
-        false,
-        false,
-        true,
-        @mutable tail_rem[..]
-    );
-    require_true(tail_live_succ == 1u64 && !tail_rem[0u64] && tail_rem[1u64]);
+    require_true(tail_live_successor == 1u64 && !tail_removed[0u64] && tail_removed[1u64]);
 
     // Negative twins: undersized use_counts, multi_def, protected_origin, and removed fail closed.
-    let short_uses: [u32; 1] = [0u32];
-    require_true(|cleanup|::mark_dead_booleans_and_compares(
-        @instructions[..],
-        @short_uses[..],
-        @multi_definition[..],
-        @protected_origin[..],
-        false,
-        true,
-        false,
-        true,
-        @mutable removed[..]
-    ) == 0u64);
-    let short_md: [bool8; 1] = [false];
-    require_true(|cleanup|::mark_dead_booleans_and_compares(
-        @instructions[..],
-        @use_counts[..],
-        @short_md[..],
-        @protected_origin[..],
-        false,
-        true,
-        false,
-        true,
-        @mutable removed[..]
-    ) == 0u64);
-    let short_prot: [bool8; 1] = [false];
-    require_true(|cleanup|::mark_dead_booleans_and_compares(
-        @instructions[..],
-        @use_counts[..],
-        @multi_definition[..],
-        @short_prot[..],
-        false,
-        true,
-        false,
-        true,
-        @mutable removed[..]
-    ) == 0u64);
-    mutable short_removed: [bool8; 2] = [false, false];
-    require_true(|cleanup|::mark_dead_booleans_and_compares(
-        @instructions[..],
-        @use_counts[..],
-        @multi_definition[..],
-        @protected_origin[..],
-        false,
-        true,
-        false,
-        true,
-        @mutable short_removed[..]
-    ) == 0u64);
+    mutable short_uses: [u32; 1];
+    require_true(mark_dead_in_test(@instructions[..], @short_uses[..], @multi_definition[..], @protected_origin[..], true, false, @mutable removed[..]) == 0u64);
+    mutable short_multi_definition: [bool8; 1];
+    require_true(mark_dead_in_test(@instructions[..], @use_counts[..], @short_multi_definition[..], @protected_origin[..], true, false, @mutable removed[..]) == 0u64);
+    mutable short_protected: [bool8; 1];
+    require_true(mark_dead_in_test(@instructions[..], @use_counts[..], @multi_definition[..], @short_protected[..], true, false, @mutable removed[..]) == 0u64);
+    mutable short_removed: [bool8; 2];
+    require_true(mark_dead_in_test(@instructions[..], @use_counts[..], @multi_definition[..], @protected_origin[..], true, false, @mutable short_removed[..]) == 0u64);
 
     // 2. Fallthrough inversion cycle check.
-    let pred_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
+    let predecessor_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
     let has_next: [bool8; 4] = [false, true, false, true];
     let next_block: [u32; 4] = [0u32, 2u32, 0u32, 1u32];
-    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @next_block[..], 2u64));
+    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @predecessor_counts[..], @has_next[..], @next_block[..], 2u64));
     let acyclic_next: [u32; 4] = [0u32, 2u32, 0u32, 2u32];
-    require_true(|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @acyclic_next[..], 2u64));
+    require_true(|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @predecessor_counts[..], @has_next[..], @acyclic_next[..], 2u64));
     // Negative twins: OOB old_nonzero against pred_counts and OOB fallthrough target fail closed.
-    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 9u32, 2u32, @pred_counts[..], @has_next[..], @acyclic_next[..], 2u64));
-    let oob_next: [u32; 4] = [0u32, 2u32, 0u32, 9u32];
-    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @oob_next[..], 2u64));
+    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 9u32, 2u32, @predecessor_counts[..], @has_next[..], @acyclic_next[..], 2u64));
+    let out_of_bounds_next: [u32; 4] = [0u32, 2u32, 0u32, 9u32];
+    require_true(!|cleanup|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @predecessor_counts[..], @has_next[..], @out_of_bounds_next[..], 2u64));
 
     // 3. Boolean branch fold plans: U64Le with reg cmp swaps operands; I64Le with imm bumps imm+1.
     let swap_plan: |cleanup|::BoolBranchPlan = |cleanup|::plan_boolean_branch_fold(4u8, 6u8, true, 0u64, 4095u64, true, true);
@@ -458,13 +312,13 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(bump_plan.invert_branch);
 
     // 4. Interval coverage for entry-block dead zero-init elimination.
-    let covered_ivs: [|cleanup|::ByteInterval; 3] = [
+    let covered_intervals: [|cleanup|::ByteInterval; 3] = [
         |cleanup|::ByteInterval { start: 16u64, end: 32u64 },
         |cleanup|::ByteInterval { start: 0u64, end: 8u64 },
         |cleanup|::ByteInterval { start: 8u64, end: 16u64 }
     ];
-    require_true(|cleanup|::intervals_cover_range(@covered_ivs[..], 0u64, 32u64));
-    require_true(!|cleanup|::intervals_cover_range(@covered_ivs[..], 0u64, 40u64));
+    require_true(|cleanup|::intervals_cover_range(@covered_intervals[..], 0u64, 32u64));
+    require_true(!|cleanup|::intervals_cover_range(@covered_intervals[..], 0u64, 40u64));
 }
 
 public machine test_pair_memory_and_cleanup_fail_closed()
@@ -475,67 +329,20 @@ public machine test_pair_memory_and_cleanup_fail_closed()
     require_true(!|pair_memory|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
     require_true(!|pair_memory|::intervals_disjoint(8u32, 8u32, 8u32, 0u32));
 
-    let empty_origin: |pair_memory|::OriginRemap = |pair_memory|::OriginRemap {
-        active: false,
-        to_inst: 0u32,
-        moved_vreg: 0u32,
-        new_operand: 0u32
-    };
-    let empty_memory: |pair_memory|::MemRemap = |pair_memory|::MemRemap { active: false, target_is_read: false, surviving_inst: 0u32 };
-
     // 2. Intervening None (kind 0) or unknown (kind 99) instructions act as barriers and block pairing.
     mutable unknown_barrier: [|pair_memory|::PairInst; 3] = [
-        |pair_memory|::PairInst {
-            id: 1u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 10u32,
-            byte_offset: 0u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
-        |pair_memory|::PairInst {
-            id: 2u32,
-            kind: 99u8,
-            base: 0u32,
-            val_or_dst: 0u32,
-            byte_offset: 0u32,
-            mem_bytes: 0u32,
-            writes_mem: false,
-            reads_mem: false,
-            protected: false,
-            writes_val_or_dst: false,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
-        |pair_memory|::PairInst {
-            id: 3u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 11u32,
-            byte_offset: 8u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        }
+        make_pair_load64(1u32, 1u32, 10u32, 0u32),
+        make_pair_instruction(2u32, 99u8, 0u32, 0u32, 0u32, 0u32, false, false, false, 0u32, 0u32),
+        make_pair_load64(3u32, 1u32, 11u32, 8u32)
     ];
-    mutable rem3: [bool8; 3] = [false, false, false];
-    mutable orig4: [|pair_memory|::OriginRemap; 4] = [empty_origin, empty_origin, empty_origin, empty_origin];
-    mutable mem4: [|pair_memory|::MemRemap; 4] = [empty_memory, empty_memory, empty_memory, empty_memory];
+    mutable removed_three: [bool8; 3];
+    mutable origin_remaps_four: [|pair_memory|::OriginRemap; 4];
+    mutable memory_remaps_four: [|pair_memory|::MemRemap; 4];
     let unknown_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
         @mutable unknown_barrier[..],
-        @mutable rem3[..],
-        @mutable orig4[..],
-        @mutable mem4[..],
+        @mutable removed_three[..],
+        @mutable origin_remaps_four[..],
+        @mutable memory_remaps_four[..],
         false
     );
     require_true(!unknown_output.changed && unknown_output.paired_count == 0u64);
@@ -544,69 +351,43 @@ public machine test_pair_memory_and_cleanup_fail_closed()
     unknown_barrier[1u64].kind = 0u8;
     let none_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
         @mutable unknown_barrier[..],
-        @mutable rem3[..],
-        @mutable orig4[..],
-        @mutable mem4[..],
+        @mutable removed_three[..],
+        @mutable origin_remaps_four[..],
+        @mutable memory_remaps_four[..],
         false
     );
     require_true(!none_output.changed && none_output.paired_count == 0u64);
 
     // 3. Duplicate instruction IDs or already-active remap slots refuse pairing instead of clobbering remaps.
-    mutable dup_ids: [|pair_memory|::PairInst; 2] = [
-        |pair_memory|::PairInst {
-            id: 1u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 10u32,
-            byte_offset: 0u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        },
-        |pair_memory|::PairInst {
-            id: 1u32,
-            kind: 1u8,
-            base: 1u32,
-            val_or_dst: 11u32,
-            byte_offset: 8u32,
-            mem_bytes: 8u32,
-            writes_mem: false,
-            reads_mem: true,
-            protected: false,
-            writes_val_or_dst: true,
-            touches_vreg: 0u32,
-            writes_vreg: 0u32
-        }
+    mutable duplicate_ids: [|pair_memory|::PairInst; 2] = [
+        make_pair_load64(1u32, 1u32, 10u32, 0u32),
+        make_pair_load64(1u32, 1u32, 11u32, 8u32)
     ];
-    mutable rem2: [bool8; 2] = [false, false];
-    let dup_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
-        @mutable dup_ids[..],
-        @mutable rem2[..],
-        @mutable orig4[..],
-        @mutable mem4[..],
+    mutable removed_two: [bool8; 2];
+    let duplicate_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
+        @mutable duplicate_ids[..],
+        @mutable removed_two[..],
+        @mutable origin_remaps_four[..],
+        @mutable memory_remaps_four[..],
         false
     );
-    require_true(!dup_output.changed && dup_output.paired_count == 0u64 && !orig4[1u64].active);
+    require_true(!duplicate_output.changed && duplicate_output.paired_count == 0u64 && !origin_remaps_four[1u64].active);
 
-    dup_ids[1u64].id = 2u32;
-    orig4[2u64] = |pair_memory|::OriginRemap {
+    duplicate_ids[1u64].id = 2u32;
+    origin_remaps_four[2u64] = |pair_memory|::OriginRemap {
         active: true,
         to_inst: 99u32,
         moved_vreg: 77u32,
         new_operand: 1u32
     };
     let collide_output: |pair_memory|::PairOutcome = |pair_memory|::pair_adjacent_block_instructions(
-        @mutable dup_ids[..],
-        @mutable rem2[..],
-        @mutable orig4[..],
-        @mutable mem4[..],
+        @mutable duplicate_ids[..],
+        @mutable removed_two[..],
+        @mutable origin_remaps_four[..],
+        @mutable memory_remaps_four[..],
         false
     );
-    require_true(!collide_output.changed && collide_output.paired_count == 0u64 && orig4[2u64].to_inst == 99u32);
+    require_true(!collide_output.changed && collide_output.paired_count == 0u64 && origin_remaps_four[2u64].to_inst == 99u32);
 
     // 4. Signed I64Le immediate fold refuses bumping i64::MAX (9223372036854775807) even when max_scalar_imm is u64::MAX,
     // while allowing i64::MAX - 1 and allowing unsigned U64Le at i64::MAX.
@@ -621,38 +402,20 @@ public machine test_pair_memory_and_cleanup_fail_closed()
 
     // 5. Undersized dirty `removed` buffer is cleared when mark_dead_booleans_and_compares aborts.
     let two_instructions: [|cleanup|::CleanupInst; 2] = [
-        |cleanup|::CleanupInst {
-            id: 1u32,
-            kind: 6u8,
-            dst: 0u32,
-            uses_flags: false,
-            clobbers_flags: true,
-            has_obligations_or_edges: false,
-            has_work: false
-        },
-        |cleanup|::CleanupInst {
-            id: 2u32,
-            kind: 1u8,
-            dst: 1u32,
-            uses_flags: true,
-            clobbers_flags: false,
-            has_obligations_or_edges: false,
-            has_work: false
-        }
+        make_cleanup_instruction(1u32, 6u8, 0u32, false, true),
+        make_cleanup_instruction(2u32, 1u8, 1u32, true, false)
     ];
-    let uses2: [u32; 2] = [0u32, 0u32];
-    let md2: [bool8; 2] = [false, false];
-    let prot3: [bool8; 3] = [false, false, false];
+    mutable uses_two: [u32; 2];
+    mutable multi_definition_two: [bool8; 2];
+    mutable protected_three: [bool8; 3];
     mutable dirty_short_removed: [bool8; 1] = [true];
-    let aborted: u64 = |cleanup|::mark_dead_booleans_and_compares(
+    let aborted: u64 = mark_dead_in_test(
         @two_instructions[..],
-        @uses2[..],
-        @md2[..],
-        @prot3[..],
-        false,
+        @uses_two[..],
+        @multi_definition_two[..],
+        @protected_three[..],
         true,
         false,
-        true,
         @mutable dirty_short_removed[..]
     );
     require_true(aborted == 0u64 && !dirty_short_removed[0u64]);
