@@ -109,17 +109,27 @@ machine compile_saved_with_storage(
     storage: @mutable |application|::WorkspaceStorage,
     image: @mutable [u8],
     identity_slots: @mutable [|prefix|::IdentitySlot]
-) -> |native|::Emission {
-    |native|::compile_saved_psi_to_native(
-        artifact,
-        |closed|::default_load_limits(),
-        target,
-        |native|::no_imports(),
-        @mutable storage.backend_workspace,
-        image,
-        identity_slots,
-        @mutable storage.verification.inspection
-    )
+) -> |native|::Emission
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |native|::Emission = match |native|::allocate_imports() {
+        |native|::ExternalImportsOutcome::Failed -> |native|::Emission { .. },
+        |native|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
+            let emitted: |native|::Emission = |native|::compile_saved_psi_to_native(
+                artifact,
+                |closed|::default_load_limits(),
+                target,
+                @empty_imports,
+                @mutable storage.backend_workspace,
+                image,
+                identity_slots,
+                @mutable storage.verification.inspection
+            );
+            |native|::release_imports(move empty_imports);
+            emitted
+        }
+    };
+    outcome
 }
 
 machine run_append_installed_target(

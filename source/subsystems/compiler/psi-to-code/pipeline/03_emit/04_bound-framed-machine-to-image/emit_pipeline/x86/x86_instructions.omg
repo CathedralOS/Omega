@@ -53,6 +53,7 @@ machine emit_linux_syscall(
 
 machine encode_x86_64_instruction(
     imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
     trapping_table: @|bound_ir|::BoundTrappingTable,
     bf_trapping: @[|bound_ir|::TrappingInteger],
     layout: |bound_ir|::ScalarCallLayout,
@@ -1447,8 +1448,8 @@ machine encode_x86_64_instruction(
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.slot_call_count;
             let import_index: u64 = instruction.call_target_id;
-            let linux: bool8 = import_index < imports.count && import_index < imports.entries.length && imports.entries[import_index].is_linux_syscall;
-            match import_index >= imports.count || import_index >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
+            let linux: bool8 = import_index < imports.count && import_index < import_entries.length && import_entries[import_index].is_linux_syscall;
+            match import_index >= imports.count || import_index >= import_entries.length || (!linux && iat_slot >= slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1460,8 +1461,8 @@ machine encode_x86_64_instruction(
                         true ->
                             emit_linux_syscall(
                                 text_store,
-                                imports.entries[import_index].syscall_number,
-                                imports.entries[import_index].is_process_exit,
+                                import_entries[import_index].syscall_number,
+                                import_entries[import_index].is_process_exit,
                                 instruction.call_arg_count as u64,
                                 cursor.text_len,
                                 workspace

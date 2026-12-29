@@ -2155,46 +2155,147 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.input_program.external_imports;
-    |publication|::reset_external_imports(table);
+    let _unused_bufs: @AdmitTestBufs = bufs;
+    // Positive twin 1: Dynamic ExternalImportStorage scales past ALL THREE legacy caps:
+    // - 140 imports (> legacy MAX_EXTERNAL_IMPORTS = 128)
+    // - 10,080 name bytes (> legacy MAX_EXTERNAL_IMPORT_BYTES = 8,192)
+    // - 12 parameter kinds (> legacy MAX_EXTERNAL_PARAMS = 8)
+    match |external_imports|::allocate_external_import_storage() {
+        |external_imports|::ExternalImportStorageOutcome::Failed -> {
+            require_ok(false);
+        },
+        |external_imports|::ExternalImportStorageOutcome::Ok { storage as raw_storage } -> {
+            mutable storage: |external_imports|::ExternalImportStorage = move raw_storage;
+            let library_name: [u8; 12] = "kernel32.dll";
+            let long_sym: [u8; 60] = "Win32SelfHostImportNameExceedingOld128CountAnd8KiBNamePool01";
+            let twelve_params: [u8; 12] = [
+                |publication|::EXTERNAL_PARAM_SCALAR,
+                |publication|::EXTERNAL_PARAM_POINTER,
+                |publication|::EXTERNAL_PARAM_SLICE,
+                |publication|::EXTERNAL_PARAM_SCALAR,
+                |publication|::EXTERNAL_PARAM_POINTER,
+                |publication|::EXTERNAL_PARAM_SCALAR,
+                |publication|::EXTERNAL_PARAM_SCALAR,
+                |publication|::EXTERNAL_PARAM_POINTER,
+                |publication|::EXTERNAL_PARAM_SCALAR,
+                |publication|::EXTERNAL_PARAM_SLICE,
+                |publication|::EXTERNAL_PARAM_POINTER,
+                |publication|::EXTERNAL_PARAM_SCALAR
+            ];
+            let ok_add: bool8 = append_many_dynamic(@mutable storage, 1000u64, 140u64, @twelve_params[..], @library_name[..], @long_sym[..]);
+            let ok_counts: bool8 = storage.table.count == 140u64 && storage.table.name_len == 10080u64 && storage.table.param_len == 1680u64;
+            let ok_exit: bool8 = |external_imports|::complete_imports_dynamic(@mutable storage, |targets|::PROFILE_WINDOWS_X64, true);
+            let ok_after_exit: bool8 = storage.table.count == 141u64 && storage.table.has_process_exit && storage.table.process_exit_import_index == 140u64;
+            let found_last: u64 = |publication|::find_external_import_by_boundary(@storage.table, |external_imports|::storage_entries(@storage), 1139u64);
+            let ok1: bool8 = ok_add && ok_counts && ok_exit && ok_after_exit && found_last == 139u64;
+            let fp_orig: [u64; 2] = |publication|::external_imports_fingerprint(
+                @storage.table,
+                |external_imports|::storage_entries(@storage),
+                |external_imports|::storage_names(@storage),
+                |external_imports|::storage_params(@storage)
+            );
+            let ok_clone: bool8 = match |external_imports|::clone_external_import_storage(@storage) {
+                |external_imports|::ExternalImportStorageOutcome::Failed -> false,
+                |external_imports|::ExternalImportStorageOutcome::Ok { storage as cloned } -> {
+                    let same: bool8 = |publication|::same_imports(
+                        @storage.table,
+                        |external_imports|::storage_entries(@storage),
+                        |external_imports|::storage_names(@storage),
+                        |external_imports|::storage_params(@storage),
+                        @cloned.table,
+                        |external_imports|::storage_entries(@cloned),
+                        |external_imports|::storage_names(@cloned),
+                        |external_imports|::storage_params(@cloned)
+                    );
+                    let fp_clone: [u64; 2] = |publication|::external_imports_fingerprint(
+                        @cloned.table,
+                        |external_imports|::storage_entries(@cloned),
+                        |external_imports|::storage_names(@cloned),
+                        |external_imports|::storage_params(@cloned)
+                    );
+                    |external_imports|::release_external_import_storage(move cloned);
+                    same && fp_orig[0] == fp_clone[0] && fp_orig[1] == fp_clone[1]
+                }
+            };
 
-    // Positive twin: append 64 Windows PE imports (> legacy 32 cap) totaling 3,456 name bytes (> legacy 2 KiB cap) plus process exit.
-    let library_name: [u8; 12] = "kernel32.dll";
-    let symbol_name: [u8; 42] = "Win32SelfHostImportNameExceedingOld2KiBCap";
-    require_ok(append_many(table, 1000u64, 64u64, @library_name[..], @symbol_name[..]));
-    require_ok(table.count == 64u64);
-    require_ok(table.name_len == 3456u64);
-    require_ok(|external_imports|::complete_imports(table, |targets|::PROFILE_WINDOWS_X64, true));
-    require_ok(table.count == 65u64 && table.has_process_exit && table.process_exit_import_index == 64u64);
-    require_ok(|publication|::find_external_import_by_boundary(table, 1063u64) == 63u64);
+            // Negative twin 1: duplicate boundary_id fails closed without mutating counts.
+            mutable dup_spec: |publication|::ExternalImportEntry;
+            dup_spec.boundary_id = 1000u64;
+            let dup_accepted: bool8 = |external_imports|::append_import_dynamic(
+                @mutable storage,
+                dup_spec,
+                @twelve_params[..],
+                @library_name[..],
+                @long_sym[..]
+            );
+            let ok_dup: bool8 = !dup_accepted && storage.table.count == 141u64 && storage.table.name_len == 10080u64 + 23u64;
 
-    // Negative twin 1: exceeding MAX_EXTERNAL_IMPORTS fails closed without mutating count or name_len.
-    |publication|::reset_external_imports(table);
+            // Negative twin 2: invalid param kind (4u8) fails closed without mutating counts.
+            mutable bad_kind_spec: |publication|::ExternalImportEntry;
+            bad_kind_spec.boundary_id = 9999u64;
+            let bad_params: [u8; 1] = [4u8];
+            let bad_accepted: bool8 = |external_imports|::append_import_dynamic(
+                @mutable storage,
+                bad_kind_spec,
+                @bad_params[..],
+                @library_name[..],
+                @long_sym[..]
+            );
+            let ok_bad: bool8 = !bad_accepted && storage.table.count == 141u64;
+
+            |external_imports|::release_external_import_storage(move storage);
+            require_ok(ok1 && ok_clone && ok_dup && ok_bad);
+        }
+    };
+
+    // Negative twin 3: undersized caller slices fail closed without mutating prefix.
+    mutable table: |publication|::ExternalImportTable;
+    |publication|::reset_external_imports(@mutable table);
+    mutable tiny_entries: [|publication|::ExternalImportEntry; 1];
+    mutable tiny_names: [u8; 10];
+    mutable tiny_params: [u8; 2];
+    let ok_params: [u8; 2] = [
+        |publication|::EXTERNAL_PARAM_SCALAR,
+        |publication|::EXTERNAL_PARAM_POINTER
+    ];
     let short_lib: [u8; 5] = "k.dll";
-    let short_sym: [u8; 1] = "f";
-    require_ok(append_many(table, 2000u64, |publication|::MAX_EXTERNAL_IMPORTS, @short_lib[..], @short_sym[..]));
-    let full_name_len: u64 = table.name_len;
-    mutable extra_spec: |publication|::ExternalImportEntry;
-    extra_spec.boundary_id = 2999u64;
-    require_ok(!|external_imports|::append_import(table, extra_spec, @short_lib[..], @short_sym[..]));
-    require_ok(table.count == |publication|::MAX_EXTERNAL_IMPORTS && table.name_len == full_name_len);
+    let short_sym: [u8; 2] = "fn";
+    mutable spec1: |publication|::ExternalImportEntry;
+    spec1.boundary_id = 2001u64;
+    require_ok(|external_imports|::append_import(
+        @mutable table,
+        @mutable tiny_entries[..],
+        @mutable tiny_names[..],
+        @mutable tiny_params[..],
+        spec1,
+        @ok_params[..],
+        @short_lib[..],
+        @short_sym[..]
+    ));
+    require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
+    mutable spec2: |publication|::ExternalImportEntry;
+    spec2.boundary_id = 2002u64;
+    require_ok(!|external_imports|::append_import(
+        @mutable table,
+        @mutable tiny_entries[..],
+        @mutable tiny_names[..],
+        @mutable tiny_params[..],
+        spec2,
+        @ok_params[..],
+        @short_lib[..],
+        @short_sym[..]
+    ));
+    require_ok(table.count == 1u64 && table.name_len == 7u64 && table.param_len == 2u64);
 
-    // Negative twin 2: exceeding MAX_EXTERNAL_IMPORT_BYTES fails closed and preserves the existing prefix.
-    |publication|::reset_external_imports(table);
-    let long_sym: [u8; 60] = "Win32SelfHostImportNameTestingExactBytePoolBoundaryCheck0001";
-    require_ok(append_many(table, 3000u64, 113u64, @library_name[..], @long_sym[..]));
-    require_ok(table.count == 113u64 && table.name_len == 8136u64);
-    extra_spec.boundary_id = 3999u64;
-    require_ok(!|external_imports|::append_import(table, extra_spec, @library_name[..], @long_sym[..]));
-    require_ok(table.count == 113u64 && table.name_len == 8136u64);
-
-    machine append_many(
-        imports: @mutable |publication|::ExternalImportTable,
+    machine append_many_dynamic(
+        storage: @mutable |external_imports|::ExternalImportStorage,
         boundary_id: u64,
         remaining: u64,
+        param_kinds: @[u8],
         library: @[u8],
         symbol: @[u8]
     ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match remaining == 0u64 {
@@ -2202,9 +2303,9 @@ public machine test_external_import_table_exceeds_legacy_32_cap(
             false -> {
                 mutable entry: |publication|::ExternalImportEntry;
                 entry.boundary_id = boundary_id;
-                match |external_imports|::append_import(imports, entry, library, symbol) {
+                match |external_imports|::append_import_dynamic(storage, entry, param_kinds, library, symbol) {
                     false -> false,
-                    true -> append_many(imports, boundary_id +% 1u64, remaining - 1u64, library, symbol)
+                    true -> append_many_dynamic(storage, boundary_id +% 1u64, remaining - 1u64, param_kinds, library, symbol)
                 }
             }
         };

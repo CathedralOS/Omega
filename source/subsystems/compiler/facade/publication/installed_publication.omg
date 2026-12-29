@@ -53,7 +53,9 @@ public machine populate_external_imports(
     target: u8,
     workspace: @|driver|::Workspace,
     imports: @mutable |bridge|::ExternalImports
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     register_bindings(target, workspace, |driver|::native_names(workspace), imports, 0, |driver|::native_count(workspace))
 
     machine register_bindings(
@@ -65,6 +67,7 @@ public machine populate_external_imports(
         limit: u64
     ) -> bool8
         requires index <= limit
+        reaches |virtual_memory|::OsPageMemory
         terminates by limit - index
     {
         let outcome: bool8 = match index == limit {

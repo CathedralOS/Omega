@@ -75,6 +75,7 @@ public machine test_published_executable_matches_canonical_result(
     bufs.input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.input, "root::main");
     let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
+    require_true(bufs.input.ops.length >= 1 && bufs.input.blocks.rows.length >= 1 && bufs.input.machines.length >= 1);
     bufs.input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1,
         result: value,
@@ -111,45 +112,100 @@ public machine test_published_executable_matches_canonical_result(
     );
     require_true(published.ok && published.written > 0);
     // Reusing a workspace must not leak imports from a prior Windows build.
-    mutable imports: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
     mutable no_parameters: [u8; 8];
-    mutable boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 0, param_count: 0, param_kinds: no_parameters };
-    require_true(!|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
-    boundary = |psiart_bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: no_parameters };
-    require_true(|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
-
-    // A refused symbol must leave room for a subsequent exact-fit pair.
-    mutable full: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
-    mutable names: [u8; 2048];
-    require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", ""));
-    require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..]));
-    require_true(|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..2047]));
+    let zero_boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 0, param_count: 0, param_kinds: no_parameters };
+    let valid_boundary: |psiart_bridge|::BoundaryImport = |psiart_bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: no_parameters };
+    // A refused empty symbol must leave the table clean, and names > 8 KiB must grow cleanly.
+    let reg_test_ok: bool8 = match |psiart_bridge|::allocate_imports() {
+        |psiart_bridge|::ExternalImportsOutcome::Failed -> false,
+        |psiart_bridge|::ExternalImportsOutcome::Ok { imports as raw_full } -> {
+            mutable full: |psiart_bridge|::ExternalImports = move raw_full;
+            mutable names: [u8; 2048];
+            let reject_empty: bool8 = !|psiart_bridge|::register_import(@mutable full, valid_boundary, "a", "");
+            let ok0: bool8 = |psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 100, param_count: 0, param_kinds: no_parameters },
+                "a",
+                @names[..]
+            );
+            let ok1: bool8 = |psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 101, param_count: 0, param_kinds: no_parameters },
+                "a",
+                @names[..]
+            );
+            let ok2: bool8 = |psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 102, param_count: 0, param_kinds: no_parameters },
+                "a",
+                @names[..]
+            );
+            let ok3: bool8 = |psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 103, param_count: 0, param_kinds: no_parameters },
+                "a",
+                @names[..]
+            );
+            let ok4: bool8 = |psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 104, param_count: 0, param_kinds: no_parameters },
+                "a",
+                @names[..]
+            );
+            let reject_dup: bool8 = !|psiart_bridge|::register_import(
+                @mutable full,
+                |psiart_bridge|::BoundaryImport { id: 104, param_count: 0, param_kinds: no_parameters },
+                "a",
+                "dup"
+            );
+            |psiart_bridge|::release_imports(move full);
+            reject_empty && ok0 && ok1 && ok2 && ok3 && ok4 && reject_dup
+        }
+    };
+    require_true(reg_test_ok);
     match published.written <= bufs.artifact.length {
         false -> {
             crash Trap;
         },
         true -> {
-            let windows: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
-                @bufs.artifact[..published.written],
-                |closed_module|::default_load_limits(),
-                |target_profile_mod|::PROFILE_WINDOWS_X64,
-                imports,
-                @mutable bufs.workspace,
-                @mutable bufs.image_output[..],
-                @mutable bufs.identities[..],
-                @mutable bufs.inspection
-            );
-            require_true(windows.admitted && windows.image_byte_length > 0);
-            mutable emission: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
-                @bufs.artifact[..published.written],
-                |closed_module|::default_load_limits(),
-                |target_profile_mod|::PROFILE_LINUX_X64,
-                |psiart_bridge|::no_imports(),
-                @mutable bufs.workspace,
-                @mutable bufs.image_output[..],
-                @mutable bufs.identities[..],
-                @mutable bufs.inspection
-            );
+            let win_ok: bool8 = match |psiart_bridge|::allocate_imports() {
+                |psiart_bridge|::ExternalImportsOutcome::Failed -> false,
+                |psiart_bridge|::ExternalImportsOutcome::Ok { imports as raw_imports } -> {
+                    mutable imports: |psiart_bridge|::ExternalImports = move raw_imports;
+                    let reject_zero: bool8 = !|psiart_bridge|::register_import(@mutable imports, zero_boundary, "kernel32.dll", "GetLastError");
+                    let accept_valid: bool8 = |psiart_bridge|::register_import(@mutable imports, valid_boundary, "kernel32.dll", "GetLastError");
+                    let windows: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
+                        @bufs.artifact[..published.written],
+                        |closed_module|::default_load_limits(),
+                        |target_profile_mod|::PROFILE_WINDOWS_X64,
+                        @imports,
+                        @mutable bufs.workspace,
+                        @mutable bufs.image_output[..],
+                        @mutable bufs.identities[..],
+                        @mutable bufs.inspection
+                    );
+                    |psiart_bridge|::release_imports(move imports);
+                    reject_zero && accept_valid && windows.admitted && windows.image_byte_length > 0
+                }
+            };
+            require_true(win_ok);
+            mutable emission: |canonical_native|::CanonicalNativeResult = match |psiart_bridge|::allocate_imports() {
+                |psiart_bridge|::ExternalImportsOutcome::Failed -> |canonical_native|::CanonicalNativeResult { .. },
+                |psiart_bridge|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
+                    let linux_res: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
+                        @bufs.artifact[..published.written],
+                        |closed_module|::default_load_limits(),
+                        |target_profile_mod|::PROFILE_LINUX_X64,
+                        @empty_imports,
+                        @mutable bufs.workspace,
+                        @mutable bufs.image_output[..],
+                        @mutable bufs.identities[..],
+                        @mutable bufs.inspection
+                    );
+                    |psiart_bridge|::release_imports(move empty_imports);
+                    linux_res
+                }
+            };
             let size: u64 = emission.text_byte_length;
             let start: u64 = emission.text_file_offset;
             require_true(emission.admitted && size > 0);
@@ -199,33 +255,35 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     require_true(|psi_to_native|::canonical_native_abi_for_profile(99u8) == 0u8);
 
     let truncated: [u8; 4] = [80u8, 83u8, 73u8, 65u8];
-    let bad_profile: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
-        @truncated[..],
-        |closed_module|::default_load_limits(),
-        99u8,
-        |psiart_bridge|::no_imports(),
-        @mutable bufs.workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.identities[..],
-        @mutable bufs.inspection
-    );
-    require_true(!bad_profile.admitted);
-    require_true(bad_profile.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
-    require_true(bad_profile.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
-
-    let bad_bytes: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
-        @truncated[..],
-        |closed_module|::default_load_limits(),
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        |psiart_bridge|::no_imports(),
-        @mutable bufs.workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.identities[..],
-        @mutable bufs.inspection
-    );
-    require_true(!bad_bytes.admitted);
-    require_true(bad_bytes.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
-    require_true(bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART);
+    let refusals_ok: bool8 = match |psiart_bridge|::allocate_imports() {
+        |psiart_bridge|::ExternalImportsOutcome::Failed -> false,
+        |psiart_bridge|::ExternalImportsOutcome::Ok { imports as empty_imports } -> {
+            let bad_profile: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
+                @truncated[..],
+                |closed_module|::default_load_limits(),
+                99u8,
+                @empty_imports,
+                @mutable bufs.workspace,
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
+            );
+            let bad_bytes: |canonical_native|::CanonicalNativeResult = |psi_to_native|::compile_saved_psi_to_native(
+                @truncated[..],
+                |closed_module|::default_load_limits(),
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                @empty_imports,
+                @mutable bufs.workspace,
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
+            );
+            |psiart_bridge|::release_imports(move empty_imports);
+            !bad_profile.admitted && bad_profile.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && bad_profile.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE
+                && !bad_bytes.admitted && bad_bytes.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && bad_bytes.status_code == |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART
+        }
+    };
+    require_true(refusals_ok);
 }
 
 public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;

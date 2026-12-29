@@ -17,6 +17,8 @@ use {backend_target}/target_profile.omg as profile;
 use canonical_native_pipeline.omg as driver;
 use tests/canonical_native_pipeline_test.omg as fixtures;
 use psiart_to_canonical_native.omg as bridge;
+use {admit_native_pipeline}/external_imports.omg as import_admission;
+use {native_machine_forms}/entry.omg as import_entry;
 
 public trait SavedPsiPipelineTests {
     machine run(
@@ -314,12 +316,20 @@ public machine test_linux_external_registration(
 {
     mutable kinds: [u8; 8];
     let boundary: |bridge|::BoundaryImport = |bridge|::BoundaryImport { id: 17, param_count: 0, param_kinds: kinds };
-    mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
-    |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, boundary, 4294967296u64));
-    |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, boundary, 0u64));
-    |fixtures|::require_ok(linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
-    |fixtures|::require_ok(linux.table.entries[0].boundary_id == 17 && linux.table.entries[0].syscall_number == 0);
-    |fixtures|::require_ok(!linux.table.has_process_exit);
+    let ok: bool8 = match |bridge|::allocate_imports() {
+        |bridge|::ExternalImportsOutcome::Failed -> false,
+        |bridge|::ExternalImportsOutcome::Ok { imports as raw_linux } -> {
+            mutable linux: |bridge|::ExternalImports = move raw_linux;
+            let reject_overflow: bool8 = !|bridge|::register_linux_syscall(@mutable linux, boundary, 4294967296u64);
+            let accept_zero: bool8 = |bridge|::register_linux_syscall(@mutable linux, boundary, 0u64);
+            let entries: @[|import_entry|::ExternalImportEntry] = |import_admission|::storage_entries(@linux.storage);
+            let fields_ok: bool8 = linux.storage.table.count == 1 && linux.storage.table.name_len == 0 && !linux.storage.table.has_process_exit
+                && entries.length >= 1 && entries[0].is_linux_syscall && entries[0].boundary_id == 17 && entries[0].syscall_number == 0;
+            |bridge|::release_imports(move linux);
+            reject_overflow && accept_zero && fields_ok
+        }
+    };
+    |fixtures|::require_ok(ok);
 }
 
 public machine test_arm64_process_exit_imports(
@@ -512,9 +522,14 @@ public machine test_arm64_process_exit_imports(
     |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
     let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
     check_elf(@linux, @bufs.image_output[..], 183);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.has_process_exit);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.count == 1);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 0);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.slot_call_count == 0);
     _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
     check_macho(@bufs.image_output[..], 16777228);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].symbol_len == 5);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.has_process_exit);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len > 5);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.slot_call_count == 1);
 }

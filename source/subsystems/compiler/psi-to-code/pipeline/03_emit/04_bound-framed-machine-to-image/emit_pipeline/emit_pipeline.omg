@@ -275,6 +275,7 @@ public data EmitScratch {
     patch_count: u64;
     call_patch_count: u64;
     pending_imports: |publication|::ExternalImportTable;
+    pending_imports_fingerprint: [u64; 2];
     slot_call_count: u64;
     psi_vocabulary_marker: u16;
     psi_fingerprint: [u8; 32];
@@ -327,23 +328,26 @@ public data EmitPipelineWorkspace {
 
 machine imports_match_profile(
     table: @|publication|::ExternalImportTable,
+    entries: @[|publication|::ExternalImportEntry],
+    name_pool: @[u8],
+    param_pool: @[u8],
     profile: u8,
     index: u64
 ) -> bool8
-    requires index <= table.entries.length
-    terminates by table.entries.length - index
+    requires index <= entries.length
+    terminates by entries.length - index
 {
     let outcome: bool8 = match {
-        table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
+        table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
         table.has_process_exit && table.process_exit_import_index >= table.count -> false,
         index == table.count -> true,
-        index >= table.count || index >= table.entries.length -> false,
-        (table.entries[index].param_count as u64) > table.entries[index].param_kinds.length -> false,
-        table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 ->
+        index >= table.count || index >= entries.length -> false,
+        (entries[index].param_start as u64) > table.param_len || (entries[index].param_count as u64) > table.param_len - (entries[index].param_start as u64) ->
             false,
-        !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
+        entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 -> false,
+        !entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
             false,
-        _ -> imports_match_profile(table, profile, index + 1u64)
+        _ -> imports_match_profile(table, entries, name_pool, param_pool, profile, index + 1u64)
     };
     outcome
 }
@@ -365,6 +369,9 @@ machine hosted_text_length(
 public machine emit_batch(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
@@ -414,6 +421,9 @@ public machine emit_batch(
                 @mutable storage,
                 text_store,
                 bound,
+                import_entries,
+                import_names,
+                import_params,
                 bf_functions,
                 bf_parameter_moves,
                 bf_blocks,
@@ -457,6 +467,9 @@ public machine emit_batch_with_storage(
     storage: @mutable |hosted_image|::HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
@@ -499,22 +512,29 @@ public machine emit_batch_with_storage(
     reaches |virtual_memory|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
+    let current_imports_fp: [u64; 2] = |publication|::external_imports_fingerprint(@bound.external_imports, import_entries, import_names, import_params);
+    let same_pending_imports: bool8 = bound.external_imports.count == workspace.pending_imports.count && bound.external_imports.name_len == workspace.pending_imports.name_len
+        && bound.external_imports.param_len == workspace.pending_imports.param_len && bound.external_imports.has_process_exit == workspace.pending_imports.has_process_exit
+        && bound.external_imports.process_exit_import_index == workspace.pending_imports.process_exit_import_index && current_imports_fp[0] == workspace.pending_imports_fingerprint[0]
+        && current_imports_fp[1] == workspace.pending_imports_fingerprint[1];
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
         bound.entry,
         workspace.pending_facts
-    ) && workspace.pending_length <= text_store.length && |publication|::same_imports(@bound.external_imports, @workspace.pending_imports));
+    ) && workspace.pending_length <= text_store.length && same_pending_imports);
     workspace.pending_functions = 0;
     match first == 0 {
         true -> {
             workspace.selections = selections;
             |publication|::copy_external_imports(@mutable workspace.pending_imports, @bound.external_imports);
+            workspace.pending_imports_fingerprint = current_imports_fp;
         },
         false -> {}
     };
     let outcome: EmittedNativeImage = match {
         !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
-        !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
+        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
@@ -523,6 +543,8 @@ public machine emit_batch_with_storage(
                 storage,
                 @mutable text_store[..hosted_capacity],
                 bound,
+                import_entries,
+                import_names,
                 bf_functions,
                 bf_parameter_moves,
                 bf_blocks,
@@ -578,6 +600,9 @@ public machine emit_batch_with_storage(
 public machine emit_single_function(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
@@ -620,7 +645,8 @@ public machine emit_single_function(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
+        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, fn_slot, selected_profile),
         bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, fn_slot, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
@@ -631,6 +657,8 @@ public machine emit_single_function(
             |hosted_image|::emit_single_function_raw(
                 @mutable text_store[..hosted_capacity],
                 bound,
+                import_entries,
+                import_names,
                 bf_functions,
                 bf_parameter_moves,
                 bf_blocks,
@@ -675,6 +703,9 @@ public machine link_image(
     encoded_count: u64,
     entry_machine_id: u64,
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     selected_profile: u8,
     workspace: @mutable EmitScratch,
     functions: @[|physical|::PhysicalStackFunction],
@@ -696,7 +727,8 @@ public machine link_image(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
+        !imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
         !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
@@ -707,6 +739,8 @@ public machine link_image(
                 encoded_count,
                 entry_machine_id,
                 external_imports,
+                import_entries,
+                import_names,
                 selected_profile,
                 workspace,
                 functions,
@@ -735,6 +769,9 @@ public machine link_image(
 public machine emit_into_mapped_slice(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
@@ -779,6 +816,9 @@ public machine emit_into_mapped_slice(
             emit_batch(
                 text_store,
                 bound,
+                import_entries,
+                import_names,
+                import_params,
                 bf_functions,
                 bf_parameter_moves,
                 bf_blocks,
@@ -821,6 +861,9 @@ public machine emit_streamed_function_with_storage(
     storage: @mutable |hosted_image|::HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     bf_functions: @[|bound_ir|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound_ir|::ParameterMove],
     bf_blocks: @[|bound_ir|::BoundBlockEntry],
@@ -863,7 +906,8 @@ public machine emit_streamed_function_with_storage(
     workspace.selections = selections;
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, emit_seq, selected_profile),
+        !imports_match_profile(@bound.external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, emit_seq, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, emit_seq, selected_profile),
         bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, emit_seq, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
@@ -875,6 +919,8 @@ public machine emit_streamed_function_with_storage(
                 storage,
                 @mutable text_store[..hosted_capacity],
                 bound,
+                import_entries,
+                import_names,
                 bf_functions,
                 bf_parameter_moves,
                 bf_blocks,
@@ -919,6 +965,9 @@ public machine link_streamed_image_with_storage(
     encoded_count: u64,
     entry_machine_id: u64,
     external_imports: @|publication|::ExternalImportTable,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     selected_profile: u8,
     workspace: @mutable EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
@@ -940,7 +989,8 @@ public machine link_streamed_image_with_storage(
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let outcome: EmittedNativeImage = match {
-        !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
+        !imports_match_profile(external_imports, import_entries, import_names, import_params, selected_profile, 0u64) ->
+            failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
         !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
@@ -952,6 +1002,8 @@ public machine link_streamed_image_with_storage(
                 encoded_count,
                 entry_machine_id,
                 external_imports,
+                import_entries,
+                import_names,
                 selected_profile,
                 workspace,
                 functions,

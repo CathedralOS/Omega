@@ -1,31 +1,249 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {backend_target}/target_profile.omg as targets;
 use {native_machine_forms}/entry.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const U32_LIMIT: u64 = 4294967295u64;
+
+// Growable backing storage for unbounded external imports (entries, name bytes,
+// parameter-kind bytes, and dense boundary IDs for inspection).
+public data ExternalImportStorage [linear] {
+    table: |publication|::ExternalImportTable;
+    entries: |dynamic_buffer|::DynamicBuffer<|publication|::ExternalImportEntry>;
+    names: |dynamic_buffer|::DynamicBuffer<u8>;
+    params: |dynamic_buffer|::DynamicBuffer<u8>;
+    boundary_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data ExternalImportStorageOutcome {
+    case Ok(storage: ExternalImportStorage);
+    case Failed;
+}
+
+public machine allocate_external_import_storage(
+) -> ExternalImportStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalImportStorageOutcome = match |dynamic_buffer|::allocate::<|publication|::ExternalImportEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ExternalImportStorageOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries);
+                    ExternalImportStorageOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move names);
+                            |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries);
+                            ExternalImportStorageOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as params } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move params);
+                                    |dynamic_buffer|::release::<u8>(move names);
+                                    |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries);
+                                    ExternalImportStorageOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_ids } -> {
+                                    mutable table: |publication|::ExternalImportTable;
+                                    |publication|::reset_external_imports(@mutable table);
+                                    ExternalImportStorageOutcome::Ok {
+                                        storage: ExternalImportStorage {
+                                            table: table,
+                                            entries: move entries,
+                                            names: move names,
+                                            params: move params,
+                                            boundary_ids: move boundary_ids
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_external_import_storage(
+    storage: ExternalImportStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { table as _, entries, names, params, boundary_ids } = move storage;
+    |dynamic_buffer|::release::<u64>(move boundary_ids);
+    |dynamic_buffer|::release::<u8>(move params);
+    |dynamic_buffer|::release::<u8>(move names);
+    |dynamic_buffer|::release::<|publication|::ExternalImportEntry>(move entries);
+}
+
+public machine reset_external_import_storage(
+    storage: @mutable ExternalImportStorage
+) {
+    |publication|::reset_external_imports(@mutable storage.table);
+}
+
+public machine storage_entries(
+    storage: @ExternalImportStorage
+) -> @[|publication|::ExternalImportEntry] {
+    |dynamic_buffer|::as_slice::<|publication|::ExternalImportEntry>(@storage.entries)
+}
+
+public machine storage_names(
+    storage: @ExternalImportStorage
+) -> @[u8] {
+    |dynamic_buffer|::as_slice::<u8>(@storage.names)
+}
+
+public machine storage_params(
+    storage: @ExternalImportStorage
+) -> @[u8] {
+    |dynamic_buffer|::as_slice::<u8>(@storage.params)
+}
+
+public machine storage_boundary_ids(
+    storage: @ExternalImportStorage
+) -> @[u64] {
+    |dynamic_buffer|::as_slice::<u64>(@storage.boundary_ids)
+}
+
+public machine clone_external_import_storage(
+    source: @ExternalImportStorage
+) -> ExternalImportStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let src_entries: @[|publication|::ExternalImportEntry] = storage_entries(source);
+    let src_names: @[u8] = storage_names(source);
+    let src_params: @[u8] = storage_params(source);
+    let src_ids: @[u64] = storage_boundary_ids(source);
+    let count: u64 = source.table.count;
+    let name_len: u64 = source.table.name_len;
+    let param_len: u64 = source.table.param_len;
+    let outcome: ExternalImportStorageOutcome = match count > src_entries.length || count > src_ids.length || name_len > src_names.length || param_len > src_params.length {
+        true -> ExternalImportStorageOutcome::Failed,
+        false ->
+            match allocate_external_import_storage() {
+                ExternalImportStorageOutcome::Failed -> ExternalImportStorageOutcome::Failed,
+                ExternalImportStorageOutcome::Ok { storage as raw_dest } -> {
+                    mutable dest: ExternalImportStorage = move raw_dest;
+                    let ok_entries: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|publication|::ExternalImportEntry>(@mutable dest.entries, count);
+                    let ok_ids: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable dest.boundary_ids, count);
+                    let ok_names: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable dest.names, name_len);
+                    let ok_params: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable dest.params, param_len);
+                    let grown: bool8 = ok_entries && ok_ids && ok_names && ok_params;
+                    match grown {
+                        false -> {
+                            release_external_import_storage(move dest);
+                            ExternalImportStorageOutcome::Failed
+                        },
+                        true -> {
+                            let dst_entries: @mutable [|publication|::ExternalImportEntry] = |dynamic_buffer|::as_mut_slice::<|publication|::ExternalImportEntry>(@mutable dest.entries);
+                            let dst_ids: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable dest.boundary_ids);
+                            let dst_names: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dest.names);
+                            let dst_params: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable dest.params);
+                            match count <= dst_entries.length && count <= dst_ids.length && name_len <= dst_names.length && param_len <= dst_params.length {
+                                false -> {
+                                    release_external_import_storage(move dest);
+                                    ExternalImportStorageOutcome::Failed
+                                },
+                                true -> {
+                                    copy_entries(@mutable dst_entries[..count], @src_entries[..count], 0u64);
+                                    copy_u64s(@mutable dst_ids[..count], @src_ids[..count], 0u64);
+                                    copy_u8s(@mutable dst_names[..name_len], @src_names[..name_len], 0u64);
+                                    copy_u8s(@mutable dst_params[..param_len], @src_params[..param_len], 0u64);
+                                    |publication|::copy_external_imports(@mutable dest.table, @source.table);
+                                    ExternalImportStorageOutcome::Ok { storage: move dest }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine copy_entries(
+        destination: @mutable [|publication|::ExternalImportEntry],
+        source: @[|publication|::ExternalImportEntry],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_entries(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine copy_u64s(
+        destination: @mutable [u64],
+        source: @[u64],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u64s(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine copy_u8s(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index
+    {
+        match index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_u8s(destination, source, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
 
 // Process exit is a property of the inspected program. It occupies one slot
 // after the ordinary external boundaries, independent of the number of exits.
 public machine complete_imports(
     table: @mutable |publication|::ExternalImportTable,
+    entries: @mutable [|publication|::ExternalImportEntry],
+    name_pool: @mutable [u8],
+    param_pool: @mutable [u8],
     target: u8,
     uses_exit: bool8
 ) -> bool8 {
+    let exit_params: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
     let outcome: bool8 = match {
-        table.has_process_exit || table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
+        table.has_process_exit || table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
         !uses_exit -> true,
         _ -> {
             mutable entry: |publication|::ExternalImportEntry;
             entry.is_process_exit = true;
-            entry.param_count = 1;
-            entry.param_kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
             let names: |runtime_imports|::ProcessExitNames = |runtime_imports|::process_exit_names();
             let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
             match {
-                |targets|::profile_imports_through_pe(target) -> append_import(table, entry, @names.windows_library[..], @names.windows_symbol[..]),
+                |targets|::profile_imports_through_pe(target) ->
+                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], @names.windows_library[..], @names.windows_symbol[..]),
                 |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
-                    append_import(table, entry, @darwin.library [..], @names.darwin_symbol[..]),
+                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], @darwin.library [..], @names.darwin_symbol[..]),
                 target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
                     entry.is_linux_syscall = true;
-                    append_import(table, entry, "", "")
+                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], "", "")
                 },
                 _ -> false
             }
@@ -36,31 +254,44 @@ public machine complete_imports(
 
 public machine append_import(
     table: @mutable |publication|::ExternalImportTable,
+    entries: @mutable [|publication|::ExternalImportEntry],
+    name_pool: @mutable [u8],
+    param_pool: @mutable [u8],
     spec: |publication|::ExternalImportEntry,
+    param_kinds: @[u8],
     library: @[u8],
     symbol: @[u8]
 ) -> bool8 {
     let slot: u64 = table.count;
-    let start: u64 = table.name_len;
-    let capacity: u64 = table.name_pool.length;
+    let name_start: u64 = table.name_len;
+    let name_capacity: u64 = name_pool.length;
+    let param_start: u64 = table.param_len;
+    let param_capacity: u64 = param_pool.length;
     mutable entry: |publication|::ExternalImportEntry = spec;
     let syscall: bool8 = spec.is_linux_syscall;
-    // Reserve both names together. A refusal leaves the complete prefix intact.
-    let outcome: bool8 = match slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
-            || symbol.length > capacity - start - library.length {
+    let duplicate_boundary: bool8 = spec.boundary_id != 0u64 && |publication|::find_external_import_by_boundary(table, @entries[..], spec.boundary_id) < entries.length;
+    // Reserve entry, names, and parameter kinds together. A refusal leaves the complete prefix intact.
+    let outcome: bool8 = match slot >= entries.length || duplicate_boundary || !|publication|::valid_external_param_kinds(param_kinds, 0u64) || (!syscall
+            && (library.length == 0 || symbol.length == 0)) || name_start > name_capacity || library.length > name_capacity - name_start || symbol.length > name_capacity - name_start - library.length
+            || param_start > param_capacity || param_kinds.length > param_capacity - param_start || name_start > U32_LIMIT || library.length > U32_LIMIT
+            || symbol.length > U32_LIMIT || param_start > U32_LIMIT || param_kinds.length > U32_LIMIT || (!syscall && (name_start + library.length > U32_LIMIT
+            || name_start + library.length + symbol.length > U32_LIMIT)) || param_start + param_kinds.length > U32_LIMIT {
         true -> false,
         false -> {
             let lib_start: u64 = match syscall {
                 true -> 0u64,
-                false -> |publication|::append_external_import_name(table, library)
+                false -> |publication|::append_external_import_name(table, name_pool, library)
             };
             let symbol_start: u64 = match syscall {
                 true -> 0u64,
-                false -> |publication|::append_external_import_name(table, symbol)
+                false -> |publication|::append_external_import_name(table, name_pool, symbol)
             };
-            match lib_start > capacity || symbol_start > capacity || library.length > capacity || symbol.length > capacity {
+            let params_offset: u64 = |publication|::append_external_import_params(table, param_pool, param_kinds);
+            match lib_start > name_capacity || symbol_start > name_capacity || lib_start > U32_LIMIT || symbol_start > U32_LIMIT || params_offset > param_capacity
+                    || params_offset > U32_LIMIT {
                 true -> {
-                    table.name_len = start;
+                    table.name_len = name_start;
+                    table.param_len = param_start;
                     false
                 },
                 false -> {
@@ -68,8 +299,10 @@ public machine append_import(
                     entry.library_len = library.length as u32;
                     entry.symbol_start = symbol_start as u32;
                     entry.symbol_len = symbol.length as u32;
-                    table.entries[slot] = entry;
-                    table.count = slot + 1;
+                    entry.param_start = params_offset as u32;
+                    entry.param_count = param_kinds.length as u32;
+                    entries[slot] = entry;
+                    table.count = slot + 1u64;
                     match entry.is_process_exit {
                         true -> {
                             table.has_process_exit = true;
@@ -79,6 +312,90 @@ public machine append_import(
                     };
                     true
                 }
+            }
+        }
+    };
+    outcome
+}
+
+public machine append_import_dynamic(
+    storage: @mutable ExternalImportStorage,
+    spec: |publication|::ExternalImportEntry,
+    param_kinds: @[u8],
+    library: @[u8],
+    symbol: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let next_count: u64 = storage.table.count +| 1u64;
+    let extra_names: u64 = match spec.is_linux_syscall {
+        true -> 0u64,
+        false -> library.length +| symbol.length
+    };
+    let next_names: u64 = storage.table.name_len +| extra_names;
+    let next_params: u64 = storage.table.param_len +| param_kinds.length;
+    let outcome: bool8 = match next_count <= storage.table.count || next_names < storage.table.name_len || next_params < storage.table.param_len
+            || next_names > U32_LIMIT || next_params > U32_LIMIT {
+        true -> false,
+        false -> {
+            let g_entries: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|publication|::ExternalImportEntry>(@mutable storage.entries, next_count);
+            let g_ids: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable storage.boundary_ids, next_count);
+            let g_names: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.names, next_names);
+            let g_params: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable storage.params, next_params);
+            match g_entries && g_ids && g_names && g_params {
+                false -> false,
+                true -> {
+                    let entries: @mutable [|publication|::ExternalImportEntry] = |dynamic_buffer|::as_mut_slice::<|publication|::ExternalImportEntry>(@mutable storage.entries);
+                    let names: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.names);
+                    let params: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage.params);
+                    let ids: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable storage.boundary_ids);
+                    let slot: u64 = storage.table.count;
+                    match slot < ids.length {
+                        false -> false,
+                        true -> {
+                            let added: bool8 = append_import(@mutable storage.table, entries, names, params, spec, param_kinds, library, symbol);
+                            match added {
+                                false -> false,
+                                true -> {
+                                    ids[slot] = spec.boundary_id;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine complete_imports_dynamic(
+    storage: @mutable ExternalImportStorage,
+    target: u8,
+    uses_exit: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let exit_params: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
+    let outcome: bool8 = match {
+        storage.table.has_process_exit -> false,
+        !uses_exit -> true,
+        _ -> {
+            mutable entry: |publication|::ExternalImportEntry;
+            entry.is_process_exit = true;
+            let names: |runtime_imports|::ProcessExitNames = |runtime_imports|::process_exit_names();
+            let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
+            match {
+                |targets|::profile_imports_through_pe(target) ->
+                    append_import_dynamic(storage, entry, @exit_params[..], @names.windows_library[..], @names.windows_symbol[..]),
+                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
+                    append_import_dynamic(storage, entry, @exit_params[..], @darwin.library [..], @names.darwin_symbol[..]),
+                target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
+                    entry.is_linux_syscall = true;
+                    append_import_dynamic(storage, entry, @exit_params[..], "", "")
+                },
+                _ -> false
             }
         }
     };

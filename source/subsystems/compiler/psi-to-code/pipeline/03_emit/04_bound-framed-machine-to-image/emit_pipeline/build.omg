@@ -41,4 +41,5 @@ machine build(
         @vm_services[..]
     );
     _ = builder.tests.group::<|test|::EmitPipelineTests::run, |test|::with_emit_bufs>();
+    _ = builder.tests.group::<|test|::EmitExternalImportTests::run, |test|::with_emit_bufs>();
 }

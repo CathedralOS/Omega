@@ -549,6 +549,48 @@ machine run_canonical_native_pipeline(
 ) -> CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_bytes: [u8; 0] = [];
+    run_canonical_native_pipeline_with_imports(
+        input,
+        @no_import_entries[..],
+        @no_import_bytes[..],
+        @no_import_bytes[..],
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections,
+        workspace,
+        image_output
+    )
+}
+
+machine run_canonical_native_pipeline_with_imports(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable empty_text: [u8; 0];
     mutable empty_wit: [u8; 0];
     let outcome: CanonicalNativeResult = match |pcc_gate|::profile_requires_native_pcc(selected_profile) {
@@ -584,6 +626,9 @@ machine run_canonical_native_pipeline(
                 |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
                     let verified: CanonicalNativeResult = run_canonical_native_pipeline_with_checked_psi(
                         input,
+                        import_entries,
+                        import_names,
+                        import_params,
                         admitted_types,
                         admitted_bindings,
                         admitted_arguments,
@@ -662,6 +707,9 @@ machine run_canonical_native_pipeline_no_pcc(
 
 machine run_canonical_native_pipeline_with_checked_psi(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     admitted_types: @[u8],
     admitted_bindings: @[|abstract_ir|::ScalarBinding],
     admitted_arguments: @[u32],
@@ -698,6 +746,9 @@ machine run_canonical_native_pipeline_with_checked_psi(
         false ->
             run_non_riscv64_pipeline(
                 input,
+                import_entries,
+                import_names,
+                import_params,
                 admitted_types,
                 admitted_bindings,
                 admitted_arguments,
@@ -718,6 +769,9 @@ machine run_canonical_native_pipeline_with_checked_psi(
 
     machine run_non_riscv64_pipeline(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        import_names: @[u8],
+        import_params: @[u8],
         admitted_types: @[u8],
         admitted_bindings: @[|abstract_ir|::ScalarBinding],
         admitted_arguments: @[u32],
@@ -817,6 +871,9 @@ machine run_canonical_native_pipeline_with_checked_psi(
                             false ->
                                 run_hosted_streamed_pipeline(
                                     input,
+                                    import_entries,
+                                    import_names,
+                                    import_params,
                                     admitted_types,
                                     admitted_bindings,
                                     admitted_arguments,
@@ -2295,6 +2352,9 @@ machine stream_wave_entries(
     sorted_ids: @[u64],
     sorted_indices: @[u32],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
@@ -2493,6 +2553,9 @@ machine stream_wave_entries(
                                         storage,
                                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
                                         @workspace.bound_program,
+                                        import_entries,
+                                        import_names,
+                                        import_params,
                                         bf_functions,
                                         bf_parameter_moves,
                                         bf_blocks,
@@ -2547,6 +2610,9 @@ machine stream_wave_entries(
                                                 sorted_ids,
                                                 sorted_indices,
                                                 input,
+                                                import_entries,
+                                                import_names,
+                                                import_params,
                                                 ad_types,
                                                 ad_bindings,
                                                 ad_args,
@@ -2610,6 +2676,9 @@ machine stream_all_waves(
     sorted_ids: @[u64],
     sorted_indices: @[u32],
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
@@ -2703,6 +2772,9 @@ machine stream_all_waves(
                         sorted_ids,
                         sorted_indices,
                         input,
+                        import_entries,
+                        import_names,
+                        import_params,
                         ad_types,
                         ad_bindings,
                         ad_args,
@@ -2749,6 +2821,9 @@ machine stream_all_waves(
                                 sorted_ids,
                                 sorted_indices,
                                 input,
+                                import_entries,
+                                import_names,
+                                import_params,
                                 ad_types,
                                 ad_bindings,
                                 ad_args,
@@ -3123,6 +3198,9 @@ machine run_hosted_stream_encode_phase(
     storage: @mutable |hosted_image|::HostedStorage,
     emit_link: @mutable EmitLinkBufs,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
@@ -3219,6 +3297,9 @@ machine run_hosted_stream_encode_phase(
                                         allow_inlining,
                                         emit_link,
                                         input,
+                                        import_entries,
+                                        import_names,
+                                        import_params,
                                         ad_types,
                                         ad_bindings,
                                         ad_args,
@@ -3256,6 +3337,9 @@ machine run_hosted_stream_encode_phase(
         allow_inlining: bool8,
         emit_link: @mutable EmitLinkBufs,
         input: @|abstract_ir|::AdmittedNativeInputProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        import_names: @[u8],
+        import_params: @[u8],
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
         ad_args: @[u32],
@@ -3300,6 +3384,9 @@ machine run_hosted_stream_encode_phase(
                     sorted_ids,
                     sorted_indices,
                     input,
+                    import_entries,
+                    import_names,
+                    import_params,
                     ad_types,
                     ad_bindings,
                     ad_args,
@@ -3329,6 +3416,9 @@ machine run_hosted_stream_encode_phase(
         sorted_ids: @[u64],
         sorted_indices: @[u32],
         input: @|abstract_ir|::AdmittedNativeInputProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        import_names: @[u8],
+        import_params: @[u8],
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
         ad_args: @[u32],
@@ -3399,6 +3489,9 @@ machine run_hosted_stream_encode_phase(
                             sorted_ids,
                             sorted_indices,
                             input,
+                            import_entries,
+                            import_names,
+                            import_params,
                             ad_types,
                             ad_bindings,
                             ad_args,
@@ -3451,6 +3544,9 @@ machine run_hosted_link_phase(
     emit_link: @mutable EmitLinkBufs,
     phase1: StreamPhaseOutcome,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     selected_profile: u8,
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8],
@@ -3517,6 +3613,9 @@ machine run_hosted_link_phase(
                                 phase1.totals.encoded_instructions,
                                 input.entry_machine_id,
                                 @workspace.abstract_batch.external_imports,
+                                import_entries,
+                                import_names,
+                                import_params,
                                 selected_profile,
                                 @mutable workspace.emit_workspace.state,
                                 |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_link.functions),
@@ -3651,6 +3750,9 @@ machine run_hosted_link_phase(
 
 machine run_hosted_streamed_pipeline(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
     ad_args: @[u32],
@@ -3706,6 +3808,9 @@ machine run_hosted_streamed_pipeline(
                         @mutable hosted_storage,
                         @mutable emit_link,
                         input,
+                        import_entries,
+                        import_names,
+                        import_params,
                         ad_types,
                         ad_bindings,
                         ad_args,
@@ -3727,6 +3832,9 @@ machine run_hosted_streamed_pipeline(
                         @mutable emit_link,
                         phase1,
                         input,
+                        import_entries,
+                        import_names,
+                        import_params,
                         selected_profile,
                         workspace,
                         image_output,

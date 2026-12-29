@@ -100,30 +100,29 @@ public machine terminal_id_eq(
 public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
 public const EXTERNAL_PARAM_POINTER: u8 = 2u8;
 public const EXTERNAL_PARAM_SLICE: u8 = 3u8;
-public const MAX_EXTERNAL_IMPORTS: u64 = 128u64;
-public const MAX_EXTERNAL_IMPORT_BYTES: u64 = 8192u64;
-public const MAX_EXTERNAL_PARAMS: u64 = 8u64;
 
+// External import descriptor referencing caller-owned entry, name, and parameter-kind slices.
+// `param_start` and `param_count` index the flat `param_pool: @[u8]` with no fixed arity cap.
 public data ExternalImportEntry [copy] {
     boundary_id: u64;
     library_start: u32;
     library_len: u32;
     symbol_start: u32;
     symbol_len: u32;
-    param_count: u8;
-    param_kinds: [u8; MAX_EXTERNAL_PARAMS];
+    param_start: u32;
+    param_count: u32;
     is_process_exit: bool8;
     // Linux read is syscall zero, so the number cannot double as a presence flag.
     is_linux_syscall: bool8;
     syscall_number: u32;
 }
 
+// Metadata header for caller-owned external import slices (`entries`, `name_pool`, `param_pool`).
 public data ExternalImportTable [copy] {
     darwin: |runtime_imports|::DarwinRuntime;
     count: u64;
-    entries: [ExternalImportEntry; MAX_EXTERNAL_IMPORTS];
-    name_pool: [u8; MAX_EXTERNAL_IMPORT_BYTES];
     name_len: u64;
+    param_len: u64;
     has_process_exit: bool8;
     process_exit_import_index: u64;
 }
@@ -132,55 +131,12 @@ public machine copy_external_imports(
     destination: @mutable ExternalImportTable,
     source: @ExternalImportTable
 ) {
-    let entry_count: u64 = source.count;
-    let pool_length: u64 = source.name_len;
     destination.darwin = source.darwin;
-    destination.count = entry_count;
-    destination.name_len = pool_length;
+    destination.count = source.count;
+    destination.name_len = source.name_len;
+    destination.param_len = source.param_len;
     destination.has_process_exit = source.has_process_exit;
     destination.process_exit_import_index = source.process_exit_import_index;
-    match entry_count <= source.entries.length && entry_count <= destination.entries.length {
-        true -> copy_entries(@mutable destination.entries[..entry_count], @source.entries[..entry_count], 0u64),
-        false -> {}
-    };
-    match pool_length <= source.name_pool.length && pool_length <= destination.name_pool.length {
-        true -> copy_names(@mutable destination.name_pool[..pool_length], @source.name_pool[..pool_length], 0u64),
-        false -> {}
-    };
-
-    machine copy_entries(
-        destination: @mutable [ExternalImportEntry],
-        source: @[ExternalImportEntry],
-        index: u64
-    )
-        requires index <= source.length && source.length == destination.length
-        terminates by source.length - index
-    {
-        match index < source.length {
-            true -> {
-                destination[index] = source[index];
-                copy_entries(destination, source, index + 1u64)
-            },
-            false -> {}
-        };
-    }
-
-    machine copy_names(
-        destination: @mutable [u8],
-        source: @[u8],
-        index: u64
-    )
-        requires index <= source.length && source.length == destination.length
-        terminates by source.length - index
-    {
-        match index < source.length {
-            true -> {
-                destination[index] = source[index];
-                copy_names(destination, source, index + 1u64)
-            },
-            false -> {}
-        };
-    }
 }
 
 public machine reset_external_imports(
@@ -188,76 +144,227 @@ public machine reset_external_imports(
 ) {
     table.count = 0u64;
     table.name_len = 0u64;
+    table.param_len = 0u64;
     table.has_process_exit = false;
     table.process_exit_import_index = 0u64;
 }
 
 public machine append_external_import_name(
     table: @mutable ExternalImportTable,
+    name_pool: @mutable [u8],
     bytes: @[u8]
 ) -> u64 {
     let start: u64 = table.name_len;
-    let outcome: u64 = match bytes.length == 0 || start > table.name_pool.length || bytes.length > table.name_pool.length - start {
-        true -> table.name_pool.length + 1u64,
+    let outcome: u64 = match bytes.length == 0 || start > name_pool.length || bytes.length > name_pool.length - start {
+        true -> name_pool.length +| 1u64,
         false -> {
-            copy_name(@mutable table.name_pool[..], bytes, start, 0u64);
+            copy_bytes_into(name_pool, bytes, start, 0u64);
             table.name_len = start + bytes.length;
             start
         }
     };
     outcome
+}
 
-    machine copy_name(
-        destination: @mutable [u8],
-        source: @[u8],
-        base: u64,
-        index: u64
-    )
-        requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-        terminates by source.length - index
-    {
-        match index < source.length {
-            true -> {
-                destination[base + index] = source[index];
-                copy_name(destination, source, base, index + 1u64)
-            },
-            false -> {}
-        };
-    }
+public machine append_external_import_params(
+    table: @mutable ExternalImportTable,
+    param_pool: @mutable [u8],
+    kinds: @[u8]
+) -> u64 {
+    let start: u64 = table.param_len;
+    let outcome: u64 = match start > param_pool.length || kinds.length > param_pool.length - start {
+        true -> param_pool.length +| 1u64,
+        false -> {
+            copy_bytes_into(param_pool, kinds, start, 0u64);
+            table.param_len = start + kinds.length;
+            start
+        }
+    };
+    outcome
+}
+
+machine copy_bytes_into(
+    destination: @mutable [u8],
+    source: @[u8],
+    base: u64,
+    index: u64
+)
+    requires index <= source.length && base <= destination.length && source.length <= destination.length - base
+    terminates by source.length - index
+{
+    match index < source.length {
+        true -> {
+            destination[base + index] = source[index];
+            copy_bytes_into(destination, source, base, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 public machine find_external_import_by_boundary(
     table: @ExternalImportTable,
+    entries: @[ExternalImportEntry],
     boundary_id: u64
 ) -> u64 {
-    scan(table, boundary_id, 0u64)
+    scan(table, entries, boundary_id, 0u64)
 
     machine scan(
         table: @ExternalImportTable,
+        entries: @[ExternalImportEntry],
         boundary_id: u64,
         index: u64
     ) -> u64
-        requires index <= table.entries.length
-        terminates by table.entries.length - index
+        requires index <= entries.length
+        terminates by entries.length - index
     {
         transition {
-            table.count > table.entries.length || index >= table.count -> table.entries.length,
-            table.entries[index].boundary_id == boundary_id -> index,
-            _ -> scan(table, boundary_id, index + 1u64)
+            table.count > entries.length || index >= table.count -> entries.length,
+            entries[index].boundary_id == boundary_id -> index,
+            _ -> scan(table, entries, boundary_id, index + 1u64)
         }
+    }
+}
+
+public machine valid_external_param_kinds(
+    kinds: @[u8],
+    index: u64
+) -> bool8
+    requires index <= kinds.length
+    terminates by kinds.length - index
+{
+    transition {
+        index == kinds.length -> true,
+        kinds[index] < EXTERNAL_PARAM_SCALAR || kinds[index] > EXTERNAL_PARAM_SLICE -> false,
+        _ -> valid_external_param_kinds(kinds, index + 1u64)
+    }
+}
+
+// Deterministic 128-bit fingerprint over the active header, entries, name pool,
+// and parameter-kind pool for cross-batch continuation checks without copying slabs.
+public machine external_imports_fingerprint(
+    table: @ExternalImportTable,
+    entries: @[ExternalImportEntry],
+    name_pool: @[u8],
+    param_pool: @[u8]
+) -> [u64; 2] {
+    let valid_bounds: bool8 = table.count <= entries.length && table.name_len <= name_pool.length && table.param_len <= param_pool.length;
+    let entry_limit: u64 = match valid_bounds {
+        true -> table.count,
+        false -> 0u64
+    };
+    let name_limit: u64 = match valid_bounds {
+        true -> table.name_len,
+        false -> 0u64
+    };
+    let param_limit: u64 = match valid_bounds {
+        true -> table.param_len,
+        false -> 0u64
+    };
+    mutable lo: u64 = 0xcbf29ce484222325u64;
+    mutable hi: u64 = 0x84222325cbf29ce4u64;
+    lo = mix_u64(lo, table.count);
+    hi = mix_u64(hi, table.name_len);
+    lo = mix_u64(lo, table.param_len);
+    hi = mix_u64(hi, table.darwin.current_version as u64);
+    lo = mix_u64(lo, bool_tag(table.has_process_exit));
+    hi = mix_u64(hi, table.process_exit_import_index);
+    lo = mix_u64(lo, bool_tag(valid_bounds));
+    lo = mix_bytes(lo, @table.darwin.library [..], 0u64);
+    hi = mix_bytes(hi, @table.darwin.loader[..], 0u64);
+    lo = mix_bytes(lo, @name_pool[..name_limit], 0u64);
+    hi = mix_bytes(hi, @param_pool[..param_limit], 0u64);
+    let pair: [u64; 2] = mix_entries(entries, entry_limit, 0u64, lo, hi);
+    pair
+
+    machine bool_tag(
+        flag: bool8
+    ) -> u64 {
+        transition flag {
+            true -> 1u64,
+            false -> 0u64
+        }
+    }
+
+    machine mix_u64(
+        acc: u64,
+        word: u64
+    ) -> u64 {
+        ((acc ^ word) *% 0x100000001b3u64) +% 0x9e3779b97f4a7c15u64
+    }
+
+    machine mix_bytes(
+        acc: u64,
+        bytes: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        let outcome: u64 = match index == bytes.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = mix_u64(acc, bytes[index] as u64);
+                mix_bytes(next_acc, bytes, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine mix_entries(
+        rows: @[ExternalImportEntry],
+        limit: u64,
+        index: u64,
+        acc_lo: u64,
+        acc_hi: u64
+    ) -> [u64; 2]
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index
+    {
+        let outcome: [u64; 2] = match index == limit {
+            true -> [acc_lo, acc_hi],
+            false -> {
+                let row: ExternalImportEntry = rows[index];
+                let next_lo: u64 = mix_u64(
+                    mix_u64(mix_u64(mix_u64(acc_lo, row.boundary_id), row.library_start as u64), row.symbol_start as u64),
+                    row.param_start as u64
+                );
+                let next_hi: u64 = mix_u64(
+                    mix_u64(mix_u64(mix_u64(mix_u64(acc_hi, row.library_len as u64), row.symbol_len as u64), row.param_count as u64), row.syscall_number as u64),
+                    bool_tag(row.is_process_exit) +% (bool_tag(row.is_linux_syscall) *% 2u64)
+                );
+                mix_entries(rows, limit, index + 1u64, next_lo, next_hi)
+            }
+        };
+        outcome
     }
 }
 
 // Only the initialized prefixes participate in continuation identity.
 public machine same_imports(
     left: @ExternalImportTable,
-    right: @ExternalImportTable
+    left_entries: @[ExternalImportEntry],
+    left_names: @[u8],
+    left_params: @[u8],
+    right: @ExternalImportTable,
+    right_entries: @[ExternalImportEntry],
+    right_names: @[u8],
+    right_params: @[u8]
 ) -> bool8 {
-    left.count == right.count && left.count <= left.entries.length && right.count <= right.entries.length && left.name_len == right.name_len && left.name_len <= left.name_pool.length
-        && right.name_len <= right.name_pool.length && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || (left.process_exit_import_index < left.count
-        && left.process_exit_import_index == right.process_exit_import_index)) && left.darwin.current_version == right.darwin.current_version
-        && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0) && equal_bytes(@left.darwin.loader[..], @right.darwin.loader[..], 0)
-        && equal_bytes(@left.name_pool[..left.name_len], @right.name_pool[..right.name_len], 0) && same_entries(left, right, 0)
+    left.count == right.count && left.count <= left_entries.length && right.count <= right_entries.length && left.name_len == right.name_len && left.name_len <= left_names.length
+        && right.name_len <= right_names.length && left.param_len == right.param_len && left.param_len <= left_params.length && right.param_len <= right_params.length
+        && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || (left.process_exit_import_index < left.count && left.process_exit_import_index == right.process_exit_import_index))
+        && left.darwin.current_version == right.darwin.current_version && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0)
+        && equal_bytes(@left.darwin.loader[..], @right.darwin.loader[..], 0) && equal_bytes(@left_names[..left.name_len], @right_names[..right.name_len], 0)
+        && equal_bytes(@left_params[..left.param_len], @right_params[..right.param_len], 0) && same_entries(
+        left.count,
+        left_entries,
+        left_params,
+        left.param_len,
+        right_entries,
+        right_params,
+        right.param_len,
+        0
+    )
 
     machine equal_bytes(
         first: @[u8],
@@ -276,26 +383,39 @@ public machine same_imports(
     }
 
     machine same_entries(
-        first: @ExternalImportTable,
-        second: @ExternalImportTable,
+        count: u64,
+        first: @[ExternalImportEntry],
+        first_params: @[u8],
+        first_param_len: u64,
+        second: @[ExternalImportEntry],
+        second_params: @[u8],
+        second_param_len: u64,
         index: u64
     ) -> bool8
-        requires index <= first.entries.length
-        terminates by first.entries.length - index
+        requires index <= first.length && first_param_len <= first_params.length && second_param_len <= second_params.length
+        terminates by first.length - index
     {
         let outcome: bool8 = match {
-            index == first.count -> true,
-            index >= first.entries.length || index >= second.entries.length -> false,
+            index == count -> true,
+            index >= first.length || index >= second.length -> false,
             _ -> {
-                let before: ExternalImportEntry = first.entries[index];
-                let after: ExternalImportEntry = second.entries[index];
+                let before: ExternalImportEntry = first[index];
+                let after: ExternalImportEntry = second[index];
+                let bp_start: u64 = before.param_start as u64;
+                let bp_count: u64 = before.param_count as u64;
+                let ap_start: u64 = after.param_start as u64;
+                let ap_count: u64 = after.param_count as u64;
                 match before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
                         && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
-                        && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && before.param_count == after.param_count
-                        && (before.param_count as u64) <= before.param_kinds.length && (after.param_count as u64) <= after.param_kinds.length
-                        && equal_bytes(@before.param_kinds[..before.param_count as u64], @after.param_kinds[..after.param_count as u64], 0) {
+                        && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && bp_count == ap_count
+                        && bp_start <= first_param_len && bp_count <= first_param_len - bp_start && ap_start <= second_param_len && ap_count <= second_param_len - ap_start
+                        && bp_start <= first_params.length && bp_count <= first_params.length - bp_start && ap_start <= second_params.length && ap_count <= second_params.length - ap_start {
                     false -> false,
-                    true -> same_entries(first, second, index + 1)
+                    true ->
+                        match equal_bytes(@first_params[bp_start..bp_start + bp_count], @second_params[ap_start..ap_start + ap_count], 0) {
+                            false -> false,
+                            true -> same_entries(count, first, first_params, first_param_len, second, second_params, second_param_len, index + 1)
+                        }
                 }
             }
         };

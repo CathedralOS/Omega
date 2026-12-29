@@ -1529,8 +1529,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
             |bridge|::SavedPsiRequest {
                 selected_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
                 load_limits: limits,
-                optimizations: |bridge|::SavedOptimizationSelections { mask: 0u128 },
-                imports: |bridge|::no_imports()
+                optimizations: |bridge|::SavedOptimizationSelections { mask: 0u128 }
             },
             @mutable bufs.compile_workspace,
             @mutable bufs.image_output[..],

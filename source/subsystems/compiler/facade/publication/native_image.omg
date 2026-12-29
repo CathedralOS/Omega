@@ -17,6 +17,11 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 public data Workspace = |bridge|::PsiartCanonicalNativeWorkspace;
 public data WasmWorkspace = |pipeline|::WasmCompileWorkspace;
 public data ExternalImports = |bridge|::ExternalImports;
+
+public data ExternalImportsOutcome {
+    case Failed;
+    case Ok(imports: ExternalImports);
+}
 public data OptimizationSelections = |driver|::OptimizationSelections;
 public data Emission [copy] {
     admitted: bool8;
@@ -80,9 +85,23 @@ public machine allocation_summary(
     }
 }
 
-public machine no_imports(
-) -> ExternalImports {
-    |bridge|::no_imports()
+public machine allocate_imports(
+) -> ExternalImportsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalImportsOutcome = match |bridge|::allocate_imports() {
+        |bridge|::ExternalImportsOutcome::Failed -> ExternalImportsOutcome::Failed,
+        |bridge|::ExternalImportsOutcome::Ok { imports } -> ExternalImportsOutcome::Ok { imports: move imports }
+    };
+    outcome
+}
+
+public machine release_imports(
+    imports: ExternalImports
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bridge|::release_imports(move imports);
 }
 
 public data Inspection [copy] {
@@ -154,7 +173,7 @@ public machine inspect_published_program(
 }
 
 public machine compile_program(
-    imports: ExternalImports,
+    imports: @ExternalImports,
     target: u8,
     optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -241,12 +260,14 @@ public machine compile_saved_psi_to_native(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     profile: u8,
-    imports: ExternalImports,
+    imports: @ExternalImports,
     workspace: @mutable Workspace,
     output: @mutable [u8],
     identities: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
+) -> Emission
+    reaches |virtual_memory|::OsPageMemory
+{
     emission(|driver|::compile_saved_psi_to_native(artifact_bytes, limits, profile, imports, workspace, output, identities, scratch))
 }
 
