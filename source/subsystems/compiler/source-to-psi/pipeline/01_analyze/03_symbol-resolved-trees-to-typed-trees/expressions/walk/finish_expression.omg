@@ -2952,15 +2952,19 @@ machine collect_expression_carried_lifetimes(
                                     popped_length
                                 ),
                             |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } ->
-                                match (lit_slot as u64) < tables.expressions.struct_literals.length {
-                                    true ->
-                                        push_struct_fields(
-                                            tables,
-                                            |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields,
-                                            pending,
-                                            popped_length
-                                        ),
-                                    false -> popped_length
+                                match item.on_outer_reference {
+                                    true -> popped_length,
+                                    false ->
+                                        match (lit_slot as u64) < tables.expressions.struct_literals.length {
+                                            true ->
+                                                push_struct_fields(
+                                                    tables,
+                                                    |exprs|::expr_struct_literals_get(@tables.expressions, lit_slot as u64).fields,
+                                                    pending,
+                                                    popped_length
+                                                ),
+                                            false -> popped_length
+                                        }
                                 },
                             |exprs|::ExpressionNode::Member { slot as mem_slot } ->
                                 match item.on_outer_reference {
