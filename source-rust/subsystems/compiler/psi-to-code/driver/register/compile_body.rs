@@ -634,21 +634,12 @@ pub(crate) fn stream_physical_body(
                 }
             }
         };
-    let force_full_prepass = opt_session.pass0_needs_materialized_contracts();
     let mut sparse_observed: Option<Vec<bool>> = None;
-    let (call_summaries, mut stage05_summaries) = if force_full_prepass {
-        selection_session
-            .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
-                run_stage05_observer,
-                need_call_summaries,
-                opt_session.pass0_needs_materialized_contracts(),
-                || Ok(opt_session.new_pass0_worker()),
-                |worker, sorted_index, function, ranges| {
-                    opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
-                },
-            )
-            .map_err(map_prepass_error)?
-    } else if selection_session.has_dispatch() || run_stage05_observer || need_call_summaries {
+    let mut promotion_seeds = Vec::new();
+    let (call_summaries, mut stage05_summaries) = if selection_session.has_dispatch()
+        || run_stage05_observer
+        || need_call_summaries
+    {
         let check_encoded_scalar = run_stage05_observer && opt_session.has_packed_vector();
         let check_x86_probe_or_wide = selection_session.has_dispatch()
             || (run_stage05_observer && opt_session.needs_x86_probe_pass0());
@@ -673,9 +664,11 @@ pub(crate) fn stream_physical_body(
             }
             let mut seed_indices = Vec::new();
             for (index, &codec) in codec_seeds.iter().enumerate() {
-                if (check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index])
-                    || (check_encoded_scalar && codec)
-                {
+                let wide = check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index];
+                if wide {
+                    promotion_seeds.push(index);
+                }
+                if wide || (check_encoded_scalar && codec) {
                     seed_indices.push(index);
                 }
             }
@@ -741,7 +734,7 @@ pub(crate) fn stream_physical_body(
         (Vec::new(), Vec::new())
     };
     if run_stage05_observer && opt_session.needs_deferred_pass0_x86_promotion() {
-        let seed_indices = opt_session.pass0_seed_promotion_indices(&stage05_summaries);
+        let seed_indices = promotion_seeds;
         if !seed_indices.is_empty() {
             let updates = selection_session
                 .reselect_for_observer::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
@@ -902,7 +895,7 @@ pub(crate) fn stream_physical_body(
         for sorted_index in 0..function_count {
             let source = raw_sources.take(sorted_index);
             let sel_out = selection_session
-                .select_wave_function(sorted_index, source, &mut pre_scratch)
+                .select_wave_function(sorted_index, source, &mut pre_scratch, None)
                 .map_err(map_selection_error)?;
             if let Some(ranges) = sel_out.selected_value_ranges.as_ref() {
                 initial_ranges.push((sel_out.function.machine, Arc::clone(ranges)));
@@ -1049,6 +1042,7 @@ pub(crate) fn stream_physical_body(
                                     sorted_index,
                                     source,
                                     &mut scratch.selection,
+                                    (opt_session.has_packed_vector() && !retain_stage_inputs).then_some(&mut scratch.mat.selected),
                                 )
                             },
                             |result| match result {

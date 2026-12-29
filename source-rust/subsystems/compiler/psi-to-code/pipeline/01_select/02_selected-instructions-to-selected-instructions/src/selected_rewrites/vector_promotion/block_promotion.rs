@@ -893,10 +893,15 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
-    // Classify the post-addressing rows while counting definitions.
     let mut flags = FunctionOptFlags::default();
-    let mut op_mask =
-        collect_rewrite_facts(function, multi_def_scratch, multi_def_set, Some(&mut flags));
+    let classify = match &slab {
+        Some(rows) => {
+            flags = rows.opt_flags;
+            None
+        }
+        None => Some(&mut flags),
+    };
+    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set, classify);
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);

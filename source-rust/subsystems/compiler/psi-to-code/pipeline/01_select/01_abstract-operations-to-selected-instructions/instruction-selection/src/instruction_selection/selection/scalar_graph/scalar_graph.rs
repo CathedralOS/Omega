@@ -269,6 +269,89 @@ pub(crate) fn build(
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    build_with_facts(
+        function,
+        source,
+        geometry,
+        context,
+        cleanup_scratch,
+        instructions,
+        None,
+    )
+}
+
+#[derive(Default)]
+struct BodyFacts {
+    float: bool,
+    call: bool,
+    power_of_two: bool,
+}
+
+pub(crate) fn build_from_slab(
+    function: usize,
+    slab: legalized_operations::LegalizedSlab,
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    context: SelectionContext<'_>,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    let mut facts = BodyFacts {
+        call: !slab.cold_calls.is_empty()
+            || !slab.cold_foreign_calls.is_empty()
+            || slab.cold_structural.iter().any(|kind| {
+                matches!(
+                    kind,
+                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                )
+            }),
+        ..BodyFacts::default()
+    };
+    if context.target_facts.float_reg_keys.is_some() {
+        facts.float = slab.op_meta.iter().any(|meta| {
+            meta.definition_site.is_some_and(|definition| {
+                matches!(
+                    definition.scalar_type,
+                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                )
+            })
+        });
+    }
+    if context.input.remainder_mask {
+        facts.power_of_two = slab.ops.iter().any(|row| matches!(slab.constant(row), Some(IntegerValue::Unsigned(divisor)) if u64::try_from(divisor).is_ok_and(u64::is_power_of_two))
+            && slab.op_meta[row.cold_meta_idx as usize].definition_site.is_some());
+    }
+    // The native geometry and scoped range indexes borrow instruction rows.
+    // Keep their owner local to this worker and move deferred contracts once.
+    let mut source = slab.into_function();
+    let mut bundle = build_with_facts(
+        function,
+        &source,
+        geometry,
+        context,
+        cleanup_scratch,
+        instructions,
+        Some(facts),
+    )?;
+    let contracts = std::sync::Arc::get_mut(&mut bundle.function.contracts)
+        .expect("freshly selected function contracts must be unique");
+    if context.defer_contracts.provenance {
+        contracts.provenance = std::mem::take(&mut source.provenance);
+    }
+    if context.defer_contracts.structural {
+        contracts.structural = source.structural.take();
+    }
+    Ok(bundle)
+}
+
+fn build_with_facts(
+    function: usize,
+    source: &legalized_operations::LegalizedScalarFunction,
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    context: SelectionContext<'_>,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
+    facts: Option<BodyFacts>,
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
     let result = select_function(
@@ -278,6 +361,7 @@ pub(crate) fn build(
         &mut current_operation,
         cleanup_scratch,
         instructions,
+        facts,
     )
     .map_err(|error| error.attributed(source.machine, current_operation));
     // Published blocks own their instruction rows. Rewind the instruction and
@@ -294,13 +378,14 @@ pub(crate) fn build(
     result
 }
 
-pub(crate) fn select_function(
+fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     context: SelectionContext<'_>,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
+    facts: Option<BodyFacts>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let SelectionContext {
         constraints,
@@ -400,8 +485,9 @@ pub(crate) fn select_function(
                 semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
             )
         });
-    let mut has_call_or_invoke = false;
-    let mut has_u64_pow2_const = false;
+    has_any_scalar_float |= facts.as_ref().is_some_and(|facts| facts.float);
+    let mut has_call_or_invoke = facts.as_ref().is_some_and(|facts| facts.call);
+    let mut has_u64_pow2_const = facts.as_ref().is_some_and(|facts| facts.power_of_two);
     let mut has_conditional_terminator = false;
     let check_float = target_facts.float_reg_keys.is_some();
     for block in &source.blocks {
@@ -431,6 +517,9 @@ pub(crate) fn select_function(
             )
         {
             has_call_or_invoke = true;
+        }
+        if facts.is_some() {
+            continue;
         }
         for row in &block.instructions {
             if check_float

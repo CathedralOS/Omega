@@ -230,6 +230,7 @@ fn check_streamed_shift(nested_return: bool) {
             Some(ranges),
             true,
             &mut session.new_worker_scratch(),
+            &mut selected_instructions::SelSlab::default(),
         )
         .unwrap();
     let snapshots = output.snapshots.unwrap();

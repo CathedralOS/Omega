@@ -13,7 +13,9 @@ pub fn promote_selected_slab(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
-    slab.fill(function);
+    if slab.blocks.is_empty() {
+        slab.fill(function);
+    }
     let changed = fold::fold_rows(
         Rows::Slab(slab, function),
         environment,
@@ -107,16 +109,12 @@ impl Rows<'_> {
                     let encoded = slab.instructions[slot];
                     let [implicit_uses, implicit_defs, clobbers] =
                         slab.unit_triples[encoded.unit_triple_id as usize];
-                    let mut operands = slab
-                        .operands_of(&encoded)
-                        .iter()
-                        .map(|&operand| slab.operand(operand))
-                        .collect();
+                    let output = &mut function.blocks[index].instructions[position];
                     let mut row = ScalarRow {
                         id: selected_instructions::SelectedInstructionId(encoded.id),
                         kind: slab.kind(&encoded),
                         constraint: None,
-                        operands: &mut operands,
+                        operands: &mut output.operands,
                         implicit_uses,
                         implicit_defs,
                         clobbers,
@@ -131,16 +129,18 @@ impl Rows<'_> {
                         let constraint = row.constraint;
                         let kind = row.kind;
                         let units = [row.implicit_uses, row.implicit_defs, row.clobbers];
-                        slab.rewrite_scalar(slot, kind, constraint, operands.as_slice(), units);
-                        let output = &mut function.blocks[index].instructions[position];
-                        let encoded = slab.instructions[slot];
-                        output.kind = slab.kind(&encoded);
-                        output.operands = operands;
+                        slab.rewrite_scalar(
+                            slot,
+                            kind,
+                            constraint,
+                            output.operands.as_slice(),
+                            units,
+                        );
+                        output.kind = kind;
                         if let Some(key) = constraint {
                             output.constraint = key;
                         }
-                        [output.implicit_uses, output.implicit_defs, output.clobbers] =
-                            slab.unit_triples[encoded.unit_triple_id as usize];
+                        [output.implicit_uses, output.implicit_defs, output.clobbers] = units;
                         changed = true;
                     }
                 }

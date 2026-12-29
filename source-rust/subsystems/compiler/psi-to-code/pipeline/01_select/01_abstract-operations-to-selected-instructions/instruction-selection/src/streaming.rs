@@ -4,10 +4,8 @@
 //      environment, foreign scalar backing proofs, and single-pass plan facts
 //      (x86 probes, fixed activations, code layout targets) in canonical
 //      `MachineId` order.
-//   2. `run_prepass`: when interprocedural caller ranges, x86 AVX dispatch
-//      proofs, or a downstream Stage 05/06 summary prepass are active, runs
-//      selection in parallel while immediately dropping every
-//      `SelectedFunctionBundle` after extracting compact summaries.
+//   2. Scan legalized call edges and range evidence. Select only feature
+//      and codec seeds, plus the callers or callees required by their proofs.
 //   3. `take_wave_sources` + `select_wave_function`: streams each function in
 //      a wave directly into Stage 05 and drops its `LegalizedScalarFunction`
 //      before returning.
@@ -20,7 +18,7 @@ use crate::instruction_selection::native_geometry::NativeGeometries;
 use crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex;
 use crate::instruction_selection::selection::constraints::require_key_rows;
 use crate::instruction_selection::selection::construction::caller_ranges::{
-    self, CallerFacts, Updates as CallerRangeUpdates,
+    self, Updates as CallerRangeUpdates,
 };
 use crate::instruction_selection::selection::construction::{
     needs_wide_reselect, needs_wide_reselect_rows, scan_plan_streaming_facts_in,
@@ -48,7 +46,7 @@ use selected_instruction_analyses::feature_availability::{
 };
 use selected_instructions::{
     SelectedCallSummary, SelectedFunction, SelectedInstruction, SelectedProgramContracts,
-    SelectedValueRanges, StagedOptimizedCustodyCore, terminator_instruction,
+    SelectedValueRanges, StagedOptimizedCustodyCore,
 };
 use semantic_vocabulary::MachineId;
 
@@ -200,7 +198,6 @@ pub struct PreparedSelectionSession {
     has_any_x86_probe: bool,
     has_fixed_activations: bool,
     code_layout_machines: Vec<MachineId>,
-    expected_caller_sites: Vec<MachineId>,
     defer_loops: bool,
     can_defer_contracts: bool,
     caller_updates: CallerRangeUpdates,
@@ -578,7 +575,6 @@ impl PreparedSelectionSession {
             has_any_x86_probe: streaming_facts.has_any_x86_probe,
             has_fixed_activations: streaming_facts.has_fixed_activations,
             code_layout_machines: streaming_facts.code_layout_machines,
-            expected_caller_sites,
             defer_loops,
             can_defer_contracts,
             caller_updates,
@@ -694,10 +690,6 @@ impl PreparedSelectionSession {
         }).collect()
     }
 
-    pub fn needs_selection_prepass(&self) -> bool {
-        !self.expected_caller_sites.is_empty() || self.dispatch
-    }
-
     pub fn target_operation_count(&self) -> u64 {
         self.operation_counts
             .iter()
@@ -773,246 +765,8 @@ impl PreparedSelectionSession {
         })
     }
 
-    /// Runs lightweight Pass 0 in parallel across `Workers` whenever caller
-    /// value-range refinement, x86 AVX dispatch proofs, IPRA call summaries, or
-    /// a downstream Stage 05 summary observer requires whole-body facts.
-    ///
-    /// Every `SelectedFunctionBundle` is dropped immediately after its compact
-    /// summaries are extracted, keeping Pass 0 memory proportional to worker count.
-    pub fn run_prepass<Workers, WorkerState, Summary, E>(
-        &mut self,
-        run_observer: bool,
-        collect_call_summaries: bool,
-        materialize_contracts_for_observer: bool,
-        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
-        observe_function: impl Fn(
-            &mut WorkerState,
-            usize,
-            SelectedFunction,
-            Option<Arc<SelectedValueRanges>>,
-        ) -> Result<Summary, E>
-        + Sync,
-    ) -> Result<(Vec<SelectedCallSummary>, Vec<Summary>), Result<OptimizedSelectionPipelineError, E>>
-    where
-        Workers: FunctionRanges,
-        Summary: Send,
-        E: Send,
-    {
-        let function_count = self.function_count();
-        let need_callers = !self.expected_caller_sites.is_empty();
-        if !need_callers && !self.dispatch && !run_observer && !collect_call_summaries {
-            return Ok((Vec::new(), Vec::new()));
-        }
-
-        let bound = self.bound_plan();
-        let mut selection = bound;
-        selection.allow_auto_vectorize &= !self.defer_loops;
-        let pass0_defer = ContractDeferral {
-            provenance: !materialize_contracts_for_observer,
-            structural: !materialize_contracts_for_observer && !self.defer_loops,
-        };
-        let constraints = self.register_environment.selected_keys_ref();
-        let environment = &self.register_environment;
-        let base_contracts = &self.base_contracts;
-        let call_key_index = &self.call_key_index;
-        let target_facts = self.target_facts;
-        let proofs = &self.proofs;
-        // Dispatch initially knows only deployment and local guards. Keep each
-        // body's small observations by ordinal, so a stronger entry proof only
-        // replaces facts for bodies which actually consume the new feature.
-        let dispatch = self.dispatch;
-        let deployment_features = self.flags.x86_deployment_features;
-        let dispatch_analysis =
-            dispatch.then(|| X86DispatchAnalysis::new(Some(base_contracts), None));
-        type WideProofs<'a> = (
-            &'a [target::X86FeatureSet],
-            &'a [Option<Vec<target::X86FeatureSet>>],
-        );
-        let select = |indices: &[usize], proved: Option<WideProofs<'_>>| {
-            map_selection_ranges::<Workers, _>(
-                indices.iter().map(|&index| self.selection_work(index)),
-                |range| {
-                    let mut scratch = self.new_worker_scratch().map_err(Ok)?;
-                    let mut worker_state = if run_observer {
-                        Some(init_worker().map_err(Err)?)
-                    } else {
-                        None
-                    };
-                    let mut rows = Vec::with_capacity(range.len());
-                    for &sorted_index in &indices[range] {
-                        let source_body = self.observer_source(sorted_index);
-                        let source = source_body.as_ref();
-                        let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                        let (declarations, inputs) = source.native_layout_inputs();
-                        let wide_features = proved.map(|(entries, local)| WideFeatures {
-                            entry: entries[sorted_index],
-                            blocks: local[sorted_index].as_deref().expect("selected wide proof"),
-                        });
-                        let bundle = scalar_graph::build(
-                            sorted_index,
-                            source,
-                            scratch
-                                .geometries
-                                .get(declarations, inputs)
-                                .ok_or_else(|| {
-                                    Ok(OptimizedSelectionPipelineError::Selection(
-                                        SelectedInstructionError::custody(),
-                                    ))
-                                })?,
-                            SelectionContext {
-                                constraints,
-                                environment,
-                                call_key_index,
-                                backings: &backings,
-                                input: &selection,
-                                wide_features,
-                                normalize_entry_integers: base_contracts
-                                    .requires_entry_integer_normalization(source.machine),
-                                defer_contracts: pass0_defer,
-                                target_facts,
-                            },
-                            &mut scratch.cleanup,
-                            &mut scratch.instructions,
-                        )
-                        .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
-                        let guards = if proved.is_none() {
-                            dispatch_analysis
-                                .as_ref()
-                                .map(|analysis| analysis.summarize(&bundle.function))
-                        } else {
-                            None
-                        };
-                        let mut callers = CallerFacts::default();
-                        if need_callers {
-                            callers.record(&bundle, base_contracts, &bound, environment);
-                        }
-                        let calls = collect_call_summaries
-                            .then(|| selected_call_summary_of(&bundle.function));
-                        let observed = worker_state.as_mut().map(|state| {
-                            observe_function(
-                                state,
-                                sorted_index,
-                                bundle.function,
-                                bundle.transport.selected_value_ranges,
-                            )
-                        });
-                        let observed = match observed {
-                            Some(Err(error)) => {
-                                // Only an unresolved dispatch candidate may still
-                                // change. Never let failed scratch reach a peer.
-                                if guards.is_none()
-                                    || !needs_wide_reselect(source, deployment_features, None)
-                                {
-                                    return Err(Err(error));
-                                }
-                                worker_state = Some(init_worker().map_err(Err)?);
-                                Some(Err(error))
-                            }
-                            other => other,
-                        };
-                        rows.push((
-                            sorted_index,
-                            guards,
-                            bundle.local_wide_features,
-                            (callers, calls, observed),
-                        ));
-                    }
-                    Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
-                },
-            )
-        };
-
-        let mut indices: Vec<_> = (0..function_count).collect();
-        let mut summaries = Vec::with_capacity(if dispatch { function_count } else { 0 });
-        let mut local_features = Vec::with_capacity(summaries.capacity());
-        let mut facts = Vec::with_capacity(function_count);
-        for part in select(&indices, None) {
-            for (index, guards, features, row) in part? {
-                debug_assert_eq!(index, facts.len());
-                if let Some(guards) = guards {
-                    summaries.push(guards);
-                    local_features.push(Some(features));
-                }
-                facts.push(row);
-            }
-        }
-        if dispatch {
-            let entries = dispatch_entries(&summaries, base_contracts);
-            drop(summaries);
-            indices.retain(|&index| {
-                let proof = WideFeatures {
-                    entry: entries[index],
-                    blocks: local_features[index]
-                        .as_deref()
-                        .expect("initial block features"),
-                };
-                let needed = needs_wide_reselect_rows(
-                    self.source_ref(index),
-                    self.slab(index),
-                    deployment_features,
-                    Some(&proof),
-                );
-                if !needed {
-                    local_features[index] = None;
-                }
-                needed
-            });
-            // An observer error for a candidate whose features did not change
-            // still outranks later candidates, including their selection errors.
-            if let Some(first) = facts
-                .iter()
-                .enumerate()
-                .position(|(index, (_, _, observed))| {
-                    local_features[index].is_none() && matches!(observed, Some(Err(_)))
-                })
-            {
-                indices.truncate(indices.partition_point(|&index| index < first));
-            }
-            if !indices.is_empty() && (need_callers || collect_call_summaries || run_observer) {
-                for part in select(&indices, Some((&entries, &local_features))) {
-                    for (index, _, _, row) in part? {
-                        // The earlier observation (including its verdict) described
-                        // the superseded selection. Publish only the final one.
-                        facts[index] = row;
-                    }
-                }
-            }
-            self.dispatch_entries = entries;
-            self.local_wide_features = local_features;
-        }
-
-        let mut all_caller_facts = Vec::new();
-        let mut call_summaries = Vec::new();
-        let mut observations = Vec::new();
-        for (callers, calls, observed) in facts {
-            if need_callers {
-                all_caller_facts.push(callers);
-            }
-            if let Some(summary) = calls {
-                call_summaries.push(summary);
-            }
-            if let Some(observation) = observed {
-                observations.push(observation.map_err(Err)?);
-            }
-        }
-        if need_callers {
-            self.caller_updates =
-                caller_ranges::resolve(&self.expected_caller_sites, all_caller_facts).ok_or_else(
-                    || {
-                        Ok(OptimizedSelectionPipelineError::Selection(
-                            SelectedInstructionError::custody(),
-                        ))
-                    },
-                )?;
-        }
-        Ok((call_summaries, observations))
-    }
-
-    /// Scans all `LegalizedScalarFunction` bodies in parallel to extract exact
-    /// reachable call edges, x86 CPUID probe / wide-vector seeds, and an exact
-    /// sound set of functions that can emit `LoadEncodedScalar` /
-    /// `StoreEncodedScalar`, letting sparse Pass 0 skip full Stage 04 selection
-    /// on ~98.5% of functions.
+    /// Walk reachable legalized operations before instruction selection.
+    /// Hot scalar arithmetic has no probe or descriptor side effects.
     pub fn prescan_sparse_pass0<Workers: FunctionRanges>(
         &self,
         check_encoded_scalar: bool,
@@ -1047,6 +801,7 @@ impl PreparedSelectionSession {
                     let row = prescan_one_legalized_function(
                         self.source_ref(sorted_index),
                         self.slab(sorted_index),
+                        self.flags.target_tail_call_optimization,
                         ordered_machines,
                         check_encoded_scalar,
                         check_x86_probe_or_wide,
@@ -1063,6 +818,7 @@ impl PreparedSelectionSession {
         );
         let mut direct_callee_offsets = Vec::with_capacity(function_count + 1);
         let mut direct_callee_items = Vec::new();
+        let mut non_tail = Vec::new();
         let mut has_indirect_call = Vec::with_capacity(function_count);
         let mut has_x86_probe_or_wide = Vec::with_capacity(function_count);
         let mut may_emit_encoded_scalar = Vec::with_capacity(function_count);
@@ -1071,7 +827,10 @@ impl PreparedSelectionSession {
             for (callees, indirect, x86_wide, enc) in
                 part.map_err(OptimizedSelectionPipelineError::Selection)?
             {
-                direct_callee_items.extend_from_slice(&callees);
+                for (callee, returns) in callees {
+                    direct_callee_items.push(callee);
+                    non_tail.push(returns);
+                }
                 direct_callee_offsets.push(u32::try_from(direct_callee_items.len()).map_err(
                     |_| {
                         OptimizedSelectionPipelineError::Selection(
@@ -1086,9 +845,7 @@ impl PreparedSelectionSession {
         }
         Ok(SparsePass0Prescan {
             direct_callee_offsets: direct_callee_offsets.into_boxed_slice(),
-            // Tail conversion is a later selected rewrite. Every source call
-            // may retain its return address until the target proves otherwise.
-            non_tail: vec![true; direct_callee_items.len()].into_boxed_slice(),
+            non_tail: non_tail.into_boxed_slice(),
             direct_callee_items: direct_callee_items.into_boxed_slice(),
             has_indirect_call: has_indirect_call.into_boxed_slice(),
             has_x86_probe_or_wide: has_x86_probe_or_wide.into_boxed_slice(),
@@ -1457,7 +1214,7 @@ impl PreparedSelectionSession {
     /// Re-selects a targeted subset of functions with materialized contracts for
     /// a deferred Pass-0 observer pass (e.g., x86 CPUID probe seeds and minimal
     /// `VZeroUpper` follow-up functions), reusing the exact wide-feature proofs
-    /// already solved by `run_prepass`.
+    /// already solved by `run_sparse_prepass`.
     pub fn reselect_for_observer<Workers, WorkerState, Summary, E>(
         &self,
         indices: &[usize],
@@ -1574,6 +1331,7 @@ impl PreparedSelectionSession {
         sorted_index: usize,
         source: WaveFunctionSource,
         scratch: &mut SelectionWorkerScratch<'_>,
+        selected: Option<&mut selected_instructions::SelSlab>,
     ) -> Result<SelectedFunctionOutput, OptimizedSelectionPipelineError> {
         let bound = self.bound_plan();
         let mut selection = bound;
@@ -1582,13 +1340,10 @@ impl PreparedSelectionSession {
             provenance: self.can_defer_contracts,
             structural: self.can_defer_contracts && !self.defer_loops,
         };
-        let mut source = match source {
-            WaveFunctionSource::Owned(body) => std::borrow::Cow::Owned(body.into_function()),
-            WaveFunctionSource::Retained(index) => {
-                std::borrow::Cow::Borrowed(self.source_ref(index))
-            }
+        let source_ref = match &source {
+            WaveFunctionSource::Owned(body) => body.header(),
+            WaveFunctionSource::Retained(index) => self.source_ref(*index),
         };
-        let source_ref = source.as_ref();
         let target_op_count = self.operation_counts[sorted_index] as u64;
         let wide_features = if self.dispatch {
             self.local_wide_features[sorted_index]
@@ -1609,26 +1364,37 @@ impl PreparedSelectionSession {
             .ok_or_else(|| {
                 OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
             })?;
-        let mut bundle = scalar_graph::build(
-            sorted_index,
-            source_ref,
-            geometry,
-            SelectionContext {
-                constraints,
-                environment: &self.register_environment,
-                call_key_index: &self.call_key_index,
-                backings: &backings,
-                input: &selection,
-                wide_features,
-                normalize_entry_integers: self
-                    .base_contracts
-                    .requires_entry_integer_normalization(source_ref.machine),
-                defer_contracts,
-                target_facts: self.target_facts,
-            },
-            &mut scratch.cleanup,
-            &mut scratch.instructions,
-        )
+        let context = SelectionContext {
+            constraints,
+            environment: &self.register_environment,
+            call_key_index: &self.call_key_index,
+            backings: &backings,
+            input: &selection,
+            wide_features,
+            normalize_entry_integers: self
+                .base_contracts
+                .requires_entry_integer_normalization(source_ref.machine),
+            defer_contracts,
+            target_facts: self.target_facts,
+        };
+        let mut bundle = match source {
+            WaveFunctionSource::Owned(body) => scalar_graph::build_from_slab(
+                sorted_index,
+                body,
+                geometry,
+                context,
+                &mut scratch.cleanup,
+                &mut scratch.instructions,
+            ),
+            WaveFunctionSource::Retained(index) => scalar_graph::build(
+                sorted_index,
+                self.source_ref(index),
+                geometry,
+                context,
+                &mut scratch.cleanup,
+                &mut scratch.instructions,
+            ),
+        }
         .map_err(OptimizedSelectionPipelineError::Selection)?;
 
         self.caller_updates.apply(&mut bundle);
@@ -1645,30 +1411,17 @@ impl PreparedSelectionSession {
             .map_err(OptimizedSelectionPipelineError::Selection)?;
         }
 
-        if defer_contracts.provenance || defer_contracts.structural {
-            let std::borrow::Cow::Owned(ref mut owned_source) = source else {
-                return Err(OptimizedSelectionPipelineError::BodyBindings(
-                    "deferred contracts require exclusive ownership of the prepared plan",
-                ));
-            };
-            let contracts = Arc::get_mut(&mut bundle.function.contracts)
-                .expect("freshly selected function contracts must be unique");
-            if defer_contracts.provenance {
-                contracts.provenance = std::mem::take(&mut owned_source.provenance);
-            }
-            if defer_contracts.structural {
-                contracts.structural = owned_source.structural.take();
-            }
-        }
-        // Release the legalized function immediately before downstream stages run.
-        drop(source);
-
-        let selected_instruction_count: u64 = bundle
-            .function
-            .blocks
-            .iter()
-            .map(|block| (block.instructions.len() + 1) as u64)
-            .sum();
+        let selected_instruction_count = if let Some(slab) = selected {
+            slab.fill(&bundle.function);
+            slab.instructions.len() as u64
+        } else {
+            bundle
+                .function
+                .blocks
+                .iter()
+                .map(|block| (block.instructions.len() + 1) as u64)
+                .sum()
+        };
         Ok(SelectedFunctionOutput {
             function: bundle.function,
             selected_value_ranges: bundle.transport.selected_value_ranges,
@@ -1740,39 +1493,6 @@ fn build_geometries<'catalog>(
         target,
     )
     .map_err(|_| SelectedInstructionError::custody())
-}
-
-/// Computes the exact `SelectedCallSummary` for one selected function so wave
-/// scheduling and IPRA match `SelectedFunctions::prepare_call_summaries`.
-pub fn selected_call_summary_of(function: &SelectedFunction) -> SelectedCallSummary {
-    let mut direct = Vec::new();
-    let mut has_call = false;
-    for block in &function.blocks {
-        for instruction in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            if let Some(target) = instruction.kind.call_target() {
-                has_call = true;
-                if let Some(machine) = target.machine() {
-                    direct.push((
-                        machine,
-                        !matches!(
-                            instruction.kind,
-                            selected_instructions::SelectedInstructionKind::TailCall { .. }
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    SelectedCallSummary {
-        machine: function.machine,
-        register_count: function.virtual_registers.len(),
-        has_call,
-        direct,
-    }
 }
 
 fn catalog_has_noncanonical_or_odd_scalar(
@@ -1896,10 +1616,13 @@ fn record_establish_may_emit_encoded_scalar(
     false
 }
 
+type PrescanEdges = Vec<(usize, bool)>;
+
 #[allow(clippy::too_many_arguments)]
 fn prescan_one_legalized_function(
     source: &LegalizedScalarFunction,
     slab: Option<&LegalizedSlab>,
+    tail_calls: bool,
     ordered_machines: &[MachineId],
     check_encoded_scalar: bool,
     check_x86_probe_or_wide: bool,
@@ -1910,7 +1633,7 @@ fn prescan_one_legalized_function(
     catalog_has_noncanonical: &[bool],
     visited: &mut Vec<bool>,
     stack: &mut Vec<usize>,
-) -> Result<(Vec<usize>, bool, bool, bool), SelectedInstructionError> {
+) -> Result<(PrescanEdges, bool, bool, bool), SelectedInstructionError> {
     use crate::instruction_selection::native_geometry::NativeFunction;
     use crate::instruction_selection::selection::primitive_local_input::{
         read_geometry_parts, read_storage_codec_parts,
@@ -1982,7 +1705,13 @@ fn prescan_one_legalized_function(
 
     let mut direct_callees = Vec::new();
     let mut has_indirect_call = false;
-    let mut has_x86_probe_or_wide = false;
+    // Scalar copies between frame slots may become AVX-512 without any
+    // explicit packed source operation. Observe the structural homes too.
+    let mut has_x86_probe_or_wide = check_x86_probe_or_wide
+        && source
+            .structural
+            .as_ref()
+            .is_some_and(|signature| !signature.structural_places.is_empty());
     let mut may_emit_encoded_scalar = false;
 
     let mut catalog_noncanonical = false;
@@ -2013,10 +1742,10 @@ fn prescan_one_legalized_function(
         }
     }
 
-    let mut record_call = |target: &AbstractCallTarget| match target {
+    let mut record_call = |target: &AbstractCallTarget, non_tail: bool| match target {
         AbstractCallTarget::Machine(machine) => {
             if let Ok(callee_idx) = ordered_machines.binary_search(machine) {
-                direct_callees.push(callee_idx);
+                direct_callees.push((callee_idx, non_tail));
             }
         }
         AbstractCallTarget::Callable { .. } => {
@@ -2028,31 +1757,60 @@ fn prescan_one_legalized_function(
         if !visited[block_idx] {
             continue;
         }
-        let compact = slab
-            .into_iter()
-            .flat_map(|body| body.block_ops(block_idx).iter().map(move |row| (body, row)));
-        let structural = compact.filter_map(|(body, row)| {
-            if let Some(call) = body.call(row) {
-                Some((None, Some(call), None))
-            } else {
+        // This is a scheduling hint only. Selection proves tail-call
+        // legality against actual views, uses and effect settlements.
+        let returns_directly = |result: Option<legalized_operations::LegalizedValueDefinition>| {
+            use legalized_operations::LegalizedScalarReturnValue as Return;
+            if !tail_calls {
+                return false;
+            }
+            let LegalizedScalarTerminator::Return(returned) = &block.terminator else {
+                return false;
+            };
+            match (&returned.value, result) {
+                (Return::Unit, None) => true,
+                (Return::Value { value, .. }, Some(definition)) => *value == definition.value,
+                (Return::Unit, Some(_))
+                | (Return::Value { .. }, None)
+                | (
+                    Return::SharedDescriptor { .. }
+                    | Return::StructuralParameter { .. }
+                    | Return::Structural { .. },
+                    _,
+                ) => false,
+            }
+        };
+        let compact = slab.into_iter().flat_map(|body| {
+            let rows = body.block_ops(block_idx);
+            rows.iter().enumerate().filter_map(move |(index, row)| {
+                let last = index + 1 == rows.len();
+                let select = if let Some(call) = body.call(row) {
+                    Err(call)
+                } else {
+                    Ok(body.structural(row)?)
+                };
                 Some((
-                    Some(body.structural(row)?),
-                    None,
+                    select,
                     body.op_meta[row.cold_meta_idx as usize].definition_site,
+                    last,
                 ))
-            }
+            })
         });
-        for (kind, call, result) in structural.chain(
-            block
-                .instructions
-                .iter()
-                .map(|row| (Some(&row.kind), None, row.result)),
-        ) {
-            if let Some(call) = call {
-                record_call(&call.target);
-                continue;
-            }
-            let kind = kind.expect("structural operation");
+        let retained = block.instructions.iter().enumerate().map(|(index, row)| {
+            (
+                Ok(&row.kind),
+                row.result,
+                index + 1 == block.instructions.len(),
+            )
+        });
+        for (operation, result, last) in compact.chain(retained) {
+            let kind = match operation {
+                Ok(kind) => kind,
+                Err(call) => {
+                    record_call(&call.target, !last || !returns_directly(result));
+                    continue;
+                }
+            };
             if check_x86_probe_or_wide
                 && !has_x86_probe_or_wide
                 && scalar_graph::wide_x86_feature(kind).is_some()
@@ -2060,10 +1818,10 @@ fn prescan_one_legalized_function(
                 has_x86_probe_or_wide = true;
             }
             match kind {
-                Kind::Call(call) => record_call(&call.target),
+                Kind::Call(call) => record_call(&call.target, !last || !returns_directly(result)),
                 Kind::InstallStaticInterrupt { calls, .. } => {
                     for call in calls.iter() {
-                        record_call(&call.target);
+                        record_call(&call.target, true);
                     }
                 }
                 Kind::RegisterAccess { event, .. } => {
@@ -2337,15 +2095,21 @@ fn prescan_one_legalized_function(
             }
         }
         if let LegalizedScalarTerminator::InvokeNoNormal { call, .. } = &block.terminator {
-            record_call(&call.target);
+            record_call(&call.target, true);
         }
         for (_, cleanup_call) in block.terminator.cleanup_calls() {
-            record_call(&cleanup_call.target);
+            record_call(&cleanup_call.target, true);
         }
     }
     if direct_callees.len() > 1 {
         direct_callees.sort_unstable();
-        direct_callees.dedup();
+        direct_callees.dedup_by(|later, earlier| {
+            if later.0 != earlier.0 {
+                return false;
+            }
+            earlier.1 |= later.1;
+            true
+        });
     }
     Ok((
         direct_callees,
