@@ -12,6 +12,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_type
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/support/packed_syntax.omg as packed;
+use {stage01_data_and_domain_declarations}/imports.omg;
 
 public trait ParseSourceBatchTests {
     machine run()
@@ -457,4 +458,81 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
             }
         };
     }
+}
+
+machine verify_packed_view(
+    block: @|packed|::Block,
+    full_page: @mutable |syntax|::ParsedText,
+    masked_page: @mutable |syntax|::ParsedText,
+    page0_len: u64,
+    page1_len: u64
+)
+    crashes? Trap
+{
+    let view: |packed|::View = |packed|::view(block);
+    |test_helpers|::require_true(|packed|::source_generation(view, 0) == 5u32);
+    |test_helpers|::require_true(|packed|::source_generation(view, 1) == 6u32);
+    |test_helpers|::require_true(|packed|::source_generation(view, 2) == 0u32);
+
+    let summary0: |packed|::FileSummary = |packed|::file_summary(view, 0);
+    let summary1: |packed|::FileSummary = |packed|::file_summary(view, 1);
+    |test_helpers|::require_true(summary0.known && !|packed|::lacks_kinds(summary0, |packed|::KIND_DATA_ALIAS));
+    |test_helpers|::require_true(!|packed|::lacks_kinds(summary0, |packed|::KIND_DATA_DEF));
+    |test_helpers|::require_true(!|packed|::lacks_kinds(summary0, |packed|::KIND_CONSTANT));
+    |test_helpers|::require_true(|packed|::lacks_kinds(summary0, |packed|::KIND_MACHINE | |packed|::KIND_TRAIT | |packed|::KIND_CONFORMANCE));
+    |test_helpers|::require_true(summary1.known && !|packed|::lacks_kinds(summary1, |packed|::KIND_MACHINE));
+    |test_helpers|::require_true(|packed|::lacks_kinds(summary1, |packed|::KIND_DATA_ALIAS | |packed|::KIND_DATA_DEF | |packed|::KIND_CONSTANT));
+
+    let counts0: |packed|::PageCounts = |packed|::page_counts(view, 0);
+    let counts1: |packed|::PageCounts = |packed|::page_counts(view, 1);
+    let counts_oob: |packed|::PageCounts = |packed|::page_counts(view, 2);
+    |test_helpers|::require_true(counts0.valid && counts0.generation == 5u32 && (counts0.text_len as u64) == page0_len && counts0.roots == 4u64);
+    |test_helpers|::require_true(counts1.valid && counts1.generation == 6u32 && (counts1.text_len as u64) == page1_len && counts1.statements > 0u64);
+    |test_helpers|::require_true(!counts_oob.valid);
+
+    let imports0: @[|imports|::UseItem] = |packed|::page_imports(view, 0);
+    let members0: @[|identifiers|::Identifier] = |packed|::page_members(view, 0);
+    let imports1: @[|imports|::UseItem] = |packed|::page_imports(view, 1);
+    |test_helpers|::require_true(imports0.length == 1u64 && members0.length > 0u64 && imports1.length == 0u64);
+
+    |test_helpers|::require_true(|packed|::read(view, 1, full_page));
+    mutable loaded: |packed|::LoadedSlot;
+    |test_helpers|::require_true(|packed|::read_into(view, 1, masked_page, |packed|::MASK_DECL_NO_REFS, @mutable loaded));
+    |test_helpers|::require_true(loaded.valid && loaded.index == 1 && loaded.mask == |packed|::MASK_DECL_NO_REFS);
+    |test_helpers|::require_true(masked_page.roots.count == full_page.roots.count);
+    |test_helpers|::require_true(|packed|::read_into(view, 1, masked_page, |packed|::MASK_NO_EXPR_NO_FLOW, @mutable loaded));
+    |test_helpers|::require_true(loaded.mask == |packed|::MASK_NO_EXPR_NO_FLOW);
+    |test_helpers|::require_true(masked_page.roots.tables.type_references.count == full_page.roots.tables.type_references.count);
+    |test_helpers|::require_true(|packed|::read_into(view, 1, masked_page, |packed|::MASK_NO_FLOW, @mutable loaded));
+    |test_helpers|::require_true(loaded.mask == |packed|::MASK_NO_FLOW);
+    |test_helpers|::require_true(masked_page.roots.tables.expressions.count == full_page.roots.tables.expressions.count);
+    |test_helpers|::require_true(|packed|::read_into(view, 1, masked_page, |packed|::MASK_ALL, @mutable loaded));
+    |test_helpers|::require_true(loaded.mask == |packed|::MASK_ALL);
+    |test_helpers|::require_true(masked_page.roots.tables.statements.count == full_page.roots.tables.statements.count);
+}
+
+machine test_packed_zero_copy_accessors_and_mask_restore()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let page0: @[u8] = "use helper.omg as h; data Alias = u64; data Point { x: u64; } const C: u64 = 7u64;";
+    let page1: @[u8] = "machine add(a: u64) -> u64 { let b: u64 = a + 1u64; b }";
+    let combined: @[u8] = "use helper.omg as h; data Alias = u64; data Point { x: u64; } const C: u64 = 7u64;machine add(a: u64) -> u64 { let b: u64 = a + 1u64; b }";
+    let files: [|custody|::SourceFile; 3] = [
+        |test_helpers|::source_file_span(0, 0, 0),
+        |test_helpers|::source_file_span(1, 0, page0.length),
+        |test_helpers|::source_file_span(2, page0.length, page1.length)
+    ];
+    mutable blocks: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable full_page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable masked_page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
+    selected.flags[1] = true;
+    selected.flags[2] = true;
+    |test_helpers|::require_true(|batch|::parse_selected(@files[..], combined, @selected, 5u32, @mutable blocks) in |batch|::BatchResult::Complete);
+    verify_packed_view(@blocks, @mutable full_page, @mutable masked_page, page0.length, page1.length);
+
+    |syntax|::parsed_text_release(move masked_page);
+    |syntax|::parsed_text_release(move full_page);
+    |packed|::block_release(move blocks);
 }

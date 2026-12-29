@@ -1636,7 +1636,8 @@ public machine test_prepared_range_crosses_block_boundary()
         generation: 11,
         module_scope: 19,
         start: last,
-        len: 2
+        len: 2,
+        ..
     };
     |test_helpers|::require_true(!|prepare|::matches_additional(@storage, 1, last, 2));
     |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::PreparedCall>(@mutable storage.calls, last + 2));
