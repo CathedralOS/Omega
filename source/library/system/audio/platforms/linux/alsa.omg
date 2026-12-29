@@ -31,6 +31,23 @@ public boundary trait Alsa {
         blocks?
         reaches |output|::AudioOutput;
 
+    machine write_chunk(
+        handle: u64,
+        source: @[u8; 4096],
+        frames: u64
+    ) -> i64
+        requires frames <= 4096
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine recover(
+        handle: u64,
+        error_code: i32,
+        silent: i32
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+
     machine drain(
         handle: u64
     ) -> i32

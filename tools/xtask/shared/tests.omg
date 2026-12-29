@@ -595,3 +595,16 @@ public machine test_first_line_parent_dir_metadata_and_file_lock()
     };
     require_true(lock_contents_ok);
 }
+
+public machine test_standard_inherited_env_includes_linux_audio_runtime_vars()
+    satisfies SharedPureTests::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    require_true(|host_io|::is_standard_inherited_env_name("XDG_RUNTIME_DIR"));
+    require_true(|host_io|::is_standard_inherited_env_name("PIPEWIRE_RUNTIME_DIR"));
+    require_true(|host_io|::is_standard_inherited_env_name("PULSE_SERVER"));
+    require_true(!|host_io|::is_standard_inherited_env_name("OMEGA_UNRELATED_SECRET"));
+}
