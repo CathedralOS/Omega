@@ -6243,7 +6243,7 @@ machine test_returned_literal_addresses()
     fixture.instructions[6].literal.length = 1;
     output[|tape|::ENTRY_STUB_BYTES] = 0;
     |support|::assert_encode_unsupported(@fixture, @mutable output[..]);
-    fixture.instructions[6].literal.start = 65535u16;
+    fixture.instructions[6].literal.start = 4294967295u32;
     |support|::assert_encode_unsupported(@fixture, @mutable output[..]);
     fixture.instructions[6].literal.start = 2;
     fixture.program.literals.count = fixture.program.literals.bytes.length + 1;

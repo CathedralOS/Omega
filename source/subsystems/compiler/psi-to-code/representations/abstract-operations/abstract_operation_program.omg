@@ -685,6 +685,12 @@ public data AdmittedNativeInputProgram {
     operation_count: u64;
 }
 
+public machine admitted_external_literal_count(
+    program: @AdmittedNativeInputProgram
+) -> u64 {
+    program.literals.external_count
+}
+
 public machine set_integer_evidence(
     program: @mutable AdmittedNativeInputProgram,
     evidence_indices: @mutable [u32],

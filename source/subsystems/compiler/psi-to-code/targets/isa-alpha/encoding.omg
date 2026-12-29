@@ -332,15 +332,70 @@ public machine encode_package_relocatable(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
 {
+    encode_package_relocatable_with_external_literals(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        0u64,
+        imports,
+        out,
+        exported_symbols,
+        pending_patches,
+        labels,
+        function_offsets
+    )
+}
+
+public machine encode_package_relocatable_with_external_literals(
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    base_address: u64,
+    external_literal_base: u64,
+    imports: @[AlphaPackageSymbol],
+    out: @mutable [u8],
+    exported_symbols: @mutable [AlphaPackageSymbol],
+    pending_patches: @mutable [AlphaCallPatch],
+    labels: @mutable [u64],
+    function_offsets: @mutable [u64]
+) -> RelocatablePackageOutcome
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
+    let ext_lit_count: u64 = program.literals.external_count;
+    let ext_lit_ok: bool8 = match ext_lit_count > 0u64 {
+        true ->
+            program.literals.count == 0u64 && external_literal_base >= |tape|::ENTRY_STUB_BYTES && external_literal_base <= |tape|::MAX_BYTES
+                && ext_lit_count <= |tape|::MAX_BYTES - external_literal_base && external_literal_base + ext_lit_count <= base_address,
+        false -> external_literal_base == 0u64
+    };
     let outcome: RelocatablePackageOutcome = match {
+        !ext_lit_ok -> RelocatablePackageOutcome::Unsupported,
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
         _ -> {
             tag.base_address = base_address;
+            tag.literal_base = external_literal_base;
             tag.length = base_address;
             tag.r2_is_eight = true;
             tag.const_tracking = true;
@@ -371,6 +426,7 @@ public machine encode_package_relocatable(
                     let end_address: u64 = tag.length;
                     let length: u64 = end_address - base_address;
                     let expected_patches: u64 = patch_cursor.count;
+                    tag.literal_base = external_literal_base;
                     tag.length = base_address;
                     tag.writing = true;
                     tag.const_tracking = true;
@@ -2354,12 +2410,14 @@ machine functions(
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index
 {
     let literal_count: u64 = program.literals.count;
+    let external_literal_count: u64 = program.literals.external_count;
     let outcome: bool8 = match {
         index >= program.function_count -> true,
         index >= bound_functions.length || index >= function_offsets.length -> false,
-        literal_count > program.literals.bytes.length -> false,
+        external_literal_count > 0u64 && (literal_count != 0u64 || table.literal_base < |tape|::ENTRY_STUB_BYTES) -> false,
+        external_literal_count == 0u64 && literal_count > program.literals.bytes.length -> false,
         _ -> {
-            match index == 0 {
+            match index == 0 && external_literal_count == 0u64 {
                 true -> |tape|::place_literals(table, output_bytes, @program.literals.bytes[..literal_count]),
                 false -> {}
             };

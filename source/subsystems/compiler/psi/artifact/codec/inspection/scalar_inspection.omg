@@ -690,7 +690,7 @@ public machine inspect_program_with_tables(
                     HostedInspectOutcome::Done {
                         status: InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() }
                     },
-                count > ids.length || size > ids.length - count || size > goals.length || summary.counts.machine_count > graph_rows.length ->
+                count > ids.length || size > ids.length - count || size > goals.length || summary.counts.machine_count > graph_rows.length || summary.expanded_length > block_literals.length || bytes.length > block_literals.length ->
                     HostedInspectOutcome::Retry,
                 !within_work(summary.work, summary.expanded_length, parameters.length, operations.length) ->
                     HostedInspectOutcome::Done {
