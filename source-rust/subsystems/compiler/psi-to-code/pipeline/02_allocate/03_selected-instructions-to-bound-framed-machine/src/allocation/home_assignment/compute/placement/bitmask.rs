@@ -380,6 +380,7 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
         let view = preferred_view_mask(
             domain_index,
             state.viable_masks,
+            state.metrics,
             state.assigned_partner_mask,
             &read_state,
             prepared,
@@ -473,22 +474,26 @@ pub(super) fn place_packed_with_scratch<K: PackedSelectionKey>(
 pub(super) fn preferred_view_mask(
     domain_index: usize,
     viable_masks: &[RegisterMask],
+    metrics: &[DomainPlacementMetrics],
     assigned_partner_mask: &[RegisterMask],
     state: &PlacementReadState<'_>,
     prepared: &PreparedPlacementTables<'_>,
     choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
     let candidates_mask = viable_masks[domain_index];
-    if candidates_mask == RegisterMask::EMPTY {
+    let viable_count = metrics[domain_index].viable_count as usize;
+    if viable_count == 0 {
         return None;
     }
-    if candidates_mask.is_power_of_two() {
+    if viable_count == 1 {
         return Some(RegisterViewId(candidates_mask.trailing_zeros() as u16));
     }
     let conflicts = prepared.conflicts;
-    let max_conflicts =
-        if conflicts.uniform_physical_conflicts() || conflicts.max_any_physical_conflicts() <= 1 {
-            conflicts.max_any_physical_conflicts()
+    let max_any = conflicts.max_any_physical_conflicts();
+    let mut stranded_mask = RegisterMask::EMPTY;
+    if max_any > 0 && viable_count <= max_any {
+        let max_conflicts = if conflicts.uniform_physical_conflicts() || max_any <= 1 {
+            max_any
         } else {
             candidates_mask
                 .iter_ones()
@@ -496,27 +501,27 @@ pub(super) fn preferred_view_mask(
                 .max()
                 .unwrap_or(0)
         };
-    let mut stranded_mask = RegisterMask::EMPTY;
-    if max_conflicts > 0 && (candidates_mask.count_ones() as usize) <= max_conflicts {
-        for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
-            if !state.active[neighbor] {
-                continue;
-            }
-            let neighbor_mask = viable_masks[neighbor];
-            let neighbor_count = neighbor_mask.count_ones() as usize;
-            if neighbor_count == 0 || neighbor_count > max_conflicts {
-                continue;
-            }
-            let mut all_conflict = candidates_mask & !stranded_mask;
-            for neighbor_view in neighbor_mask.iter_ones() {
-                if all_conflict == RegisterMask::EMPTY {
+        if viable_count <= max_conflicts {
+            for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
+                if !state.active[neighbor] {
+                    continue;
+                }
+                let neighbor_count = metrics[neighbor].viable_count as usize;
+                if neighbor_count == 0 || neighbor_count > max_conflicts {
+                    continue;
+                }
+                let neighbor_mask = viable_masks[neighbor];
+                let mut all_conflict = candidates_mask & !stranded_mask;
+                for neighbor_view in neighbor_mask.iter_ones() {
+                    if all_conflict == RegisterMask::EMPTY {
+                        break;
+                    }
+                    all_conflict &= conflicts.conflict_mask(pair, RegisterViewId(neighbor_view));
+                }
+                stranded_mask |= all_conflict;
+                if (candidates_mask & !stranded_mask) == RegisterMask::EMPTY {
                     break;
                 }
-                all_conflict &= conflicts.conflict_mask(pair, RegisterViewId(neighbor_view));
-            }
-            stranded_mask |= all_conflict;
-            if (candidates_mask & !stranded_mask) == RegisterMask::EMPTY {
-                break;
             }
         }
     }

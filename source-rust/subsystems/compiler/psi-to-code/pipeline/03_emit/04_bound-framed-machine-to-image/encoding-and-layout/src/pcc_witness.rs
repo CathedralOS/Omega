@@ -23,7 +23,7 @@ use native_pcc_witness::{
     OP_SPAN_FLAG_TRAP, ObligationEntry, ObligationKind, OpSpan, WitnessAbi, WitnessArchitecture,
     WitnessBuilder, WitnessCodecError,
 };
-use post_allocation_machine::{PhysicalOperandFootprint, PostAllocationMachineFunction};
+use post_allocation_machine::PostAllocationMachineFunction;
 use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{SelectedFunction, SelectedProgramContracts, VirtualRegisterOrigin};
 use semantic_vocabulary::{MachineId, OperationId};
@@ -94,6 +94,75 @@ fn target_witness_arch_and_abi(target: NativeTarget) -> Option<(WitnessArchitect
             _,
         ) => None,
     }
+}
+
+/// Session-wide O(1) lookup table from `RegisterViewId` (for ids `< 256`)
+/// to PCC `(HomeKind, reg_or_slot)`, avoiding per-operand model queries.
+pub(crate) struct PccViewHomeLut {
+    entries: [Option<(HomeKind, u16)>; 256],
+}
+
+impl PccViewHomeLut {
+    pub(crate) fn build(
+        architecture: Architecture,
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> Self {
+        let mut entries = [None; 256];
+        for view in &physical.model().views {
+            let slot = usize::from(view.id.0);
+            if slot < entries.len() {
+                entries[slot] = physical_view_to_home(architecture, physical, view.id);
+            }
+        }
+        Self { entries }
+    }
+
+    #[inline(always)]
+    fn lookup(
+        &self,
+        architecture: Architecture,
+        physical: &ValidatedPhysicalRegisterModel,
+        view: RegisterViewId,
+    ) -> Option<(HomeKind, u16)> {
+        if let Some(&cached) = self.entries.get(usize::from(view.0)) {
+            return cached;
+        }
+        physical_view_to_home(architecture, physical, view)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ActiveHomeRun {
+    active: bool,
+    home_kind: HomeKind,
+    reg_or_slot: u16,
+    home_flags: u8,
+    live_start: u32,
+    live_end: u32,
+}
+
+impl ActiveHomeRun {
+    const EMPTY: Self = Self {
+        active: false,
+        home_kind: HomeKind::Gpr,
+        reg_or_slot: 0,
+        home_flags: 0,
+        live_start: 0,
+        live_end: 0,
+    };
+}
+
+/// Recycled thread-local buffers for [`capture_function_witness_with_scratch`].
+#[derive(Default)]
+pub(crate) struct PccWitnessScratch {
+    raw_spans: Vec<OpSpan>,
+    insn_block_and_pos: Vec<(u32, u32)>,
+    insn_operands_idx: Vec<(u32, u32)>,
+    occurrences: Vec<OperandOccurrence>,
+    eligible: Vec<Option<HomeOrigin>>,
+    block_inlined: Vec<u8>,
+    active_runs: Vec<ActiveHomeRun>,
+    touched_vregs: Vec<u32>,
 }
 
 fn physical_view_to_home(
@@ -179,7 +248,88 @@ pub(crate) fn capture_function_witness(
     architecture: Architecture,
     peephole_rewritten: &[bool],
 ) -> StreamedFunctionWitness {
+    let mut scratch = PccWitnessScratch::default();
+    capture_function_witness_impl(
+        selected,
+        contracts,
+        machine_function,
+        frame_layout,
+        physical,
+        None,
+        fragment,
+        applied_frame,
+        is_checked_assembly,
+        architecture,
+        peephole_rewritten,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn capture_function_witness_with_scratch(
+    selected: &SelectedFunction,
+    contracts: &SelectedProgramContracts,
+    machine_function: PostAllocationMachineFunction<'_>,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
+    physical: &ValidatedPhysicalRegisterModel,
+    view_lut: &PccViewHomeLut,
+    fragment: &FunctionFragment,
+    applied_frame: &FunctionAppliedFrameProtocol,
+    is_checked_assembly: bool,
+    architecture: Architecture,
+    peephole_rewritten: &[bool],
+    scratch: &mut PccWitnessScratch,
+) -> StreamedFunctionWitness {
+    capture_function_witness_impl(
+        selected,
+        contracts,
+        machine_function,
+        frame_layout,
+        physical,
+        Some(view_lut),
+        fragment,
+        applied_frame,
+        is_checked_assembly,
+        architecture,
+        peephole_rewritten,
+        scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_function_witness_impl(
+    selected: &SelectedFunction,
+    contracts: &SelectedProgramContracts,
+    machine_function: PostAllocationMachineFunction<'_>,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
+    physical: &ValidatedPhysicalRegisterModel,
+    view_lut: Option<&PccViewHomeLut>,
+    fragment: &FunctionFragment,
+    applied_frame: &FunctionAppliedFrameProtocol,
+    is_checked_assembly: bool,
+    architecture: Architecture,
+    peephole_rewritten: &[bool],
+    scratch: &mut PccWitnessScratch,
+) -> StreamedFunctionWitness {
+    let resolve_view = |view: RegisterViewId| match view_lut {
+        Some(lut) => lut.lookup(architecture, physical, view),
+        None => physical_view_to_home(architecture, physical, view),
+    };
     let source_machine = contracts.original_machine(selected.machine);
+    let inlined_origins = contracts.inlined_origins_for(selected.machine);
+    let resolve_inlined_op = |op_id: OperationId| match inlined_origins {
+        Some(origins) => origins.resolve_operation(selected.machine, op_id),
+        None => (selected.machine, op_id),
+    };
+    let resolve_inlined_blk = |blk: semantic_vocabulary::BlockId| match inlined_origins {
+        Some(origins) => origins.resolve_block(selected.machine, blk),
+        None => (selected.machine, blk),
+    };
+    let resolve_inlined_val = |val: semantic_vocabulary::ValueId| match inlined_origins {
+        Some(origins) => origins.resolve_value(selected.machine, val),
+        None => (selected.machine, val),
+    };
+
     let code_byte_count = u32::try_from(fragment.byte_count).unwrap_or(u32::MAX);
     let prologue_len = u32::try_from(applied_frame.prologue_byte_count).unwrap_or(u32::MAX);
     let mut epilogue_count = 0u16;
@@ -208,8 +358,7 @@ pub(crate) fn capture_function_witness(
             function_flags |= FUNCTION_FLAG_CONTAINS_CALL;
         }
         for restore in &layout.unwind.restores {
-            if let Some((kind, code)) = physical_view_to_home(architecture, physical, restore.view)
-            {
+            if let Some((kind, code)) = resolve_view(restore.view) {
                 match kind {
                     HomeKind::Gpr if code < 32 => callee_saved_gpr_mask |= 1u32 << code,
                     HomeKind::Vector if code < 32 => callee_saved_vec_mask |= 1u32 << code,
@@ -223,37 +372,7 @@ pub(crate) fn capture_function_witness(
         }
     }
 
-    // 1. Collect exact OpSpans covering prologue, body instructions, and epilogues.
-    let mut raw_spans = Vec::with_capacity(
-        fragment
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum::<usize>()
-            + applied_frame.epilogues.len()
-            + 1,
-    );
-    if applied_frame.prologue_byte_count > 0 {
-        raw_spans.push(OpSpan {
-            psi_op_id: 0,
-            code_offset: applied_frame.prologue_function_offset as u32,
-            code_len: prologue_len,
-            flags: OP_SPAN_FLAG_PROLOGUE,
-        });
-    }
-    for epilogue in &applied_frame.epilogues {
-        if epilogue.byte_count > 0 {
-            epilogue_count = epilogue_count.saturating_add(1);
-            raw_spans.push(OpSpan {
-                psi_op_id: 0,
-                code_offset: epilogue.function_offset as u32,
-                code_len: u32::try_from(epilogue.byte_count).unwrap_or(u32::MAX),
-                flags: OP_SPAN_FLAG_EPILOGUE,
-            });
-        }
-    }
-
-    // Build flat lookup from SelectedInstructionId -> (block_index, is_inlined, operand vregs).
+    // Build flat lookup from SelectedInstructionId -> (block_index, pos) for home eligibility.
     let max_insn_id = selected
         .blocks
         .iter()
@@ -265,7 +384,9 @@ pub(crate) fn capture_function_witness(
         .map(|instruction| instruction.id.0 as usize)
         .max()
         .map_or(0, |max_id| max_id + 1);
-    let mut insn_block_and_pos: Vec<(u32, u32)> = vec![(u32::MAX, u32::MAX); max_insn_id];
+    let insn_block_and_pos = &mut scratch.insn_block_and_pos;
+    insn_block_and_pos.clear();
+    insn_block_and_pos.resize(max_insn_id, (u32::MAX, u32::MAX));
     for (block_idx, block) in selected.blocks.iter().enumerate() {
         for (pos, instruction) in block
             .instructions
@@ -282,19 +403,189 @@ pub(crate) fn capture_function_witness(
         }
     }
 
-    // Build flat SelectedInstructionId -> post-allocation physical operand footprints.
-    let mut insn_operands: Vec<&[PhysicalOperandFootprint]> = vec![&[]; max_insn_id];
-    for block in &machine_function.blocks {
-        for instruction in &block.instructions {
+    // 1. Precompute eligible Psi scalar virtual registers BEFORE scanning emitted spans,
+    //    so non-eligible vregs (scratches, spills, ABI transports) are skipped in O(1).
+    let vreg_count = selected
+        .virtual_registers
+        .iter()
+        .map(|vreg| vreg.id.0 as usize)
+        .max()
+        .map_or(0, |max_id| max_id + 1);
+    let eligible = &mut scratch.eligible;
+    eligible.clear();
+    eligible.resize(vreg_count, None);
+    let block_inlined_memo = &mut scratch.block_inlined;
+    block_inlined_memo.clear();
+    for vreg in &selected.virtual_registers {
+        if !vreg.has_psi_definition() {
+            continue;
+        }
+        if let Some(def_block) = vreg.definition_block()
+            && resolve_inlined_blk(def_block).0 != selected.machine
+        {
+            continue;
+        }
+        let slot = vreg.id.0 as usize;
+        let origin_info = match vreg.origin {
+            VirtualRegisterOrigin::EntryParameter { source_value, .. } => {
+                Some((source_value, HOME_FLAG_ENTRY_PARAM, true, None))
+            }
+            VirtualRegisterOrigin::BlockParameter {
+                source_value,
+                block,
+                ..
+            } => {
+                let Some(sel_block) = selected.block(block) else {
+                    continue;
+                };
+                if resolve_inlined_blk(sel_block.source_block()).0 != selected.machine {
+                    continue;
+                }
+                let block_slot = block.0 as usize;
+                let block_inlined = if block_slot < block_inlined_memo.len()
+                    && block_inlined_memo[block_slot] != 0
+                {
+                    block_inlined_memo[block_slot] == 2
+                } else {
+                    let computed =
+                        selected_instructions::terminator_instruction(&sel_block.terminator)
+                            .provenance
+                            .inlined_machine()
+                            .is_some()
+                            || sel_block.instructions.iter().any(|instruction| {
+                                instruction.provenance.inlined_machine().is_some()
+                            });
+                    if block_slot < selected.blocks.len().saturating_mul(4).max(64) {
+                        if block_slot >= block_inlined_memo.len() {
+                            block_inlined_memo.resize(block_slot + 1, 0);
+                        }
+                        block_inlined_memo[block_slot] = if computed { 2 } else { 1 };
+                    }
+                    computed
+                };
+                if block_inlined {
+                    None
+                } else {
+                    Some((source_value, HOME_FLAG_BLOCK_PARAM, false, None))
+                }
+            }
+            VirtualRegisterOrigin::InstructionResult {
+                instruction,
+                source_value,
+            } => {
+                let live_non_inlined = match insn_block_and_pos.get(instruction.0 as usize) {
+                    Some(&(block_idx, pos)) if block_idx != u32::MAX => {
+                        match selected.blocks.get(block_idx as usize) {
+                            Some(sel_block) => {
+                                let sel_insn = if (pos as usize) < sel_block.instructions.len() {
+                                    &sel_block.instructions[pos as usize]
+                                } else {
+                                    selected_instructions::terminator_instruction(
+                                        &sel_block.terminator,
+                                    )
+                                };
+                                let has_inlined_op = inlined_origins.is_some()
+                                    && sel_insn.provenance.operations.iter().any(|op_id| {
+                                        resolve_inlined_op(*op_id).0 != selected.machine
+                                    });
+                                sel_insn.provenance.inlined_machine().is_none()
+                                    && !sel_insn.provenance.operations.is_empty()
+                                    && !has_inlined_op
+                                    && sel_insn.provenance.values.contains(&source_value)
+                            }
+                            None => false,
+                        }
+                    }
+                    Some(_) | None => false,
+                };
+                if live_non_inlined {
+                    Some((
+                        source_value,
+                        HOME_FLAG_OP_RESULT,
+                        false,
+                        Some(instruction.0),
+                    ))
+                } else {
+                    None
+                }
+            }
+            VirtualRegisterOrigin::ActivationOwner
+            | VirtualRegisterOrigin::InstructionScratch { .. }
+            | VirtualRegisterOrigin::StructuralObservation { .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+            | VirtualRegisterOrigin::SpillAddress { .. }
+            | VirtualRegisterOrigin::StructuralParameter { .. }
+            | VirtualRegisterOrigin::AbiTransport { .. } => None,
+        };
+        let Some((source_value, home_flags, is_entry_param, def_instruction)) = origin_info else {
+            continue;
+        };
+        if resolve_inlined_val(source_value).0 != selected.machine {
+            continue;
+        }
+        let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
+            continue;
+        };
+        if slot < vreg_count {
+            eligible[slot] = Some(HomeOrigin {
+                psi_value_id,
+                home_flags,
+                is_entry_param,
+                def_instruction,
+            });
+        }
+    }
+
+    // Build flat SelectedInstructionId -> (machine_block_idx, machine_insn_idx).
+    let insn_operands_idx = &mut scratch.insn_operands_idx;
+    insn_operands_idx.clear();
+    insn_operands_idx.resize(max_insn_id, (u32::MAX, u32::MAX));
+    for (block_idx, block) in machine_function.blocks.iter().enumerate() {
+        for (insn_idx, instruction) in block.instructions.iter().enumerate() {
             let slot = instruction.instruction.0 as usize;
             if slot < max_insn_id {
-                insn_operands[slot] = instruction.operands;
+                insn_operands_idx[slot] = (block_idx as u32, insn_idx as u32);
             }
         }
     }
-    // One row per physical operand occurrence emitted in final framed coordinates.
-    let mut occurrences: Vec<OperandOccurrence> = Vec::new();
 
+    // Check if fragment span offsets are monotonic non-decreasing (100% of canonical
+    // framed fragments). When monotonic, stream maximal per-vreg home runs directly
+    // in O(1) per operand with zero `occurrences` Vec and zero O(N log N) sort!
+    let mut offsets_monotonic = true;
+    let mut prev_span_off = 0u32;
+    'mono: for block in &fragment.blocks {
+        for span in &block.instructions {
+            let off = span.offset as u32;
+            if off < prev_span_off {
+                offsets_monotonic = false;
+                break 'mono;
+            }
+            prev_span_off = off;
+        }
+    }
+
+    let raw_spans = &mut scratch.raw_spans;
+    raw_spans.clear();
+    if applied_frame.prologue_byte_count > 0 {
+        raw_spans.push(OpSpan {
+            psi_op_id: 0,
+            code_offset: applied_frame.prologue_function_offset as u32,
+            code_len: prologue_len,
+            flags: OP_SPAN_FLAG_PROLOGUE,
+        });
+    }
+
+    let occurrences = &mut scratch.occurrences;
+    occurrences.clear();
+    let active_runs = &mut scratch.active_runs;
+    let touched_vregs = &mut scratch.touched_vregs;
+    touched_vregs.clear();
+    if offsets_monotonic && active_runs.len() < vreg_count {
+        active_runs.resize(vreg_count, ActiveHomeRun::EMPTY);
+    }
+
+    let mut homes: Vec<HomeEntry> = Vec::new();
     let mut obligations: Vec<ObligationEntry> = Vec::new();
 
     for block in &fragment.blocks {
@@ -303,41 +594,99 @@ pub(crate) fn capture_function_witness(
             let span_len = u32::try_from(span.bytes.len()).unwrap_or(u32::MAX);
             let span_end = span_offset.saturating_add(span_len);
 
-            // Record every physical register operand occurrence of this emitted span.
-            // Spans rewritten by post-alloc peephole (e.g. load folding into a memory
-            // operand) no longer carry their pre-peephole physical register footprints.
             let was_peephole_rewritten = peephole_rewritten
                 .get(span.instruction.0 as usize)
                 .copied()
                 .unwrap_or(false);
             if span_len > 0
                 && !was_peephole_rewritten
-                && let Some(operands) = insn_operands.get(span.instruction.0 as usize)
+                && let Some(&(mb_idx, mi_idx)) = insn_operands_idx.get(span.instruction.0 as usize)
+                && mb_idx != u32::MAX
             {
+                let operands = machine_function
+                    .blocks
+                    .at(mb_idx as usize)
+                    .instructions
+                    .at(mi_idx as usize)
+                    .operands;
                 for operand in operands.iter() {
-                    let Some((home_kind, reg_or_slot)) =
-                        physical_view_to_home(architecture, physical, operand.view)
-                    else {
+                    let vreg_id = operand.virtual_register.0;
+                    let Some(Some(origin)) = eligible.get(vreg_id as usize) else {
+                        continue;
+                    };
+                    let Some((home_kind, reg_or_slot)) = resolve_view(operand.view) else {
                         continue;
                     };
                     let is_def = match operand.access {
                         RegisterOperandAccess::Use => false,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef => true,
                     };
-                    occurrences.push(OperandOccurrence {
-                        virtual_register: operand.virtual_register.0,
-                        home_kind,
-                        reg_or_slot,
-                        span_offset,
-                        span_end,
-                        instruction: span.instruction.0,
-                        is_def,
-                    });
+                    if offsets_monotonic {
+                        let run = &mut active_runs[vreg_id as usize];
+                        if !run.active {
+                            touched_vregs.push(vreg_id);
+                            let home_flags = if origin.home_flags == HOME_FLAG_OP_RESULT {
+                                if is_def && origin.def_instruction == Some(span.instruction.0) {
+                                    HOME_FLAG_OP_RESULT
+                                } else {
+                                    0
+                                }
+                            } else {
+                                origin.home_flags
+                            };
+                            let live_start = if origin.is_entry_param {
+                                span_offset.min(prologue_len)
+                            } else {
+                                span_offset
+                            };
+                            *run = ActiveHomeRun {
+                                active: true,
+                                home_kind,
+                                reg_or_slot,
+                                home_flags,
+                                live_start,
+                                live_end: span_end,
+                            };
+                        } else if run.home_kind == home_kind && run.reg_or_slot == reg_or_slot {
+                            if span_end > run.live_end {
+                                run.live_end = span_end;
+                            }
+                        } else {
+                            if run.live_start <= run.live_end && run.live_end <= code_byte_count {
+                                homes.push(HomeEntry {
+                                    psi_value_id: origin.psi_value_id,
+                                    home_kind: run.home_kind,
+                                    home_flags: run.home_flags,
+                                    reg_or_slot: run.reg_or_slot,
+                                    live_start: run.live_start,
+                                    live_end: run.live_end,
+                                });
+                            }
+                            *run = ActiveHomeRun {
+                                active: true,
+                                home_kind,
+                                reg_or_slot,
+                                home_flags: 0,
+                                live_start: span_offset,
+                                live_end: span_end,
+                            };
+                        }
+                    } else {
+                        occurrences.push(OperandOccurrence {
+                            virtual_register: vreg_id,
+                            home_kind,
+                            reg_or_slot,
+                            span_offset,
+                            span_end,
+                            instruction: span.instruction.0,
+                            is_def,
+                        });
+                    }
                 }
             }
 
-            let resolved_operation = span_operation(&span.control, &span.provenance.operations)
-                .map(|op_id| contracts.resolve_inlined_operation(selected.machine, op_id));
+            let resolved_operation =
+                span_operation(&span.control, &span.provenance.operations).map(resolve_inlined_op);
             let op_is_abstract_inlined = resolved_operation
                 .is_some_and(|(owner, _)| owner != selected.machine && owner != source_machine);
             let is_inlined = span.provenance.inlined_machine().is_some() || op_is_abstract_inlined;
@@ -411,7 +760,6 @@ pub(crate) fn capture_function_witness(
                 flags,
             });
 
-            // Record hardware traps inside this instruction span.
             let first_obl = if is_inlined {
                 0
             } else {
@@ -430,11 +778,6 @@ pub(crate) fn capture_function_witness(
                 &mut obligations,
             );
 
-            // Record static `.psi` obligation entries for caller and inlined provenance.
-            // Stage 01 (`attribute_inlined_obligations`) already separates ownership:
-            // `span.provenance.obligations` carries only the enclosing machine's `.psi`
-            // obligation IDs, while `span.provenance.inlined_obligations()` carries
-            // already-resolved `(origin_machine, origin_obligation)` pairs.
             for obligation in &span.provenance.obligations {
                 if let Ok(obl_u32) = u32::try_from(obligation.get()) {
                     obligations.push(ObligationEntry {
@@ -476,11 +819,26 @@ pub(crate) fn capture_function_witness(
         }
     }
 
+    // Push epilogues AFTER body spans so single-epilogue functions remain sorted without sorting.
+    for epilogue in &applied_frame.epilogues {
+        if epilogue.byte_count > 0 {
+            epilogue_count = epilogue_count.saturating_add(1);
+            raw_spans.push(OpSpan {
+                psi_op_id: 0,
+                code_offset: epilogue.function_offset as u32,
+                code_len: u32::try_from(epilogue.byte_count).unwrap_or(u32::MAX),
+                flags: OP_SPAN_FLAG_EPILOGUE,
+            });
+        }
+    }
+
     // Sort and ensure contiguous coverage of [0..code_byte_count].
-    raw_spans.sort_unstable_by_key(|span| (span.code_offset, span.code_len));
+    if !raw_spans.is_sorted_by_key(|span| (span.code_offset, span.code_len)) {
+        raw_spans.sort_unstable_by_key(|span| (span.code_offset, span.code_len));
+    }
     let mut op_spans = Vec::with_capacity(raw_spans.len());
     let mut cursor = 0u32;
-    for span in raw_spans {
+    for &span in raw_spans.iter() {
         if span.code_offset > cursor {
             let gap = span.code_offset - cursor;
             op_spans.push(OpSpan {
@@ -505,195 +863,94 @@ pub(crate) fn capture_function_witness(
         });
     }
 
-    // 2. Build HomeMap rows for Psi scalar values: one row per maximal run of
-    //    physical operand occurrences that keep the same register home.
-    let vreg_count = selected
-        .virtual_registers
-        .iter()
-        .map(|vreg| vreg.id.0 as usize)
-        .max()
-        .map_or(0, |max_id| max_id + 1);
-    let mut eligible: Vec<Option<HomeOrigin>> = vec![None; vreg_count];
-    for vreg in &selected.virtual_registers {
-        if !vreg.has_psi_definition() {
-            continue;
-        }
-        if let Some(def_block) = vreg.definition_block()
-            && contracts
-                .resolve_inlined_block(selected.machine, def_block)
-                .0
-                != selected.machine
-        {
-            continue;
-        }
-        let slot = vreg.id.0 as usize;
-        let origin_info = match vreg.origin {
-            VirtualRegisterOrigin::EntryParameter { source_value, .. } => {
-                Some((source_value, HOME_FLAG_ENTRY_PARAM, true, None))
-            }
-            VirtualRegisterOrigin::BlockParameter {
-                source_value,
-                block,
-                ..
-            } => {
-                let Some(sel_block) = selected.block(block) else {
-                    continue;
-                };
-                if contracts
-                    .resolve_inlined_block(selected.machine, sel_block.source_block())
-                    .0
-                    != selected.machine
+    // 2. Finalize HomeMap rows.
+    if offsets_monotonic {
+        homes.reserve(touched_vregs.len());
+        for &vreg_id in touched_vregs.iter() {
+            let run = &mut active_runs[vreg_id as usize];
+            if run.active {
+                if let Some(origin) = eligible[vreg_id as usize]
+                    && run.live_start <= run.live_end
+                    && run.live_end <= code_byte_count
                 {
-                    continue;
+                    homes.push(HomeEntry {
+                        psi_value_id: origin.psi_value_id,
+                        home_kind: run.home_kind,
+                        home_flags: run.home_flags,
+                        reg_or_slot: run.reg_or_slot,
+                        live_start: run.live_start,
+                        live_end: run.live_end,
+                    });
                 }
-                let block_inlined =
-                    selected_instructions::terminator_instruction(&sel_block.terminator)
-                        .provenance
-                        .inlined_machine()
-                        .is_some()
-                        || sel_block
-                            .instructions
-                            .iter()
-                            .any(|instruction| instruction.provenance.inlined_machine().is_some());
-                if block_inlined {
-                    None
-                } else {
-                    Some((source_value, HOME_FLAG_BLOCK_PARAM, false, None))
-                }
+                run.active = false;
             }
-            VirtualRegisterOrigin::InstructionResult {
-                instruction,
-                source_value,
-            } => {
-                let live_non_inlined = match insn_block_and_pos.get(instruction.0 as usize) {
-                    Some(&(block_idx, pos)) if block_idx != u32::MAX => {
-                        match selected.blocks.get(block_idx as usize) {
-                            Some(sel_block) => {
-                                let sel_insn = if (pos as usize) < sel_block.instructions.len() {
-                                    &sel_block.instructions[pos as usize]
-                                } else {
-                                    selected_instructions::terminator_instruction(
-                                        &sel_block.terminator,
-                                    )
-                                };
-                                let has_inlined_op =
-                                    sel_insn.provenance.operations.iter().any(|op_id| {
-                                        contracts
-                                            .resolve_inlined_operation(selected.machine, *op_id)
-                                            .0
-                                            != selected.machine
-                                    });
-                                sel_insn.provenance.inlined_machine().is_none()
-                                    && !sel_insn.provenance.operations.is_empty()
-                                    && !has_inlined_op
-                                    && sel_insn.provenance.values.contains(&source_value)
-                            }
-                            None => false,
-                        }
-                    }
-                    Some(_) | None => false,
-                };
-                if live_non_inlined {
-                    Some((
-                        source_value,
-                        HOME_FLAG_OP_RESULT,
-                        false,
-                        Some(instruction.0),
-                    ))
-                } else {
-                    None
-                }
-            }
-            VirtualRegisterOrigin::ActivationOwner
-            | VirtualRegisterOrigin::InstructionScratch { .. }
-            | VirtualRegisterOrigin::StructuralObservation { .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { .. }
-            | VirtualRegisterOrigin::SpillAddress { .. }
-            | VirtualRegisterOrigin::StructuralParameter { .. }
-            | VirtualRegisterOrigin::AbiTransport { .. } => None,
-        };
-        let Some((source_value, home_flags, is_entry_param, def_instruction)) = origin_info else {
-            continue;
-        };
-        // Values created by inlining rename another machine's value; they carry no
-        // Psi identity in this machine.
-        if contracts
-            .resolve_inlined_value(selected.machine, source_value)
-            .0
-            != selected.machine
-        {
-            continue;
         }
-        let Ok(psi_value_id) = u32::try_from(source_value.get()) else {
-            continue;
-        };
-        if slot < vreg_count {
-            eligible[slot] = Some(HomeOrigin {
-                psi_value_id,
-                home_flags,
-                is_entry_param,
-                def_instruction,
+    } else {
+        if !occurrences.is_sorted_by_key(|occurrence| {
+            (
+                occurrence.virtual_register,
+                occurrence.span_offset,
+                occurrence.span_end,
+            )
+        }) {
+            occurrences.sort_unstable_by_key(|occurrence| {
+                (
+                    occurrence.virtual_register,
+                    occurrence.span_offset,
+                    occurrence.span_end,
+                )
             });
         }
-    }
-    occurrences.sort_unstable_by_key(|occurrence| {
-        (
-            occurrence.virtual_register,
-            occurrence.span_offset,
-            occurrence.span_end,
-        )
-    });
-    let mut homes: Vec<HomeEntry> = Vec::with_capacity(occurrences.len());
-    let mut run_start = 0usize;
-    while run_start < occurrences.len() {
-        let first = occurrences[run_start];
-        let mut run_end = run_start + 1;
-        while run_end < occurrences.len()
-            && occurrences[run_end].virtual_register == first.virtual_register
-            && occurrences[run_end].home_kind == first.home_kind
-            && occurrences[run_end].reg_or_slot == first.reg_or_slot
-        {
-            run_end += 1;
-        }
-        let is_first_run_of_register =
-            run_start == 0 || occurrences[run_start - 1].virtual_register != first.virtual_register;
-        if let Some(Some(origin)) = eligible.get(first.virtual_register as usize) {
-            let mut live_start = first.span_offset;
-            let live_end = occurrences[run_start..run_end]
-                .iter()
-                .map(|occurrence| occurrence.span_end)
-                .max()
-                .unwrap_or(first.span_end);
-            // Only the run opened by the defining write carries the definition flag,
-            // so the verifier can check that exact span writes the home register.
-            let home_flags = if !is_first_run_of_register {
-                0
-            } else if origin.home_flags == HOME_FLAG_OP_RESULT {
-                if first.is_def && origin.def_instruction == Some(first.instruction) {
-                    HOME_FLAG_OP_RESULT
-                } else {
+        homes.reserve(occurrences.len());
+        let mut run_start = 0usize;
+        while run_start < occurrences.len() {
+            let first = occurrences[run_start];
+            let mut run_end = run_start + 1;
+            while run_end < occurrences.len()
+                && occurrences[run_end].virtual_register == first.virtual_register
+                && occurrences[run_end].home_kind == first.home_kind
+                && occurrences[run_end].reg_or_slot == first.reg_or_slot
+            {
+                run_end += 1;
+            }
+            let is_first_run_of_register = run_start == 0
+                || occurrences[run_start - 1].virtual_register != first.virtual_register;
+            if let Some(Some(origin)) = eligible.get(first.virtual_register as usize) {
+                let mut live_start = first.span_offset;
+                let live_end = occurrences[run_start..run_end]
+                    .iter()
+                    .map(|occurrence| occurrence.span_end)
+                    .max()
+                    .unwrap_or(first.span_end);
+                let home_flags = if !is_first_run_of_register {
                     0
+                } else if origin.home_flags == HOME_FLAG_OP_RESULT {
+                    if first.is_def && origin.def_instruction == Some(first.instruction) {
+                        HOME_FLAG_OP_RESULT
+                    } else {
+                        0
+                    }
+                } else {
+                    origin.home_flags
+                };
+                if origin.is_entry_param && is_first_run_of_register {
+                    live_start = live_start.min(prologue_len);
                 }
-            } else {
-                origin.home_flags
-            };
-            if origin.is_entry_param && is_first_run_of_register {
-                live_start = live_start.min(prologue_len);
+                if live_start <= live_end && live_end <= code_byte_count {
+                    homes.push(HomeEntry {
+                        psi_value_id: origin.psi_value_id,
+                        home_kind: first.home_kind,
+                        home_flags,
+                        reg_or_slot: first.reg_or_slot,
+                        live_start,
+                        live_end,
+                    });
+                }
             }
-            if live_start <= live_end && live_end <= code_byte_count {
-                homes.push(HomeEntry {
-                    psi_value_id: origin.psi_value_id,
-                    home_kind: first.home_kind,
-                    home_flags,
-                    reg_or_slot: first.reg_or_slot,
-                    live_start,
-                    live_end,
-                });
-            }
+            run_start = run_end;
         }
-        run_start = run_end;
     }
-    homes.sort_unstable_by_key(|entry| {
+    if !homes.is_sorted_by_key(|entry| {
         (
             entry.psi_value_id,
             entry.live_start,
@@ -701,10 +958,20 @@ pub(crate) fn capture_function_witness(
             entry.home_kind.as_u8(),
             entry.reg_or_slot,
         )
-    });
+    }) {
+        homes.sort_unstable_by_key(|entry| {
+            (
+                entry.psi_value_id,
+                entry.live_start,
+                entry.live_end,
+                entry.home_kind.as_u8(),
+                entry.reg_or_slot,
+            )
+        });
+    }
     homes.dedup();
 
-    obligations.sort_unstable_by_key(|entry| {
+    if !obligations.is_sorted_by_key(|entry| {
         (
             entry.owner_machine_id,
             entry.obligation_id,
@@ -712,7 +979,17 @@ pub(crate) fn capture_function_witness(
             entry.cert_or_trap_offset,
             entry.psi_op_id,
         )
-    });
+    }) {
+        obligations.sort_unstable_by_key(|entry| {
+            (
+                entry.owner_machine_id,
+                entry.obligation_id,
+                entry.kind.as_u8(),
+                entry.cert_or_trap_offset,
+                entry.psi_op_id,
+            )
+        });
+    }
     obligations.dedup();
 
     StreamedFunctionWitness {

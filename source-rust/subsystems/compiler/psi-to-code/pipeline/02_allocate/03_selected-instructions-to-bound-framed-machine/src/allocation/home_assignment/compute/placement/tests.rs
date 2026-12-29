@@ -210,9 +210,18 @@ impl PlacementFixture {
     ) -> Option<RegisterViewId> {
         let read_state = self.read_state(active, homes);
         let prepared = self.tables();
+        let metrics: Vec<DomainPlacementMetrics> = self
+            .masks
+            .iter()
+            .map(|mask| DomainPlacementMetrics {
+                degree: 0,
+                viable_count: mask.count_ones(),
+            })
+            .collect();
         preferred_view_mask(
             domain,
             &self.masks,
+            &metrics,
             assigned_partner_mask,
             &read_state,
             &prepared,

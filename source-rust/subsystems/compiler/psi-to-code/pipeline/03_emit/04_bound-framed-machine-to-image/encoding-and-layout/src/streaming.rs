@@ -71,7 +71,10 @@ use crate::ordinary::{
     BranchEffectsInternTable, BranchReadsInternTable, OrdinaryLayoutInputs, OrdinaryOrderScratch,
     instructions as layout_instructions,
 };
-use crate::pcc_witness::{StreamedFunctionWitness, capture_function_witness, finalize_witness};
+use crate::pcc_witness::{
+    PccViewHomeLut, PccWitnessScratch, StreamedFunctionWitness,
+    capture_function_witness_with_scratch, finalize_witness,
+};
 use crate::pgo_layout::{PgoProfile, PgoScratch, ResolvedControls};
 use crate::post_alloc_opt::{PlacementContext, PostAllocScratch};
 use crate::relative_branches::FunctionFrameBranchOrigins;
@@ -141,6 +144,7 @@ pub struct PreparedEmissionSession {
     budget: OptimizationWorkBudget,
     layout_rules: SelectedLayoutRules,
     use_x86_64_simd_batch: bool,
+    use_aarch64_fast_batch: bool,
     allows_adjacent_tails: bool,
     run_pgo_layout: bool,
     run_post_alloc_peephole: bool,
@@ -151,6 +155,7 @@ pub struct PreparedEmissionSession {
     ordered_machines: Vec<MachineId>,
     code_layout_machines: Vec<MachineId>,
     exit_check: StreamedExitCheckContext,
+    pcc_view_lut: PccViewHomeLut,
     retain_stage_inputs: bool,
     retain_readback: bool,
     check_installed_branches: bool,
@@ -168,6 +173,9 @@ pub struct EmissionWorkerScratch {
     jt_exits: Vec<JumpDestination>,
     pgo_scratch: PgoScratch,
     post_alloc_scratch: PostAllocScratch,
+    pre_peephole_hashes: Vec<u64>,
+    peephole_rewritten: Vec<bool>,
+    pcc_scratch: PccWitnessScratch,
 }
 
 impl EmissionWorkerScratch {
@@ -183,6 +191,9 @@ impl EmissionWorkerScratch {
             jt_exits: Vec::new(),
             pgo_scratch: PgoScratch::default(),
             post_alloc_scratch: PostAllocScratch::default(),
+            pre_peephole_hashes: Vec::new(),
+            peephole_rewritten: Vec::new(),
+            pcc_scratch: PccWitnessScratch::default(),
         }
     }
 }
@@ -280,6 +291,11 @@ impl PreparedEmissionSession {
         let use_x86_64_simd_batch = config.target.architecture == Architecture::X86_64
             && config.environment.physical().identity()
                 == isa_x86_64::validated_x86_64_physical_register_model().identity();
+        let use_aarch64_fast_batch = config.target.architecture == Architecture::Aarch64
+            && config.environment.physical().identity()
+                == isa_aarch64::validated_aarch64_physical_register_model().identity();
+        let pcc_view_lut =
+            PccViewHomeLut::build(config.target.architecture, config.environment.physical());
         let run_pgo_layout = config.selections.contains(Optimization::PgoBlockLayout);
         let run_post_alloc_peephole = config.selections.contains(Optimization::PostAllocPeephole);
         let run_ipra = config
@@ -337,6 +353,7 @@ impl PreparedEmissionSession {
             budget: config.budget,
             layout_rules,
             use_x86_64_simd_batch,
+            use_aarch64_fast_batch,
             allows_adjacent_tails,
             run_pgo_layout,
             run_post_alloc_peephole,
@@ -347,6 +364,7 @@ impl PreparedEmissionSession {
             ordered_machines: config.ordered_machines,
             code_layout_machines,
             exit_check,
+            pcc_view_lut,
             retain_stage_inputs: config.retain_stage_inputs,
             retain_readback: config.retain_readback,
             check_installed_branches: config.check_installed_branches,
@@ -395,6 +413,7 @@ impl PreparedEmissionSession {
             .encode_single_function(
                 self.target,
                 self.use_x86_64_simd_batch,
+                self.use_aarch64_fast_batch,
                 selected,
                 &machine_fn,
                 Some(frame_layout),
@@ -663,7 +682,7 @@ impl PreparedEmissionSession {
             .get(sorted_index + 1)
             .copied()
             .filter(|_| self.allows_adjacent_tails);
-        let mut peephole_rewritten: Vec<bool> = Vec::new();
+        scratch.peephole_rewritten.clear();
         if self.run_post_alloc_peephole && !is_checked_assembly {
             let max_insn_slot = fragment
                 .blocks
@@ -672,18 +691,19 @@ impl PreparedEmissionSession {
                 .map(|span| span.instruction.0 as usize)
                 .max()
                 .map_or(0, |max_id| max_id + 1);
-            let mut pre_peephole_hashes = vec![0u64; max_insn_slot];
+            scratch.pre_peephole_hashes.clear();
+            scratch.pre_peephole_hashes.resize(max_insn_slot, 0);
             for block in &fragment.blocks {
                 for span in &block.instructions {
                     let slot = span.instruction.0 as usize;
                     if slot < max_insn_slot {
-                        pre_peephole_hashes[slot] = hash_span_bytes(span.bytes.as_slice());
+                        scratch.pre_peephole_hashes[slot] = hash_span_bytes(span.bytes.as_slice());
                     }
                 }
             }
-            scratch
+            let peephole_changed = scratch
                 .post_alloc_scratch
-                .optimize_function_fragment(
+                .optimize_function_fragment_tracked(
                     &mut fragment,
                     &mut applied_frame.epilogues,
                     self.target.architecture,
@@ -701,14 +721,17 @@ impl PreparedEmissionSession {
                     Some(frame_layout),
                 )
                 .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
-            peephole_rewritten.resize(max_insn_slot, false);
-            for block in &fragment.blocks {
-                for span in &block.instructions {
-                    let slot = span.instruction.0 as usize;
-                    if slot < max_insn_slot
-                        && pre_peephole_hashes[slot] != hash_span_bytes(span.bytes.as_slice())
-                    {
-                        peephole_rewritten[slot] = true;
+            if peephole_changed {
+                scratch.peephole_rewritten.resize(max_insn_slot, false);
+                for block in &fragment.blocks {
+                    for span in &block.instructions {
+                        let slot = span.instruction.0 as usize;
+                        if slot < max_insn_slot
+                            && scratch.pre_peephole_hashes[slot]
+                                != hash_span_bytes(span.bytes.as_slice())
+                        {
+                            scratch.peephole_rewritten[slot] = true;
+                        }
                     }
                 }
             }
@@ -742,17 +765,19 @@ impl PreparedEmissionSession {
             );
         }
 
-        let pcc_witness = capture_function_witness(
+        let pcc_witness = capture_function_witness_with_scratch(
             selected,
             &self.contracts,
             machine_fn,
             Some(frame_layout),
             physical,
+            &self.pcc_view_lut,
             &fragment,
             &applied_frame,
             is_checked_assembly,
             self.target.architecture,
-            &peephole_rewritten,
+            &scratch.peephole_rewritten,
+            &mut scratch.pcc_scratch,
         );
 
         // --- Stage 08e: Extract compact placement fixups & call caller projection ---

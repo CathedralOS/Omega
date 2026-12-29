@@ -945,15 +945,38 @@ impl StreamedExitCheckContext {
 fn single_function_rows_unique(
     layout_function: &machine_code::ResolvedSelectedFunctionLayout,
 ) -> Result<(), WholeFunctionExitContractError> {
+    // Fast O(N) zero-allocation check: instructions in canonical layout order
+    // are almost always strictly increasing. Fall back to sort-and-dedup only
+    // when non-monotonic.
+    let mut previous: Option<SelectedInstructionId> = None;
+    let mut monotonic = true;
+    for block in &layout_function.blocks {
+        for row in &block.instructions {
+            if let Some(prev) = previous
+                && row.instruction <= prev
+            {
+                if row.instruction == prev {
+                    return Err(WholeFunctionExitContractError::DuplicateInstruction(prev));
+                }
+                monotonic = false;
+                break;
+            }
+            previous = Some(row.instruction);
+        }
+        if !monotonic {
+            break;
+        }
+    }
+    if monotonic {
+        return Ok(());
+    }
     let mut ids: Vec<SelectedInstructionId> = layout_function
         .blocks
         .iter()
         .flat_map(|block| block.instructions.iter().map(|row| row.instruction))
         .collect();
     if ids.len() > 1 {
-        if !ids.is_sorted() {
-            ids.sort_unstable();
-        }
+        ids.sort_unstable();
         if let Some(dup) = ids.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(WholeFunctionExitContractError::DuplicateInstruction(dup[0]));
         }
@@ -1047,18 +1070,20 @@ pub(crate) fn check_streamed_function_exits(
         Some(index)
     };
 
+    // Check block terminators before scanning every machine instruction: ordinary
+    // functions have at least one Return or TailCall terminator and exit in O(blocks).
     let exact_control_privileged_exit = function_frame.frame_size_bytes == 0
         && function_frame.callee_save_slots.is_empty()
-        && machine_function.blocks.iter().any(|block| {
-            block.instructions.iter().any(|row| {
-                row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
-            })
-        })
         && !function.blocks.iter().any(|block| {
             matches!(
                 block.terminator,
                 SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. }
             )
+        })
+        && machine_function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|row| {
+                row.alternative.encoded.control == MachineEncodedControlEffect::PrivilegedStopV1
+            })
         });
 
     let mut enc_iter = enc_rows.iter();

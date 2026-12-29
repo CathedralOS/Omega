@@ -47,6 +47,32 @@ pub(crate) struct BlockLayoutPlan {
 
 /// Compute a deterministic hot/cold basic-block layout plan using Pettis-Hansen
 /// trace chaining with safe conditional-branch sense inversion.
+#[derive(Default)]
+struct BlockOrderScratch {
+    block_index: Vec<(SelectedBlockId, u32)>,
+    following: Vec<u32>,
+    preceding: Vec<u32>,
+    conditionals: Vec<(u32, u32, u32)>,
+    jumps: Vec<(u32, u32)>,
+    visited: Vec<bool>,
+    flip_candidates: Vec<(u32, u32, u32, bool, u64, u64)>,
+    jump_candidates: Vec<(u32, u32, u64)>,
+    block_ids: Vec<SelectedBlockId>,
+}
+
+impl BlockOrderScratch {
+    fn buffer_bytes(&self) -> usize {
+        self.block_index.capacity() * size_of::<(SelectedBlockId, u32)>()
+            + (self.following.capacity() + self.preceding.capacity()) * size_of::<u32>()
+            + self.conditionals.capacity() * size_of::<(u32, u32, u32)>()
+            + self.jumps.capacity() * size_of::<(u32, u32)>()
+            + self.visited.capacity()
+            + self.flip_candidates.capacity() * size_of::<(u32, u32, u32, bool, u64, u64)>()
+            + self.jump_candidates.capacity() * size_of::<(u32, u32, u64)>()
+            + self.block_ids.capacity() * size_of::<SelectedBlockId>()
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn compute_block_order(
     fragment: &FunctionFragment,
@@ -54,7 +80,8 @@ pub(crate) fn compute_block_order(
     can_flip: impl Fn(usize) -> bool,
 ) -> BlockLayoutPlan {
     let mut plan = BlockLayoutPlan::default();
-    compute_block_order_into(fragment, weights, can_flip, &mut plan);
+    let mut order_scratch = BlockOrderScratch::default();
+    compute_block_order_into(fragment, weights, can_flip, &mut plan, &mut order_scratch);
     plan
 }
 
@@ -63,6 +90,7 @@ fn compute_block_order_into(
     weights: &FunctionBranchWeights,
     can_flip: impl Fn(usize) -> bool,
     plan: &mut BlockLayoutPlan,
+    scratch: &mut BlockOrderScratch,
 ) {
     let count = fragment.blocks.len();
     let set_identity = |plan: &mut BlockLayoutPlan| {
@@ -78,18 +106,18 @@ fn compute_block_order_into(
     }
 
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let block_index: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-        Vec::new()
-    } else {
-        let mut positions: Vec<(SelectedBlockId, u32)> = fragment
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(block_pos, block)| (block.block, block_pos as u32))
-            .collect();
-        positions.sort_unstable_by_key(|(id, _)| *id);
-        positions
-    };
+    scratch.block_index.clear();
+    if !blocks_sorted {
+        scratch.block_index.extend(
+            fragment
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_pos, block)| (block.block, block_pos as u32)),
+        );
+        scratch.block_index.sort_unstable_by_key(|(id, _)| *id);
+    }
+    let block_index = &scratch.block_index;
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -114,10 +142,16 @@ fn compute_block_order_into(
     };
 
     // Extract CFG terminator structure and seed mandatory conditional fallthrough chains.
-    let mut following: Vec<u32> = vec![NONE_BLOCK; count];
-    let mut preceding: Vec<u32> = vec![NONE_BLOCK; count];
-    let mut conditionals: Vec<(u32, u32, u32)> = Vec::new(); // (src, taken, fall)
-    let mut jumps: Vec<(u32, u32)> = Vec::new(); // (src, dst)
+    let following = &mut scratch.following;
+    following.clear();
+    following.resize(count, NONE_BLOCK);
+    let preceding = &mut scratch.preceding;
+    preceding.clear();
+    preceding.resize(count, NONE_BLOCK);
+    let conditionals = &mut scratch.conditionals;
+    conditionals.clear();
+    let jumps = &mut scratch.jumps;
+    jumps.clear();
 
     for (source_index, block) in fragment.blocks.iter().enumerate() {
         let source = source_index as u32;
@@ -189,7 +223,9 @@ fn compute_block_order_into(
     }
 
     // Verify initial fallthrough chains are acyclic.
-    let mut visited = vec![false; count];
+    let visited = &mut scratch.visited;
+    visited.clear();
+    visited.resize(count, false);
     for (root, &pred) in preceding.iter().enumerate() {
         if pred == NONE_BLOCK {
             let mut current = root as u32;
@@ -213,35 +249,29 @@ fn compute_block_order_into(
     plan.flipped_conditionals.clear();
     plan.flipped_conditionals.resize(count, false);
     if !conditionals.is_empty() {
-        let mut flip_candidates: Vec<(u32, u32, u32, bool, u64, u64)> = conditionals
-            .iter()
-            .filter_map(|&(source, taken, fall)| {
-                let source_index = source as usize;
-                let taken_index = taken as usize;
-                let fall_index = fall as usize;
-                if !can_flip(source_index) {
-                    return None;
-                }
-                let taken_weight = weights.edge_weight(source_index, taken_index);
-                let fall_weight = weights.edge_weight(source_index, fall_index);
-                let cold_fall_hot_taken =
-                    weights.is_cold[fall_index] && !weights.is_cold[taken_index];
-                if taken_weight > fall_weight
-                    || (cold_fall_hot_taken && taken_weight >= fall_weight)
-                {
-                    Some((
-                        source,
-                        taken,
-                        fall,
-                        cold_fall_hot_taken,
-                        taken_weight.saturating_sub(fall_weight),
-                        taken_weight,
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let flip_candidates = &mut scratch.flip_candidates;
+        flip_candidates.clear();
+        for &(source, taken, fall) in conditionals.iter() {
+            let source_index = source as usize;
+            let taken_index = taken as usize;
+            let fall_index = fall as usize;
+            if !can_flip(source_index) {
+                continue;
+            }
+            let taken_weight = weights.edge_weight(source_index, taken_index);
+            let fall_weight = weights.edge_weight(source_index, fall_index);
+            let cold_fall_hot_taken = weights.is_cold[fall_index] && !weights.is_cold[taken_index];
+            if taken_weight > fall_weight || (cold_fall_hot_taken && taken_weight >= fall_weight) {
+                flip_candidates.push((
+                    source,
+                    taken,
+                    fall,
+                    cold_fall_hot_taken,
+                    taken_weight.saturating_sub(fall_weight),
+                    taken_weight,
+                ));
+            }
+        }
         if flip_candidates.len() > 1 {
             flip_candidates.sort_unstable_by(|left, right| {
                 right
@@ -253,13 +283,13 @@ fn compute_block_order_into(
             });
         }
 
-        for (source, taken, fall, _, _, _) in flip_candidates {
+        for &(source, taken, fall, _, _, _) in flip_candidates.iter() {
             // Check legality: `taken` must not be entry (0), self, already preceded by
             // another chain edge, or the head of `src`'s own chain (which would form a cycle).
             if taken == 0
                 || taken == source
                 || preceding[taken as usize] != NONE_BLOCK
-                || chain_head(&preceding, source) == taken
+                || chain_head(preceding, source) == taken
             {
                 continue;
             }
@@ -274,16 +304,15 @@ fn compute_block_order_into(
     // Phase 2: Greedily merge unconditional jump chains in descending edge-weight order,
     // without pulling cold blocks onto the end of hot/warm chains.
     if !jumps.is_empty() {
-        let mut jump_candidates: Vec<(u32, u32, u64)> = jumps
-            .iter()
-            .map(|&(source, destination)| {
-                (
-                    source,
-                    destination,
-                    weights.edge_weight(source as usize, destination as usize),
-                )
-            })
-            .collect();
+        let jump_candidates = &mut scratch.jump_candidates;
+        jump_candidates.clear();
+        jump_candidates.extend(jumps.iter().map(|&(source, destination)| {
+            (
+                source,
+                destination,
+                weights.edge_weight(source as usize, destination as usize),
+            )
+        }));
         if jump_candidates.len() > 1 {
             jump_candidates.sort_unstable_by(|left, right| {
                 right
@@ -297,12 +326,12 @@ fn compute_block_order_into(
             });
         }
 
-        for (source, destination, _weight) in jump_candidates {
+        for &(source, destination, _weight) in jump_candidates.iter() {
             if following[source as usize] != NONE_BLOCK
                 || destination == 0
                 || destination == source
                 || preceding[destination as usize] != NONE_BLOCK
-                || chain_head(&preceding, source) == destination
+                || chain_head(preceding, source) == destination
             {
                 continue;
             }
@@ -333,7 +362,7 @@ fn compute_block_order_into(
     plan.order.clear();
     plan.order.reserve(count);
     visited.fill(false);
-    let placed = &mut visited;
+    let placed = &mut *visited;
     let emit_chain = |root: u32, order: &mut Vec<usize>, placed: &mut [bool]| {
         let mut current = root;
         while current != NONE_BLOCK {
@@ -353,14 +382,14 @@ fn compute_block_order_into(
     } else if warm_heads.len() > 1 {
         // Build flat CSR incoming-edge table lazily with zero-scratch in-place scatter.
         let mut incoming_offsets = vec![0u32; count + 1];
-        for &(_source, destination) in &jumps {
+        for &(_source, destination) in jumps.iter() {
             let Some(next) = incoming_offsets[destination as usize].checked_add(1) else {
                 set_identity(plan);
                 return;
             };
             incoming_offsets[destination as usize] = next;
         }
-        for &(_source, taken, fall) in &conditionals {
+        for &(_source, taken, fall) in conditionals.iter() {
             let Some(next_taken) = incoming_offsets[taken as usize].checked_add(1) else {
                 set_identity(plan);
                 return;
@@ -466,6 +495,7 @@ fn chain_head(preceding: &[u32], mut node: u32) -> u32 {
 pub(crate) struct PgoScratch {
     weights: FunctionBranchWeights,
     plan: BlockLayoutPlan,
+    order_scratch: BlockOrderScratch,
 }
 
 impl PgoScratch {
@@ -474,6 +504,7 @@ impl PgoScratch {
             + self.weights.buffer_bytes()
             + self.plan.order.capacity() * size_of::<usize>()
             + self.plan.flipped_conditionals.capacity()
+            + self.order_scratch.buffer_bytes()
     }
 
     /// Reorder basic blocks of `fragment` in place using static priors or
@@ -525,7 +556,13 @@ fn reorder_fragment_into<'controls>(
         inverted.matching(flipped_alt, row.bytes.len()).is_some()
     };
 
-    compute_block_order_into(fragment, &scratch.weights, can_flip, &mut scratch.plan);
+    compute_block_order_into(
+        fragment,
+        &scratch.weights,
+        can_flip,
+        &mut scratch.plan,
+        &mut scratch.order_scratch,
+    );
     let order_changed = scratch
         .plan
         .order
@@ -617,7 +654,12 @@ fn reorder_fragment_into<'controls>(
     }
 
     // 3. Update unconditional jump elision/un-elision for the new block adjacency.
-    let block_ids: Vec<SelectedBlockId> = fragment.blocks.iter().map(|block| block.block).collect();
+    scratch.order_scratch.block_ids.clear();
+    scratch
+        .order_scratch
+        .block_ids
+        .extend(fragment.blocks.iter().map(|block| block.block));
+    let block_ids = &scratch.order_scratch.block_ids;
     for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         let Some(row) = block.instructions.last_mut() else {
             continue;

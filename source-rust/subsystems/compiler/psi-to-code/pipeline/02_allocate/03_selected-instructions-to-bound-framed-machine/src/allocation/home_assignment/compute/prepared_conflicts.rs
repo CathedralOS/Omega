@@ -280,6 +280,7 @@ pub(crate) struct PreparedConflicts {
     uniform_physical_conflicts: bool,
     physical_matrix: Vec<u8>, // Wide fallback `view_count * view_count` relation table when `conflict_masks` is `Empty`.
     conflict_masks: ConflictMasks, // Indexed by `[other_view][relation_mask (0..8)]` on the inline path.
+    cached_physical_id: Option<PhysicalRegisterModelIdentity>,
 }
 
 impl Default for PreparedConflicts {
@@ -295,6 +296,7 @@ impl Default for PreparedConflicts {
             uniform_physical_conflicts: true,
             physical_matrix: Vec::new(),
             conflict_masks: ConflictMasks::Empty,
+            cached_physical_id: None,
         }
     }
 }
@@ -426,19 +428,38 @@ impl NeighborRelations {
         }
     }
 
-    fn merge_sorted(&mut self, row: &mut [PreparedNeighbor]) -> usize {
+    fn merge_sorted(&mut self, row: &mut [PreparedNeighbor], interference_only: bool) -> usize {
         if self.domain_count > Self::WINDOW {
-            return self.partition(row, 0, self.domain_count.next_power_of_two());
+            return self.partition(
+                row,
+                0,
+                self.domain_count.next_power_of_two(),
+                interference_only,
+            );
         }
-        self.merge_window(row, 0)
+        if interference_only {
+            self.merge_window_interference_only(row, 0)
+        } else {
+            self.merge_window(row, 0)
+        }
     }
 
-    fn partition(&mut self, row: &mut [PreparedNeighbor], base: usize, width: usize) -> usize {
+    fn partition(
+        &mut self,
+        row: &mut [PreparedNeighbor],
+        base: usize,
+        width: usize,
+        interference_only: bool,
+    ) -> usize {
         if row.len() < 2 {
             return row.len();
         }
         if width == Self::WINDOW {
-            return self.merge_window(row, base);
+            return if interference_only {
+                self.merge_window_interference_only(row, base)
+            } else {
+                self.merge_window(row, base)
+            };
         }
         let middle = base + width / 2;
         let mut split = 0;
@@ -448,10 +469,57 @@ impl NeighborRelations {
                 split += 1;
             }
         }
-        let left = self.partition(&mut row[..split], base, width / 2);
-        let right = self.partition(&mut row[split..], middle, width / 2);
+        let left = self.partition(&mut row[..split], base, width / 2, interference_only);
+        let right = self.partition(&mut row[split..], middle, width / 2, interference_only);
         row.copy_within(split..split + right, left);
         left + right
+    }
+
+    fn merge_window_interference_only(
+        &mut self,
+        row: &mut [PreparedNeighbor],
+        base: usize,
+    ) -> usize {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for word in &mut self.words {
+                word.epoch = 0;
+            }
+            self.epoch = 1;
+        }
+        let mut offset = 0;
+        for edge in row.iter() {
+            let neighbor = edge.neighbor() as usize - base;
+            let word = neighbor / 64;
+            let bit = neighbor % 64;
+            let slot = &mut self.words[word];
+            if slot.epoch != self.epoch {
+                slot.epoch = self.epoch;
+                slot.occupied = 1u64 << bit;
+                self.touched_words[offset] = word;
+                offset += 1;
+            } else {
+                slot.occupied |= 1u64 << bit;
+            }
+        }
+        let touched = &mut self.touched_words[..offset];
+        if touched.len() > 1 && !touched.is_sorted() {
+            touched.sort_unstable();
+        }
+        let mut written = 0;
+        for &word in touched.iter() {
+            let mut bits = self.words[word].occupied;
+            let word_base = base + word * 64;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let neighbor = word_base + bit;
+                row[written] =
+                    PreparedNeighbor(((neighbor as u32) << 3) | u32::from(MASK_INTERFERES));
+                written += 1;
+                bits &= bits - 1;
+            }
+        }
+        written
     }
 
     fn merge_window(&mut self, row: &mut [PreparedNeighbor], base: usize) -> usize {
@@ -463,34 +531,41 @@ impl NeighborRelations {
             self.epoch = 1;
         }
         // Each word claims at most one slot in this row's bump buffer.
+        // Only write `slot.masks[bit]` on occupied bits to avoid 64-byte zeroing per word.
         let mut offset = 0;
         for edge in row.iter() {
             let neighbor = edge.neighbor() as usize - base;
             let word = neighbor / 64;
             let bit = neighbor % 64;
+            let bit_mask = 1u64 << bit;
+            let mask = (edge.0 & 7) as u8;
             let slot = &mut self.words[word];
             if slot.epoch != self.epoch {
                 slot.epoch = self.epoch;
-                slot.occupied = 0;
-                slot.masks = [0; 64];
+                slot.occupied = bit_mask;
+                slot.masks[bit] = mask;
                 self.touched_words[offset] = word;
                 offset += 1;
+            } else if (slot.occupied & bit_mask) == 0 {
+                slot.occupied |= bit_mask;
+                slot.masks[bit] = mask;
+            } else {
+                slot.masks[bit] |= mask;
             }
-            slot.occupied |= 1 << bit;
-            slot.masks[bit] |= (edge.0 & 7) as u8;
         }
 
         let touched = &mut self.touched_words[..offset];
-        if !touched.is_sorted() {
+        if touched.len() > 1 && !touched.is_sorted() {
             touched.sort_unstable();
         }
         let mut written = 0;
         for &word in touched.iter() {
             let slot = &self.words[word];
             let mut bits = slot.occupied;
+            let word_base = base + word * 64;
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
-                let neighbor = base + word * 64 + bit;
+                let neighbor = word_base + bit;
                 row[written] =
                     PreparedNeighbor(((neighbor as u32) << 3) | u32::from(slot.masks[bit]));
                 written += 1;
@@ -551,14 +626,20 @@ impl PreparedConflicts {
         self.domains.clear();
         self.domains
             .resize(domain_count, DomainConflictRange::default());
-        for interference in &ranges.interference {
-            if let (Some(left), Some(right)) =
-                (lookup(interference.lower), lookup(interference.higher))
-                && left != right
-            {
-                self.domains[left].end += 1;
-                self.domains[right].end += 1;
+        for (lower, higher_ids) in ranges.interference.runs() {
+            let Some(left) = lookup(lower) else {
+                continue;
+            };
+            let mut left_degree = 0u32;
+            for &higher in higher_ids {
+                if let Some(right) = lookup(higher)
+                    && left != right
+                {
+                    left_degree += 1;
+                    self.domains[right].end += 1;
+                }
             }
+            self.domains[left].end += left_degree;
         }
         for early_clobber in &ranges.early_clobbers {
             let Some(definition) = lookup(early_clobber.def_virtual_register) else {
@@ -580,65 +661,104 @@ impl PreparedConflicts {
             range.start = start;
             range.end = start;
         }
-        // The fill pass overwrites every slot, including on worker reuse.
-        self.entries
-            .resize(total_entries as usize, PreparedNeighbor::default());
+        // The fill pass overwrites every active slot within each domain's `start..end`.
+        // Keep high-water initialized length across functions to avoid zero-fill on reuse.
+        if self.entries.len() < total_entries as usize {
+            self.entries
+                .resize(total_entries as usize, PreparedNeighbor::default());
+        }
         let mut neighbors_strictly_sorted = ranges.early_clobbers.is_empty()
             && domains.iter().all(|domain| domain.extra_members.is_empty())
             && domains
                 .windows(2)
                 .all(|pair| pair[0].leader() < pair[1].leader());
         let mut any_row_unsorted = false;
-        let mut prev_pair = (VirtualRegisterId(0), VirtualRegisterId(0));
-        let mut first_pair = true;
-        for interference in &ranges.interference {
+        let mut prev_lower: Option<VirtualRegisterId> = None;
+        let entries = &mut self.entries;
+        for (lower, higher_ids) in ranges.interference.runs() {
+            if neighbors_strictly_sorted && prev_lower.is_some_and(|prev| lower <= prev) {
+                neighbors_strictly_sorted = false;
+            }
+            prev_lower = Some(lower);
+            let Some(left) = lookup(lower) else {
+                continue;
+            };
+            let left_entry = PreparedNeighbor(((left as u32) << 3) | u32::from(MASK_INTERFERES));
+            let mut l_pos = self.domains[left].end as usize;
+            let l_start = self.domains[left].start as usize;
+            let mut prev_higher = lower;
             if neighbors_strictly_sorted {
-                if interference.lower >= interference.higher
-                    || (!first_pair && (interference.lower, interference.higher) <= prev_pair)
-                {
-                    // Earlier rows were written while `neighbors_strictly_sorted` held,
-                    // so every prior row is already strictly ascending; only subsequent
-                    // out-of-order writes need per-row tracking.
-                    neighbors_strictly_sorted = false;
+                for &higher in higher_ids {
+                    if higher <= prev_higher {
+                        neighbors_strictly_sorted = false;
+                        if let Some(right) = lookup(higher)
+                            && left != right
+                        {
+                            if l_pos > l_start && entries[l_pos - 1].neighbor() >= right as u32 {
+                                self.domains[left].affinity_start = 1;
+                                any_row_unsorted = true;
+                            }
+                            entries[l_pos] = PreparedNeighbor(
+                                ((right as u32) << 3) | u32::from(MASK_INTERFERES),
+                            );
+                            l_pos += 1;
+                            let right_range = &mut self.domains[right];
+                            let r_pos = right_range.end as usize;
+                            if r_pos > right_range.start as usize
+                                && entries[r_pos - 1].neighbor() >= left as u32
+                            {
+                                right_range.affinity_start = 1;
+                                any_row_unsorted = true;
+                            }
+                            entries[r_pos] = left_entry;
+                            right_range.end = (r_pos + 1) as u32;
+                        }
+                        prev_higher = higher;
+                        continue;
+                    }
+                    prev_higher = higher;
+                    let Some(right) = lookup(higher) else {
+                        continue;
+                    };
+                    if left == right {
+                        continue;
+                    }
+                    entries[l_pos] =
+                        PreparedNeighbor(((right as u32) << 3) | u32::from(MASK_INTERFERES));
+                    l_pos += 1;
+                    let right_range = &mut self.domains[right];
+                    let r_pos = right_range.end as usize;
+                    entries[r_pos] = left_entry;
+                    right_range.end = (r_pos + 1) as u32;
                 }
-                prev_pair = (interference.lower, interference.higher);
-                first_pair = false;
+            } else {
+                for &higher in higher_ids {
+                    let Some(right) = lookup(higher) else {
+                        continue;
+                    };
+                    if left == right {
+                        continue;
+                    }
+                    if l_pos > l_start && entries[l_pos - 1].neighbor() >= right as u32 {
+                        self.domains[left].affinity_start = 1;
+                        any_row_unsorted = true;
+                    }
+                    entries[l_pos] =
+                        PreparedNeighbor(((right as u32) << 3) | u32::from(MASK_INTERFERES));
+                    l_pos += 1;
+                    let right_range = &mut self.domains[right];
+                    let r_pos = right_range.end as usize;
+                    if r_pos > right_range.start as usize
+                        && entries[r_pos - 1].neighbor() >= left as u32
+                    {
+                        right_range.affinity_start = 1;
+                        any_row_unsorted = true;
+                    }
+                    entries[r_pos] = left_entry;
+                    right_range.end = (r_pos + 1) as u32;
+                }
             }
-            let (Some(left), Some(right)) =
-                (lookup(interference.lower), lookup(interference.higher))
-            else {
-                continue;
-            };
-            if left == right {
-                continue;
-            }
-            let pair = DomainPair {
-                interferes: true,
-                left_defines: false,
-                right_defines: false,
-            };
-            let left_range = &mut self.domains[left];
-            let l_pos = left_range.end as usize;
-            if !neighbors_strictly_sorted
-                && l_pos > left_range.start as usize
-                && self.entries[l_pos - 1].neighbor() >= right as u32
-            {
-                left_range.affinity_start = 1;
-                any_row_unsorted = true;
-            }
-            self.entries[l_pos] = PreparedNeighbor::new(right as u32, pair);
-            left_range.end = (l_pos + 1) as u32;
-            let right_range = &mut self.domains[right];
-            let r_pos = right_range.end as usize;
-            if !neighbors_strictly_sorted
-                && r_pos > right_range.start as usize
-                && self.entries[r_pos - 1].neighbor() >= left as u32
-            {
-                right_range.affinity_start = 1;
-                any_row_unsorted = true;
-            }
-            self.entries[r_pos] = PreparedNeighbor::new(left as u32, pair);
-            right_range.end = (r_pos + 1) as u32;
+            self.domains[left].end = l_pos as u32;
         }
         for early_clobber in &ranges.early_clobbers {
             let Some(definition) = lookup(early_clobber.def_virtual_register) else {
@@ -719,20 +839,27 @@ impl PreparedConflicts {
                         .relations
                         .get_or_insert_with(|| NeighborRelations::new(domain_count));
                     relations.ensure_capacity(domain_count);
-                    relations.merge_sorted(row)
+                    relations.merge_sorted(row, ranges.early_clobbers.is_empty())
                 };
                 domain_range.end = (start + new_len) as u32;
             }
         }
         let model = physical.model();
         let view_count = model.views.len();
+        let cached_shared = if self.cached_physical_id == Some(physical.identity())
+            && let ConflictMasks::Shared(existing) = &self.conflict_masks
+        {
+            Some(Arc::clone(existing))
+        } else {
+            CachedPhysicalConflicts::for_model(physical)
+        };
         let (
             physical_counts,
             max_any_physical_conflicts,
             uniform_physical_conflicts,
             physical_matrix,
             conflict_masks,
-        ) = if let Some(cached) = CachedPhysicalConflicts::for_model(physical) {
+        ) = if let Some(cached) = cached_shared {
             let mut used_views_mask = RegisterMask::EMPTY;
             for domain in domains {
                 let class_idx = usize::from(domain.class.0);
@@ -1097,6 +1224,8 @@ impl PreparedConflicts {
         self.max_any_physical_conflicts = max_any_physical_conflicts;
         self.uniform_physical_conflicts = uniform_physical_conflicts;
         self.physical_matrix = physical_matrix;
+        self.cached_physical_id =
+            matches!(conflict_masks, ConflictMasks::Shared(_)).then(|| physical.identity());
         self.conflict_masks = conflict_masks;
         Ok(())
     }
@@ -1286,7 +1415,7 @@ mod tests {
     fn wide_rows_preserve_all_relation_bits_across_windows_and_epoch_wrap() {
         let mut scratch = NeighborRelations::new(64);
         let mut first = [PreparedNeighbor(7)];
-        scratch.merge_sorted(&mut first);
+        scratch.merge_sorted(&mut first, false);
         scratch.epoch = u32::MAX;
         scratch.ensure_capacity(1 << 29);
         let window = NeighborRelations::WINDOW as u32;
@@ -1298,7 +1427,7 @@ mod tests {
                 ));
             }
         }
-        let count = scratch.merge_sorted(&mut row);
+        let count = scratch.merge_sorted(&mut row, false);
         assert_eq!(
             row[..count].iter().map(|edge| edge.0).collect::<Vec<_>>(),
             [1, 15, ((window - 1) << 3) | 7, (window << 3) | 7, u32::MAX]
@@ -1331,7 +1460,7 @@ mod tests {
                     }
                 }
             }
-            let count = scratch.merge_sorted(&mut row);
+            let count = scratch.merge_sorted(&mut row, false);
             let actual: Vec<_> = row[..count].iter().map(|edge| edge.0).collect();
             let expected: Vec<_> = expected
                 .into_iter()

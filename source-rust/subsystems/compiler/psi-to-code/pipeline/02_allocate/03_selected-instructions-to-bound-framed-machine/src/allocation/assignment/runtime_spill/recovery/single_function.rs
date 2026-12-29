@@ -228,6 +228,7 @@ pub(crate) struct SingleFunctionRecoveryScratch {
     constants: crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch,
     pending_remats:
         crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+    claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId>,
 }
 
 impl SingleFunctionRecoveryScratch {
@@ -238,6 +239,7 @@ impl SingleFunctionRecoveryScratch {
         self.slot_reuse_scratch.clear_for_next_function();
         self.constants.clear_for_next_function();
         self.pending_remats.clear_for_next_function();
+        self.claimed_shared_slots.clear();
     }
 }
 
@@ -554,8 +556,7 @@ fn recover_single_function_pass(
         crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
     )> = Vec::new();
     let mut pending_spills_function: Option<usize> = None;
-    let mut claimed_shared_slots_buf: Vec<selected_instructions::LocalStorageSlotId> = Vec::new();
-    let claimed_shared_slots = &mut claimed_shared_slots_buf;
+    let claimed_shared_slots = &mut scratch.claimed_shared_slots;
     let mut pending_cold_splits: Vec<
         crate::allocation::runtime_spill_and_split::cold_call_split::PlannedColdCallSplit<'_>,
     > = Vec::new();

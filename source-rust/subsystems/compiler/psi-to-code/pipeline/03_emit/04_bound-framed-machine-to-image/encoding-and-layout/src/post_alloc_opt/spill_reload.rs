@@ -529,6 +529,39 @@ pub(super) fn dedup_write_once_stack_slots(
         return false;
     }
 
+    // Fast O(N) pre-check: if fewer than 2 distinct non-escaping 8-byte stack
+    // slots are stored in this fragment, `slots.len() < 2` is guaranteed and we
+    // avoid running `decode_liveness` across every instruction in the function.
+    let mut first_slot_offset: Option<i32> = None;
+    let mut has_two_distinct_slots = false;
+    'prescan: for block in &fragment.blocks {
+        for row in &block.instructions {
+            if row.branch.is_some()
+                || !matches!(row.control, FunctionFragmentControlProvenance::None)
+                || row.alternative.family.is_external_effect_barrier()
+                || row.bytes.is_empty()
+            {
+                continue;
+            }
+            if let Some((_, key)) = stack_move(&row.bytes, Architecture::X86_64, StackMove::Store)
+                && key.size.get() == 8
+                && key.is_non_escaping(escape)
+            {
+                match first_slot_offset {
+                    None => first_slot_offset = Some(key.offset),
+                    Some(first) if first != key.offset => {
+                        has_two_distinct_slots = true;
+                        break 'prescan;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    if !has_two_distinct_slots {
+        return false;
+    }
+
     let mut slots: Vec<WriteOnceSlotRecord> = Vec::new();
     let mut rewritable_reads: Vec<SlotKey> = Vec::new();
     let mut other_writes: Vec<(i64, u8)> = Vec::new();
@@ -1083,17 +1116,58 @@ fn block_has_untracked_exit(
     successors.is_empty()
 }
 
-/// CFG-wide backward dead-store elimination over provably non-escaping stack
-/// slots (`FrameSlotEscapeFacts`). Eliminates any rewritable SP-relative store
-/// whose slot is never read on any path before being completely overwritten or
-/// exiting the function. Fails closed on unrecognized barriers, SP writes, and
-/// open/unterminated fragments.
-pub(super) fn eliminate_dead_stack_stores(
+/// Recycled scratch buffers for [`DeadStoreScratch::eliminate_dead_stack_stores`].
+#[derive(Default)]
+pub(super) struct DeadStoreScratch {
+    tracked: Vec<SlotKey>,
+    live: Vec<u64>,
+    live_in: Vec<u64>,
+    live_out: Vec<u64>,
+    untracked_exit: Vec<bool>,
+    in_worklist: Vec<bool>,
+    worklist: VecDeque<u32>,
+    current: Vec<u64>,
+}
+
+impl DeadStoreScratch {
+    pub(super) fn buffer_bytes(&self) -> usize {
+        self.tracked.capacity() * size_of::<SlotKey>()
+            + (self.live.capacity()
+                + self.live_in.capacity()
+                + self.live_out.capacity()
+                + self.current.capacity())
+                * size_of::<u64>()
+            + self.untracked_exit.capacity()
+            + self.in_worklist.capacity()
+            + self.worklist.capacity() * size_of::<u32>()
+    }
+
+    pub(super) fn eliminate_dead_stack_stores(
+        &mut self,
+        fragment: &mut FunctionFragment,
+        architecture: Architecture,
+        successors: &SuccessorGraph,
+        escape: &FrameSlotEscapeFacts,
+        foreign_sites: &mut ForeignSiteSet,
+    ) -> bool {
+        eliminate_dead_stack_stores_into(
+            fragment,
+            architecture,
+            successors,
+            escape,
+            foreign_sites,
+            self,
+        )
+    }
+}
+
+fn eliminate_dead_stack_stores_into(
     fragment: &mut FunctionFragment,
     architecture: Architecture,
     successors: &SuccessorGraph,
     escape: &FrameSlotEscapeFacts,
     foreign_sites: &mut ForeignSiteSet,
+    scratch: &mut DeadStoreScratch,
 ) -> bool {
     if !matches!(architecture, Architecture::X86_64 | Architecture::Aarch64)
         || escape.is_empty()
@@ -1102,7 +1176,8 @@ pub(super) fn eliminate_dead_stack_stores(
         return false;
     }
 
-    let mut tracked: Vec<SlotKey> = Vec::new();
+    let tracked = &mut scratch.tracked;
+    tracked.clear();
     for block in &fragment.blocks {
         foreign_sites.populate_from_rows(&block.instructions);
         for row in &block.instructions {
@@ -1117,16 +1192,20 @@ pub(super) fn eliminate_dead_stack_stores(
     if tracked.is_empty() {
         return false;
     }
-    tracked.sort_unstable_by_key(|slot| (slot.offset, slot.size.get()));
-    tracked.dedup();
+    if tracked.len() > 1 {
+        tracked.sort_unstable_by_key(|slot| (slot.offset, slot.size.get()));
+        tracked.dedup();
+    }
     let slot_count = tracked.len();
     let words = slot_count.div_ceil(64);
     let block_count = fragment.blocks.len();
 
     if block_count == 1 {
-        let mut live = vec![0u64; words];
+        let live = &mut scratch.live;
+        live.clear();
+        live.resize(words, 0);
         if block_has_untracked_exit(&fragment.blocks[0], successors.of(0)) {
-            mark_all_slot_bits(&mut live, slot_count);
+            mark_all_slot_bits(live, slot_count);
         }
         foreign_sites.populate_from_rows(&fragment.blocks[0].instructions);
         let mut changed = false;
@@ -1144,7 +1223,7 @@ pub(super) fn eliminate_dead_stack_stores(
                 changed = true;
                 continue;
             }
-            step_backward_slot_liveness(row, &mut live, &tracked, architecture);
+            step_backward_slot_liveness(row, live, tracked, architecture);
         }
         return changed;
     }
@@ -1171,18 +1250,29 @@ pub(super) fn eliminate_dead_stack_stores(
         .finish()
         .expect("dead-store predecessor CSR fill matches count");
 
-    let mut live_in = vec![0u64; block_count * words];
-    let mut live_out = vec![0u64; block_count * words];
-    let mut untracked_exit = vec![false; block_count];
-    let mut in_worklist = vec![true; block_count];
-    let mut worklist: VecDeque<u32> = VecDeque::with_capacity(block_count);
+    let live_in = &mut scratch.live_in;
+    live_in.clear();
+    live_in.resize(block_count * words, 0);
+    let live_out = &mut scratch.live_out;
+    live_out.clear();
+    live_out.resize(block_count * words, 0);
+    let untracked_exit = &mut scratch.untracked_exit;
+    untracked_exit.clear();
+    untracked_exit.resize(block_count, false);
+    let in_worklist = &mut scratch.in_worklist;
+    in_worklist.clear();
+    in_worklist.resize(block_count, true);
+    let worklist = &mut scratch.worklist;
+    worklist.clear();
     for block_index in (0..block_count).rev() {
         untracked_exit[block_index] =
             block_has_untracked_exit(&fragment.blocks[block_index], successors.of(block_index));
         worklist.push_back(block_index as u32);
     }
 
-    let mut current = vec![0u64; words];
+    let current = &mut scratch.current;
+    current.clear();
+    current.resize(words, 0);
     while let Some(block_u32) = worklist.pop_front() {
         let block_index = block_u32 as usize;
         in_worklist[block_index] = false;
@@ -1201,11 +1291,11 @@ pub(super) fn eliminate_dead_stack_stores(
         }
         current.copy_from_slice(out_slice);
         for row in fragment.blocks[block_index].instructions.iter().rev() {
-            step_backward_slot_liveness(row, &mut current, &tracked, architecture);
+            step_backward_slot_liveness(row, current, tracked, architecture);
         }
         let in_slice = &mut live_in[block_index * words..(block_index + 1) * words];
         if in_slice != current.as_slice() {
-            in_slice.copy_from_slice(&current);
+            in_slice.copy_from_slice(current);
             for &pred_u32 in preds.row(block_u32) {
                 let pred = pred_u32 as usize;
                 if !in_worklist[pred] {
@@ -1234,7 +1324,7 @@ pub(super) fn eliminate_dead_stack_stores(
                 changed = true;
                 continue;
             }
-            step_backward_slot_liveness(row, &mut current, &tracked, architecture);
+            step_backward_slot_liveness(row, current, tracked, architecture);
         }
     }
     changed
@@ -2232,6 +2322,10 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsca
         state.set(usize::from(source), Some(key));
         return;
     }
+    // Nothing below can populate any slot entry when no register holds a cached slot.
+    if state.occupied == 0 {
+        return;
+    }
     if let Some((source, destination)) = match_x86_64_mov_r64_r64(bytes) {
         if destination == X86_RSP {
             state.clear();
@@ -2331,6 +2425,10 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &FrameSlotEsc
         }
         state.invalidate_overlapping_slot(mem_op.offset, 8);
         state.set(mem_op.rt as usize, SlotKey::new(mem_op.offset, 8));
+        return;
+    }
+    // Nothing below can populate any slot entry when no register holds a cached slot.
+    if state.occupied == 0 {
         return;
     }
     if let Some((source, destination)) = match_aarch64_mov_x(word) {

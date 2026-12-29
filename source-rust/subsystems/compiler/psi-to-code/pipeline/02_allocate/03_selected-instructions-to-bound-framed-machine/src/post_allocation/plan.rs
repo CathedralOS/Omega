@@ -267,10 +267,12 @@ impl HomeLookupScratch {
 #[derive(Clone, Copy)]
 pub(crate) struct ViewInfo {
     present: bool,
+    inline_units: bool,
     class: RegisterClassId,
     write_semantics: Option<RegisterWriteSemantics>,
     read_units: RegisterUnitList,
     write_units: RegisterUnitList,
+    units_mask: crate::register_mask::RegisterMask,
 }
 
 pub(crate) fn build_view_info(physical: &ValidatedPhysicalRegisterModel) -> Vec<ViewInfo> {
@@ -284,20 +286,34 @@ pub(crate) fn build_view_info(physical: &ValidatedPhysicalRegisterModel) -> Vec<
     let mut view_info = vec![
         ViewInfo {
             present: false,
+            inline_units: false,
             class: RegisterClassId(0),
             write_semantics: None,
             read_units: RegisterUnitList::new(),
             write_units: RegisterUnitList::new(),
+            units_mask: crate::register_mask::RegisterMask::EMPTY,
         };
         max_view_id + 1
     ];
     for view in &physical.model().views {
+        let mut units_mask = crate::register_mask::RegisterMask::EMPTY;
+        let mut inline_units = true;
+        for unit in &view.units {
+            let bit = usize::from(unit.0);
+            if bit < crate::register_mask::RegisterMask::CAPACITY {
+                units_mask.set(bit);
+            } else {
+                inline_units = false;
+            }
+        }
         view_info[usize::from(view.id.0)] = ViewInfo {
             present: true,
+            inline_units,
             class: view.class,
             write_semantics: Some(view.write_semantics),
             read_units: RegisterUnitList::from_slice(&view.units),
             write_units: RegisterUnitList::from_slice(&view.write_units),
+            units_mask,
         };
     }
     view_info
@@ -631,8 +647,13 @@ fn append_instruction(
             write_semantics,
         });
     }
-    let alternative =
-        choose_alternative(selected.id.0, rows.open_operands(), alternatives, physical)?;
+    let alternative = choose_alternative_with_views(
+        selected.id.0,
+        rows.open_operands(),
+        alternatives,
+        physical,
+        view_info,
+    )?;
     rows.push_instruction(NewMachineInstruction {
         instruction: selected.id,
         alternative,
@@ -668,11 +689,22 @@ const fn writes(access: RegisterOperandAccess) -> bool {
     )
 }
 
+#[cfg(test)]
 fn choose_alternative<'alternatives>(
     instruction: u32,
     operands: &[PhysicalOperandFootprint],
     alternatives: &'alternatives [Arc<MachineAlternative>],
     physical: &ValidatedPhysicalRegisterModel,
+) -> Result<&'alternatives Arc<MachineAlternative>, PostAllocationMachineError> {
+    choose_alternative_with_views(instruction, operands, alternatives, physical, &[])
+}
+
+fn choose_alternative_with_views<'alternatives>(
+    instruction: u32,
+    operands: &[PhysicalOperandFootprint],
+    alternatives: &'alternatives [Arc<MachineAlternative>],
+    physical: &ValidatedPhysicalRegisterModel,
+    view_info: &[ViewInfo],
 ) -> Result<&'alternatives Arc<MachineAlternative>, PostAllocationMachineError> {
     if alternatives.len() == 1
         && matches!(
@@ -687,7 +719,13 @@ fn choose_alternative<'alternatives>(
     let mut chosen = None;
     let mut ambiguous = false;
     for alternative in alternatives {
-        if is_applicable(instruction, operands, alternative.applicability, physical)? {
+        if is_applicable(
+            instruction,
+            operands,
+            alternative.applicability,
+            physical,
+            view_info,
+        )? {
             ambiguous |= chosen.replace(alternative).is_some();
         }
     }
@@ -705,6 +743,7 @@ fn is_applicable(
     operands: &[PhysicalOperandFootprint],
     applicability: MachineAlternativeApplicability,
     physical: &ValidatedPhysicalRegisterModel,
+    view_info: &[ViewInfo],
 ) -> Result<bool, PostAllocationMachineError> {
     let view = |operand| {
         operands
@@ -721,7 +760,22 @@ fn is_applicable(
                 operand,
             })
     };
-    let aliases = |left, right| physical.model().aliases(left, right);
+    let aliases = |left: register_model::RegisterViewId, right: register_model::RegisterViewId| {
+        if left == right {
+            return true;
+        }
+        if let (Some(l), Some(r)) = (
+            view_info.get(usize::from(left.0)),
+            view_info.get(usize::from(right.0)),
+        ) && l.present
+            && r.present
+            && l.inline_units
+            && r.inline_units
+        {
+            return l.units_mask.intersects(r.units_mask);
+        }
+        physical.model().aliases(left, right)
+    };
     Ok(match applicability {
         MachineAlternativeApplicability::Always => true,
         MachineAlternativeApplicability::ResultAliasesOperand { result, operand } => {

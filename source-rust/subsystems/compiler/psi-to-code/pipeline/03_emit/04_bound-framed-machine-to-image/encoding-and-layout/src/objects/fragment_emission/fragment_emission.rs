@@ -20,13 +20,35 @@ use machine_code::fragment_origins::{
     FragmentFunctionOrigin, FragmentInstructionOrigin, FragmentOrigins,
 };
 
+#[inline(always)]
 pub(crate) fn hash_span_bytes(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (bytes.len() as u64);
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    let len = bytes.len();
+    // Bijective zero-collision packing for <= 7 bytes (~95% of x86-64, 99.9% of AArch64):
+    // high byte stores `len` (0..=7), low 56 bits store the exact raw bytes.
+    if len == 4 {
+        return (4u64 << 56)
+            | u64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
     }
-    hash
+    if len <= 7 {
+        let mut packed = [0u8; 8];
+        packed[..len].copy_from_slice(bytes);
+        packed[7] = len as u8;
+        return u64::from_le_bytes(packed);
+    }
+    // 8+ bytes: 8-byte word-chunked mixing with high bit set so it never collides with len <= 7.
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (len as u64);
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        hash ^= u64::from_le_bytes(*chunk);
+        hash = hash.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    if !tail.is_empty() {
+        let mut rem = [0u8; 8];
+        rem[..tail.len()].copy_from_slice(tail);
+        hash ^= u64::from_le_bytes(rem);
+        hash = hash.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    hash | (1u64 << 63)
 }
 
 fn fragment_call_state(
