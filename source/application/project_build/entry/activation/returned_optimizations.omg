@@ -51,7 +51,7 @@ machine select(
 
 data Byte [copy] {
     case Invalid;
-    case Read(value: i64);
+    case Read(value: u8);
 }
 
 machine read(
@@ -85,7 +85,7 @@ machine read(
             !cell.found && sparse -> Byte::Read { value: |optimization|::OPT_USE_DEFAULT },
             !cell.found || cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED -> Byte::Invalid,
             cell.val.width_bits != 8 || cell.val.hi != 0 -> Byte::Invalid,
-            bits <= 255u64 -> Byte::Read { value: bits as i64 },
+            bits <= 255u64 -> Byte::Read { value: bits as u8 },
             _ -> Byte::Invalid
         }
     }
@@ -96,7 +96,7 @@ machine read(
         interpreter: @|storage|::InterpreterState,
         root: u64,
         selected: |storage|::PathKey,
-        output: @mutable [i64],
+        output: @mutable [u8],
         index: u64
     ) -> bool8
         requires index <= output.length

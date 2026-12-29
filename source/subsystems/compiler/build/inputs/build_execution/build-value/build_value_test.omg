@@ -268,40 +268,42 @@ public machine test_optimization_slots_extract_and_reject()
 {
     mutable slots: |optimization|::OptimizationSlots = |optimization|::initial_optimization_slots();
     require_true(slots.selected.length == |cat|::OPT_COUNT);
-    let defaults: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
-    require_true(defaults.status == |optimization|::OPT_EXTRACT_OK);
-    require_true(|osel|::opt_selections_eq(defaults.selections, |osel|::opt_selections_default_enabled()));
-    require_true(defaults.report_request == |oreq|::OPT_REPORT_SUPPRESSED);
+    match |optimization|::decode(@slots) {
+        |optimization|::OptimizationRequest::Ready { selections, report_request } -> {
+            require_true(|osel|::opt_selections_eq(selections, |osel|::opt_selections_default_enabled()));
+            require_true(report_request == |oreq|::OPT_REPORT_SUPPRESSED);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
 
-    let copy_index: u64 = (|cat|::OPT_COPY_PROPAGATION as u64) - 1u64;
-    slots.selected[copy_index] = 2i64;
-    slots.human_report = 1i64;
-    slots.selected[(|cat|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1u64] = 1i64;
-    slots.selected[(|cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS as u64) - 1u64] = 1i64;
-    let overrides: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
-    require_true(overrides.status == |optimization|::OPT_EXTRACT_OK);
-    require_true(overrides.report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
-    require_true(|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_CONTROL_FLOW_CLEANUP));
-    require_true(|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS));
-    require_true(!|osel|::opt_selections_contains(overrides.selections, |cat|::OPT_COPY_PROPAGATION));
-
-    let duplicate_report: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(2i64, @slots.selected[..]);
-    require_true(duplicate_report.status == |optimization|::OPT_EXTRACT_ERR_DUPLICATE_REPORT);
-
-    let negative_report: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(-1i64, @slots.selected[..]);
-    require_true(negative_report.status == |optimization|::OPT_EXTRACT_ERR_NEGATIVE_REPORT);
-
-    slots.selected[copy_index] = 3i64;
-    let invalid_rule: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(0i64, @slots.selected[..]);
-    require_true(invalid_rule.status == |optimization|::OPT_EXTRACT_ERR_INVALID_STATE && invalid_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
-
-    slots.selected[copy_index] = -1i64;
-    let negative_rule: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(0i64, @slots.selected[..]);
-    require_true(negative_rule.status == |optimization|::OPT_EXTRACT_ERR_INVALID_STATE && negative_rule.bad_opt_tag == |cat|::OPT_COPY_PROPAGATION);
-
-    let short_slots: [i64; 3] = [0i64, 0i64, 0i64];
-    let wrong_length: |optimization|::OptimizationExtractResult = |optimization|::extract_optimization_slots(0i64, @short_slots[..]);
-    require_true(wrong_length.status == |optimization|::OPT_EXTRACT_ERR_SLOT_COUNT);
+    let copy_index: u64 = (|cat|::OPT_COPY_PROPAGATION as u64) - 1;
+    slots.selected[copy_index] = |optimization|::OPT_DISABLE;
+    slots.human_report = 1;
+    slots.selected[(|cat|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |optimization|::OPT_ENABLE;
+    slots.selected[(|cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS as u64) - 1] = |optimization|::OPT_ENABLE;
+    match |optimization|::decode(@slots) {
+        |optimization|::OptimizationRequest::Ready { selections, report_request } -> {
+            require_true(report_request == |oreq|::OPT_REPORT_EMIT_HUMAN_TEXT);
+            require_true(|osel|::opt_selections_contains(selections, |cat|::OPT_CONTROL_FLOW_CLEANUP));
+            require_true(|osel|::opt_selections_contains(selections, |cat|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS));
+            require_true(!|osel|::opt_selections_contains(selections, |cat|::OPT_COPY_PROPAGATION));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    slots.human_report = 2;
+    require_true(|optimization|::decode(@slots) in |optimization|::OptimizationRequest::DuplicateReport);
+    slots.human_report = 0;
+    slots.selected[copy_index] = 255;
+    match |optimization|::decode(@slots) {
+        |optimization|::OptimizationRequest::InvalidState { tag } -> require_true(tag == |cat|::OPT_COPY_PROPAGATION),
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_configuration_decodes_facets_and_policies()
@@ -505,9 +507,6 @@ public machine test_wired_build_value_entrypoints()
     require_true(dec_unknown.status == |configuration|::CONFIG_ERR_UNKNOWN_X86_CLAIM);
 
     require_true(|entrypoints|::initial_cpu_feature_profile_count() == 9u64);
-
-    let slots: |optimization|::OptimizationSlots = |entrypoints|::initial_optimization_slots();
-    require_true(slots.human_report == 0i64 && slots.selected[0u64] == 0i64);
 }
 
 public machine test_subsystem_payload_and_presentation_intent()

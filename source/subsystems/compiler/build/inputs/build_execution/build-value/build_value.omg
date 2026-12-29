@@ -7,7 +7,6 @@
 
 use configuration.omg;
 use cpu_features.omg;
-use optimization.omg;
 
 public machine decode_x86_deployment_claim(
     variant: @[u8],
@@ -19,9 +18,4 @@ public machine decode_x86_deployment_claim(
 public machine initial_cpu_feature_profile_count(
 ) -> u64 {
     |cpu_features|::initial_cpu_feature_profile_count()
-}
-
-public machine initial_optimization_slots(
-) -> |optimization|::OptimizationSlots {
-    |optimization|::initial_optimization_slots()
 }

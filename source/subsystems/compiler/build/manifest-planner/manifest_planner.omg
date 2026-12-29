@@ -37,7 +37,6 @@ use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {product_publication}/output.omg as pub_output;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {build_time_evaluation}/scalars.omg as build_scalars;
@@ -183,7 +182,6 @@ public data ParsedBuildManifest {
     has_invalid_bound_target: bool8;
     has_invalid_root_slot: bool8;
     optimization_slots: |build_opt|::OptimizationSlots;
-    has_invalid_optimization: bool8;
     has_malformed_statement: bool8;
     has_invalid_product_kind: bool8;
     has_invalid_dependency: bool8;
@@ -654,7 +652,6 @@ public machine manifest_init(
     manifest.has_invalid_bound_target = false;
     manifest.has_invalid_root_slot = false;
     manifest.optimization_slots = |build_opt|::initial_optimization_slots();
-    manifest.has_invalid_optimization = false;
     manifest.has_malformed_statement = false;
     manifest.has_invalid_product_kind = false;
     manifest.has_invalid_dependency = false;
@@ -882,37 +879,6 @@ public machine manifest_add_service(
         }
     };
     outcome
-}
-
-public machine manifest_enable_optimization(
-    manifest: @mutable ParsedBuildManifest,
-    rule_name: @[u8]
-) -> bool8 {
-    let rule_tag: u8 = |opt_catalog|::opt_from_build_case_name(rule_name);
-    let outcome: bool8 = match rule_tag >= 1u8 && (rule_tag as u64) <= manifest.optimization_slots.selected.length {
-        false -> {
-            manifest.has_invalid_optimization = true;
-            false
-        },
-        true -> {
-            let slot: u64 = (rule_tag - 1u8) as u64;
-            manifest.optimization_slots.selected[slot] = |build_opt|::OPT_ENABLE;
-            true
-        }
-    };
-    outcome
-}
-
-public machine manifest_emit_optimization_report(
-    manifest: @mutable ParsedBuildManifest
-) {
-    let previous_count: i64 = manifest.optimization_slots.human_report;
-    match previous_count < 1000i64 {
-        true -> {
-            manifest.optimization_slots.human_report = previous_count + 1i64;
-        },
-        false -> {}
-    };
 }
 
 public machine manifest_bind_target(
@@ -3450,14 +3416,13 @@ machine decode_manifest_settings(
         slots: @|build_opt|::OptimizationSlots,
         initial: |settings_norm|::EvaluatedBuildSettings
     ) -> DecodedSettings {
-        let decoded: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
-        let outcome: DecodedSettings = match {
-            decoded.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT -> DecodedSettings::Invalid { status: PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT },
-            decoded.status != |build_opt|::OPT_EXTRACT_OK -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_OPTIMIZATION },
-            _ -> {
+        let outcome: DecodedSettings = match |build_opt|::decode(slots) {
+            |build_opt|::OptimizationRequest::DuplicateReport -> DecodedSettings::Invalid { status: PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT },
+            |build_opt|::OptimizationRequest::InvalidState { .. } -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_OPTIMIZATION },
+            |build_opt|::OptimizationRequest::Ready { selections, report_request } -> {
                 mutable settings: |settings_norm|::EvaluatedBuildSettings = initial;
-                settings.optimizations = decoded.selections;
-                DecodedSettings::Ready { settings: settings, report_request: decoded.report_request }
+                settings.optimizations = selections;
+                DecodedSettings::Ready { settings: settings, report_request: report_request }
             }
         };
         outcome
@@ -3532,7 +3497,6 @@ public machine plan_build_manifest(
         manifest.has_invalid_dependency -> fail_plan(out_plan, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
         manifest.has_invalid_bound_target -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
         manifest.has_invalid_root_slot -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
-        manifest.has_invalid_optimization -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
         manifest.text_len > 0x7FFF_FFFF_FFFF_FFFFu64 || manifest.text_len > |dynamic_buffer|::as_slice::<u8>(@manifest_buffers.text_pool).length ->
             fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
         _ -> continue_stage_selection(manifest, manifest_buffers, manifest_relative_path, requested_target_name, request, out_plan, plan_buffers)
