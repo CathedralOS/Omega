@@ -7,7 +7,6 @@ use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
@@ -179,6 +178,29 @@ machine inspect_artifact_manifest_medium(
     inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
+// Safe stack ceilings for pure `reaches none` fallback tiers.
+// Hosted / self-hosted callers supply heap-backed slices via
+// `inspect_artifact_manifest_with_catalog_slices` and
+// `verify_psiart_v4_module_with_catalog_slices`.
+const STACK_LARGE_IDS: u64 = 16384u64;
+const STACK_LARGE_META_BYTES: u64 = 131072u64;
+const STACK_LARGE_GOALS: u64 = 2048u64;
+const STACK_LARGE_MACHINES: u64 = 2048u64;
+const STACK_LARGE_STRUCTURAL_TYPES: u64 = 2048u64;
+const STACK_LARGE_EDGES: u64 = 16384u64;
+const STACK_LARGE_BODY_MACHINES: u64 = 1024u64;
+const STACK_LARGE_BODY_PARAMS: u64 = 2048u64;
+const STACK_LARGE_BODY_OPS: u64 = 2048u64;
+const STACK_LARGE_BODY_ARGS: u64 = 4096u64;
+const STACK_LARGE_BODY_BLOCKS: u64 = 1024u64;
+const STACK_LARGE_BODY_BPARAMS: u64 = 2048u64;
+const STACK_LARGE_BODY_COLD: u64 = 1024u64;
+const STACK_LARGE_RL_PLACES: u64 = 1024u64;
+const STACK_LARGE_RL_FIELDS: u64 = 2048u64;
+const STACK_LARGE_RL_KEYS: u64 = 4096u64;
+const STACK_LARGE_RL_DOMAINS: u64 = 512u64;
+const STACK_LARGE_RL_CLAUSES: u64 = 512u64;
+
 machine inspect_artifact_manifest_large(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
@@ -186,9 +208,9 @@ machine inspect_artifact_manifest_large(
 ) -> ManifestInspection {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    mutable declaration_scratch: [u8; |canonical_publish|::CANONICAL_MAX_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; 8192];
+    mutable ids: [|semantic_prefix|::IdentitySlot; STACK_LARGE_IDS];
+    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
+    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
     inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
@@ -258,6 +280,66 @@ public machine inspect_artifact_manifest_with_slots(
     outcome
 }
 
+// Unbounded caller-supplied catalog-slice variant of `inspect_artifact_manifest_with_slots`.
+public machine inspect_artifact_manifest_with_catalog_slices(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural_cat|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callables|::CallableContractRow],
+    callable_descriptors: @mutable [|callables|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    catalog_machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    workspace: @mutable VerificationState
+) -> ManifestInspection {
+    let inspection: |module_inspection|::ModuleInspection = |module_inspection|::read_summary_with_catalog_slices(
+        artifact_bytes,
+        limits,
+        ids,
+        declaration_scratch,
+        @mutable workspace.inspection.metadata,
+        @mutable workspace.inspection.tables,
+        goals,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts
+    );
+    let outcome: ManifestInspection = match inspection {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
+            mutable manifest: |wire_loading|::TerminalArtifactManifest;
+            match |module_inspection|::derive_manifest(artifact_bytes, @summary, @mutable workspace.digest, @mutable manifest) {
+                true -> ManifestInspection::Inspected { value: manifest },
+                false ->
+                    ManifestInspection::Failed {
+                        reason: |module_inspection|::ModuleInspection::RecordRefusal { reason: |inspection_records|::invalid_sections() }
+                    }
+            }
+        },
+        _ -> ManifestInspection::Failed { reason: inspection }
+    };
+    outcome
+}
+
 machine verify_needs_larger_ids(
     outcome: @|refusals|::ArtifactVerifyOutcome
 ) -> bool8 {
@@ -303,9 +385,9 @@ machine verify_psiart_v4_module_large(
 ) -> |refusals|::ArtifactVerifyOutcome {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
-    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    mutable declaration_scratch: [u8; |canonical_publish|::CANONICAL_MAX_META_BYTES];
-    mutable goals: [|evidence|::GoalLink; 8192];
+    mutable ids: [|semantic_prefix|::IdentitySlot; STACK_LARGE_IDS];
+    mutable declaration_scratch: [u8; STACK_LARGE_META_BYTES];
+    mutable goals: [|evidence|::GoalLink; STACK_LARGE_GOALS];
     verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
@@ -453,6 +535,136 @@ public machine verify_psiart_v4_module_with_machines(
         true,
         workspace
     )
+}
+
+// Unbounded caller-supplied catalog-slice variant avoiding stack-allocated catalog
+// tables for large / self-hosted `BodyInspection::Catalog` verification.
+public machine verify_psiart_v4_module_with_catalog_slices(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural_cat|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callables|::CallableContractRow],
+    callable_descriptors: @mutable [|callables|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callables|::MachineContractSummary],
+    catalog_machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    workspace: @mutable VerificationState
+) -> |refusals|::ArtifactVerifyOutcome {
+    let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, policy.limits);
+    let outcome: |refusals|::ArtifactVerifyOutcome = match decoded.status != |artifact_envelope|::ENV_OK {
+        true ->
+            match |artifact_envelope|::envelope_is_resource_refusal(decoded.status) {
+                true -> |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: decoded.status }
+                    },
+                false -> |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: decoded.status }
+                    }
+            },
+        false ->
+            match decoded.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER {
+                true ->
+                    |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: decoded.slices.marker }
+                    },
+                false ->
+                    match {
+                        !decoded.slices.has_publication ->
+                            |refusals|::ArtifactVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::PublicationSectionRequired
+                            },
+                        policy.require_proof_certificates && decoded.slices.proof_ledger_len == 0 ->
+                            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ProofCertificatesRequired },
+                        decoded.slices.has_debug -> {
+                            let debug_outcome: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_slice(
+                                artifact_bytes,
+                                decoded.slices.debug_start,
+                                decoded.slices.debug_len
+                            );
+                            match debug_outcome {
+                                |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
+                                |refusals|::AspectVerifyOutcome::Admitted ->
+                                    |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection }
+                            }
+                        },
+                        _ -> {
+                            mutable no_machines: [|scalar_inspection|::MachineSummary; 0];
+                            mutable no_params: [|scalar_body|::ScalarValue; 0];
+                            mutable no_ops: [|scalar_body|::ScalarOperation; 0];
+                            mutable no_args: [u64; 0];
+                            mutable no_blocks: [|scalar_body|::ScalarBlock; 0];
+                            mutable no_bparams: [|scalar_body|::ScalarValue; 0];
+                            mutable no_lits: [u8; 0];
+                            mutable no_recs: [|inputs|::Input; 0];
+                            mutable no_proofs: [[u64; 4]; 0];
+                            mutable no_rts: [|scalar_body|::RuntimeIndex; 0];
+                            mutable no_rrs: [|inputs|::RecordResult; 0];
+                            mutable no_types: [u32; 0];
+                            mutable no_graph_rows: [|scope|::GraphMachine; 0];
+                            mutable no_rl_places: [|retained|::Place; 0];
+                            mutable no_rl_fields: [|retained|::Field; 0];
+                            mutable no_rl_keys: [u64; 0];
+                            mutable no_rl_domains: [|retained|::DomainRow; 0];
+                            mutable no_rl_clauses: [|conditions|::Comparison; 0];
+                            verify_decoded_module_in(
+                                artifact_bytes,
+                                policy,
+                                ids,
+                                scalar_invariants,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                unoptimized_behavior,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                boundary_envelopes,
+                                declaration_contracts,
+                                catalog_machines,
+                                descriptor_edges,
+                                native_layouts,
+                                @mutable no_machines[..],
+                                @mutable no_params[..],
+                                @mutable no_ops[..],
+                                @mutable no_args[..],
+                                @mutable no_blocks[..],
+                                @mutable no_bparams[..],
+                                @mutable no_lits[..],
+                                @mutable no_recs[..],
+                                @mutable no_proofs[..],
+                                @mutable no_rts[..],
+                                @mutable no_rrs[..],
+                                declaration_scratch,
+                                goals,
+                                @mutable no_types[..],
+                                @mutable no_graph_rows[..],
+                                @mutable no_rl_places[..],
+                                @mutable no_rl_fields[..],
+                                @mutable no_rl_keys[..],
+                                @mutable no_rl_domains[..],
+                                @mutable no_rl_clauses[..],
+                                false,
+                                workspace,
+                                decoded.slices.marker,
+                                decoded.account
+                            )
+                        }
+                    }
+            }
+    };
+    outcome
 }
 
 machine verify_psiart_v4_module_inner(
@@ -908,20 +1120,20 @@ machine verify_decoded_module_large(
 ) -> |refusals|::ArtifactVerifyOutcome {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    mutable structural_types: [|structural_cat|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; STACK_LARGE_MACHINES];
+    mutable structural_types: [|structural_cat|::StructuralRow; STACK_LARGE_STRUCTURAL_TYPES];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; STACK_LARGE_MACHINES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; STACK_LARGE_MACHINES];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable callable_contracts: [|callables|::CallableContractRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable declaration_contracts: [|callables|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
+    mutable callable_contracts: [|callables|::CallableContractRow; STACK_LARGE_MACHINES];
+    mutable callable_descriptors: [|callables|::MachineDescriptorRow; STACK_LARGE_MACHINES];
+    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; STACK_LARGE_MACHINES];
+    mutable catalog_machines: [|catalog|::MachineEntryRow; STACK_LARGE_MACHINES];
+    mutable descriptor_edges: [u64; STACK_LARGE_EDGES];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; STACK_LARGE_STRUCTURAL_TYPES];
     verify_decoded_module_in(
         artifact_bytes,
         policy,
@@ -1863,10 +2075,10 @@ machine verify_scalar_program_bodies_small(
     cold_frame_guard[0] = artifact_bytes.length;
     mutable local_machines: [|scalar_inspection|::MachineSummary; 512];
     mutable local_params: [|scalar_body|::ScalarValue; 2048];
-    mutable local_ops: [|scalar_body|::ScalarOperation; 8192];
-    mutable local_args: [u64; 16384];
-    mutable local_blocks: [|scalar_body|::ScalarBlock; 2048];
-    mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
+    mutable local_ops: [|scalar_body|::ScalarOperation; 2048];
+    mutable local_args: [u64; 4096];
+    mutable local_blocks: [|scalar_body|::ScalarBlock; 1024];
+    mutable local_bparams: [|scalar_body|::ScalarValue; 2048];
     mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
     mutable local_recs: [|inputs|::Input; 1024];
     mutable local_proofs: [[u64; 4]; 1024];
@@ -1943,24 +2155,24 @@ machine verify_scalar_program_bodies_large(
 ) -> BodyAudit {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
-    mutable local_machines: [|scalar_inspection|::MachineSummary; |catalog|::MAX_MACHINES];
-    mutable local_params: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    mutable local_ops: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    mutable local_args: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
-    mutable local_blocks: [|scalar_body|::ScalarBlock; |scalar_body|::MAX_BLOCKS];
-    mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
+    mutable local_machines: [|scalar_inspection|::MachineSummary; STACK_LARGE_BODY_MACHINES];
+    mutable local_params: [|scalar_body|::ScalarValue; STACK_LARGE_BODY_PARAMS];
+    mutable local_ops: [|scalar_body|::ScalarOperation; STACK_LARGE_BODY_OPS];
+    mutable local_args: [u64; STACK_LARGE_BODY_ARGS];
+    mutable local_blocks: [|scalar_body|::ScalarBlock; STACK_LARGE_BODY_BLOCKS];
+    mutable local_bparams: [|scalar_body|::ScalarValue; STACK_LARGE_BODY_BPARAMS];
     mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
     mutable local_recs: [|inputs|::Input; |inputs|::MAX_INPUTS];
-    mutable local_proofs: [[u64; 4]; |scalar_body|::MAX_COLD_PROOFS];
-    mutable local_rts: [|scalar_body|::RuntimeIndex; |scalar_body|::MAX_COLD_RUNTIME_INDICES];
-    mutable local_rrs: [|inputs|::RecordResult; |scalar_body|::MAX_COLD_RECORD_RESULTS];
+    mutable local_proofs: [[u64; 4]; STACK_LARGE_BODY_COLD];
+    mutable local_rts: [|scalar_body|::RuntimeIndex; STACK_LARGE_BODY_COLD];
+    mutable local_rrs: [|inputs|::RecordResult; STACK_LARGE_BODY_COLD];
     mutable local_types: [u32; 1024];
-    mutable local_graph_rows: [|scope|::GraphMachine; |catalog|::MAX_MACHINES];
-    mutable local_rl_places: [|retained|::Place; 16384];
-    mutable local_rl_fields: [|retained|::Field; 32768];
-    mutable local_rl_keys: [u64; 65536];
-    mutable local_rl_domains: [|retained|::DomainRow; 4096];
-    mutable local_rl_clauses: [|conditions|::Comparison; 4096];
+    mutable local_graph_rows: [|scope|::GraphMachine; STACK_LARGE_BODY_MACHINES];
+    mutable local_rl_places: [|retained|::Place; STACK_LARGE_RL_PLACES];
+    mutable local_rl_fields: [|retained|::Field; STACK_LARGE_RL_FIELDS];
+    mutable local_rl_keys: [u64; STACK_LARGE_RL_KEYS];
+    mutable local_rl_domains: [|retained|::DomainRow; STACK_LARGE_RL_DOMAINS];
+    mutable local_rl_clauses: [|conditions|::Comparison; STACK_LARGE_RL_CLAUSES];
     verify_scalar_program_bodies_in_slice(
         artifact_bytes,
         policy,

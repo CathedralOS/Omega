@@ -35,6 +35,14 @@ use {psi_publication_records}/checked_program_entry.omg;
 use {psi_publication_records}/published_entry.omg;
 use {psi_publication_records}/machine_provenance.omg;
 use {control_graph}/control_graph.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
@@ -571,7 +579,7 @@ public machine test_positive_psiart_v4_modules(
     require_true(host_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
-    mutable host_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable host_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable host_machines: [|scalar_inspection|::MachineSummary; 8];
     mutable host_params: [|scalar_body|::ScalarValue; 32];
     mutable host_ops: [|scalar_body|::ScalarOperation; 64];
@@ -638,7 +646,7 @@ public machine test_positive_psiart_v4_modules(
     // identity storage. It does not ask the native backend to lower bodies.
     mutable catalog_policy: |verify|::PsiVerifyPolicy = host_policy;
     catalog_policy.bodies = |verify|::BodyInspection::Catalog;
-    mutable catalog_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable catalog_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable catalog_decl_scratch: [u8; 4096];
     mutable catalog_goals: [|evidence|::GoalLink; 64];
     let catalog: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
@@ -1742,7 +1750,7 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     let byte_length: u64 = published.written;
     require_true(published.ok && byte_length > 0 && byte_length <= buffers.artifact_bytes.length);
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    mutable cfg_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable cfg_ids: [|semantic_prefix|::IdentitySlot; 1024];
     mutable cfg_machines: [|scalar_inspection|::MachineSummary; 8];
     mutable cfg_params: [|scalar_body|::ScalarValue; 32];
     mutable cfg_ops: [|scalar_body|::ScalarOperation; 64];
@@ -2258,4 +2266,140 @@ public machine test_large_graph_and_folded_scalar_closure(
             }
         };
     }
+}
+
+public machine test_catalog_slice_manifest_and_verify_twins(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    let arith_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19u64, 23u64, true);
+    let arith_length: u64 = arith_pub.written;
+    require_true(arith_pub.ok && arith_length > 64u64 && arith_length <= 16384u64);
+
+    mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable declaration_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; 32];
+    mutable structural_types: [|structural_cat|::StructuralRow; 32];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 32];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 32];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 32];
+    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; 32];
+    mutable callable_contracts: [|callables|::CallableContractRow; 32];
+    mutable callable_descriptors: [|callables|::MachineDescriptorRow; 32];
+    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; 32];
+    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; 32];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; 32];
+    mutable catalog_machines: [|catalog|::MachineEntryRow; 32];
+    mutable descriptor_edges: [u64; 128];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 32];
+
+    // Positive twin: caller-supplied catalog slices inspect manifest and verify catalog cleanly.
+    let manifest: |loading|::TerminalArtifactManifest = match |verify|::inspect_artifact_manifest_with_catalog_slices(
+            @buffers.artifact_bytes[0u64..arith_length],
+            |closed_module|::default_load_limits(),
+            @mutable ids[..],
+            @mutable declaration_scratch[..],
+            @mutable goals[..],
+            @mutable scalar_invariants[..],
+            @mutable structural_types[..],
+            @mutable boundary_machines[..],
+            @mutable calling_abi_signatures[..],
+            @mutable calling_policy_requests[..],
+            @mutable unoptimized_behavior[..],
+            @mutable callable_contracts[..],
+            @mutable callable_descriptors[..],
+            @mutable machine_envelopes[..],
+            @mutable boundary_envelopes[..],
+            @mutable catalog_machines[..],
+            @mutable descriptor_edges[..],
+            @mutable native_layouts[..],
+            @mutable buffers.workspace
+        ) {
+        |verify|::ManifestInspection::Inspected { value } -> value,
+        |verify|::ManifestInspection::Failed { reason as _ } -> {
+            crash Trap;
+        }
+    };
+
+    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    policy.bodies = |verify|::BodyInspection::Catalog;
+    policy.manifest = |verify|::ManifestRequirement::Exact { expected: manifest };
+    let verified_ok: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_catalog_slices(
+        @buffers.artifact_bytes[0u64..arith_length],
+        @policy,
+        @mutable ids[..],
+        @mutable declaration_scratch[..],
+        @mutable goals[..],
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_requests[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        @mutable catalog_machines[..],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        @mutable buffers.workspace
+    );
+    require_true(verified_ok in |refusals|::ArtifactVerifyOutcome::Verified);
+
+    // Negative twin: zero-length catalog machine slice fails closed with `CollectionTooLong` / `CatalogDecodeFailed`.
+    let failed_manifest: |verify|::ManifestInspection = |verify|::inspect_artifact_manifest_with_catalog_slices(
+        @buffers.artifact_bytes[0u64..arith_length],
+        |closed_module|::default_load_limits(),
+        @mutable ids[..],
+        @mutable declaration_scratch[..],
+        @mutable goals[..],
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_requests[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable catalog_machines[..0u64],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        @mutable buffers.workspace
+    );
+    let manifest_refused_cap: bool8 = match failed_manifest {
+        |verify|::ManifestInspection::Failed { reason } -> |module_inspection|::is_collection_capacity_refusal(@reason),
+        |verify|::ManifestInspection::Inspected { value as _ } -> false
+    };
+    require_true(manifest_refused_cap);
+
+    let failed_verify: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_catalog_slices(
+        @buffers.artifact_bytes[0u64..arith_length],
+        @policy,
+        @mutable ids[..],
+        @mutable declaration_scratch[..],
+        @mutable goals[..],
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_requests[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        @mutable catalog_machines[..0u64],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        @mutable buffers.workspace
+    );
+    require_true(failed_verify in |refusals|::ArtifactVerifyOutcome::Refused);
 }

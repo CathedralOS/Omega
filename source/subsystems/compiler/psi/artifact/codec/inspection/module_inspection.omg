@@ -90,6 +90,13 @@ public data ModuleInspection {
 
 public const COLLECTION_TOO_LONG_STATUS: u8 = |codec|::CODEC_ERR_COLLECTION_TOO_LONG;
 
+// Safe stack ceilings for pure `reaches none` fallback tiers. Self-hosted and
+// large callers supply heap-backed slices via `read_summary_with_catalog_slices`
+// or `read_indexed_with_contracts_and_scratch`.
+const STACK_LARGE_MACHINES: u64 = 2048u64;
+const STACK_LARGE_STRUCTURAL_TYPES: u64 = 2048u64;
+const STACK_LARGE_OPERATIONS: u64 = 16384u64;
+
 public machine is_collection_capacity_refusal(
     inspection: @ModuleInspection
 ) -> bool8 {
@@ -233,13 +240,13 @@ machine close_for_execution_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; STACK_LARGE_MACHINES];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; STACK_LARGE_MACHINES];
+    mutable descriptor_edges: [u64; STACK_LARGE_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; STACK_LARGE_STRUCTURAL_TYPES];
     close_module_in_tables(
         artifact,
         layout,
@@ -635,13 +642,13 @@ machine close_read_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; STACK_LARGE_MACHINES];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
+    mutable callable_contracts: [|callable_contract|::CallableContractRow; STACK_LARGE_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; STACK_LARGE_MACHINES];
+    mutable descriptor_edges: [u64; STACK_LARGE_OPERATIONS];
     close_module_in_tables(
         artifact,
         layout,
@@ -1523,19 +1530,19 @@ machine close_summary_indexed_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; STACK_LARGE_MACHINES];
+    mutable structural_types: [|structural|::StructuralRow; STACK_LARGE_STRUCTURAL_TYPES];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; STACK_LARGE_MACHINES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; STACK_LARGE_MACHINES];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
+    mutable callable_contracts: [|callable_contract|::CallableContractRow; STACK_LARGE_MACHINES];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; STACK_LARGE_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
+    mutable machines: [|catalog|::MachineEntryRow; STACK_LARGE_MACHINES];
+    mutable descriptor_edges: [u64; STACK_LARGE_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; STACK_LARGE_STRUCTURAL_TYPES];
     close_module(
         artifact,
         goals,
@@ -1672,6 +1679,104 @@ public machine read_summary_indexed(
                                         scratch_start,
                                         metadata,
                                         tables
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    };
+    outcome
+}
+
+// Unbounded caller-supplied catalog-slice variant of `read_summary_indexed`
+// avoiding stack-allocated catalog tables on large / self-hosted artifacts.
+public machine read_summary_with_catalog_slices(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    goals: @mutable [|evidence|::GoalLink],
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
+) -> ModuleInspection {
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations_and_page(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        goals,
+        @mutable tables.expanded,
+        @mutable tables.evidence_rows[..],
+        @mutable tables.page
+    );
+    let outcome: ModuleInspection = match inspection_records {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let byte_length: u64 = tables.expanded.layout.length;
+            let count: u64 = layout.identity_count;
+            let capacity: u64 = identities.length;
+            match {
+                byte_length > tables.expanded.bytes.length -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                byte_length == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = capacity - count;
+                    match {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            match {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_module(
+                                        bytes,
+                                        goals,
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables,
+                                        scalar_invariants,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        unoptimized_behavior,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machine_envelopes,
+                                        boundary_envelopes,
+                                        machines,
+                                        descriptor_edges,
+                                        native_layouts
                                     )
                             }
                         }
