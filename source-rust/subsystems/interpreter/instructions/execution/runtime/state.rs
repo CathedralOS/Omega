@@ -4,6 +4,7 @@ use super::*;
 
 pub(crate) enum TerminatorFlow {
     Continue,
+    ContinueNoSettle,
     Yield(TerminalExecutionStatus),
 }
 
@@ -143,6 +144,11 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) current: BlockId,
     pub(crate) next_operation: usize, // `0..ops.len()` indexes an operation; `ops.len()` points at the block terminator.
     pub(crate) call_stack: crate::frame_store::Frames<SuspendedCall>,
+    // Deferred `(frame_slot, return_edge, return_units)` entries recorded by
+    // in-place tail-call reuse (`FastBorrowedCall` -> `FastReturnUnit`) so exact
+    // return-edge metering and attribution are preserved without pushing frames.
+    pub(crate) tail_return_edges: arena::IdTable<EdgeId, (u32, EdgeId, u64)>,
+    pub(crate) draining_tail_returns: Option<u32>,
     pub(crate) awaiting_effect: Option<Box<crate::engine::calls::PendingBoundaryCall>>,
     pub(crate) last_park: u64,
     // A prepared child keeps its own control across steps. A caller cannot

@@ -150,6 +150,7 @@ impl TerminalExecution<'_> {
         if self.returning_owned_activation() {
             return self.finish_owned_activation(completed);
         }
+        let finished_slot = u32::try_from(self.call_stack.current()).map_err(|_| malformed())?;
         let Some(mut caller) = self.call_stack.pop() else {
             if completed.destination.is_some() {
                 self.failed_return = Some(FailedReturn {
@@ -191,6 +192,14 @@ impl TerminalExecution<'_> {
         let loan_completions = std::mem::take(&mut caller.loan_completions);
         let expected = self.restore_return_caller(caller);
         self.mark_retired_storage_dirty_if_needed();
+        if self
+            .tail_return_edges
+            .as_slice()
+            .last()
+            .is_some_and(|&(slot, _, _)| slot == finished_slot)
+        {
+            self.draining_tail_returns = Some(finished_slot);
+        }
         if let Err(error) = self.install_return(&mut completed, &expected, &loan_completions) {
             self.failed_return = Some(FailedReturn {
                 _completed: completed,

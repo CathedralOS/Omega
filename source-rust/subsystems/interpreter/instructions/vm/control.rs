@@ -20,7 +20,11 @@ impl CheckedMachine {
         if source.id != code.id
             || source.entry != code.entry_block_id
             || source.blocks.len() != code.blocks.len()
-            || !source.blocks.iter().any(|b| b.id == source.entry)
+            || !source
+                .blocks
+                .get(code.entry_block_idx)
+                .is_some_and(|b| b.id == source.entry)
+            || code.pools.ops.len() != code.pools.op_charge_sites.len()
         {
             return None;
         }
@@ -40,17 +44,36 @@ impl CheckedMachine {
         }
         for (block, lowered) in source.blocks.iter().zip(code.blocks.iter()) {
             let lowered_ops = lowered.ops.slice(&code.pools.ops);
+            let charge_sites = lowered.ops.slice(&code.pools.op_charge_sites);
+            let mut expected_straight_line_units = Some(0u64);
             if block.operations.len() != lowered_ops.len()
-                || !block.operations.iter().zip(lowered_ops).all(|(op, fast)| {
-                    operation(
-                        module,
-                        source,
-                        &expected_loan_completions,
-                        &code.pools,
-                        op,
-                        fast,
-                    )
-                })
+                || block.operations.len() != charge_sites.len()
+                || !block
+                    .operations
+                    .iter()
+                    .zip(lowered_ops)
+                    .zip(charge_sites)
+                    .all(|((op, fast), &(op_id, op_units))| {
+                        expected_straight_line_units =
+                            if fast.is_hot_straight_line() && op_units >= 1 {
+                                expected_straight_line_units
+                                    .and_then(|total| total.checked_add(op_units))
+                            } else {
+                                None
+                            };
+                        op.id == op_id
+                            && terminal_work::WorkSchedule::CURRENT.operation_units(&op.kind)
+                                == op_units
+                            && operation(
+                                module,
+                                source,
+                                &expected_loan_completions,
+                                &code.pools,
+                                op,
+                                fast,
+                            )
+                    })
+                || lowered.straight_line_op_units != expected_straight_line_units
                 || !terminator(source, &code.pools, block, &lowered.terminator)
             {
                 return None;
@@ -570,12 +593,14 @@ fn terminator(
                     _ => false,
                 })
     };
+    let expected_units = terminal_work::WorkSchedule::CURRENT.terminator_units(&block.terminator);
     let edge_ok = |fast: &FastEdge,
                    id: EdgeId,
                    target: BlockId,
                    args: &[ValueId],
                    cleanups: &[terminal_psi::TerminalAffineCleanupAction]| {
         fast.edge == id
+            && fast.edge_units == expected_units
             && fast.target_id == target
             && machine.block_entry_claims.is_empty()
             && machine
@@ -583,6 +608,8 @@ fn terminator(
                 .get(fast.target_block_idx)
                 .is_some_and(|b| b.id == target)
             && arguments(args, fast.arg_slots.slice(&pools.slot_indices))
+            && fast.retire_dense_mask
+                == compute_retire_dense_mask(fast.retire_places.slice(&pools.places))
             && cleanups_ok(cleanups, fast.cleanup_actions)
     };
     let arm_ok = |fast: &FastEdge, arm: &terminal_psi::SuccessorEdge| {
@@ -608,6 +635,8 @@ fn terminator(
             if ScalarSlots::dense_index(*condition) == Some(*cond_slot)
                 && arm_ok(yes, when_true) && arm_ok(no, when_false)),
         F::FastReturnScalar {
+            edge: lowered_edge,
+            edge_units,
             value_slot,
             expected_type,
             cleanup_actions: lowered_cleanups,
@@ -617,15 +646,20 @@ fn terminator(
             (
                 TerminalMachineResult::Scalar(expected),
                 Terminator::Return {
+                    edge,
                     cleanup_actions,
                     value,
                     ..
                 }
-            ) if expected.scalar_type == *expected_type
+            ) if edge == lowered_edge
+                && *edge_units == expected_units
+                && expected.scalar_type == *expected_type
                 && cleanups_ok(cleanup_actions, *lowered_cleanups)
                 && ScalarSlots::dense_index(*value) == Some(*value_slot)
         ),
         F::FastReturnUnit {
+            edge: lowered_edge,
+            edge_units,
             cleanup_actions: lowered_cleanups,
             ..
         } => matches!(
@@ -633,11 +667,17 @@ fn terminator(
             (
                 TerminalMachineResult::Unit,
                 Terminator::ReturnUnit {
-                    cleanup_actions, ..
+                    edge,
+                    cleanup_actions,
+                    ..
                 }
-            ) if cleanups_ok(cleanup_actions, *lowered_cleanups)
+            ) if edge == lowered_edge
+                && *edge_units == expected_units
+                && cleanups_ok(cleanup_actions, *lowered_cleanups)
         ),
         F::FastReturnStructural {
+            edge: lowered_edge,
+            edge_units,
             source,
             expected_type,
             expected_qualifications,
@@ -649,12 +689,15 @@ fn terminator(
             (
                 TerminalMachineResult::Structural(signature),
                 Terminator::ReturnStructural {
+                    edge,
                     source: src,
                     returned_claims,
                     cleanup_actions,
                     ..
                 }
-            ) if src == source
+            ) if edge == lowered_edge
+                && *edge_units == expected_units
+                && src == source
                 && returned_claims.is_empty()
                 && signature.structural_type == *expected_type
                 && signature.qualifications.as_slice()

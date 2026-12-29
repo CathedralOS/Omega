@@ -504,10 +504,16 @@ impl WorkUsage {
 
 /// Charge an external budget after the meter has checked its local quantum and counters.
 pub trait WorkPayment {
+    /// True only when `pay` is guaranteed to succeed with no side effects.
+    const IS_NOOP: bool = false;
+
     fn pay(&self, units: u64) -> Result<(), String>;
 }
 
 impl WorkPayment for () {
+    const IS_NOOP: bool = true;
+
+    #[inline(always)]
     fn pay(&self, _units: u64) -> Result<(), String> {
         Ok(())
     }
@@ -667,6 +673,286 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         )
     }
 
+    #[inline(always)]
+    pub fn charge_verified_operation(
+        &mut self,
+        operation: OperationId,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        if let Some(remaining) = self.work_remaining.as_mut() {
+            let rem = *remaining;
+            if rem < units {
+                return self.charge_exhausted_cold(
+                    WorkChargeSite::Operation(operation),
+                    units,
+                    rem,
+                );
+            }
+            if let Ok(index) = usize::try_from(operation.get() - 1)
+                && let Some(slot) = self.usage.attribution.operations.get_mut(index)
+                && slot.executions > 0
+                && let Some(total_units) = self.usage.total_units.checked_add(units)
+                && let Some(executions) = slot.executions.checked_add(1)
+                && let Some(attributed_units) = slot.units.checked_add(units)
+            {
+                if let Err(reason) = self.payment.pay(units) {
+                    return Err(WorkMeterError::PaymentRefused {
+                        site: WorkChargeSite::Operation(operation),
+                        reason: reason.into(),
+                    });
+                }
+                *slot = WorkAttribution {
+                    executions,
+                    units: attributed_units,
+                };
+                self.usage.total_units = total_units;
+                *remaining = rem - units;
+                return Ok(());
+            }
+        } else if let Ok(index) = usize::try_from(operation.get() - 1)
+            && let Some(slot) = self.usage.attribution.operations.get_mut(index)
+            && slot.executions > 0
+            && let Some(total_units) = self.usage.total_units.checked_add(units)
+            && let Some(executions) = slot.executions.checked_add(1)
+            && let Some(attributed_units) = slot.units.checked_add(units)
+        {
+            if let Err(reason) = self.payment.pay(units) {
+                return Err(WorkMeterError::PaymentRefused {
+                    site: WorkChargeSite::Operation(operation),
+                    reason: reason.into(),
+                });
+            }
+            *slot = WorkAttribution {
+                executions,
+                units: attributed_units,
+            };
+            self.usage.total_units = total_units;
+            return Ok(());
+        }
+        self.charge_verified_cold(WorkChargeSite::Operation(operation), units)
+    }
+
+    #[inline(always)]
+    pub fn charge_verified_edge(&mut self, edge: EdgeId, units: u64) -> Result<(), WorkMeterError> {
+        if let Some(remaining) = self.work_remaining.as_mut() {
+            let rem = *remaining;
+            if rem < units {
+                return self.charge_exhausted_cold(WorkChargeSite::Edge(edge), units, rem);
+            }
+            if let Ok(index) = usize::try_from(edge.get() - 1)
+                && let Some(slot) = self.usage.attribution.edges.get_mut(index)
+                && slot.executions > 0
+                && let Some(total_units) = self.usage.total_units.checked_add(units)
+                && let Some(executions) = slot.executions.checked_add(1)
+                && let Some(attributed_units) = slot.units.checked_add(units)
+            {
+                if let Err(reason) = self.payment.pay(units) {
+                    return Err(WorkMeterError::PaymentRefused {
+                        site: WorkChargeSite::Edge(edge),
+                        reason: reason.into(),
+                    });
+                }
+                *slot = WorkAttribution {
+                    executions,
+                    units: attributed_units,
+                };
+                self.usage.total_units = total_units;
+                *remaining = rem - units;
+                return Ok(());
+            }
+        } else if let Ok(index) = usize::try_from(edge.get() - 1)
+            && let Some(slot) = self.usage.attribution.edges.get_mut(index)
+            && slot.executions > 0
+            && let Some(total_units) = self.usage.total_units.checked_add(units)
+            && let Some(executions) = slot.executions.checked_add(1)
+            && let Some(attributed_units) = slot.units.checked_add(units)
+        {
+            if let Err(reason) = self.payment.pay(units) {
+                return Err(WorkMeterError::PaymentRefused {
+                    site: WorkChargeSite::Edge(edge),
+                    reason: reason.into(),
+                });
+            }
+            *slot = WorkAttribution {
+                executions,
+                units: attributed_units,
+            };
+            self.usage.total_units = total_units;
+            return Ok(());
+        }
+        self.charge_verified_cold(WorkChargeSite::Edge(edge), units)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn charge_exhausted_cold(
+        &self,
+        site: WorkChargeSite,
+        required_units: u64,
+        remaining_units: u64,
+    ) -> Result<(), WorkMeterError> {
+        Err(WorkMeterError::Exhausted(WorkBudgetExhausted {
+            schedule: self.schedule.identity(),
+            site,
+            required_units,
+            remaining_units,
+            work_used: self.usage.total_units,
+        }))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn charge_verified_cold(
+        &mut self,
+        site: WorkChargeSite,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        self.charge(site, units)
+    }
+
+    #[inline(always)]
+    pub fn has_branch_profile(&self) -> bool {
+        self.branches.is_some()
+    }
+
+    /// Maximum work units that may be deferred across straight-line fast blocks
+    /// and edges without risking budget exhaustion, accounting overflow, payment
+    /// refusal, or missed branch profiling.
+    #[inline(always)]
+    pub fn deferred_work_headroom(&self) -> Option<u64> {
+        if !Payment::IS_NOOP || self.branches.is_some() {
+            return None;
+        }
+        let total_room = u64::MAX - self.usage.total_units;
+        Some(match self.work_remaining {
+            Some(remaining) => remaining.min(total_room),
+            None => total_room,
+        })
+    }
+
+    #[inline]
+    pub fn commit_deferred_total(&mut self, units: u64) {
+        self.usage.total_units += units;
+        if let Some(remaining) = &mut self.work_remaining {
+            *remaining -= units;
+        }
+    }
+
+    #[inline]
+    pub fn attribute_deferred_operation(&mut self, operation: OperationId, units: u64, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let added_units = units * count;
+        let raw = operation.get() - 1;
+        if raw < DENSE_SITE_LIMIT as u64 {
+            Self::attribute_deferred_dense(
+                &mut self.usage.attribution.operations,
+                &mut self.usage.attribution.populated,
+                raw as usize,
+                count,
+                added_units,
+            );
+        } else {
+            Self::attribute_deferred_sparse(
+                &mut self.usage.attribution.sparse_ops,
+                &mut self.usage.attribution.populated,
+                operation,
+                count,
+                added_units,
+            );
+        }
+    }
+
+    #[inline]
+    pub fn attribute_deferred_edge(&mut self, edge: EdgeId, units: u64, count: u64) {
+        if count == 0 {
+            return;
+        }
+        let added_units = units * count;
+        let raw = edge.get() - 1;
+        if raw < DENSE_SITE_LIMIT as u64 {
+            Self::attribute_deferred_dense(
+                &mut self.usage.attribution.edges,
+                &mut self.usage.attribution.populated,
+                raw as usize,
+                count,
+                added_units,
+            );
+        } else {
+            Self::attribute_deferred_sparse(
+                &mut self.usage.attribution.sparse_edges,
+                &mut self.usage.attribution.populated,
+                edge,
+                count,
+                added_units,
+            );
+        }
+    }
+
+    #[inline]
+    fn attribute_deferred_dense(
+        slots: &mut Vec<WorkAttribution>,
+        populated: &mut usize,
+        index: usize,
+        count: u64,
+        added_units: u64,
+    ) {
+        if index >= slots.len() {
+            slots.resize(index + 1, WorkAttribution::default());
+        }
+        let slot = &mut slots[index];
+        if slot.executions == 0 {
+            *populated += 1;
+        }
+        slot.executions += count;
+        slot.units += added_units;
+    }
+
+    #[cold]
+    fn attribute_deferred_sparse<Id: Copy + Ord>(
+        entries: &mut Vec<(Id, WorkAttribution)>,
+        populated: &mut usize,
+        id: Id,
+        count: u64,
+        added_units: u64,
+    ) {
+        match entries.binary_search_by_key(&id, |(candidate, _)| *candidate) {
+            Ok(index) => {
+                entries[index].1.executions += count;
+                entries[index].1.units += added_units;
+            }
+            Err(index) => {
+                entries.push((
+                    id,
+                    WorkAttribution {
+                        executions: count,
+                        units: added_units,
+                    },
+                ));
+                entries[index..].rotate_right(1);
+                *populated += 1;
+            }
+        }
+    }
+
+    #[cold]
+    pub fn record_verified_branch(
+        &mut self,
+        program: terminal_psi::TerminalPsiIdentity,
+        machine: MachineId,
+        edge: EdgeId,
+    ) {
+        if let Some(profile) = &mut self.branches
+            && profile.root == program
+            && let Ok(row_index) = profile
+                .rows
+                .binary_search_by_key(&(machine, edge), |row| (row.machine, row.edge))
+        {
+            profile.rows[row_index].executions += 1;
+        }
+    }
+
     #[inline]
     fn charge(&mut self, site: WorkChargeSite, units: u64) -> Result<(), WorkMeterError> {
         if let Some(remaining) = self.work_remaining
@@ -751,53 +1037,55 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         index: usize,
         units: u64,
     ) -> Result<(), WorkMeterError> {
-        if let Some(slot) = slots.get_mut(index) {
-            if slot.executions > 0 {
-                let executions = slot
-                    .executions
-                    .checked_add(1)
-                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
-                let attributed_units = slot
-                    .units
-                    .checked_add(units)
-                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
-                payment
-                    .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused {
-                        site,
-                        reason: reason.into(),
-                    })?;
-                *slot = WorkAttribution {
-                    executions,
-                    units: attributed_units,
-                };
-            } else {
-                payment
-                    .pay(units)
-                    .map_err(|reason| WorkMeterError::PaymentRefused {
-                        site,
-                        reason: reason.into(),
-                    })?;
-                *slot = WorkAttribution {
-                    executions: 1,
-                    units,
-                };
-                *populated += 1;
-            }
-        } else {
+        if let Some(slot) = slots.get_mut(index)
+            && slot.executions > 0
+        {
+            let executions = slot
+                .executions
+                .checked_add(1)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
+            let attributed_units = slot
+                .units
+                .checked_add(units)
+                .ok_or(WorkMeterError::AccountingOverflow(site))?;
             payment
                 .pay(units)
                 .map_err(|reason| WorkMeterError::PaymentRefused {
                     site,
                     reason: reason.into(),
                 })?;
-            slots.resize(index + 1, WorkAttribution::default());
-            slots[index] = WorkAttribution {
-                executions: 1,
-                units,
+            *slot = WorkAttribution {
+                executions,
+                units: attributed_units,
             };
-            *populated += 1;
+            return Ok(());
         }
+        Self::charge_dense_cold(slots, populated, payment, site, index, units)
+    }
+
+    #[cold]
+    fn charge_dense_cold(
+        slots: &mut Vec<WorkAttribution>,
+        populated: &mut usize,
+        payment: &Payment,
+        site: WorkChargeSite,
+        index: usize,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        payment
+            .pay(units)
+            .map_err(|reason| WorkMeterError::PaymentRefused {
+                site,
+                reason: reason.into(),
+            })?;
+        if index >= slots.len() {
+            slots.resize(index + 1, WorkAttribution::default());
+        }
+        slots[index] = WorkAttribution {
+            executions: 1,
+            units,
+        };
+        *populated += 1;
         Ok(())
     }
 
@@ -943,9 +1231,27 @@ pub trait ExecutionMeter: private::Sealed {
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError>;
     fn charge_terminator(&mut self, terminator: &Terminator) -> Result<(), WorkMeterError>;
     fn charge_edge(&mut self, edge: EdgeId, terminator: &Terminator) -> Result<(), WorkMeterError>;
+    fn charge_verified_operation(
+        &mut self,
+        operation: OperationId,
+        units: u64,
+    ) -> Result<(), WorkMeterError>;
+    fn charge_verified_edge(&mut self, edge: EdgeId, units: u64) -> Result<(), WorkMeterError>;
+    fn has_branch_profile(&self) -> bool;
+    fn record_verified_branch(
+        &mut self,
+        program: terminal_psi::TerminalPsiIdentity,
+        machine: MachineId,
+        edge: EdgeId,
+    );
+    fn deferred_work_headroom(&self) -> Option<u64>;
+    fn commit_deferred_total(&mut self, units: u64);
+    fn attribute_deferred_operation(&mut self, operation: OperationId, units: u64, count: u64);
+    fn attribute_deferred_edge(&mut self, edge: EdgeId, units: u64, count: u64);
 }
 
 impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
+    #[inline]
     fn charge_successor(
         &mut self,
         program: terminal_psi::TerminalPsiIdentity,
@@ -954,24 +1260,63 @@ impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
         terminator: &Terminator,
     ) -> Result<(), WorkMeterError> {
         self.charge_edge(edge, terminator)?;
-        if let Some(profile) = &mut self.branches
-            && profile.root == program
-            && let Ok(row_index) = profile
-                .rows
-                .binary_search_by_key(&(machine, edge), |row| (row.machine, row.edge))
-        {
-            profile.rows[row_index].executions += 1;
+        if self.branches.is_some() {
+            self.record_verified_branch(program, machine, edge);
         }
         Ok(())
     }
+    #[inline]
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError> {
         WorkMeter::charge_operation(self, operation)
     }
+    #[inline]
     fn charge_terminator(&mut self, terminator: &Terminator) -> Result<(), WorkMeterError> {
         WorkMeter::charge_terminator(self, terminator)
     }
+    #[inline]
     fn charge_edge(&mut self, edge: EdgeId, terminator: &Terminator) -> Result<(), WorkMeterError> {
         WorkMeter::charge_edge(self, edge, terminator)
+    }
+    #[inline(always)]
+    fn charge_verified_operation(
+        &mut self,
+        operation: OperationId,
+        units: u64,
+    ) -> Result<(), WorkMeterError> {
+        WorkMeter::charge_verified_operation(self, operation, units)
+    }
+    #[inline(always)]
+    fn charge_verified_edge(&mut self, edge: EdgeId, units: u64) -> Result<(), WorkMeterError> {
+        WorkMeter::charge_verified_edge(self, edge, units)
+    }
+    #[inline(always)]
+    fn has_branch_profile(&self) -> bool {
+        WorkMeter::has_branch_profile(self)
+    }
+    #[inline]
+    fn record_verified_branch(
+        &mut self,
+        program: terminal_psi::TerminalPsiIdentity,
+        machine: MachineId,
+        edge: EdgeId,
+    ) {
+        WorkMeter::record_verified_branch(self, program, machine, edge);
+    }
+    #[inline(always)]
+    fn deferred_work_headroom(&self) -> Option<u64> {
+        WorkMeter::deferred_work_headroom(self)
+    }
+    #[inline]
+    fn commit_deferred_total(&mut self, units: u64) {
+        WorkMeter::commit_deferred_total(self, units);
+    }
+    #[inline]
+    fn attribute_deferred_operation(&mut self, operation: OperationId, units: u64, count: u64) {
+        WorkMeter::attribute_deferred_operation(self, operation, units, count);
+    }
+    #[inline]
+    fn attribute_deferred_edge(&mut self, edge: EdgeId, units: u64, count: u64) {
+        WorkMeter::attribute_deferred_edge(self, edge, units, count);
     }
 }
 

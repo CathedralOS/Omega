@@ -304,6 +304,8 @@ fn vm_checks_the_call_and_continuation_even_on_a_recursive_edge() {
     reject(|code| {
         let blocks = std::sync::Arc::get_mut(&mut code.blocks).unwrap();
         blocks[0].terminator = CompiledTerminator::FastReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            edge_units: 1,
             has_primitive_locals: false,
             cleanup_actions: VmPoolRange::EMPTY,
         }
@@ -383,30 +385,26 @@ fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids()
 #[test]
 fn fast_array_table_reuses_slots_across_version_turnover() {
     let mut table = FastArrayTable::default();
-    let field_a = (1, u64::MAX - 1);
-    let field_b = (u32::MAX, 2);
-    let val_one = TerminalScalarValue::Integer {
-        scalar_type: u64_ty(),
-        value: IntegerValue::Unsigned(11),
-    };
-    let val_two = TerminalScalarValue::Integer {
-        scalar_type: u64_ty(),
-        value: IntegerValue::Unsigned(22),
-    };
-    table.set(1, 100, field_a, val_one.clone());
-    table.set(1, 100, field_b, val_two.clone());
-    assert_eq!(table.get(1, 100, field_a), Some(&val_one));
-    assert_eq!(table.get(1, 100, field_b), Some(&val_two));
-    let capacity = table.cells.capacity();
+    let dense_field = 1u32;
+    let sparse_field = u32::MAX;
+    table.set(1, 100, dense_field, 26, 5, (0, 11));
+    table.set(1, 100, dense_field, 26, 25, (1, 22));
+    table.set(1, 100, sparse_field, 100, 2, (2, 33));
+    assert_eq!(table.get(1, 100, dense_field, 5), Some((0, 11)));
+    assert_eq!(table.get(1, 100, dense_field, 25), Some((1, 22)));
+    assert_eq!(table.get(1, 100, sparse_field, 2), Some((2, 33)));
+    let capacity = table.slots.capacity();
 
-    table.set(2, 100, (field_b.0, 1), val_one.clone());
-    assert_eq!(table.cells.capacity(), capacity);
-    assert_eq!(table.get(2, 100, field_a), None);
-    assert_eq!(table.get(2, 100, field_b), None);
-    assert_eq!(table.get(2, 100, (field_b.0, 1)), Some(&val_one));
-    table.set(2, 101, field_b, val_two.clone());
-    assert_eq!(table.get(2, 101, (field_b.0, 1)), None);
-    assert_eq!(table.get(2, 101, field_b), Some(&val_two));
+    table.set(2, 100, dense_field, 26, 1, (3, 44));
+    assert_eq!(table.slots.capacity(), capacity);
+    assert_eq!(table.get(2, 100, dense_field, 5), None);
+    assert_eq!(table.get(2, 100, dense_field, 25), None);
+    assert_eq!(table.get(2, 100, sparse_field, 2), None);
+    assert_eq!(table.get(2, 100, dense_field, 1), Some((3, 44)));
+
+    table.set(2, 101, sparse_field, 100, 2, (4, 55));
+    assert_eq!(table.get(2, 101, dense_field, 1), None);
+    assert_eq!(table.get(2, 101, sparse_field, 2), Some((4, 55)));
 }
 
 #[test]
@@ -597,15 +595,9 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
             };
             execution.values.insert(loop_a.id, integer(10)).unwrap();
             execution.values.insert(loop_b.id, integer(30)).unwrap();
-            let terminator = &module.machines[0].blocks[1].terminator;
             let mut exhausted = WorkMeter::with_budget(0);
             let denied = execution
-                .try_execute_fast_edge(
-                    when_true,
-                    &compiled_machine.pools,
-                    terminator,
-                    &mut exhausted,
-                )
+                .try_execute_fast_edge(when_true, &compiled_machine.pools, &mut exhausted)
                 .unwrap();
             assert!(matches!(
                 denied,
@@ -615,12 +607,7 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
             let mut meter = WorkMeter::with_budget(1000);
             for expected in [30, 10, 30] {
                 let flow = execution
-                    .try_execute_fast_edge(
-                        when_true,
-                        &compiled_machine.pools,
-                        terminator,
-                        &mut meter,
-                    )
+                    .try_execute_fast_edge(when_true, &compiled_machine.pools, &mut meter)
                     .unwrap();
                 assert!(matches!(
                     flow,
@@ -2043,9 +2030,15 @@ fn wide_scalar_frames_preserve_caller_values_across_denied_returns() {
             );
         }
         let mut exhausted = WorkMeter::with_budget(0);
+        let Terminator::Return {
+            edge: return_edge, ..
+        } = terminator
+        else {
+            panic!("expected Return terminator");
+        };
         let returned = Some((15, ScalarType::Integer(u64_ty())));
         let denied = execution
-            .try_execute_fast_return(returned, false, &[], &[], &terminator, &mut exhausted)
+            .try_execute_fast_return(return_edge, 1, returned, false, &[], &[], &mut exhausted)
             .unwrap();
         assert!(matches!(
             denied,
@@ -2054,7 +2047,7 @@ fn wide_scalar_frames_preserve_caller_values_across_denied_returns() {
         assert_eq!(execution.values.get_dense(15), Some(&integer(seed)));
         let mut meter = WorkMeter::with_budget(1000);
         execution
-            .try_execute_fast_return(returned, false, &[], &[], &terminator, &mut meter)
+            .try_execute_fast_return(return_edge, 1, returned, false, &[], &[], &mut meter)
             .unwrap()
             .unwrap();
         assert_eq!(execution.values.get(&destination), Some(&integer(seed)));
@@ -2124,8 +2117,14 @@ fn wide_round_trip() {
                 .enter_scalar_frame(callee, std::hint::black_box(&[0; 16]), None)
                 .unwrap()
                 .unwrap();
+            let Terminator::ReturnUnit {
+                edge: return_edge, ..
+            } = terminator
+            else {
+                panic!("expected ReturnUnit terminator");
+            };
             execution
-                .try_execute_fast_return(None, false, &[], &[], &terminator, &mut meter)
+                .try_execute_fast_return(return_edge, 1, None, false, &[], &[], &mut meter)
                 .unwrap()
                 .unwrap();
             // Consume the frame notifications normally drained by storage transfer.
@@ -2145,4 +2144,652 @@ fn wide_round_trip() {
             after.2 - before.2
         );
     }
+}
+
+fn run_module_with_quantum(
+    module: &terminal_psi::TerminalModule,
+    quantum: u64,
+) -> (
+    Result<TerminalExecutionResult, TerminalInterpretError>,
+    terminal_work::WorkUsage,
+) {
+    let program = Arc::new(AdmittedTerminalProgram::new(
+        terminal_codec::TerminalExecutionIdentity::portable(
+            terminal_codec::terminal_psi_identity(module).unwrap(),
+        ),
+        Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+            module.clone(),
+        )),
+        None,
+        None,
+    ));
+    let mut execution =
+        TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+            .unwrap();
+    let mut meter = WorkMeter::with_budget(quantum);
+    let mut handler = RejectingHandler;
+    loop {
+        match execution.resume(&mut meter, &mut handler) {
+            Ok(TerminalExecutionStatus::Complete(result)) => {
+                return (Ok(result), meter.into_usage());
+            }
+            Ok(TerminalExecutionStatus::SponsorExhausted(_)) => {
+                meter.replenish(quantum).unwrap();
+            }
+            Ok(other) => panic!("unexpected non-complete status: {other:?}"),
+            Err(error) => return (Err(error), meter.into_usage()),
+        }
+    }
+}
+
+#[test]
+fn straight_line_deferred_loop_matches_single_step_work_usage_and_trap() {
+    let build_loop_module = |initial: u64, limit: u64, step: u64| {
+        let mut module = (**empty_program().catalogs).clone();
+        let entry = BlockId::new(1).unwrap();
+        let loop_head = BlockId::new(2).unwrap();
+        let loop_body = BlockId::new(3).unwrap();
+        let done_block = BlockId::new(4).unwrap();
+        let init_val = val_decl(1);
+        let cur_val = val_decl(2);
+        let lim_val = val_decl(3);
+        let cond_val = ValueDeclaration {
+            id: ValueId::new(4).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: Default::default(),
+        };
+        let step_val = val_decl(5);
+        let next_val = val_decl(6);
+        let done_val = val_decl(7);
+        let overflow_obligation = ObligationId::new(9).unwrap();
+
+        let machine = &mut module.machines[0];
+        machine.contract.result = TerminalMachineResult::Scalar(done_val);
+        machine.entry = entry;
+        machine.blocks = vec![
+            Block {
+                id: entry,
+                parameters: Default::default(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Default::default(),
+                operations: vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(init_val),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(u128::from(initial)),
+                    },
+                )]
+                .into(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: loop_head,
+                    arguments: vec![init_val.id].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: loop_head,
+                parameters: vec![cur_val].into(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Default::default(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(2).unwrap(),
+                        OperationResult::Scalar(lim_val),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(u128::from(limit)),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(3).unwrap(),
+                        OperationResult::Scalar(cond_val),
+                        OperationKind::IntegerLessThan {
+                            left: cur_val.id,
+                            right: lim_val.id,
+                        },
+                    ),
+                ]
+                .into(),
+                terminator: Terminator::Conditional {
+                    condition: cond_val.id,
+                    when_true: terminal_psi::SuccessorEdge {
+                        edge: EdgeId::new(2).unwrap(),
+                        target: loop_body,
+                        arguments: Vec::new().into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        structural_arguments: Vec::new().into(),
+                        cleanup_actions: Vec::new().into(),
+                    }
+                    .into(),
+                    when_false: terminal_psi::SuccessorEdge {
+                        edge: EdgeId::new(3).unwrap(),
+                        target: done_block,
+                        arguments: vec![cur_val.id].into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        structural_arguments: Vec::new().into(),
+                        cleanup_actions: Vec::new().into(),
+                    }
+                    .into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: loop_body,
+                parameters: Default::default(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Default::default(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(4).unwrap(),
+                        OperationResult::Scalar(step_val),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(u128::from(step)),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(5).unwrap(),
+                        OperationResult::Scalar(next_val),
+                        OperationKind::ExactIntegerAdd {
+                            left: cur_val.id,
+                            right: step_val.id,
+                            obligation: overflow_obligation,
+                        },
+                    ),
+                ]
+                .into(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(4).unwrap(),
+                    target: loop_head,
+                    arguments: vec![next_val.id].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: done_block,
+                parameters: vec![done_val].into(),
+                erased_scalar_formals: Vec::new().into(),
+                erased_proof_formals: Vec::new().into(),
+                structural_parameters: Default::default(),
+                operations: Vec::new().into(),
+                terminator: Terminator::Return {
+                    edge: EdgeId::new(5).unwrap(),
+                    value: done_val.id,
+                    cleanup_actions: Vec::new().into(),
+                },
+                assembly_exit: None,
+            },
+        ]
+        .into();
+        (module, overflow_obligation)
+    };
+
+    // Positive twin: deferred loop execution matches 1-unit-per-quantum execution bit-for-bit.
+    let (ok_module, _) = build_loop_module(0, 25, 1);
+    let (fast_res, fast_usage) = run_module_with_quantum(&ok_module, 100_000);
+    let (step_res, step_usage) = run_module_with_quantum(&ok_module, 1);
+    assert_eq!(
+        fast_res.unwrap(),
+        TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: u64_ty(),
+            value: IntegerValue::Unsigned(25),
+        })
+    );
+    assert_eq!(
+        step_res.unwrap(),
+        TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+            scalar_type: u64_ty(),
+            value: IntegerValue::Unsigned(25),
+        })
+    );
+    assert_eq!(fast_usage, step_usage);
+    assert_eq!(
+        fast_usage.attribution().iter().collect::<Vec<_>>(),
+        step_usage.attribution().iter().collect::<Vec<_>>()
+    );
+
+    // Negative twin: mid-block ExactIntegerAdd overflow charges exact prefix [0..=pc].
+    let (trap_module, obligation) = build_loop_module(u64::MAX - 1, u64::MAX, 5);
+    let (fast_trap, fast_trap_usage) = run_module_with_quantum(&trap_module, 100_000);
+    let (step_trap, step_trap_usage) = run_module_with_quantum(&trap_module, 1);
+    assert!(
+        matches!(
+            &fast_trap,
+            Err(TerminalInterpretError::ExecutionSite {
+                block,
+                operation: Some(op_id),
+                cause,
+                ..
+            }) if *block == BlockId::new(3).unwrap()
+                && *op_id == OperationId::new(5).unwrap()
+                && matches!(
+                    cause.as_ref(),
+                    TerminalInterpretError::ScalarObligationViolated { obligation: ob } if *ob == obligation
+                )
+        ),
+        "unexpected fast_trap: {fast_trap:?}"
+    );
+    assert!(
+        matches!(
+            &step_trap,
+            Err(TerminalInterpretError::ExecutionSite {
+                block,
+                operation: Some(op_id),
+                cause,
+                ..
+            }) if *block == BlockId::new(3).unwrap()
+                && *op_id == OperationId::new(5).unwrap()
+                && matches!(
+                    cause.as_ref(),
+                    TerminalInterpretError::ScalarObligationViolated { obligation: ob } if *ob == obligation
+                )
+        ),
+        "unexpected step_trap: {step_trap:?}"
+    );
+    assert_eq!(fast_trap_usage, step_trap_usage);
+    assert_eq!(
+        fast_trap_usage.attribution().iter().collect::<Vec<_>>(),
+        step_trap_usage.attribution().iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn tail_borrowed_call_preserves_lifo_return_metering_and_budget_resume() {
+    let mut module = (**empty_program().catalogs).clone();
+    let box_type_id = StructuralTypeId::new(1).unwrap();
+    let count_identity = terminal_psi::TerminalIdentityIndex(1);
+    let count_field = StructuralFieldId::new(1).unwrap();
+    module
+        .types
+        .structural_types
+        .push(terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: box_type_id,
+            identity: Default::default(),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: count_field,
+                    identity: count_identity,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(
+                        u64_ty(),
+                    )),
+                    storage: None,
+                }],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+
+    // Tail-recursive machine (id=2): mutates borrowed record `box.count += 1` `n` times via tail self-call.
+    let step_id = MachineId::new(2).unwrap();
+    let step_entry = BlockId::new(1).unwrap();
+    let step_recurse = BlockId::new(2).unwrap();
+    let step_done = BlockId::new(3).unwrap();
+    let step_box_place = PlaceId::new(1).unwrap();
+    let step_n = val_decl(1);
+    let step_zero = val_decl(2);
+    let step_is_zero = ValueDeclaration {
+        id: ValueId::new(3).unwrap(),
+        scalar_type: ScalarType::Boolean,
+        qualifications: Default::default(),
+    };
+    let step_cur = val_decl(4);
+    let step_one = val_decl(5);
+    let step_next_count = val_decl(6);
+    let step_next_n = val_decl(7);
+
+    let mut step_machine = module.machines[0].clone();
+    step_machine.id = step_id;
+    step_machine.contract.parameters = vec![step_n];
+    step_machine.contract.structural_parameters =
+        vec![terminal_psi::StructuralParameterDeclaration {
+            position: 0,
+            place: step_box_place,
+            structural_type: box_type_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::MutableBorrow,
+            qualifications: Vec::new().into(),
+            additional_input_qualifications: Vec::new().into(),
+            projected_qualifications: Vec::new().into(),
+        }];
+    step_machine.contract.result = TerminalMachineResult::Unit;
+    step_machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
+        id: step_box_place,
+        kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
+    }]
+    .into();
+    step_machine.entry = step_entry;
+    step_machine.blocks = vec![
+        Block {
+            id: step_entry,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(10).unwrap(),
+                    OperationResult::Scalar(step_zero),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(0),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(11).unwrap(),
+                    OperationResult::Scalar(step_is_zero),
+                    OperationKind::IntegerEqual {
+                        left: step_n.id,
+                        right: step_zero.id,
+                    },
+                ),
+            ]
+            .into(),
+            terminator: Terminator::Conditional {
+                condition: step_is_zero.id,
+                when_true: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(10).unwrap(),
+                    target: step_done,
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
+                when_false: terminal_psi::SuccessorEdge {
+                    edge: EdgeId::new(11).unwrap(),
+                    target: step_recurse,
+                    arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
+            },
+            assembly_exit: None,
+        },
+        Block {
+            id: step_recurse,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(12).unwrap(),
+                    OperationResult::Scalar(step_cur),
+                    OperationKind::ScalarStructuralField {
+                        source: step_box_place,
+                        path: Vec::new(),
+                        field: count_field,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(13).unwrap(),
+                    OperationResult::Scalar(step_one),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(14).unwrap(),
+                    OperationResult::Scalar(step_next_count),
+                    OperationKind::WrappingIntegerAdd {
+                        left: step_cur.id,
+                        right: step_one.id,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(15).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::StructuralScalarFieldStore {
+                        destination: step_box_place,
+                        path: Vec::new(),
+                        field: count_field,
+                        value: step_next_count.id,
+                        range_obligation: None,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(16).unwrap(),
+                    OperationResult::Scalar(step_next_n),
+                    OperationKind::WrappingIntegerSubtract {
+                        left: step_n.id,
+                        right: step_one.id,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(17).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::CallUnit {
+                        callee: step_id,
+                        arguments: vec![step_next_n.id].into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        structural_arguments: vec![terminal_psi::StructuralArgument {
+                            place: step_box_place,
+                            path: Vec::new().into(),
+                            access: StructuralAccess::MutableBorrow,
+                        }]
+                        .into(),
+                        claim_transfers: Vec::new().into(),
+                        requirement_obligations: Vec::new().into(),
+                        crash_continuations: Vec::new().into(),
+                    },
+                ),
+            ]
+            .into(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(12).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+            assembly_exit: None,
+        },
+        Block {
+            id: step_done,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: Vec::new().into(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(13).unwrap(),
+                cleanup_actions: Vec::new().into(),
+            },
+            assembly_exit: None,
+        },
+    ]
+    .into();
+    module.machines.push(step_machine);
+
+    // Caller (id=1): creates record `{ count: 0 }`, calls `step(box, 12)`, returns `box.count`.
+    let root_box_place = PlaceId::new(1).unwrap();
+    let root_zero = val_decl(1);
+    let root_iters = val_decl(2);
+    let root_out = val_decl(3);
+    let root = &mut module.machines[0];
+    root.contract.result = TerminalMachineResult::Scalar(root_out);
+    root.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
+        id: root_box_place,
+        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(3).unwrap(),
+            structural_type: box_type_id,
+        },
+    }]
+    .into();
+    root.blocks = vec![Block {
+        id: BlockId::new(1).unwrap(),
+        parameters: Default::default(),
+        erased_scalar_formals: Vec::new().into(),
+        erased_proof_formals: Vec::new().into(),
+        structural_parameters: Default::default(),
+        operations: vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(root_zero),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(0),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(root_iters),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(12),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Structural(terminal_psi::SlabItem::new(
+                    terminal_psi::StructuralOperationResult {
+                        place: root_box_place,
+                        structural_type: box_type_id,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new().into(),
+                        additional_input_qualifications: Vec::new().into(),
+                        projected_qualifications: Vec::new().into(),
+                        qualification_establishments: Vec::new().into(),
+                        claims: Vec::new().into(),
+                    },
+                )),
+                OperationKind::EstablishRecord {
+                    fields: vec![terminal_psi::RecordFieldInitializer {
+                        field: count_field,
+                        value: terminal_psi::RecordFieldValue::Scalar {
+                            value: root_zero.id,
+                            range_obligation: None,
+                        },
+                    }],
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: step_id,
+                    arguments: vec![root_iters.id].into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    structural_arguments: vec![terminal_psi::StructuralArgument {
+                        place: root_box_place,
+                        path: Vec::new().into(),
+                        access: StructuralAccess::MutableBorrow,
+                    }]
+                    .into(),
+                    claim_transfers: Vec::new().into(),
+                    requirement_obligations: Vec::new().into(),
+                    crash_continuations: Vec::new().into(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(5).unwrap(),
+                OperationResult::Scalar(root_out),
+                OperationKind::ScalarStructuralField {
+                    source: root_box_place,
+                    path: Vec::new(),
+                    field: count_field,
+                },
+            ),
+        ]
+        .into(),
+        terminator: Terminator::Return {
+            edge: EdgeId::new(1).unwrap(),
+            value: root_out.id,
+            cleanup_actions: Vec::new().into(),
+        },
+        assembly_exit: None,
+    }]
+    .into();
+
+    let (fast_res, fast_usage) = run_module_with_quantum(&module, 100_000);
+    let (step_res, step_usage) = run_module_with_quantum(&module, 1);
+    let expected = TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+        scalar_type: u64_ty(),
+        value: IntegerValue::Unsigned(12),
+    });
+    assert_eq!(fast_res.unwrap(), expected);
+    assert_eq!(step_res.unwrap(), expected);
+    assert_eq!(fast_usage, step_usage);
+    // All 12 deferred tail-return edges (`EdgeId(12)`) must be charged exactly once each!
+    assert_eq!(
+        fast_usage
+            .at(terminal_work::WorkChargeSite::Edge(
+                EdgeId::new(12).unwrap()
+            ))
+            .unwrap()
+            .executions(),
+        12
+    );
+    assert_eq!(
+        fast_usage.attribution().iter().collect::<Vec<_>>(),
+        step_usage.attribution().iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn retire_dense_mask_and_integer_fast_fixed_tag_invariants() {
+    let p1 = PlaceId::new(1).unwrap();
+    let p65 = PlaceId::new(65).unwrap();
+    let p256 = PlaceId::new(256).unwrap();
+    let p257 = PlaceId::new(257).unwrap();
+
+    let mask = compute_retire_dense_mask(&[p1, p65, p256]).expect("within 1..=256");
+    assert_eq!(mask, [1u64, 1u64, 0u64, 1u64 << 63]);
+    assert_eq!(compute_retire_dense_mask(&[p1, p257]), None);
+
+    let mut rows: crate::storage::runtime_rows::DensePlaceRows<u32> =
+        crate::storage::runtime_rows::DensePlaceRows::new(None);
+    assert!(!rows.intersects_dense_mask(mask));
+    rows.insert(PlaceId::new(2).unwrap(), 10).unwrap();
+    assert!(!rows.intersects_dense_mask(mask));
+    rows.insert(p65, 20).unwrap();
+    assert!(rows.intersects_dense_mask(mask));
+    rows.remove(&p65);
+    assert!(!rows.intersects_dense_mask(mask));
+
+    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let u64_ty_val = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let addr_ty = IntegerType::address(64).unwrap();
+    let unbounded_ty = IntegerType::unbounded(IntegerSign::Signed);
+    let param_ty = IntegerType::parameterized(
+        IntegerSign::Unsigned,
+        semantic_vocabulary::WidthParameter {
+            owner: MachineId::new(1).unwrap(),
+            value: ValueId::new(1).unwrap(),
+        },
+    );
+    assert_eq!(i32_ty.fast_fixed_tag(), 32);
+    assert_eq!(i64_ty.fast_fixed_tag(), 64);
+    assert_eq!(u32_ty.fast_fixed_tag(), 0x1_0020);
+    assert_eq!(u64_ty_val.fast_fixed_tag(), 0x1_0040);
+    assert_ne!(i32_ty.fast_fixed_tag(), u32_ty.fast_fixed_tag());
+    assert_eq!(addr_ty.fast_fixed_tag(), 0);
+    assert_eq!(unbounded_ty.fast_fixed_tag(), 0);
+    assert_eq!(param_ty.fast_fixed_tag(), 0);
 }

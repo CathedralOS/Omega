@@ -154,6 +154,7 @@ impl LocalStructuralIdentities {
         !self.next.is_some_and(|next| identity >= next) && !self.is_reserved(identity)
     }
 
+    #[inline(always)]
     pub(crate) fn cursor(&self) -> Option<u64> {
         self.next
     }

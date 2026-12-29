@@ -534,3 +534,107 @@ fn value_id(raw: u64) -> ValueId {
 fn place_id(raw: u64) -> PlaceId {
     PlaceId::new(raw).unwrap()
 }
+
+#[test]
+fn verified_and_deferred_metering_match_reference_usage_for_dense_and_sparse_sites() {
+    let dense_op = operation_id(3);
+    let sparse_op = operation_id(100_005);
+    let dense_edge = edge_id(2);
+    let sparse_edge = edge_id(90_001);
+
+    let mut reference = WorkMeter::with_budget(50);
+    let mut verified = WorkMeter::with_budget(50);
+    let mut deferred = WorkMeter::with_budget(50);
+
+    let mut op_dense = operation();
+    op_dense.id = dense_op;
+    let mut op_sparse = operation();
+    op_sparse.id = sparse_op;
+    let jump_dense = Terminator::Jump {
+        edge: dense_edge,
+        target: semantic_vocabulary::BlockId::new(1).unwrap(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
+    };
+    let jump_sparse = Terminator::Jump {
+        edge: sparse_edge,
+        target: semantic_vocabulary::BlockId::new(1).unwrap(),
+        arguments: Vec::new().into(),
+        erased_arguments: Vec::new().into(),
+        erased_proof_arguments: Vec::new().into(),
+        structural_arguments: Vec::new().into(),
+        cleanup_actions: Vec::new().into(),
+    };
+
+    for _ in 0..4 {
+        reference.charge_operation(&op_dense).unwrap();
+        reference.charge_operation(&op_sparse).unwrap();
+        reference.charge_terminator(&jump_dense).unwrap();
+        reference.charge_terminator(&jump_sparse).unwrap();
+
+        verified.charge_verified_operation(dense_op, 1).unwrap();
+        verified.charge_verified_operation(sparse_op, 1).unwrap();
+        verified.charge_verified_edge(dense_edge, 1).unwrap();
+        verified.charge_verified_edge(sparse_edge, 1).unwrap();
+    }
+
+    assert_eq!(deferred.deferred_work_headroom(), Some(50));
+    deferred.commit_deferred_total(16);
+    deferred.attribute_deferred_operation(dense_op, 1, 4);
+    deferred.attribute_deferred_operation(sparse_op, 1, 4);
+    deferred.attribute_deferred_edge(dense_edge, 1, 4);
+    deferred.attribute_deferred_edge(sparse_edge, 1, 4);
+
+    assert_eq!(verified.work_remaining(), reference.work_remaining());
+    assert_eq!(deferred.work_remaining(), reference.work_remaining());
+    assert_eq!(verified.usage(), reference.usage());
+    assert_eq!(deferred.usage(), reference.usage());
+    assert_eq!(
+        deferred.usage().attribution().iter().collect::<Vec<_>>(),
+        reference.usage().attribution().iter().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn deferred_headroom_disabled_for_custom_payment_and_verified_enforces_limits() {
+    struct RefusingPayment;
+    impl terminal_work::WorkPayment for RefusingPayment {
+        fn pay(&self, _units: u64) -> Result<(), String> {
+            Err("denied".to_string())
+        }
+    }
+
+    let mut custom = WorkMeter::with_payment(RefusingPayment, Some(10));
+    assert_eq!(custom.deferred_work_headroom(), None);
+    let refused = custom.charge_verified_operation(operation_id(1), 1);
+    assert!(matches!(
+        refused,
+        Err(WorkMeterError::PaymentRefused {
+            site: WorkChargeSite::Operation(id),
+            ..
+        }) if id == operation_id(1)
+    ));
+    assert_eq!(custom.usage().total_units(), 0);
+    assert_eq!(custom.work_remaining(), Some(10));
+
+    let mut bounded = WorkMeter::with_budget(1);
+    bounded
+        .charge_verified_operation(operation_id(2), 1)
+        .unwrap();
+    let exhausted = bounded.charge_verified_edge(edge_id(7), 1);
+    assert_eq!(
+        exhausted,
+        Err(WorkMeterError::Exhausted(WorkBudgetExhausted {
+            schedule: WorkSchedule::CURRENT.identity(),
+            site: WorkChargeSite::Edge(edge_id(7)),
+            required_units: 1,
+            remaining_units: 0,
+            work_used: 1,
+        }))
+    );
+    assert_eq!(bounded.usage().total_units(), 1);
+    assert_eq!(bounded.usage().at(WorkChargeSite::Edge(edge_id(7))), None);
+}

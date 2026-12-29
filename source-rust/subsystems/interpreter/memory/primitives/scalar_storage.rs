@@ -350,15 +350,89 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn version(&self) -> u64 {
         self.version
     }
+    #[inline(always)]
+    pub(crate) fn get_local_at(
+        &self,
+        chunk_index: u32,
+        entry_index: u32,
+    ) -> Option<&TerminalScalarValue> {
+        match self.rows.get_at(chunk_index, entry_index)? {
+            ScalarCell::Local(value) => Some(value),
+            ScalarCell::Resident { .. } => None,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn write_local_int_at(
+        &mut self,
+        chunk_index: u32,
+        entry_index: u32,
+        scalar_type: semantic_vocabulary::IntegerType,
+        value: semantic_vocabulary::IntegerValue,
+    ) -> bool {
+        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut_at(chunk_index, entry_index) {
+            if let TerminalScalarValue::Integer {
+                scalar_type: existing_ty,
+                value: existing_val,
+            } = stored
+            {
+                *existing_ty = scalar_type;
+                *existing_val = value;
+            } else {
+                *stored = TerminalScalarValue::Integer { scalar_type, value };
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn write_local_bool_at(
+        &mut self,
+        chunk_index: u32,
+        entry_index: u32,
+        value: bool,
+        width: semantic_vocabulary::BooleanWidth,
+    ) -> bool {
+        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut_at(chunk_index, entry_index) {
+            if let TerminalScalarValue::BooleanBits(existing_val, existing_width) = stored {
+                *existing_val = value;
+                *existing_width = width;
+            } else {
+                *stored = TerminalScalarValue::BooleanBits(value, width);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     #[inline]
-    pub(crate) fn write_local_in_place(&mut self, key: &Key, value: TerminalScalarValue) -> bool {
-        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut(key) {
+    pub(crate) fn write_local_at(
+        &mut self,
+        chunk_index: u32,
+        entry_index: u32,
+        value: TerminalScalarValue,
+    ) -> bool {
+        if let Some(ScalarCell::Local(stored)) = self.rows.get_mut_at(chunk_index, entry_index) {
             *stored = value;
             true
         } else {
             false
         }
     }
+
+    #[inline]
+    pub(crate) fn find_local_index(&self, key: &Key) -> Option<(u32, u32)> {
+        let (chunk_index, entry_index) = self.rows.find_index_by(|existing| existing.cmp(key))?;
+        matches!(
+            self.rows.get_at(chunk_index, entry_index),
+            Some(ScalarCell::Local(_))
+        )
+        .then_some((chunk_index, entry_index))
+    }
+
     pub(crate) fn insert(
         &mut self,
         key: Key,
@@ -400,6 +474,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         self.version = self.version.wrapping_add(1);
         self.rows.get_mut(key).ok_or(malformed())?.write(value)
     }
+    #[inline(always)]
     pub(crate) fn may_have_residents(&self) -> bool {
         self.may_have_residents && !self.rows.is_empty()
     }
@@ -663,6 +738,30 @@ impl<Key> std::borrow::Borrow<FlatOrderedMap<Key, ScalarCell>> for ScalarStorage
 }
 
 impl ScalarStorageRows<crate::boundary::values::StructuralScalarRuntimeField> {
+    #[inline]
+    pub(crate) fn find_local_index_by_scalar_field(
+        &self,
+        opaque_identity: u64,
+        path: &[terminal_psi::StructuralPathSegment],
+        namespace: crate::boundary::values::StructuralFieldNamespace,
+        field: semantic_vocabulary::StructuralFieldId,
+    ) -> Option<(u32, u32)> {
+        let (chunk_index, entry_index) = self.rows.find_index_by(|existing| {
+            crate::storage::flat_ordered_map::cmp_scalar_runtime_field(
+                existing,
+                opaque_identity,
+                path,
+                namespace,
+                field,
+            )
+        })?;
+        matches!(
+            self.rows.get_at(chunk_index, entry_index),
+            Some(ScalarCell::Local(_))
+        )
+        .then_some((chunk_index, entry_index))
+    }
+
     #[inline]
     pub(crate) fn get_by_scalar_field(
         &self,

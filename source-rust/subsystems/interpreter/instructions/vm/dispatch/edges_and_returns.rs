@@ -3,22 +3,67 @@
 use super::super::*;
 
 impl TerminalExecution<'_> {
+    /// Charges any deferred `FastReturnUnit` edges accumulated by in-place tail
+    /// calls on `finished_slot` in exact LIFO order. If the work budget runs
+    /// out mid-drain, latches `self.draining_tail_returns = Some(finished_slot)`
+    /// so the remaining edges finish charging before the caller resumes.
+    #[inline]
+    pub(crate) fn drain_tail_return_edges(
+        &mut self,
+        finished_slot: u32,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+    ) -> Result<Option<crate::boundary::results::TerminalExecutionStatus>, TerminalInterpretError>
+    {
+        while let Some(&(slot, edge, units)) = self.tail_return_edges.as_slice().last() {
+            if slot != finished_slot {
+                break;
+            }
+            if let Err(error) = meter.charge_verified_edge(edge, units) {
+                self.draining_tail_returns = Some(finished_slot);
+                return crate::boundary::results::meter_status(error).map(Some);
+            }
+            let _ = self.tail_return_edges.pop();
+        }
+        Ok(None)
+    }
+
     /// Execute a fast-path successor edge (no structural transfers or cleanups;
     /// supports rebinding unrestricted borrowed structural parameters and
     /// retiring non-local borrowed structural parameters from non-dominating
     /// blocks).
-    #[inline]
-    fn has_live_retire_place(&self, retire_places: &[PlaceId]) -> bool {
+    #[inline(always)]
+    fn has_live_retire_place_fast(
+        &self,
+        edge: &FastEdge,
+        retire_places: &[PlaceId],
+        plain_env_clean: bool,
+    ) -> bool {
         if retire_places.is_empty() {
             return false;
         }
-        if self.scalar_array_values.has_live()
-            && retire_places
-                .iter()
-                .any(|place| self.scalar_array_values.contains_key(place))
+        if !plain_env_clean
+            && self.scalar_array_values.has_live()
+            && self.has_live_retire_scalar_array_slow(retire_places)
         {
             return true;
         }
+        if let Some(mask) = edge.retire_dense_mask {
+            return self.structural_values.intersects_dense_mask(mask);
+        }
+        self.has_live_retire_place_slow(retire_places)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn has_live_retire_scalar_array_slow(&self, retire_places: &[PlaceId]) -> bool {
+        retire_places
+            .iter()
+            .any(|place| self.scalar_array_values.contains_key(place))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn has_live_retire_place_slow(&self, retire_places: &[PlaceId]) -> bool {
         if self.structural_values.is_empty() {
             return false;
         }
@@ -33,17 +78,13 @@ impl TerminalExecution<'_> {
                     .structural_values
                     .range_has_any(first_retire, last_retire);
             }
-            retire_places
-                .iter()
-                .any(|place| self.structural_values.contains_key(place))
-        } else {
-            retire_places
-                .iter()
-                .any(|place| self.structural_values.contains_key(place))
         }
+        retire_places
+            .iter()
+            .any(|place| self.structural_values.contains_key(place))
     }
 
-    #[inline]
+    #[inline(always)]
     fn sorted_places_contains(sorted_places: &[PlaceId], target: PlaceId) -> bool {
         let Some(&first) = sorted_places.first() else {
             return false;
@@ -206,15 +247,578 @@ impl TerminalExecution<'_> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn charge_verified_fast_successor(
+        &self,
+        edge: &FastEdge,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+    ) -> Result<(), terminal_work::WorkMeterError> {
+        meter.charge_verified_edge(edge.edge, edge.edge_units)?;
+        if meter.has_branch_profile() {
+            meter.record_verified_branch(
+                self.program.identity.semantic(),
+                self.current_machine,
+                edge.edge,
+            );
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_plain_fast_env(&self) -> bool {
+        self.account.is_none()
+            && self.linear_homes.is_empty()
+            && self.live_affine_frontier.is_empty()
+            && self.live_claims.is_empty()
+            && self.byte_sequence_values.is_empty()
+            && self.element_view_values.is_empty()
+            && self.primitive_loan_values.is_empty()
+            && self.aggregate_argument_backings.is_empty()
+            && !self.scalar_array_values.has_live()
+            && self.access_view_occurrences.is_empty()
+            && self.package_owner_storage.is_empty()
+            && self.provider_storage.completed_profiles.is_empty()
+            && self.original_storage_roots.is_empty()
+            && self.component_lent_host_atoms.is_empty()
+            && self.structural_host_atoms.is_empty()
+            && !self.may_have_descriptor_cells()
+    }
+
+    /// Ultra-compact 1-byte `bool` plain fast-edge executor used when the
+    /// caller already proved deferred work headroom for `edge.edge_units` (no
+    /// branch profile, no custom `WorkPayment`, no budget exhaustion possible).
+    /// Eliminates packing the 144-byte `TerminatorFlow` on every block edge.
+    /// Returns `Ok(true)` on `Continue`, `Ok(false)` when validation falls back
+    /// without mutating state, or `Err` if post-validation mutation fails.
+    #[inline(always)]
+    pub(crate) fn try_execute_plain_fast_edge_deferred(
+        &mut self,
+        edge: &FastEdge,
+        pools: &CompiledMachinePools,
+        plain_env_clean: bool,
+        transfers_clean: &mut bool,
+        verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
+    ) -> Result<bool, TerminalInterpretError> {
+        if edge.cleanup_actions.len != 0 || edge.rebind_places.len > 1 {
+            return Ok(false);
+        }
+        if !plain_env_clean
+            && !(self.account.is_none()
+                && self.linear_homes.is_empty()
+                && self.live_affine_frontier.is_empty()
+                && self.live_claims.is_empty()
+                && self.byte_sequence_values.is_empty()
+                && self.element_view_values.is_empty()
+                && self.primitive_loan_values.is_empty()
+                && self.aggregate_argument_backings.is_empty()
+                && !self.scalar_array_values.has_live()
+                && self.access_view_occurrences.is_empty())
+        {
+            return Ok(false);
+        }
+        let retire_places = edge.retire_places.slice(&pools.places);
+        let argument_slots = edge.arg_slots.slice(&pools.slot_indices);
+        let parameter_slots = edge.param_slots.slice(&pools.param_slots);
+        if edge.rebind_places.len == 0 {
+            let needs_retire = !retire_places.is_empty()
+                && self.has_live_retire_place_fast(edge, retire_places, plain_env_clean);
+            if needs_retire
+                && (edge.retire_has_primitive_locals
+                    || (!plain_env_clean && self.may_have_descriptor_cells())
+                    || self.structural_values.len() <= 1
+                    || !self.check_empty_rebind_alias_retires(retire_places))
+            {
+                return Ok(false);
+            }
+            if argument_slots.len() != parameter_slots.len()
+                || (!argument_slots.is_empty()
+                    && !self.valid_scalar_sources(argument_slots, parameter_slots))
+            {
+                return Ok(false);
+            }
+            if !argument_slots.is_empty() {
+                self.copy_plain_edge_scalars(
+                    edge.has_self_rebind,
+                    argument_slots,
+                    parameter_slots,
+                )?;
+            }
+            if needs_retire {
+                self.remove_retired_aliases_except(retire_places, None);
+                *verified_place = None;
+            }
+            if self.retired_storage_dirty {
+                self.settle_storage_transfers();
+                *transfers_clean =
+                    !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+            } else if !*transfers_clean {
+                if self.has_pending_storage_transfers() {
+                    self.settle_storage_transfers();
+                }
+                *transfers_clean =
+                    !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+            }
+            self.current = edge.target_id;
+            self.next_operation = 0;
+            return Ok(true);
+        }
+        let rebind = &edge.rebind_places.slice(&pools.edge_rebinds)[0];
+        if !matches!(
+            rebind.kind,
+            BorrowedParamKind::Plain | BorrowedParamKind::MutablePlain
+        ) || rebind.required_qualifications.len != 0
+        {
+            return Ok(false);
+        }
+        let Some(value) = self.structural_values.get(&rebind.arg_place) else {
+            return Ok(false);
+        };
+        if value.structural_type != rebind.expected_type
+            || !value.path.is_empty()
+            || !value.projected_qualifications.is_empty()
+        {
+            return Ok(false);
+        }
+        if matches!(rebind.kind, BorrowedParamKind::MutablePlain) {
+            if !value.qualifications.is_empty() {
+                return Ok(false);
+            }
+        } else if value
+            .qualifications
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        {
+            return Ok(false);
+        }
+        let identity = value.opaque_identity;
+        let may_have_desc = !plain_env_clean && self.may_have_descriptor_cells();
+        if may_have_desc && self.needs_descriptor_retirement(value) {
+            return Ok(false);
+        }
+        let has_live_retires = !retire_places.is_empty()
+            && self.has_live_retire_place_fast(edge, retire_places, plain_env_clean);
+        if has_live_retires
+            && (edge.retire_has_primitive_locals
+                || !self.check_retired_places_match_identity(
+                    retire_places,
+                    identity,
+                    may_have_desc,
+                ))
+        {
+            return Ok(false);
+        }
+        let param_already_identical = if rebind.param_place == rebind.arg_place {
+            true
+        } else if let Some(existing_param) = self.structural_values.get(&rebind.param_place) {
+            let identical = existing_param.opaque_identity == identity
+                && existing_param.structural_type == rebind.expected_type
+                && existing_param.path.is_empty()
+                && existing_param.projected_qualifications.is_empty()
+                && existing_param.qualifications == value.qualifications;
+            if !identical
+                && (existing_param.opaque_identity != identity
+                    || !existing_param.path.is_empty()
+                    || !Self::sorted_places_contains(retire_places, rebind.param_place))
+            {
+                return Ok(false);
+            }
+            identical
+        } else {
+            false
+        };
+        if argument_slots.len() != parameter_slots.len()
+            || (!argument_slots.is_empty()
+                && !self.valid_scalar_sources(argument_slots, parameter_slots))
+        {
+            return Ok(false);
+        }
+        if !argument_slots.is_empty() {
+            self.copy_plain_edge_scalars(edge.has_self_rebind, argument_slots, parameter_slots)?;
+        }
+        if param_already_identical {
+            if has_live_retires {
+                self.remove_retired_aliases_except(retire_places, Some(rebind.param_place));
+            }
+        } else {
+            let retires_arg =
+                has_live_retires && Self::sorted_places_contains(retire_places, rebind.arg_place);
+            if has_live_retires {
+                self.remove_retired_aliases_except(retire_places, Some(rebind.arg_place));
+            }
+            if retires_arg {
+                if !self
+                    .structural_values
+                    .move_place_unaccounted(rebind.arg_place, rebind.param_place)
+                {
+                    let moved = self
+                        .structural_values
+                        .remove(&rebind.arg_place)
+                        .ok_or_else(malformed)?;
+                    self.structural_values.insert(rebind.param_place, moved)?;
+                }
+            } else {
+                let cloned = if matches!(rebind.kind, BorrowedParamKind::MutablePlain) {
+                    TerminalStructuralValue::minted(identity, rebind.expected_type, Vec::new())
+                } else {
+                    self.structural_values
+                        .get(&rebind.arg_place)
+                        .ok_or_else(malformed)?
+                        .clone()
+                };
+                self.structural_values.insert(rebind.param_place, cloned)?;
+            }
+        }
+        *verified_place = Some((rebind.param_place, rebind.expected_type, identity));
+        if self.retired_storage_dirty {
+            self.settle_storage_transfers();
+            *transfers_clean = !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+        } else if !*transfers_clean {
+            if self.has_pending_storage_transfers() {
+                self.settle_storage_transfers();
+            }
+            *transfers_clean = !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+        }
+        self.current = edge.target_id;
+        self.next_operation = 0;
+        Ok(true)
+    }
+
+    #[inline(always)]
     pub(crate) fn try_execute_fast_edge(
         &mut self,
         edge: &FastEdge,
         pools: &CompiledMachinePools,
-        terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
-        self.with_scratch(|execution| execution.stage_fast_edge(edge, pools, terminator, meter))
+        let mut plain_env_clean = false;
+        let mut transfers_clean = false;
+        self.try_execute_fast_edge_with_hints(
+            edge,
+            pools,
+            meter,
+            &mut plain_env_clean,
+            &mut transfers_clean,
+        )
+    }
+
+    #[inline(never)]
+    pub(crate) fn try_execute_fast_edge_with_hints(
+        &mut self,
+        edge: &FastEdge,
+        pools: &CompiledMachinePools,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+        plain_env_clean: &mut bool,
+        transfers_clean: &mut bool,
+    ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        let cleanup_actions = edge.cleanup_actions.slice(&pools.cleanups);
+        let rebind_places = edge.rebind_places.slice(&pools.edge_rebinds);
+        // Ultra-fast path for unaccounted plain-borrow state transitions with no
+        // cleanups, descriptors, claims, or affine frontiers (e.g. tight state-machine loops).
+        if cleanup_actions.is_empty()
+            && rebind_places.len() <= 1
+            && (*plain_env_clean
+                || (self.account.is_none()
+                    && self.linear_homes.is_empty()
+                    && self.live_affine_frontier.is_empty()
+                    && self.live_claims.is_empty()
+                    && self.byte_sequence_values.is_empty()
+                    && self.element_view_values.is_empty()
+                    && self.primitive_loan_values.is_empty()
+                    && self.aggregate_argument_backings.is_empty()
+                    && !self.scalar_array_values.has_live()
+                    && self.access_view_occurrences.is_empty()))
+            && let Some(flow) = self.try_execute_plain_fast_edge(
+                edge,
+                pools,
+                rebind_places,
+                meter,
+                *plain_env_clean,
+                transfers_clean,
+            )?
+        {
+            return Ok(Some(flow));
+        }
+        *plain_env_clean = false;
+        *transfers_clean = false;
+        self.stage_fast_edge_outlined(edge, pools, meter)
+    }
+
+    #[inline(never)]
+    fn stage_fast_edge_outlined(
+        &mut self,
+        edge: &FastEdge,
+        pools: &CompiledMachinePools,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+    ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        self.with_scratch(|execution| execution.stage_fast_edge(edge, pools, meter))
+    }
+
+    #[inline(never)]
+    fn copy_plain_edge_scalars(
+        &mut self,
+        has_self_rebind: bool,
+        argument_slots: &[usize],
+        parameter_slots: &[(usize, ScalarType)],
+    ) -> Result<(), TerminalInterpretError> {
+        if has_self_rebind {
+            for &source in argument_slots.iter().rev() {
+                let value = self.values.get_dense(source).ok_or_else(malformed)?;
+                self.scratch.scalars.push(value.clone());
+            }
+            for &(destination, _) in parameter_slots {
+                let value = self.scratch.scalars.pop().ok_or_else(malformed)?;
+                self.values.set_dense_discard(destination, value)?;
+            }
+        } else {
+            for (&source, &(destination, _)) in argument_slots.iter().zip(parameter_slots) {
+                if source != destination {
+                    let value = self.values.get_dense(source).ok_or_else(malformed)?.clone();
+                    self.values.set_dense_discard(destination, value)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn check_empty_rebind_alias_retires(&self, retire_places: &[PlaceId]) -> bool {
+        let mut shared_identity: Option<u64> = None;
+        let mut has_survivor = false;
+        let all_same_whole = self.structural_values.all_live_matching_places_satisfy(
+            |place| {
+                if !Self::sorted_places_contains(retire_places, place) {
+                    has_survivor = true;
+                }
+                true
+            },
+            |value| {
+                if !value.path.is_empty() {
+                    return false;
+                }
+                match shared_identity {
+                    Some(id) => value.opaque_identity == id,
+                    None => {
+                        shared_identity = Some(value.opaque_identity);
+                        true
+                    }
+                }
+            },
+        );
+        all_same_whole && has_survivor
+    }
+
+    #[inline(never)]
+    fn check_retired_places_match_identity(
+        &self,
+        retire_places: &[PlaceId],
+        identity: u64,
+        may_have_desc: bool,
+    ) -> bool {
+        self.structural_values.all_live_matching_places_satisfy(
+            |place| Self::sorted_places_contains(retire_places, place),
+            |other| {
+                other.opaque_identity == identity
+                    && other.path.is_empty()
+                    && !(may_have_desc && self.needs_descriptor_retirement(other))
+            },
+        )
+    }
+
+    #[inline(never)]
+    fn remove_retired_aliases_except(&mut self, retire_places: &[PlaceId], keep: Option<PlaceId>) {
+        self.structural_values
+            .remove_live_places_where_unaccounted(|place| {
+                keep != Some(place) && Self::sorted_places_contains(retire_places, place)
+            });
+    }
+
+    #[inline(always)]
+    fn try_execute_plain_fast_edge(
+        &mut self,
+        edge: &FastEdge,
+        pools: &CompiledMachinePools,
+        rebind_places: &[FastEdgeRebind],
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
+        plain_env_clean: bool,
+        transfers_clean: &mut bool,
+    ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        let retire_places = edge.retire_places.slice(&pools.places);
+        let argument_slots = edge.arg_slots.slice(&pools.slot_indices);
+        let parameter_slots = edge.param_slots.slice(&pools.param_slots);
+        if rebind_places.is_empty() {
+            let needs_retire = !retire_places.is_empty()
+                && self.has_live_retire_place_fast(edge, retire_places, plain_env_clean);
+            if needs_retire
+                && (edge.retire_has_primitive_locals
+                    || (!plain_env_clean && self.may_have_descriptor_cells())
+                    || self.structural_values.len() <= 1
+                    || !self.check_empty_rebind_alias_retires(retire_places))
+            {
+                return Ok(None);
+            }
+            if argument_slots.len() != parameter_slots.len()
+                || (!argument_slots.is_empty()
+                    && !self.valid_scalar_sources(argument_slots, parameter_slots))
+            {
+                return Ok(None);
+            }
+            if let Err(error) = self.charge_verified_fast_successor(edge, meter) {
+                return crate::boundary::results::meter_status(error)
+                    .map(crate::engine::execution::TerminatorFlow::Yield)
+                    .map(Some);
+            }
+            if !argument_slots.is_empty() {
+                self.copy_plain_edge_scalars(
+                    edge.has_self_rebind,
+                    argument_slots,
+                    parameter_slots,
+                )?;
+            }
+            if needs_retire {
+                self.remove_retired_aliases_except(retire_places, None);
+            }
+            if self.retired_storage_dirty {
+                self.settle_storage_transfers();
+                *transfers_clean =
+                    !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+            } else if !*transfers_clean {
+                if self.has_pending_storage_transfers() {
+                    self.settle_storage_transfers();
+                }
+                *transfers_clean =
+                    !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+            }
+            self.current = edge.target_id;
+            self.next_operation = 0;
+            return Ok(Some(crate::engine::execution::TerminatorFlow::Continue));
+        }
+        // Single plain or mutable-plain whole-identity borrow rebind (forward
+        // dominator alias or loop back-edge retiring aliases of the SAME identity).
+        // Because `identity` is already live at `arg_place` and remains live at
+        // `param_place`, no allocation enters or leaves the frame -> zero settle!
+        let rebind = &rebind_places[0];
+        if !matches!(
+            rebind.kind,
+            BorrowedParamKind::Plain | BorrowedParamKind::MutablePlain
+        ) || rebind.required_qualifications.len != 0
+        {
+            return Ok(None);
+        }
+        let Some(value) = self.structural_values.get(&rebind.arg_place) else {
+            return Ok(None);
+        };
+        if value.structural_type != rebind.expected_type
+            || !value.path.is_empty()
+            || !value.projected_qualifications.is_empty()
+        {
+            return Ok(None);
+        }
+        if matches!(rebind.kind, BorrowedParamKind::MutablePlain) {
+            if !value.qualifications.is_empty() {
+                return Ok(None);
+            }
+        } else if value
+            .qualifications
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        {
+            return Ok(None);
+        }
+        let identity = value.opaque_identity;
+        let may_have_desc = !plain_env_clean && self.may_have_descriptor_cells();
+        if may_have_desc && self.needs_descriptor_retirement(value) {
+            return Ok(None);
+        }
+        let has_live_retires = !retire_places.is_empty()
+            && self.has_live_retire_place_fast(edge, retire_places, plain_env_clean);
+        if has_live_retires
+            && (edge.retire_has_primitive_locals
+                || !self.check_retired_places_match_identity(
+                    retire_places,
+                    identity,
+                    may_have_desc,
+                ))
+        {
+            return Ok(None);
+        }
+        let param_already_identical = if rebind.param_place == rebind.arg_place {
+            true
+        } else if let Some(existing_param) = self.structural_values.get(&rebind.param_place) {
+            let identical = existing_param.opaque_identity == identity
+                && existing_param.structural_type == rebind.expected_type
+                && existing_param.path.is_empty()
+                && existing_param.projected_qualifications.is_empty()
+                && existing_param.qualifications == value.qualifications;
+            if !identical
+                && (existing_param.opaque_identity != identity
+                    || !existing_param.path.is_empty()
+                    || !Self::sorted_places_contains(retire_places, rebind.param_place))
+            {
+                return Ok(None);
+            }
+            identical
+        } else {
+            false
+        };
+        if argument_slots.len() != parameter_slots.len()
+            || (!argument_slots.is_empty()
+                && !self.valid_scalar_sources(argument_slots, parameter_slots))
+        {
+            return Ok(None);
+        }
+        if let Err(error) = self.charge_verified_fast_successor(edge, meter) {
+            return crate::boundary::results::meter_status(error)
+                .map(crate::engine::execution::TerminatorFlow::Yield)
+                .map(Some);
+        }
+        if !argument_slots.is_empty() {
+            self.copy_plain_edge_scalars(edge.has_self_rebind, argument_slots, parameter_slots)?;
+        }
+        if param_already_identical {
+            if has_live_retires {
+                self.remove_retired_aliases_except(retire_places, Some(rebind.param_place));
+            }
+        } else {
+            let retires_arg =
+                has_live_retires && Self::sorted_places_contains(retire_places, rebind.arg_place);
+            if has_live_retires {
+                self.remove_retired_aliases_except(retire_places, Some(rebind.arg_place));
+            }
+            if retires_arg {
+                if !self
+                    .structural_values
+                    .move_place_unaccounted(rebind.arg_place, rebind.param_place)
+                {
+                    let moved = self
+                        .structural_values
+                        .remove(&rebind.arg_place)
+                        .ok_or_else(malformed)?;
+                    self.structural_values.insert(rebind.param_place, moved)?;
+                }
+            } else {
+                let cloned = if matches!(rebind.kind, BorrowedParamKind::MutablePlain) {
+                    TerminalStructuralValue::minted(identity, rebind.expected_type, Vec::new())
+                } else {
+                    self.structural_values
+                        .get(&rebind.arg_place)
+                        .ok_or_else(malformed)?
+                        .clone()
+                };
+                self.structural_values.insert(rebind.param_place, cloned)?;
+            }
+        }
+        if self.retired_storage_dirty {
+            self.settle_storage_transfers();
+            *transfers_clean = !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+        } else if !*transfers_clean {
+            if self.has_pending_storage_transfers() {
+                self.settle_storage_transfers();
+            }
+            *transfers_clean = !self.retired_storage_dirty && !self.has_pending_storage_transfers();
+        }
+        self.current = edge.target_id;
+        self.next_operation = 0;
+        Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
     }
 
     #[inline]
@@ -222,7 +826,6 @@ impl TerminalExecution<'_> {
         &mut self,
         edge: &FastEdge,
         pools: &CompiledMachinePools,
-        terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         let cleanup_actions = edge.cleanup_actions.slice(&pools.cleanups);
@@ -317,7 +920,7 @@ impl TerminalExecution<'_> {
                 return Ok(None);
             }
         }
-        let needs_retire = self.has_live_retire_place(retire_places);
+        let needs_retire = self.has_live_retire_place_fast(edge, retire_places, false);
         if needs_retire
             && (edge.retire_has_primitive_locals
                 || !self.access_view_occurrences.is_empty()
@@ -389,12 +992,7 @@ impl TerminalExecution<'_> {
         } else {
             0
         };
-        if let Err(error) = meter.charge_successor(
-            self.program.identity.semantic(),
-            self.current_machine,
-            edge.edge,
-            terminator,
-        ) {
+        if let Err(error) = self.charge_verified_fast_successor(edge, meter) {
             return crate::boundary::results::meter_status(error)
                 .map(crate::engine::execution::TerminatorFlow::Yield)
                 .map(Some);
@@ -535,11 +1133,12 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(crate) fn try_execute_fast_return(
         &mut self,
+        return_edge: EdgeId,
+        return_units: u64,
         returned: Option<(usize, ScalarType)>,
         has_primitive_locals: bool,
         primitive_local_places: &[PlaceId],
         cleanup_actions: &[FastCleanupAction],
-        terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if self.entry_results.is_some()
@@ -596,7 +1195,7 @@ impl TerminalExecution<'_> {
                 return Ok(None);
             }
         }
-        if let Err(error) = meter.charge_terminator(terminator) {
+        if let Err(error) = meter.charge_verified_edge(return_edge, return_units) {
             return crate::boundary::results::meter_status(error)
                 .map(crate::engine::execution::TerminatorFlow::Yield)
                 .map(Some);
@@ -613,11 +1212,37 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        let finished_slot = u32::try_from(self.call_stack.current()).map_err(|_| malformed())?;
+        let can_skip_settle = !has_primitive_locals
+            && cleanup_actions.is_empty()
+            && !self.storage_lifetimes.has_frame(self.call_stack.current())
+            && !self.retired_storage_dirty
+            && !self.has_pending_storage_transfers();
+        if can_skip_settle {
+            let caller = self.call_stack.pop_unchanged().expect("checked non-empty");
+            let _expected = self.restore_return_caller(caller);
+            if let (Some(dst_id), Some(val)) = (caller_dst, returned_val) {
+                self.values.insert(dst_id, val)?;
+            }
+            if let Some(status) = self.drain_tail_return_edges(finished_slot, meter)? {
+                return Ok(Some(crate::engine::execution::TerminatorFlow::Yield(
+                    status,
+                )));
+            }
+            return Ok(Some(
+                crate::engine::execution::TerminatorFlow::ContinueNoSettle,
+            ));
+        }
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
         self.mark_retired_storage_dirty_if_needed();
         if let (Some(dst_id), Some(val)) = (caller_dst, returned_val) {
             self.values.insert(dst_id, val)?;
+        }
+        if let Some(status) = self.drain_tail_return_edges(finished_slot, meter)? {
+            return Ok(Some(crate::engine::execution::TerminatorFlow::Yield(
+                status,
+            )));
         }
         Ok(Some(crate::engine::execution::TerminatorFlow::Continue))
     }
@@ -626,13 +1251,14 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(crate) fn try_execute_fast_return_structural(
         &mut self,
+        return_edge: EdgeId,
+        return_units: u64,
         source: PlaceId,
         expected_type: StructuralTypeId,
         expected_qualifications: &[semantic_vocabulary::StructuralDomainId],
         multiplicity: StructuralMultiplicity,
         has_primitive_locals: bool,
         cleanup_actions: &[FastCleanupAction],
-        terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if self.entry_results.is_some()
@@ -754,13 +1380,22 @@ impl TerminalExecution<'_> {
             | SuspendedCallResult::OwnedCleanups { .. } => return Ok(None),
         };
         let returned_value = value.clone();
-        if let Err(error) = meter.charge_terminator(terminator) {
+        if let Err(error) = meter.charge_verified_edge(return_edge, return_units) {
             return crate::boundary::results::meter_status(error)
                 .map(crate::engine::execution::TerminatorFlow::Yield)
                 .map(Some);
         }
+        let finished_slot = u32::try_from(self.call_stack.current()).map_err(|_| malformed())?;
         let caller = self.call_stack.pop().expect("checked non-empty");
         let _expected = self.restore_return_caller(caller);
+        if self
+            .tail_return_edges
+            .as_slice()
+            .last()
+            .is_some_and(|&(slot, _, _)| slot == finished_slot)
+        {
+            self.draining_tail_returns = Some(finished_slot);
+        }
         self.mark_retired_storage_dirty_if_needed();
         let needed_cells =
             1 + usize::from(byte_sequence.is_some()) + usize::from(element_view.is_some());

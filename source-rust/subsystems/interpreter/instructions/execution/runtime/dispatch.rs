@@ -12,6 +12,7 @@ use terminal_psi::{Block, Operation, OperationKind, TerminalMachine, Terminator}
 pub(super) struct DispatchBlock<'program> {
     machine: &'program TerminalMachine, // Source machine whose `id` must match `execution.current_machine`.
     block: &'program Block,             // Source block whose `id` must match `execution.current`.
+    block_index: usize, // Verified index of `block` within `machine.blocks` and `CompiledMachine::blocks`.
     translation: Option<(&'program CompiledMachine, &'program CompiledBlock)>, // Parallel compiled table; `ops.len()` is checked against `block.operations.len()`.
 }
 
@@ -31,6 +32,7 @@ impl<'program> DispatchBlock<'program> {
             return Ok(Self {
                 machine: program.verified_machine(machine_id)?,
                 block: program.verified_block(machine_id, block_id)?,
+                block_index: 0,
                 translation: None,
             });
             #[cfg(not(test))]
@@ -66,6 +68,23 @@ impl<'program> DispatchBlock<'program> {
         Ok(Self {
             machine,
             block,
+            block_index: index,
+            translation: Some((translation, compiled)),
+        })
+    }
+
+    #[inline]
+    pub(super) fn from_compiled_index(
+        machine: &'program TerminalMachine,
+        translation: &'program CompiledMachine,
+        index: usize,
+    ) -> Result<Self, TerminalInterpretError> {
+        let block = machine.blocks.get(index).ok_or(malformed())?;
+        let compiled = translation.blocks.get(index).ok_or(malformed())?;
+        Ok(Self {
+            machine,
+            block,
+            block_index: index,
             translation: Some((translation, compiled)),
         })
     }
@@ -146,6 +165,38 @@ impl<'program> DispatchBlock<'program> {
             self.translation
                 .map(|(machine, block)| (&machine.pools, &block.terminator)),
         )
+    }
+
+    #[inline]
+    pub(super) fn compiled_parts(
+        &self,
+    ) -> Option<(&'program CompiledMachine, &'program CompiledBlock)> {
+        self.translation
+    }
+
+    #[inline]
+    pub(super) fn machine(&self) -> &'program TerminalMachine {
+        self.machine
+    }
+
+    #[inline]
+    pub(super) fn block_index(&self) -> usize {
+        self.block_index
+    }
+
+    #[inline]
+    pub(super) fn machine_id(&self) -> MachineId {
+        self.machine.id
+    }
+
+    #[inline]
+    pub(super) fn block_id(&self) -> BlockId {
+        self.block.id
+    }
+
+    #[inline]
+    pub(super) fn operation_count(&self) -> usize {
+        self.block.operations.len()
     }
 
     #[inline]

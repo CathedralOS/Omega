@@ -178,6 +178,7 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         self
     }
 
+    #[inline(always)]
     pub(crate) fn has_changed_owners(&self) -> bool {
         self.changes
             .as_ref()
@@ -231,6 +232,21 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
             owned.insert(key, value)?;
         }
         Ok(owned)
+    }
+
+    #[inline]
+    pub(crate) fn find_index_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> Option<(u32, u32)> {
+        self.rows.find_index_by(cmp)
+    }
+
+    #[inline]
+    pub(crate) fn get_at(&self, chunk_index: u32, entry_index: u32) -> Option<&Value> {
+        self.rows.get_at(chunk_index, entry_index)
+    }
+
+    #[inline]
+    pub(crate) fn get_mut_at(&mut self, chunk_index: u32, entry_index: u32) -> Option<&mut Value> {
+        self.rows.get_mut_at(chunk_index, entry_index)
     }
 
     #[inline]
@@ -566,10 +582,14 @@ const DENSE_PLACE_LIMIT: u64 = 65_536;
 /// Dense O(1) slot table for frame-local `PlaceId -> Value` bindings with a
 /// `FlatOrderedMap` overflow for synthetic `PlaceId`s above `DENSE_PLACE_LIMIT`,
 /// preserving exact `EvaluationStorageLease` accounting and zero atomic RMWs.
+const DENSE_PLACE_BITSET_SLOTS: usize = 256;
+
 #[derive(Debug)]
 pub(crate) struct DensePlaceRows<Value> {
     slots: Vec<Option<(PlaceId, Value)>>, // 0-based by `PlaceId - 1` up to `DENSE_PLACE_LIMIT`.
     overflow: FlatOrderedMap<PlaceId, Value>,
+    dense_live_bits: [u64; 4], // Exact occupancy bitset for dense slots `0..256`; keeps range checks and small scans O(1).
+    high_live_count: usize,    // Occupied entries at dense slot >= 256 or in `overflow`.
     live_count: usize,
     lease: Option<EvaluationStorageLease>,
     account: Option<LocalAccount>,
@@ -580,6 +600,8 @@ impl<Value> DensePlaceRows<Value> {
         Self {
             slots: Vec::new(),
             overflow: FlatOrderedMap::new(),
+            dense_live_bits: [0; 4],
+            high_live_count: 0,
             live_count: 0,
             lease: None,
             account: LocalAccount::from_option(account),
@@ -591,9 +613,29 @@ impl<Value> DensePlaceRows<Value> {
         Self {
             slots: Vec::new(),
             overflow: FlatOrderedMap::new(),
+            dense_live_bits: [0; 4],
+            high_live_count: 0,
             live_count: 0,
             lease: None,
             account: account.cloned(),
+        }
+    }
+
+    #[inline]
+    fn mark_slot_live(&mut self, slot_index: usize) {
+        if slot_index < DENSE_PLACE_BITSET_SLOTS {
+            self.dense_live_bits[slot_index >> 6] |= 1u64 << (slot_index & 63);
+        } else {
+            self.high_live_count += 1;
+        }
+    }
+
+    #[inline]
+    fn mark_slot_vacant(&mut self, slot_index: usize) {
+        if slot_index < DENSE_PLACE_BITSET_SLOTS {
+            self.dense_live_bits[slot_index >> 6] &= !(1u64 << (slot_index & 63));
+        } else {
+            self.high_live_count -= 1;
         }
     }
 
@@ -639,15 +681,31 @@ impl<Value> DensePlaceRows<Value> {
         self.live_count == 0
     }
 
-    #[inline]
+    /// O(1) bitwise intersection against the dense occupancy bitset (`PlaceId 1..=256`).
+    #[inline(always)]
+    pub(crate) fn intersects_dense_mask(&self, mask: [u64; 4]) -> bool {
+        ((self.dense_live_bits[0] & mask[0])
+            | (self.dense_live_bits[1] & mask[1])
+            | (self.dense_live_bits[2] & mask[2])
+            | (self.dense_live_bits[3] & mask[3]))
+            != 0
+    }
+
+    #[inline(always)]
     pub(crate) fn get(&self, key: &PlaceId) -> Option<&Value> {
         if let Some(slot_index) = Self::dense_index(*key) {
             self.slots
                 .get(slot_index)
                 .and_then(|slot| slot.as_ref().map(|(_, value)| value))
         } else {
-            self.overflow.get(key)
+            self.get_overflow_cold(key)
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_overflow_cold(&self, key: &PlaceId) -> Option<&Value> {
+        self.overflow.get(key)
     }
 
     #[inline]
@@ -661,9 +719,39 @@ impl<Value> DensePlaceRows<Value> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn contains_key(&self, key: &PlaceId) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Moves a single dense place to a vacant dense destination without
+    /// cloning when storage accounting is inactive (`self.account.is_none()`).
+    #[inline(always)]
+    pub(crate) fn move_place_unaccounted(&mut self, source: PlaceId, destination: PlaceId) -> bool {
+        if self.account.is_some() {
+            return false;
+        }
+        let (Some(source_index), Some(destination_index)) =
+            (Self::dense_index(source), Self::dense_index(destination))
+        else {
+            return false;
+        };
+        if source_index >= self.slots.len() {
+            return false;
+        }
+        if destination_index < self.slots.len() && self.slots[destination_index].is_some() {
+            return false;
+        }
+        let Some((_, value)) = self.slots[source_index].take() else {
+            return false;
+        };
+        self.mark_slot_vacant(source_index);
+        if destination_index >= self.slots.len() {
+            self.slots.resize_with(destination_index + 1, || None);
+        }
+        self.slots[destination_index] = Some((destination, value));
+        self.mark_slot_live(destination_index);
+        true
     }
 
     #[inline]
@@ -689,12 +777,14 @@ impl<Value> DensePlaceRows<Value> {
                 self.slots.resize_with(slot_index + 1, || None);
             }
             self.slots[slot_index] = Some((key, value));
+            self.mark_slot_live(slot_index);
             self.live_count += 1;
             Ok(None)
         } else {
             let lease = &mut self.lease;
             let account = self.account.as_ref();
             let live_count = &mut self.live_count;
+            let high_live_count = &mut self.high_live_count;
             self.overflow.insert_with(
                 key,
                 value,
@@ -703,6 +793,7 @@ impl<Value> DensePlaceRows<Value> {
                 || {
                     reserve_row(lease, account)?;
                     *live_count += 1;
+                    *high_live_count += 1;
                     Ok(())
                 },
             )
@@ -728,12 +819,14 @@ impl<Value> DensePlaceRows<Value> {
                 self.slots.resize_with(slot_index + 1, || None);
             }
             self.slots[slot_index] = Some((key, value));
+            self.mark_slot_live(slot_index);
             self.live_count += 1;
             Ok(None)
         } else {
             let lease = &mut self.lease;
             let account = self.account.as_ref();
             let live_count = &mut self.live_count;
+            let high_live_count = &mut self.high_live_count;
             self.overflow.insert_with(
                 key,
                 value,
@@ -742,6 +835,7 @@ impl<Value> DensePlaceRows<Value> {
                 || {
                     fund_cells_from_budget(lease, account, budget, 1)?;
                     *live_count += 1;
+                    *high_live_count += 1;
                     Ok(())
                 },
             )
@@ -763,15 +857,18 @@ impl<Value> DensePlaceRows<Value> {
             if slot_index >= self.slots.len() {
                 self.slots.resize_with(slot_index + 1, || None);
             }
+            self.mark_slot_live(slot_index);
             self.live_count += 1;
             Ok(&mut self.slots[slot_index].insert((key, value)).1)
         } else {
             let lease = &mut self.lease;
             let account = self.account.as_ref();
             let live_count = &mut self.live_count;
+            let high_live_count = &mut self.high_live_count;
             self.overflow.insert_vacant(key, value, malformed, || {
                 reserve_row(lease, account)?;
                 *live_count += 1;
+                *high_live_count += 1;
                 Ok(())
             })
         }
@@ -784,18 +881,26 @@ impl<Value> DensePlaceRows<Value> {
     }
 
     pub(crate) fn remove(&mut self, key: &PlaceId) -> Option<Value> {
-        let removed = if let Some(slot_index) = Self::dense_index(*key) {
-            self.slots
+        if let Some(slot_index) = Self::dense_index(*key) {
+            let removed = self
+                .slots
                 .get_mut(slot_index)
-                .and_then(|slot| slot.take().map(|(_, value)| value))
+                .and_then(|slot| slot.take().map(|(_, value)| value));
+            if removed.is_some() {
+                self.mark_slot_vacant(slot_index);
+                self.live_count -= 1;
+                self.retire_removed_rows();
+            }
+            removed
         } else {
-            self.overflow.remove(key)
-        };
-        if removed.is_some() {
-            self.live_count -= 1;
-            self.retire_removed_rows();
+            let removed = self.overflow.remove(key);
+            if removed.is_some() {
+                self.high_live_count -= 1;
+                self.live_count -= 1;
+                self.retire_removed_rows();
+            }
+            removed
         }
-        removed
     }
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&PlaceId, &mut Value) -> bool) {
@@ -803,24 +908,56 @@ impl<Value> DensePlaceRows<Value> {
             return;
         }
         let mut live_count = 0usize;
-        for slot in &mut self.slots {
+        let mut dense_live_bits = [0u64; 4];
+        let mut high_live_count = 0usize;
+        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
             if let Some((place, value)) = slot.as_mut() {
                 if keep(place, value) {
                     live_count += 1;
+                    if slot_index < DENSE_PLACE_BITSET_SLOTS {
+                        dense_live_bits[slot_index >> 6] |= 1u64 << (slot_index & 63);
+                    } else {
+                        high_live_count += 1;
+                    }
                 } else {
                     *slot = None;
                 }
             }
         }
         self.overflow.retain(&mut keep);
-        live_count += self.overflow.len();
+        let overflow_len = self.overflow.len();
+        live_count += overflow_len;
+        high_live_count += overflow_len;
+        self.dense_live_bits = dense_live_bits;
+        self.high_live_count = high_live_count;
         self.live_count = live_count;
         self.retire_removed_rows();
     }
 
+    #[inline]
     pub(crate) fn clear(&mut self) {
+        if self.live_count == 0 {
+            self.lease = None;
+            return;
+        }
+        if self.high_live_count == 0 && self.live_count <= 4 {
+            for (word_index, word) in self.dense_live_bits.iter_mut().enumerate() {
+                let mut bits = *word;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    self.slots[(word_index << 6) + bit] = None;
+                    bits &= bits - 1;
+                }
+                *word = 0;
+            }
+            self.live_count = 0;
+            self.lease = None;
+            return;
+        }
         self.slots.clear();
         self.overflow.clear();
+        self.dense_live_bits = [0; 4];
+        self.high_live_count = 0;
         self.live_count = 0;
         self.lease = None;
     }
@@ -857,6 +994,8 @@ impl<Value> DensePlaceRows<Value> {
         if self.live_count == 0 {
             std::mem::swap(&mut self.slots, &mut other.slots);
             std::mem::swap(&mut self.overflow, &mut other.overflow);
+            std::mem::swap(&mut self.dense_live_bits, &mut other.dense_live_bits);
+            std::mem::swap(&mut self.high_live_count, &mut other.high_live_count);
             std::mem::swap(&mut self.live_count, &mut other.live_count);
             return Ok(());
         }
@@ -867,17 +1006,56 @@ impl<Value> DensePlaceRows<Value> {
             if let Some(entry) = incoming
                 && self.slots[slot_index].replace(entry).is_none()
             {
+                self.mark_slot_live(slot_index);
                 self.live_count += 1;
             }
         }
         let prev_overflow = self.overflow.len();
         self.overflow.append(&mut other.overflow);
-        self.live_count += self.overflow.len() - prev_overflow;
+        let added_overflow = self.overflow.len() - prev_overflow;
+        self.high_live_count += added_overflow;
+        self.live_count += added_overflow;
+        other.dense_live_bits = [0; 4];
+        other.high_live_count = 0;
         other.live_count = 0;
         self.retire_removed_rows();
         Ok(())
     }
 
+    #[inline(always)]
+    fn bitset_range_has_any(&self, start: usize, end_inclusive: usize) -> bool {
+        let clamped_end = end_inclusive.min(DENSE_PLACE_BITSET_SLOTS - 1);
+        let first_word = start >> 6;
+        let last_word = clamped_end >> 6;
+        for (word_index, &bits) in self
+            .dense_live_bits
+            .iter()
+            .enumerate()
+            .take(last_word + 1)
+            .skip(first_word)
+        {
+            if bits == 0 {
+                continue;
+            }
+            let lo = if word_index == first_word {
+                start & 63
+            } else {
+                0
+            };
+            let hi = if word_index == last_word {
+                clamped_end & 63
+            } else {
+                63
+            };
+            let mask = (!0u64 << lo) & (!0u64 >> (63 - hi));
+            if (bits & mask) != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline(always)]
     pub(crate) fn range_has_any(&self, first: PlaceId, last: PlaceId) -> bool {
         if self.live_count == 0 || first > last {
             return false;
@@ -885,9 +1063,32 @@ impl<Value> DensePlaceRows<Value> {
         if first.get() <= DENSE_PLACE_LIMIT {
             let start = (first.get() - 1) as usize;
             let end_inclusive = (last.get().min(DENSE_PLACE_LIMIT) - 1) as usize;
-            if start < self.slots.len() {
+            if start < DENSE_PLACE_BITSET_SLOTS && self.bitset_range_has_any(start, end_inclusive) {
+                return true;
+            }
+            if self.high_live_count == 0 {
+                return false;
+            }
+        }
+        if self.high_live_count == 0 {
+            return false;
+        }
+        self.range_has_any_high_cold(first, last)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn range_has_any_high_cold(&self, first: PlaceId, last: PlaceId) -> bool {
+        if first.get() <= DENSE_PLACE_LIMIT {
+            let start = (first.get() - 1) as usize;
+            let end_inclusive = (last.get().min(DENSE_PLACE_LIMIT) - 1) as usize;
+            let high_start = start.max(DENSE_PLACE_BITSET_SLOTS);
+            if high_start <= end_inclusive && high_start < self.slots.len() {
                 let clamped_end = end_inclusive.min(self.slots.len() - 1);
-                if self.slots[start..=clamped_end].iter().any(Option::is_some) {
+                if self.slots[high_start..=clamped_end]
+                    .iter()
+                    .any(Option::is_some)
+                {
                     return true;
                 }
             }
@@ -896,6 +1097,125 @@ impl<Value> DensePlaceRows<Value> {
             return self.overflow.range(first..=last).next().is_some();
         }
         false
+    }
+
+    #[inline]
+    pub(crate) fn all_live_values_match(&self, mut pred: impl FnMut(&Value) -> bool) -> bool {
+        if self.live_count == 0 {
+            return true;
+        }
+        for (word_index, &word) in self.dense_live_bits.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let slot_index = (word_index << 6) + bit;
+                if let Some((_, value)) = &self.slots[slot_index]
+                    && !pred(value)
+                {
+                    return false;
+                }
+                bits &= bits - 1;
+            }
+        }
+        if self.high_live_count > 0 {
+            for slot in self.slots.iter().skip(DENSE_PLACE_BITSET_SLOTS) {
+                if let Some((_, value)) = slot
+                    && !pred(value)
+                {
+                    return false;
+                }
+            }
+            for value in self.overflow.values() {
+                if !pred(value) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn all_live_matching_places_satisfy(
+        &self,
+        mut place_pred: impl FnMut(PlaceId) -> bool,
+        mut value_pred: impl FnMut(&Value) -> bool,
+    ) -> bool {
+        if self.live_count == 0 {
+            return true;
+        }
+        for (word_index, &word) in self.dense_live_bits.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let slot_index = (word_index << 6) + bit;
+                if let Some((place, value)) = &self.slots[slot_index]
+                    && place_pred(*place)
+                    && !value_pred(value)
+                {
+                    return false;
+                }
+                bits &= bits - 1;
+            }
+        }
+        if self.high_live_count > 0 {
+            for slot in self.slots.iter().skip(DENSE_PLACE_BITSET_SLOTS) {
+                if let Some((place, value)) = slot
+                    && place_pred(*place)
+                    && !value_pred(value)
+                {
+                    return false;
+                }
+            }
+            for (&place, value) in self.overflow.iter() {
+                if place_pred(place) && !value_pred(value) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn remove_live_places_where_unaccounted(
+        &mut self,
+        mut pred: impl FnMut(PlaceId) -> bool,
+    ) {
+        debug_assert!(self.account.is_none());
+        if self.live_count == 0 {
+            return;
+        }
+        for (word_index, word) in self.dense_live_bits.iter_mut().enumerate() {
+            let mut bits = *word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let slot_index = (word_index << 6) + bit;
+                let should_remove = self.slots[slot_index]
+                    .as_ref()
+                    .is_some_and(|(place, _)| pred(*place));
+                if should_remove {
+                    self.slots[slot_index] = None;
+                    *word &= !(1u64 << bit);
+                    self.live_count -= 1;
+                }
+                bits &= bits - 1;
+            }
+        }
+        if self.high_live_count > 0 {
+            for slot in self.slots.iter_mut().skip(DENSE_PLACE_BITSET_SLOTS) {
+                if slot.as_ref().is_some_and(|(place, _)| pred(*place)) {
+                    *slot = None;
+                    self.high_live_count -= 1;
+                    self.live_count -= 1;
+                }
+            }
+            if !self.overflow.is_empty() {
+                let before = self.overflow.len();
+                self.overflow.retain(|&place, _| !pred(place));
+                let removed = before - self.overflow.len();
+                self.high_live_count -= removed;
+                self.live_count -= removed;
+            }
+        }
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &PlaceId> {

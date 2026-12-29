@@ -159,14 +159,13 @@ pub(super) fn program_structural_type_is_claim_free(
     claim_free
 }
 
-pub(super) fn can_fast_borrow_descriptor(
+#[inline]
+fn machine_or_block_structural_parameter(
     machine: &terminal_psi::TerminalMachine,
     has_block_structural_params: bool,
     place: PlaceId,
-    expected_type: StructuralTypeId,
-    requested: StructuralAccess,
-) -> bool {
-    if let Some(parameter) = machine.structural_parameter(place).or_else(|| {
+) -> Option<&terminal_psi::StructuralParameterDeclaration> {
+    machine.structural_parameter(place).or_else(|| {
         if !has_block_structural_params {
             return None;
         }
@@ -175,7 +174,19 @@ pub(super) fn can_fast_borrow_descriptor(
             .iter()
             .flat_map(|block| block.structural_parameters.iter())
             .find(|parameter| parameter.place == place)
-    }) {
+    })
+}
+
+pub(super) fn can_fast_borrow_descriptor(
+    machine: &terminal_psi::TerminalMachine,
+    has_block_structural_params: bool,
+    place: PlaceId,
+    expected_type: StructuralTypeId,
+    requested: StructuralAccess,
+) -> bool {
+    if let Some(parameter) =
+        machine_or_block_structural_parameter(machine, has_block_structural_params, place)
+    {
         if parameter.structural_type != expected_type {
             return false;
         }
@@ -229,6 +240,7 @@ impl arena::NumericId for VmPoolEntryId {
 
 pub(super) struct CompiledMachinePoolsBuilder {
     ops: arena::IdTable<VmPoolEntryId, CompiledOp>,
+    op_charge_sites: arena::IdTable<VmPoolEntryId, (semantic_vocabulary::OperationId, u64)>,
     slot_indices: arena::IdTable<VmPoolEntryId, usize>,
     param_slots: arena::IdTable<VmPoolEntryId, (usize, ScalarType)>,
     structural_args: arena::IdTable<VmPoolEntryId, FastStructuralArg>,
@@ -245,6 +257,7 @@ impl CompiledMachinePoolsBuilder {
     fn new() -> Self {
         Self {
             ops: arena::IdTable::default(),
+            op_charge_sites: arena::IdTable::default(),
             slot_indices: arena::IdTable::default(),
             param_slots: arena::IdTable::default(),
             structural_args: arena::IdTable::default(),
@@ -299,6 +312,7 @@ impl CompiledMachinePoolsBuilder {
     fn finish(self) -> CompiledMachinePools {
         CompiledMachinePools {
             ops: std::sync::Arc::from(self.ops.into_values()),
+            op_charge_sites: std::sync::Arc::from(self.op_charge_sites.into_values()),
             slot_indices: std::sync::Arc::from(self.slot_indices.into_values()),
             param_slots: std::sync::Arc::from(self.param_slots.into_values()),
             structural_args: std::sync::Arc::from(self.structural_args.into_values()),
@@ -986,6 +1000,7 @@ impl CompiledProgram {
         let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
         for (block_index, block) in machine.blocks.iter().enumerate() {
             let ops_start = u32::try_from(pools.ops.len()).expect("VM ops index fits in u32");
+            let mut straight_line_op_units = Some(0u64);
             for op in &block.operations {
                 let compiled_op = compile_op(
                     op,
@@ -1000,7 +1015,14 @@ impl CompiledProgram {
                     &lookup_machine,
                     &mut pools,
                 );
+                let op_units = terminal_work::WorkSchedule::CURRENT.operation_units(&op.kind);
+                straight_line_op_units = if compiled_op.is_hot_straight_line() && op_units >= 1 {
+                    straight_line_op_units.and_then(|total| total.checked_add(op_units))
+                } else {
+                    None
+                };
                 let _ = pools.ops.push(compiled_op);
+                let _ = pools.op_charge_sites.push((op.id, op_units));
             }
             let ops_len =
                 u32::try_from(pools.ops.len() - ops_start as usize).expect("VM ops len fits");
@@ -1035,6 +1057,7 @@ impl CompiledProgram {
             let &(retire_places, retire_has_primitive_locals) = &block_retire_places[block_index];
             compiled_blocks.push(CompiledBlock {
                 ops,
+                straight_line_op_units,
                 terminator,
                 retire_places,
                 retire_has_primitive_locals,
@@ -1064,9 +1087,11 @@ impl CompiledProgram {
             })
             .collect::<Vec<_>>();
 
+        let entry_block_idx = find_block_index(machine.entry).unwrap_or(0);
         CompiledMachine {
             id: machine.id,
             entry_block_id: machine.entry,
+            entry_block_idx,
             blocks: std::sync::Arc::from(compiled_blocks),
             scalar_params,
             structural_params: std::sync::Arc::from(structural_params),
@@ -1655,8 +1680,12 @@ pub(super) fn compile_op(
                         && sites.stored_type(machine.id, operation.id).is_none()
                 })
             {
-                let Some((destination_is_affine, is_local)) = machine
-                    .structural_parameter(*destination)
+                let Some((destination_is_affine, is_local)) =
+                    machine_or_block_structural_parameter(
+                        machine,
+                        has_block_structural_params,
+                        *destination,
+                    )
                     .filter(|parameter| {
                         matches!(
                             parameter.access,
@@ -2021,7 +2050,11 @@ pub(super) fn compile_op(
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
                 && !matches!(
-                    machine.structural_parameter(*source),
+                    machine_or_block_structural_parameter(
+                        machine,
+                        has_block_structural_params,
+                        *source,
+                    ),
                     Some(param) if param.access == StructuralAccess::WriteOnlyBorrow
                 )
                 && let Some(expected_type) = machine.structural_place_type(*source)
@@ -2054,7 +2087,11 @@ pub(super) fn compile_op(
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
                 && !matches!(
-                    machine.structural_parameter(*source),
+                    machine_or_block_structural_parameter(
+                        machine,
+                        has_block_structural_params,
+                        *source,
+                    ),
                     Some(param) if param.access == StructuralAccess::WriteOnlyBorrow
                 )
                 && let Some(expected_type) = machine.structural_place_type(*source)
@@ -2096,7 +2133,11 @@ pub(super) fn compile_op(
                 && matches!(operation.result, terminal_psi::OperationResult::Unit)
                 && let Some(value_slot) = dense(*value)
                 && let Some(index_slot) = dense(*index)
-                && let Some(param) = machine.structural_parameter(*destination)
+                && let Some(param) = machine_or_block_structural_parameter(
+                    machine,
+                    has_block_structural_params,
+                    *destination,
+                )
                 && matches!(
                     param.access,
                     StructuralAccess::Owned
@@ -2155,13 +2196,16 @@ pub(super) fn compile_op(
             let static_field_path = path
                 .iter()
                 .all(|segment| matches!(segment, StructuralPathSegment::Field(_)));
-            let dest_carrier = if let Some(param) = machine.structural_parameter(*destination)
-                && matches!(
-                    param.access,
-                    StructuralAccess::Owned
-                        | StructuralAccess::MutableBorrow
-                        | StructuralAccess::WriteOnlyBorrow
-                ) {
+            let dest_carrier = if let Some(param) = machine_or_block_structural_parameter(
+                machine,
+                has_block_structural_params,
+                *destination,
+            ) && matches!(
+                param.access,
+                StructuralAccess::Owned
+                    | StructuralAccess::MutableBorrow
+                    | StructuralAccess::WriteOnlyBorrow
+            ) {
                 Some((
                     param.structural_type,
                     param.qualifications.as_slice(),
@@ -2442,9 +2486,12 @@ pub(super) fn compile_op(
                 && result.claims.is_empty()
                 && machine.structural_place_type(source.place) == Some(result.structural_type)
                 && place_multiplicity(machine, source.place) == Some(StructuralMultiplicity::Affine)
-                && !machine
-                    .structural_parameter(source.place)
-                    .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+                && !machine_or_block_structural_parameter(
+                    machine,
+                    has_block_structural_params,
+                    source.place,
+                )
+                .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
                 && is_plain_inline_value_type(compiled_program, types, result.structural_type, 0)
@@ -3099,8 +3146,7 @@ fn place_multiplicity(
     machine: &terminal_psi::TerminalMachine,
     place: PlaceId,
 ) -> Option<StructuralMultiplicity> {
-    machine
-        .structural_parameter(place)
+    machine_or_block_structural_parameter(machine, true, place)
         .map(|parameter| parameter.multiplicity)
         .or_else(|| {
             machine
@@ -3667,8 +3713,14 @@ pub(super) fn compile_fast_edge(
                 && arg_slots[param_position + 1..].contains(&param_slot)
         });
 
+    let retire_dense_mask = {
+        let start = retire_places.start as usize;
+        let end = start + retire_places.len as usize;
+        compute_retire_dense_mask(&pools.places.as_slice()[start..end])
+    };
     Some(FastEdge {
         edge,
+        edge_units: 1,
         target_id: target,
         target_block_idx: target_block,
         arg_slots: CompiledMachinePoolsBuilder::range(&mut pools.slot_indices, arg_slots),
@@ -3676,6 +3728,7 @@ pub(super) fn compile_fast_edge(
         has_self_rebind,
         rebind_places: CompiledMachinePoolsBuilder::range(&mut pools.edge_rebinds, rebind_places),
         retire_places,
+        retire_dense_mask,
         retire_has_primitive_locals,
         cleanup_actions: fast_cleanups,
         records_retired_homes: machine
@@ -3703,8 +3756,9 @@ pub(super) fn compile_terminator(
     return_type_is_claim_free: bool,
     pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledTerminator {
+    let terminator_units = terminal_work::WorkSchedule::CURRENT.terminator_units(terminator);
     let mut edge = |edge, target, arguments, structural_arguments, cleanup_actions| {
-        compile_fast_edge(
+        let mut compiled = compile_fast_edge(
             edge,
             target,
             arguments,
@@ -3720,7 +3774,9 @@ pub(super) fn compile_terminator(
             block_scalar_params_dense,
             block_retire_places,
             pools,
-        )
+        )?;
+        compiled.edge_units = terminator_units;
+        Some(compiled)
     };
     match terminator {
         Terminator::Jump {
@@ -3770,6 +3826,7 @@ pub(super) fn compile_terminator(
             }
         }
         Terminator::Return {
+            edge,
             value,
             cleanup_actions,
             ..
@@ -3779,6 +3836,8 @@ pub(super) fn compile_terminator(
                 && let Some(value_slot) = ScalarSlots::dense_index(*value)
             {
                 return CompiledTerminator::FastReturnScalar {
+                    edge: *edge,
+                    edge_units: terminator_units,
                     value_slot,
                     expected_type: expected.scalar_type,
                     has_primitive_locals,
@@ -3787,18 +3846,23 @@ pub(super) fn compile_terminator(
             }
         }
         Terminator::ReturnUnit {
-            cleanup_actions, ..
+            edge,
+            cleanup_actions,
+            ..
         } => {
             if matches!(machine.result, TerminalMachineResult::Unit)
                 && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions, pools)
             {
                 return CompiledTerminator::FastReturnUnit {
+                    edge: *edge,
+                    edge_units: terminator_units,
                     has_primitive_locals,
                     cleanup_actions: fast_cleanups,
                 };
             }
         }
         Terminator::ReturnStructural {
+            edge,
             source,
             returned_claims,
             cleanup_actions,
@@ -3823,6 +3887,8 @@ pub(super) fn compile_terminator(
                     })
             {
                 return CompiledTerminator::FastReturnStructural {
+                    edge: *edge,
+                    edge_units: terminator_units,
                     source: *source,
                     expected_type: signature.structural_type,
                     expected_qualifications: CompiledMachinePoolsBuilder::push_slice(

@@ -137,6 +137,7 @@ impl TerminalExecution<'_> {
         self.call_stack.last_mut().ok_or_else(malformed)
     }
 
+    #[cfg(test)]
     pub(crate) fn suspend_with(
         &mut self,
         result: SuspendedCallResult,
@@ -146,11 +147,33 @@ impl TerminalExecution<'_> {
         self.push_call(caller)
     }
 
+    #[inline]
     pub(crate) fn suspend_with_funded(
         &mut self,
         result: SuspendedCallResult,
         loan_completions: Vec<terminal_psi::LoanCompletion>,
         budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
+        self.suspend_with_funded_inner(result, loan_completions, budget, true)
+    }
+
+    #[inline]
+    pub(crate) fn suspend_with_funded_unchanged(
+        &mut self,
+        result: SuspendedCallResult,
+        loan_completions: Vec<terminal_psi::LoanCompletion>,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+    ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
+        self.suspend_with_funded_inner(result, loan_completions, budget, false)
+    }
+
+    #[inline]
+    fn suspend_with_funded_inner(
+        &mut self,
+        result: SuspendedCallResult,
+        loan_completions: Vec<terminal_psi::LoanCompletion>,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
+        mark_caller_changed: bool,
     ) -> Result<&mut SuspendedCall, TerminalInterpretError> {
         if result.resumes_after_operation() && self.next_operation.checked_add(1).is_none() {
             return Err(malformed());
@@ -179,7 +202,7 @@ impl TerminalExecution<'_> {
             self.local_account.as_ref(),
         );
         let caller_values = std::mem::replace(&mut self.values, next_values);
-        let caller = SuspendedCall {
+        let mut caller = SuspendedCall {
             recycle_bindings: false,
             retired_structural_homes: std::mem::take(&mut self.retired_structural_homes),
             access_view_occurrences: std::mem::take(&mut self.access_view_occurrences),
@@ -200,7 +223,15 @@ impl TerminalExecution<'_> {
             result,
             _frame_storage: frame_storage,
         };
-        self.push_call(caller)
+        if caller.result.resumes_after_operation() {
+            caller.next_operation = caller.next_operation.checked_add(1).ok_or_else(malformed)?;
+        }
+        if mark_caller_changed {
+            self.call_stack.push(caller);
+        } else {
+            self.call_stack.push_unchanged(caller);
+        }
+        self.call_stack.last_mut().ok_or_else(malformed)
     }
 
     pub(crate) fn suspend_with_values(
