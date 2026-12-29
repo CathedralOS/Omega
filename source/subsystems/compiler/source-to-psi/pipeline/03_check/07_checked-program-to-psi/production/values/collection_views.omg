@@ -47,8 +47,8 @@ public machine scalar_slice(
         true -> |types|::type_data_a(pool, raw_element),
         false -> raw_element
     };
-    // Explicit bool8 has an interned type ID. Its wire scalar is the same
-    // one used by a bool8 array. Keep wider Boolean storage distinct.
+    // Width-indexed Booleans (`bool1`..`bool4096`) share the element view
+    // path while retaining their distinct wire scalar widths.
     let scalar_element: bool8 = |storage|::is_fixed_storage_scalar(pool, element);
     let supported_access: bool8 = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE

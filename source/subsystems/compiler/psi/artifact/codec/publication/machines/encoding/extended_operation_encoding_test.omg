@@ -900,3 +900,33 @@ public machine test_runtime_callable_negative_twins(
     buffers.input.ops[2].result.scalar_type = |scalar|::unsigned_type(32u16);
     |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }
+
+public machine test_assembly_target_and_verbatim_twins(
+    buffers: @mutable |codec_fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap
+{
+    // Positive twins: assembly_target 0 (Any), 1 (X86_64), 2 (Aarch64) with assembly_verbatim true/false publish cleanly.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.machines[0].assembly_target = 1u8;
+    buffers.input.machines[0].assembly_verbatim = true;
+    buffers.input.machines[1].assembly_target = 2u8;
+    buffers.input.machines[1].assembly_verbatim = false;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    |encoding_fixture|::require_ok(published.ok && published.written > 35u64 && published.written <= buffers.artifact.length);
+
+    // Negative twin 1: out-of-range assembly_target (3) fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.machines[0].assembly_target = 3u8;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+
+    // Negative twin 2: out-of-range assembly_target (255) fails closed.
+    |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
+    buffers.input.machines[0].assembly_target = 255u8;
+    |encoding_fixture|::require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
