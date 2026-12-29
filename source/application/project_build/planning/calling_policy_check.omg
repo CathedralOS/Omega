@@ -1,0 +1,1909 @@
+// Live `project_build` calling-policy specialization planning, active-policy
+// hierarchy resolution, and transitive provider-closure enforcement.
+// Runs for both `omega --check` and `omega build` over `Stage06Workspace`.
+
+use project_build/inputs/build_sources.omg;
+use project_build/planning/provider_declarations.omg as provider_decls;
+use {backend_target}/target_profile.omg as targets;
+use {build_entry}/activation/calling_policy.omg as policy;
+use {build_entry}/activation/returned_providers.omg;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {build_entry}/product/declarations/provider_declarations.omg as declarations;
+use {build_entry}/product/local_product.omg as local;
+use {build_entry}/publication_inputs.omg as retained_inputs;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/types/types.omg as ast_types;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+
+public const POLICY_CHECK_OK: u8 = 0u8;
+public const POLICY_CHECK_ERR_INVALID_POLICY: u8 = 1u8;
+public const POLICY_CHECK_ERR_MISSING_PROVIDER: u8 = 2u8;
+public const POLICY_CHECK_ERR_AMBIGUOUS_POLICY: u8 = 3u8;
+public const POLICY_CHECK_ERR_ALLOCATION: u8 = 4u8;
+
+const POLICY_FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+const POLICY_FNV1A_PRIME: u64 = 1099511628211u64;
+const PARAM_OFFSET_SENTINEL: u64 = 4294967295u64;
+const PARAM_ROLE_MISSING: u8 = 255u8;
+
+public data CallingPolicyCheckOutcome [copy] {
+    status: u8;
+    missing_requirement: u32;
+    policy_machine: u32;
+    owner_trait: u32;
+}
+
+data ConstEvalResult [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+data DiscoveredAttachment [copy] {
+    owner_trait: u32;
+    policy_conformance: u32;
+    policy_member: u32;
+    policy_spec: u32;
+}
+
+machine policy_ok(
+) -> CallingPolicyCheckOutcome {
+    CallingPolicyCheckOutcome {
+        status: POLICY_CHECK_OK,
+        missing_requirement: 0u32,
+        policy_machine: 0u32,
+        owner_trait: 0u32
+    }
+}
+
+machine policy_error(
+    status: u8,
+    missing_requirement: u32,
+    policy_machine: u32,
+    owner_trait: u32
+) -> CallingPolicyCheckOutcome {
+    CallingPolicyCheckOutcome {
+        status: status,
+        missing_requirement: missing_requirement,
+        policy_machine: policy_machine,
+        owner_trait: owner_trait
+    }
+}
+
+machine fnv_mix_u32(
+    state: u64,
+    value: u32
+) -> u64 {
+    let byte0: u64 = (value & 255u32) as u64;
+    let byte1: u64 = ((value >> 8u32) & 255u32) as u64;
+    let byte2: u64 = ((value >> 16u32) & 255u32) as u64;
+    let byte3: u64 = ((value >> 24u32) & 255u32) as u64;
+    let h1: u64 = (state ^ byte0) *| POLICY_FNV1A_PRIME;
+    let h2: u64 = (h1 ^ byte1) *| POLICY_FNV1A_PRIME;
+    let h3: u64 = (h2 ^ byte2) *| POLICY_FNV1A_PRIME;
+    (h3 ^ byte3) *| POLICY_FNV1A_PRIME
+}
+
+machine policy_spec_hash(
+    template_symbol: u32,
+    type_arguments: @[u32],
+    structures: @[u32],
+    has_const: @[bool8],
+    const_values: @[u64]
+) -> u64 {
+    let limit: u64 = type_arguments.length;
+    let h1: u64 = fnv_mix_u32(POLICY_FNV1A_OFFSET_BASIS, template_symbol);
+    let h2: u64 = fnv_mix_u32(h1, 1u32);
+    let h3: u64 = fnv_mix_u32(h2, 0u32);
+    let h4: u64 = fnv_mix_u32(h3, (limit & 4294967295u64) as u32);
+    transition limit == 0u64 {
+        true -> h4,
+        false -> hash_loop(h4, type_arguments, structures, has_const, const_values, limit, 0u64)
+    }
+
+    machine hash_loop(
+        hash: u64,
+        type_arguments: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_values: @[u64],
+        limit: u64,
+        index: u64
+    ) -> u64
+        requires index <= limit && limit <= type_arguments.length
+        terminates by limit - index
+    {
+        let outcome: u64 = match index == limit {
+            true -> hash,
+            false -> {
+                let is_const: bool8 = index < has_const.length && index < const_values.length && has_const[index];
+                let primary: u32 = match {
+                    is_const -> (const_values[index] & 4294967295u64) as u32,
+                    type_arguments[index] == 0u32 && index < structures.length -> structures[index],
+                    _ -> type_arguments[index]
+                };
+                let next_a: u64 = fnv_mix_u32(hash, primary);
+                let next_b: u64 = match is_const {
+                    true -> fnv_mix_u32(next_a, ((const_values[index] >> 32u64) & 4294967295u64) as u32),
+                    false -> next_a
+                };
+                hash_loop(next_b, type_arguments, structures, has_const, const_values, limit, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+machine owner_type_param_count(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> u32 {
+    let slot: u64 = (owner as u64) -| 1u64;
+    let outcome: u32 = match owner != 0u32 && slot < resolved.type_parameters.length {
+        true -> |symbols|::type_parameters_get(resolved, slot).count,
+        false -> 0u32
+    };
+    outcome
+}
+
+machine formal_param_offset(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    param_symbol: u32
+) -> u64 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let param_slot: u64 = (param_symbol as u64) -| 1u64;
+    let outcome: u64 = match {
+        owner == 0u32 || param_symbol == 0u32 || owner_slot >= resolved.type_parameters.length || param_slot >= resolved.symbol_parent.length || param_slot >= resolved.symbol_kind.length || param_slot >= resolved.symbol_decl_index.length ->
+            PARAM_OFFSET_SENTINEL,
+        |symbols|::symbol_parent_get(resolved, param_slot) != owner || |symbols|::symbol_kind_get(resolved, param_slot) != |symbols|::KIND_GENERIC_PARAM ->
+            PARAM_OFFSET_SENTINEL,
+        _ -> {
+            let formals: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner_slot);
+            let first: u64 = formals.start.arena_index as u64;
+            let decl_slot: u64 = |symbols|::symbol_decl_index_get(resolved, param_slot) as u64;
+            match {
+                formals.count == 0u32 -> PARAM_OFFSET_SENTINEL,
+                first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (formals.count as u64) -> decl_slot - (first - 1u64),
+                first == 0u64 && decl_slot < (formals.count as u64) -> decl_slot,
+                _ -> PARAM_OFFSET_SENTINEL
+            }
+        }
+    };
+    outcome
+}
+
+machine formal_param_role(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    target_offset: u64
+) -> u8 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let outcome: u8 = match owner == 0u32 || owner_slot >= resolved.type_parameters.length {
+        true -> PARAM_ROLE_MISSING,
+        false -> {
+            let formals: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner_slot);
+            match target_offset >= (formals.count as u64) {
+                true -> PARAM_ROLE_MISSING,
+                false -> scan(resolved, owner, target_offset, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count)
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        target_offset: u64,
+        child: u32,
+        remaining: u32
+    ) -> u8
+        terminates by remaining
+    {
+        let child_slot: u64 = (child as u64) -| 1u64;
+        let outcome: u8 = match {
+            child == 0u32 || remaining == 0u32 || child > resolved.symbol_count || child_slot >= resolved.symbol_kind.length -> PARAM_ROLE_MISSING,
+            |symbols|::symbol_kind_get(resolved, child_slot) == |symbols|::KIND_GENERIC_PARAM && formal_param_offset(resolved, owner, child) == target_offset ->
+                match child_slot < resolved.parameter_role.length {
+                    true -> |symbols|::parameter_role_get(resolved, child_slot),
+                    false -> PARAM_ROLE_MISSING
+                },
+            _ -> scan(resolved, owner, target_offset, |symbols|::next_sibling_symbol(resolved, child), remaining - 1u32)
+        };
+        outcome
+    }
+}
+
+machine count_machine_children(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> u32 {
+    scan(resolved, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count, 0u32)
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        child: u32,
+        remaining: u32,
+        count: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let slot: u64 = (child as u64) -| 1u64;
+        let outcome: u32 = match {
+            child == 0u32 || remaining == 0u32 || child > resolved.symbol_count || slot >= resolved.symbol_kind.length -> count,
+            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_MACHINE ->
+                scan(resolved, |symbols|::next_sibling_symbol(resolved, child), remaining - 1u32, count +| 1u32),
+            _ -> scan(resolved, |symbols|::next_sibling_symbol(resolved, child), remaining - 1u32, count)
+        };
+        outcome
+    }
+}
+
+// Authenticate a `Calling<const Policy: CallingPolicy>` trait pair structurally
+// within the same defining module scope rather than trusting a bare name.
+machine authentic_calling_policy_trait(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    calling_trait: u32
+) -> u32 {
+    let slot: u64 = (calling_trait as u64) -| 1u64;
+    let calling_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, "Calling");
+    let policy_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, "CallingPolicy");
+    let plan_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, "plan");
+    let outcome: u32 = match {
+        calling_trait == 0u32 || calling_trait > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_name.length || slot >= resolved.symbol_parent.length ->
+            0u32,
+        calling_name_id == 0u32 || policy_name_id == 0u32 || plan_name_id == 0u32 -> 0u32,
+        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TRAIT || |symbols|::symbol_name_get(resolved, slot) != calling_name_id -> 0u32,
+        owner_type_param_count(resolved, calling_trait) != 1u32 || formal_param_role(resolved, calling_trait, 0u64) != |symbols|::PARAMETER_VALUE -> 0u32,
+        count_machine_children(resolved, calling_trait) != 0u32 -> 0u32,
+        _ -> {
+            let module_scope: u32 = |symbols|::symbol_parent_get(resolved, slot);
+            let policy_trait: u32 = |symbols|::find_child_by_name_and_kind(resolved, module_scope, policy_name_id, |symbols|::KIND_TRAIT);
+            let plan_member: u32 = match policy_trait != 0u32 {
+                true -> |symbols|::find_child_by_name_and_kind(resolved, policy_trait, plan_name_id, |symbols|::KIND_MACHINE),
+                false -> 0u32
+            };
+            match policy_trait != 0u32 && owner_type_param_count(resolved, policy_trait) == 0u32 && count_machine_children(resolved, policy_trait) == 1u32
+                    && plan_member != 0u32 {
+                true -> policy_trait,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_policy_plan_member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    calling_policy_trait: u32,
+    conformance_sym: u32
+) -> u32 {
+    let slot: u64 = (conformance_sym as u64) -| 1u64;
+    let plan_name_id: u32 = |symbols|::lookup_name_id(@resolved.names, "plan");
+    let outcome: u32 = match {
+        conformance_sym == 0u32 || conformance_sym > resolved.symbol_count || slot >= resolved.symbol_kind.length || plan_name_id == 0u32 -> 0u32,
+        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_CONFORMANCE -> 0u32,
+        count_machine_children(resolved, conformance_sym) != 1u32 -> 0u32,
+        _ -> {
+            let target_ok: bool8 = match slot < typed.sym_types.length {
+                false -> false,
+                true -> {
+                    let target_ty: u32 = |typed_table|::sym_types_get(typed, slot);
+                    target_ty != |typed_table|::TYPE_NONE && |typed_table|::type_kind(@typed.pool, target_ty) == |typed_table|::TY_KIND_DATA && |typed_table|::type_data_a(
+                        @typed.pool,
+                        target_ty
+                    ) == calling_policy_trait
+                }
+            };
+            match target_ok {
+                true -> |symbols|::find_child_by_name_and_kind(resolved, conformance_sym, plan_name_id, |symbols|::KIND_MACHINE),
+                false -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+machine identifier_bytes<'source>(
+    source: @'source [u8],
+    ident: |ids|::Identifier
+) -> @'source [u8] {
+    let start: u64 = ident.source_span.span.start as u64;
+    let end: u64 = ident.source_span.span.end as u64;
+    transition start <= end && end <= source.length {
+        true -> @source[start..end],
+        false -> @source[..0u64]
+    }
+}
+
+machine last_static_name_segment<'source>(
+    source: @'source [u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    name: |ast_types|::StaticName
+) -> @'source [u8] {
+    let count: u64 = name.path.count as u64;
+    let start: u64 = name.path.start.arena_index as u64;
+    let names_slice: @[|ids|::Identifier] = |dynamic_buffer|::as_slice::<|ids|::Identifier>(@tables.names);
+    let outcome: @'source [u8] = match count == 0u64 || start == 0u64 {
+        true -> @source[..0u64],
+        false -> {
+            let idx: u64 = (start - 1u64) +| (count - 1u64);
+            match idx < names_slice.length {
+                true -> {
+                    let ident: |ids|::Identifier = names_slice[idx];
+                    identifier_bytes(source, ident)
+                },
+                false -> @source[..0u64]
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_const_u64_arg(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    arg_ref: |relocation|::PageHandle
+) -> ConstEvalResult {
+    let idx: u64 = arg_ref.arena_index as u64;
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let outcome: ConstEvalResult = match idx == 0u64 || idx > tables.count || idx > tables.nodes.length {
+        true -> invalid,
+        false ->
+            match |ast_types|::tref_nodes_get(tables, idx - 1u64) {
+                |ast_types|::TypeReferenceNode::ConstExpression { expression } -> {
+                    let expr_idx: u64 = expression.arena_index as u64;
+                    let expr_consts: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.expr_const);
+                    match expr_idx > 0u64 && expr_idx <= expr_consts.length && expr_consts[expr_idx - 1u64].kind == |prepared_table|::CONST_UINT {
+                        true -> ConstEvalResult { ok: true, value: expr_consts[expr_idx - 1u64].u64_val },
+                        false -> invalid
+                    }
+                },
+                |ast_types|::TypeReferenceNode::Named { name } -> {
+                    let from_table: u32 = match idx - 1u64 < type_syms.length {
+                        true -> type_syms[idx - 1u64],
+                        false -> 0u32
+                    };
+                    let const_sym: u32 = match from_table != 0u32 {
+                        true -> from_table,
+                        false -> {
+                            let seg: @[u8] = last_static_name_segment(source, tables, name);
+                            let name_id: u32 = match seg.length != 0u64 {
+                                true -> |symbols|::lookup_name_id(@resolved.names, seg),
+                                false -> 0u32
+                            };
+                            match name_id != 0u32 {
+                                true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONSTANT),
+                                false -> 0u32
+                            }
+                        }
+                    };
+                    let sym_consts: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.sym_const);
+                    let sym_slot: u64 = (const_sym as u64) -| 1u64;
+                    match const_sym != 0u32 && sym_slot < sym_consts.length && sym_consts[sym_slot].kind == |prepared_table|::CONST_UINT {
+                        true -> ConstEvalResult { ok: true, value: sym_consts[sym_slot].u64_val },
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            }
+    };
+    outcome
+}
+
+machine resolve_policy_conformance_symbol(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arg_ref: |relocation|::PageHandle
+) -> u32 {
+    let idx: u64 = arg_ref.arena_index as u64;
+    let outcome: u32 = match idx == 0u64 || idx > tables.count || idx > tables.nodes.length {
+        true -> 0u32,
+        false -> {
+            let direct: u32 = match idx - 1u64 < type_syms.length {
+                true -> type_syms[idx - 1u64],
+                false -> 0u32
+            };
+            match direct != 0u32 {
+                true -> direct,
+                false -> {
+                    let seg: @[u8] = match |ast_types|::tref_nodes_get(tables, idx - 1u64) {
+                        |ast_types|::TypeReferenceNode::Named { name } -> last_static_name_segment(source, tables, name),
+                        |ast_types|::TypeReferenceNode::Generic { base_name,.. } -> last_static_name_segment(source, tables, base_name),
+                        _ -> @source[..0u64]
+                    };
+                    let name_id: u32 = match seg.length != 0u64 {
+                        true -> |symbols|::lookup_name_id(@resolved.names, seg),
+                        false -> 0u32
+                    };
+                    match name_id != 0u32 {
+                        true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONFORMANCE),
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine register_policy_specialization(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    policy_conformance: u32,
+    policy_member: u32,
+    policy_arg_ref: |relocation|::PageHandle
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member_slot: u64 = (policy_member as u64) -| 1u64;
+    let arity: u32 = owner_type_param_count(resolved, policy_conformance);
+    let outcome: u32 = match {
+        policy_member == 0u32 || member_slot >= resolved.symbol_decl_index.length -> |prepared_table|::SPEC_NONE,
+        arity == 0u32 -> {
+            let decl_index: u32 = |symbols|::symbol_decl_index_get(resolved, member_slot);
+            |prepared_table|::register_monomorphic_spec(prepared, policy_member, decl_index, false)
+        },
+        _ -> {
+            let ref_idx: u64 = policy_arg_ref.arena_index as u64;
+            match ref_idx == 0u64 || ref_idx > tables.count || ref_idx > tables.nodes.length {
+                true -> |prepared_table|::SPEC_NONE,
+                false ->
+                    match |ast_types|::tref_nodes_get(tables, ref_idx - 1u64) {
+                        |ast_types|::TypeReferenceNode::Generic { arguments,.. } ->
+                            match arguments.count != arity {
+                                true -> |prepared_table|::SPEC_NONE,
+                                false ->
+                                    register_generic_policy_args(
+                                        source,
+                                        tables,
+                                        module_scope,
+                                        type_syms,
+                                        resolved,
+                                        prepared,
+                                        policy_conformance,
+                                        policy_member,
+                                        |symbols|::symbol_decl_index_get(resolved, member_slot),
+                                        arguments,
+                                        arity as u64
+                                    )
+                            },
+                        _ -> |prepared_table|::SPEC_NONE
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine fill_generic_args(
+        source: @[u8],
+        tables: @|ast_types|::TypeReferenceTable,
+        module_scope: u32,
+        type_syms: @[u32],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        policy_conformance: u32,
+        first_arg: u64,
+        arity: u64,
+        arg_index: u64,
+        type_args: @mutable [u32],
+        structures: @mutable [u32],
+        has_const: @mutable [bool8],
+        const_vals: @mutable [u64]
+    ) -> bool8
+        requires arg_index <= arity && arity <= type_args.length && arity <= structures.length && arity <= has_const.length && arity <= const_vals.length
+        terminates by arity - arg_index
+    {
+        let outcome: bool8 = match arg_index == arity {
+            true -> true,
+            false -> {
+                let role: u8 = formal_param_role(resolved, policy_conformance, arg_index);
+                let table_pos: u64 = first_arg +| arg_index;
+                match first_arg == 0u64 || table_pos == 0u64 || table_pos > tables.argument_count || table_pos > tables.arguments.length {
+                    true -> false,
+                    false -> {
+                        let arg_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, table_pos - 1u64);
+                        match {
+                            role == |symbols|::PARAMETER_VALUE -> {
+                                let evaluated: ConstEvalResult = eval_const_u64_arg(source, tables, module_scope, type_syms, resolved, prepared, arg_ref);
+                                match evaluated.ok {
+                                    false -> false,
+                                    true -> {
+                                        type_args[arg_index] = 0u32;
+                                        structures[arg_index] = 0u32;
+                                        has_const[arg_index] = true;
+                                        const_vals[arg_index] = evaluated.value;
+                                        fill_generic_args(
+                                            source,
+                                            tables,
+                                            module_scope,
+                                            type_syms,
+                                            resolved,
+                                            prepared,
+                                            policy_conformance,
+                                            first_arg,
+                                            arity,
+                                            arg_index + 1u64,
+                                            type_args,
+                                            structures,
+                                            has_const,
+                                            const_vals
+                                        )
+                                    }
+                                }
+                            },
+                            role == |symbols|::PARAMETER_TYPE -> {
+                                let sym: u32 = match arg_ref.arena_index > 0u32 && ((arg_ref.arena_index as u64) - 1u64) < type_syms.length {
+                                    true -> type_syms[(arg_ref.arena_index as u64) - 1u64],
+                                    false -> 0u32
+                                };
+                                type_args[arg_index] = 0u32;
+                                structures[arg_index] = sym;
+                                has_const[arg_index] = false;
+                                const_vals[arg_index] = 0u64;
+                                fill_generic_args(
+                                    source,
+                                    tables,
+                                    module_scope,
+                                    type_syms,
+                                    resolved,
+                                    prepared,
+                                    policy_conformance,
+                                    first_arg,
+                                    arity,
+                                    arg_index + 1u64,
+                                    type_args,
+                                    structures,
+                                    has_const,
+                                    const_vals
+                                )
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine register_generic_policy_args(
+        source: @[u8],
+        tables: @|ast_types|::TypeReferenceTable,
+        module_scope: u32,
+        type_syms: @[u32],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        policy_conformance: u32,
+        policy_member: u32,
+        decl_index: u32,
+        arguments: |relocation|::PageHandleSpan,
+        arity: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |prepared_table|::SPEC_NONE,
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_type_args } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move owned_type_args);
+                        |prepared_table|::SPEC_NONE
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_structures } ->
+                        match |dynamic_buffer|::allocate_zeroed::<bool8>(arity) {
+                            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move owned_structures);
+                                |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                |prepared_table|::SPEC_NONE
+                            },
+                            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_has_const } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u64>(arity) {
+                                    |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                        |dynamic_buffer|::release::<bool8>(move owned_has_const);
+                                        |dynamic_buffer|::release::<u32>(move owned_structures);
+                                        |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                        |prepared_table|::SPEC_NONE
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_const_vals } -> {
+                                        mutable type_args_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_type_args;
+                                        mutable structures_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_structures;
+                                        mutable has_const_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_has_const;
+                                        mutable const_vals_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_const_vals;
+                                        let filled: bool8 = fill_generic_args(
+                                            source,
+                                            tables,
+                                            module_scope,
+                                            type_syms,
+                                            resolved,
+                                            @($prepared),
+                                            policy_conformance,
+                                            arguments.start.arena_index as u64,
+                                            arity,
+                                            0u64,
+                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable type_args_buf),
+                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable structures_buf),
+                                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable has_const_buf),
+                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable const_vals_buf)
+                                        );
+                                        let spec_id: u32 = match filled {
+                                            false -> |prepared_table|::SPEC_NONE,
+                                            true -> {
+                                                let ta_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@type_args_buf);
+                                                let st_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@structures_buf);
+                                                let hc_s: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@has_const_buf);
+                                                let cv_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@const_vals_buf);
+                                                let key_hash: u64 = policy_spec_hash(policy_member, ta_s, st_s, hc_s, cv_s);
+                                                |prepared_table|::register_specialization(
+                                                    prepared,
+                                                    |prepared_table|::MachineTemplate { symbol: policy_member, provider: policy_conformance },
+                                                    decl_index,
+                                                    false,
+                                                    key_hash,
+                                                    ta_s,
+                                                    st_s,
+                                                    hc_s,
+                                                    cv_s
+                                                )
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u64>(move const_vals_buf);
+                                        |dynamic_buffer|::release::<bool8>(move has_const_buf);
+                                        |dynamic_buffer|::release::<u32>(move structures_buf);
+                                        |dynamic_buffer|::release::<u32>(move type_args_buf);
+                                        spec_id
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine scan_page_calling_policies(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    module_scope: u32,
+    type_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    collect_attachments: bool8,
+    attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+    attachment_count: @mutable u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let items: @[|parser|::Root] = |parser|::root_items_slice(roots);
+    let count: u64 = roots.count;
+    let outcome: u8 = match count > items.length {
+        true -> POLICY_CHECK_ERR_INVALID_POLICY,
+        false ->
+            walk_items(
+                source,
+                items,
+                @roots.tables.type_references,
+                roots.tables.text.sources[0u64].generation,
+                module_scope,
+                type_syms,
+                resolved,
+                typed,
+                prepared,
+                collect_attachments,
+                attachments,
+                attachment_count,
+                count,
+                0u64
+            )
+    };
+    outcome
+
+    machine append_attachment(
+        attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+        attachment_count: @mutable u64,
+        row: DiscoveredAttachment
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let idx: u64 = $attachment_count;
+        let outcome: bool8 = match idx < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<DiscoveredAttachment>(attachments, idx + 1u64) {
+            false -> false,
+            true -> {
+                let slice: @mutable [DiscoveredAttachment] = |dynamic_buffer|::as_mut_slice::<DiscoveredAttachment>(attachments);
+                match idx < slice.length {
+                    true -> {
+                        slice[idx] = row;
+                        $attachment_count = idx + 1u64;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_parents(
+        source: @[u8],
+        tables: @|ast_types|::TypeReferenceTable,
+        module_scope: u32,
+        type_syms: @[u32],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        owner_trait: u32,
+        first_parent: u64,
+        remaining: u32,
+        collect_attachments: bool8,
+        attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+        attachment_count: @mutable u64,
+        seen_policy: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: u8 = match {
+            remaining == 0u32 -> POLICY_CHECK_OK,
+            first_parent == 0u64 || first_parent > tables.argument_count || first_parent > tables.arguments.length -> POLICY_CHECK_ERR_INVALID_POLICY,
+            _ -> {
+                let parent_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, first_parent - 1u64);
+                let ref_idx: u64 = parent_ref.arena_index as u64;
+                let parent_sym: u32 = match ref_idx > 0u64 && ref_idx - 1u64 < type_syms.length {
+                    true -> type_syms[ref_idx - 1u64],
+                    false -> 0u32
+                };
+                let policy_trait: u32 = authentic_calling_policy_trait(resolved, parent_sym);
+                match policy_trait == 0u32 {
+                    true ->
+                        walk_parents(
+                            source,
+                            tables,
+                            module_scope,
+                            type_syms,
+                            resolved,
+                            typed,
+                            prepared,
+                            owner_trait,
+                            first_parent +| 1u64,
+                            remaining - 1u32,
+                            collect_attachments,
+                            attachments,
+                            attachment_count,
+                            seen_policy
+                        ),
+                    false ->
+                        match seen_policy || ref_idx == 0u64 || ref_idx > tables.count || ref_idx > tables.nodes.length {
+                            true -> POLICY_CHECK_ERR_AMBIGUOUS_POLICY,
+                            false ->
+                                match |ast_types|::tref_nodes_get(tables, ref_idx - 1u64) {
+                                    |ast_types|::TypeReferenceNode::Generic { arguments,.. } -> {
+                                        let arg_start: u64 = arguments.start.arena_index as u64;
+                                        match arguments.count != 1u32 || arg_start == 0u64 || arg_start > tables.argument_count || arg_start > tables.arguments.length {
+                                            true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                            false -> {
+                                                let policy_arg: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, arg_start - 1u64);
+                                                let policy_conf: u32 = resolve_policy_conformance_symbol(
+                                                    source,
+                                                    tables,
+                                                    module_scope,
+                                                    type_syms,
+                                                    resolved,
+                                                    policy_arg
+                                                );
+                                                let policy_member: u32 = resolve_policy_plan_member(resolved, typed, policy_trait, policy_conf);
+                                                match policy_member == 0u32 {
+                                                    true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                                    false -> {
+                                                        let spec_id: u32 = register_policy_specialization(
+                                                            source,
+                                                            tables,
+                                                            module_scope,
+                                                            type_syms,
+                                                            resolved,
+                                                            prepared,
+                                                            policy_conf,
+                                                            policy_member,
+                                                            policy_arg
+                                                        );
+                                                        match spec_id == |prepared_table|::SPEC_NONE {
+                                                            true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                                            false -> {
+                                                                let recorded: bool8 = match collect_attachments {
+                                                                    false -> true,
+                                                                    true ->
+                                                                        append_attachment(
+                                                                            attachments,
+                                                                            attachment_count,
+                                                                            DiscoveredAttachment {
+                                                                                owner_trait: owner_trait,
+                                                                                policy_conformance: policy_conf,
+                                                                                policy_member: policy_member,
+                                                                                policy_spec: spec_id
+                                                                            }
+                                                                        )
+                                                                };
+                                                                match recorded {
+                                                                    false -> POLICY_CHECK_ERR_ALLOCATION,
+                                                                    true ->
+                                                                        walk_parents(
+                                                                            source,
+                                                                            tables,
+                                                                            module_scope,
+                                                                            type_syms,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            owner_trait,
+                                                                            first_parent +| 1u64,
+                                                                            remaining - 1u32,
+                                                                            collect_attachments,
+                                                                            attachments,
+                                                                            attachment_count,
+                                                                            true
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> POLICY_CHECK_ERR_INVALID_POLICY
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_items(
+        source: @[u8],
+        items: @[|parser|::Root],
+        tables: @|ast_types|::TypeReferenceTable,
+        generation: u32,
+        module_scope: u32,
+        type_syms: @[u32],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        collect_attachments: bool8,
+        attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+        attachment_count: @mutable u64,
+        count: u64,
+        index: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= count && count <= items.length
+        terminates by count - index
+    {
+        let outcome: u8 = match index == count {
+            true -> POLICY_CHECK_OK,
+            false -> {
+                let item: |parser|::Root = items[index];
+                match item {
+                    |parser|::Root::Trait { declaration } ->
+                        match declaration.parents.count == 0u32 || declaration.parents.start.generation != generation {
+                            true ->
+                                walk_items(
+                                    source,
+                                    items,
+                                    tables,
+                                    generation,
+                                    module_scope,
+                                    type_syms,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    collect_attachments,
+                                    attachments,
+                                    attachment_count,
+                                    count,
+                                    index + 1u64
+                                ),
+                            false -> {
+                                let name_text: @[u8] = identifier_bytes(source, declaration.name);
+                                let name_id: u32 = match name_text.length != 0u64 {
+                                    true -> |symbols|::lookup_name_id(@resolved.names, name_text),
+                                    false -> 0u32
+                                };
+                                let owner_trait: u32 = match name_id != 0u32 {
+                                    true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_TRAIT),
+                                    false -> 0u32
+                                };
+                                let step: u8 = match owner_trait == 0u32 {
+                                    true -> POLICY_CHECK_OK,
+                                    false ->
+                                        walk_parents(
+                                            source,
+                                            tables,
+                                            module_scope,
+                                            type_syms,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            owner_trait,
+                                            declaration.parents.start.arena_index as u64,
+                                            declaration.parents.count,
+                                            collect_attachments,
+                                            attachments,
+                                            attachment_count,
+                                            false
+                                        )
+                                };
+                                match step == POLICY_CHECK_OK {
+                                    true ->
+                                        walk_items(
+                                            source,
+                                            items,
+                                            tables,
+                                            generation,
+                                            module_scope,
+                                            type_syms,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            collect_attachments,
+                                            attachments,
+                                            attachment_count,
+                                            count,
+                                            index + 1u64
+                                        ),
+                                    false -> step
+                                }
+                            }
+                        },
+                    _ ->
+                        walk_items(
+                            source,
+                            items,
+                            tables,
+                            generation,
+                            module_scope,
+                            type_syms,
+                            resolved,
+                            typed,
+                            prepared,
+                            collect_attachments,
+                            attachments,
+                            attachment_count,
+                            count,
+                            index + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine scan_all_pages_calling_policies(
+    inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    root_parsed: @|syntax|::ParsedText,
+    additional_view: |packed|::View,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch_parsed: @mutable |syntax|::ParsedText,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    collect_attachments: bool8,
+    attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+    attachment_count: @mutable u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let root_len: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let root_step: u8 = match root_len > used || used > inputs_pool.length {
+        true -> POLICY_CHECK_ERR_INVALID_POLICY,
+        false ->
+            scan_page_calling_policies(
+                @inputs_pool[..root_len],
+                @root_parsed.roots,
+                inputs.entry_binding.module_scope,
+                |symbols|::type_syms_slice(resolved),
+                resolved,
+                typed,
+                prepared,
+                collect_attachments,
+                attachments,
+                attachment_count
+            )
+    };
+    let page_count: u64 = |packed|::length(additional_view);
+    let outcome: u8 = match {
+        root_step != POLICY_CHECK_OK -> root_step,
+        page_count == 0u64 -> POLICY_CHECK_OK,
+        page_count > additional_bindings.length -> POLICY_CHECK_ERR_INVALID_POLICY,
+        _ ->
+            scan_additional(
+                inputs,
+                inputs_pool,
+                used,
+                additional_view,
+                additional_bindings,
+                scratch_parsed,
+                resolved,
+                typed,
+                prepared,
+                collect_attachments,
+                attachments,
+                attachment_count,
+                page_count,
+                0u64
+            )
+    };
+    outcome
+
+    machine scan_additional(
+        inputs: @|build_sources|::Workspace,
+        inputs_pool: @[u8],
+        used: u64,
+        additional_view: |packed|::View,
+        additional_bindings: @[|resolver|::ResolvedPage],
+        scratch_parsed: @mutable |syntax|::ParsedText,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        collect_attachments: bool8,
+        attachments: @mutable |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment>,
+        attachment_count: @mutable u64,
+        page_count: u64,
+        page_index: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires page_index <= page_count && page_count <= additional_bindings.length && used <= inputs_pool.length
+        terminates by page_count - page_index
+    {
+        let outcome: u8 = match page_index == page_count {
+            true -> POLICY_CHECK_OK,
+            false -> {
+                let file_idx: u64 = page_index + 1u64;
+                match file_idx < inputs.files.length && |packed|::read(additional_view, page_index, scratch_parsed) {
+                    false -> POLICY_CHECK_ERR_INVALID_POLICY,
+                    true -> {
+                        let start: u64 = inputs.files[file_idx].source.start;
+                        let len: u64 = inputs.files[file_idx].source.len;
+                        match start <= used && len <= used - start {
+                            false -> POLICY_CHECK_ERR_INVALID_POLICY,
+                            true -> {
+                                let occ_pool: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(resolved);
+                                let tspan: |symbols|::SymbolSpan = additional_bindings[page_index].type_syms;
+                                let page_type_syms: @[u32] = match tspan.start <= occ_pool.length && tspan.length <= occ_pool.length - tspan.start {
+                                    true -> @occ_pool[tspan.start..tspan.start + tspan.length],
+                                    false -> @occ_pool[..0u64]
+                                };
+                                let step: u8 = scan_page_calling_policies(
+                                    @inputs_pool[start..start + len],
+                                    @scratch_parsed.roots,
+                                    additional_bindings[page_index].module_scope,
+                                    page_type_syms,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    collect_attachments,
+                                    attachments,
+                                    attachment_count
+                                );
+                                match step == POLICY_CHECK_OK {
+                                    true ->
+                                        scan_additional(
+                                            inputs,
+                                            inputs_pool,
+                                            used,
+                                            additional_view,
+                                            additional_bindings,
+                                            scratch_parsed,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            collect_attachments,
+                                            attachments,
+                                            attachment_count,
+                                            page_count,
+                                            page_index + 1u64
+                                        ),
+                                    false -> step
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Stage 04 -> Stage 05 hook: discover and register all monomorphic & generic
+// `Calling<Policy>` plan specializations in `prepared.specs` before lowering.
+public machine plan_calling_policy_specs(
+    inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    root_parsed: @|syntax|::ParsedText,
+    additional_view: |packed|::View,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    scratch_parsed: @mutable |syntax|::ParsedText,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<DiscoveredAttachment>(1u64) {
+        |dynamic_buffer|::CreateOutcome::<DiscoveredAttachment>::Failed -> POLICY_CHECK_ERR_ALLOCATION,
+        |dynamic_buffer|::CreateOutcome::<DiscoveredAttachment>::Ok { buffer as dummy_buf } -> {
+            mutable scratch_attachments: |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment> = move dummy_buf;
+            mutable scratch_count: u64 = 0u64;
+            let status: u8 = scan_all_pages_calling_policies(
+                inputs,
+                inputs_pool,
+                root_parsed,
+                additional_view,
+                additional_bindings,
+                scratch_parsed,
+                resolved,
+                typed,
+                prepared,
+                false,
+                @mutable scratch_attachments,
+                @mutable scratch_count
+            );
+            |dynamic_buffer|::release::<DiscoveredAttachment>(move scratch_attachments);
+            status
+        }
+    };
+    outcome
+}
+
+machine find_lowered_machine_id(
+    machines: @[|ir|::LoweredMachine],
+    machine_count: u64,
+    sym_id: u32,
+    spec_id: u32,
+    index: u64
+) -> u32
+    requires index <= machine_count && machine_count <= machines.length
+    terminates by machine_count - index
+{
+    let outcome: u32 = match index == machine_count {
+        true -> 0u32,
+        false ->
+            match machines[index].sym_id == sym_id && (spec_id == |prepared_table|::SPEC_NONE || machines[index].spec_id == spec_id) && index < 4294967295u64 {
+                true -> (index + 1u64) as u32,
+                false -> find_lowered_machine_id(machines, machine_count, sym_id, spec_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_lowered_machine_by_spec(
+    machines: @[|ir|::LoweredMachine],
+    machine_count: u64,
+    spec_id: u32,
+    index: u64
+) -> u32
+    requires index <= machine_count && machine_count <= machines.length
+    terminates by machine_count - index
+{
+    let outcome: u32 = match index == machine_count {
+        true -> 0u32,
+        false ->
+            match machines[index].spec_id == spec_id && index < 4294967295u64 {
+                true -> (index + 1u64) as u32,
+                false -> find_lowered_machine_by_spec(machines, machine_count, spec_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Enforce active calling-policy hierarchy selection and transitive provider
+// closure over the checked lowered program (runs on both `--check` and `build`).
+public machine verify_bound_calling_policies(
+    build_inputs: @|build_sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|returned_providers|::ExecutedBuffers,
+    pages: |build_sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_view: |packed|::View,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    product_pool: @[u8],
+    scratch_parsed: @mutable |syntax|::ParsedText,
+    root_parsed: @|syntax|::ParsedText,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram
+) -> CallingPolicyCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CallingPolicyCheckOutcome = match |dynamic_buffer|::allocate_zeroed::<DiscoveredAttachment>(16u64) {
+        |dynamic_buffer|::CreateOutcome::<DiscoveredAttachment>::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
+        |dynamic_buffer|::CreateOutcome::<DiscoveredAttachment>::Ok { buffer as owned_disc } -> {
+            mutable disc_buf: |dynamic_buffer|::DynamicBuffer<DiscoveredAttachment> = move owned_disc;
+            mutable disc_count: u64 = 0u64;
+            let scan_status: u8 = scan_all_pages_calling_policies(
+                pages.workspace,
+                product_pool,
+                root_parsed,
+                additional_view,
+                additional_bindings,
+                scratch_parsed,
+                resolved,
+                typed,
+                prepared,
+                true,
+                @mutable disc_buf,
+                @mutable disc_count
+            );
+            let result: CallingPolicyCheckOutcome = match {
+                scan_status != POLICY_CHECK_OK -> policy_error(scan_status, 0u32, 0u32, 0u32),
+                disc_count == 0u64 -> policy_ok(),
+                _ ->
+                    verify_discovered_attachments(
+                        build_inputs,
+                        build_pool,
+                        roots,
+                        planning,
+                        policy_names,
+                        policy_bufs,
+                        pages,
+                        packages_bufs,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        typed,
+                        program,
+                        |dynamic_buffer|::as_slice::<DiscoveredAttachment>(@disc_buf),
+                        disc_count
+                    )
+            };
+            |dynamic_buffer|::release::<DiscoveredAttachment>(move disc_buf);
+            result
+        }
+    };
+    outcome
+
+    machine verify_discovered_attachments(
+        build_inputs: @|build_sources|::Workspace,
+        build_pool: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        planning: @|local|::Planning,
+        policy_names: @|retained_inputs|::CompanionNames,
+        policy_bufs: @|returned_providers|::ExecutedBuffers,
+        pages: |build_sources|::ProductView,
+        packages_bufs: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolver|::ResolvedPage],
+        product_pool: @[u8],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        discovered: @[DiscoveredAttachment],
+        disc_count: u64
+    ) -> CallingPolicyCheckOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: CallingPolicyCheckOutcome = match disc_count > discovered.length {
+            true -> policy_error(POLICY_CHECK_ERR_INVALID_POLICY, 0u32, 0u32, 0u32),
+            false ->
+                match |declarations|::choices_create() {
+                    |declarations|::ChoicesOutcome::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
+                    |declarations|::ChoicesOutcome::Ok { choices as owned_choices } -> {
+                        mutable choices: |declarations|::Choices = move owned_choices;
+                        let collected: bool8 = |provider_decls|::collect_selected_providers(
+                            build_inputs,
+                            build_pool,
+                            roots,
+                            planning,
+                            policy_names,
+                            policy_bufs,
+                            pages,
+                            packages_bufs,
+                            additional_bindings,
+                            product_pool,
+                            resolved,
+                            @mutable choices
+                        );
+                        let res: CallingPolicyCheckOutcome = match collected {
+                            false -> policy_error(POLICY_CHECK_ERR_INVALID_POLICY, 0u32, 0u32, 0u32),
+                            true -> run_closure_over_choices(|declarations|::choices_slice(@choices), resolved, typed, program, @discovered[..disc_count])
+                        };
+                        |declarations|::choices_release(move choices);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine fill_selections(
+        choices: @[|declarations|::Choice],
+        dest: @mutable [|policy|::SelectedProviderBinding],
+        index: u64
+    ) -> bool8
+        requires index <= choices.length && choices.length <= dest.length
+        terminates by choices.length - index
+    {
+        let outcome: bool8 = match index == choices.length {
+            true -> true,
+            false -> {
+                let choice: |declarations|::Choice = choices[index];
+                dest[index] = |policy|::make_selected_provider(choice.subject, choice.provider);
+                fill_selections(choices, dest, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine fill_parents(
+        src: @[|symbols|::BoundaryParent],
+        count: u64,
+        dest: @mutable [|policy|::TraitParentLink],
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= src.length && count <= dest.length
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let parent_edge: |symbols|::BoundaryParent = src[index];
+                dest[index] = |policy|::make_trait_parent(parent_edge.child, parent_edge.parent);
+                fill_parents(src, count, dest, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine fill_attachments(
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        src: @[DiscoveredAttachment],
+        dest: @mutable [|policy|::PolicyTraitAttachment],
+        index: u64
+    ) -> bool8
+        requires index <= src.length && src.length <= dest.length && machine_count <= machines.length
+        terminates by src.length - index
+    {
+        let outcome: bool8 = match index == src.length {
+            true -> true,
+            false -> {
+                let row: DiscoveredAttachment = src[index];
+                let lowered_id: u32 = find_lowered_machine_id(machines, machine_count, row.policy_member, row.policy_spec, 0u64);
+                dest[index] = |policy|::make_policy_attachment(row.owner_trait, row.policy_conformance, lowered_id);
+                fill_attachments(machines, machine_count, src, dest, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine fill_provider_bindings(
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        sels: @[|ir|::BoundaryProviderSelection],
+        count: u64,
+        dest: @mutable [|policy|::PolicyProviderBinding],
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= sels.length && count <= dest.length && machine_count <= machines.length
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let sel: |ir|::BoundaryProviderSelection = sels[index];
+                let provider_id: u32 = find_lowered_machine_id(machines, machine_count, sel.provider_machine, |prepared_table|::SPEC_NONE, 0u64);
+                dest[index] = |policy|::make_policy_provider_binding(sel.requirement_member, provider_id);
+                fill_provider_bindings(machines, machine_count, sels, count, dest, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine collect_call_edges(
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        blocks: @[|ir|::LoweredBlock],
+        insts: @[|ir|::LoweredInst],
+        boundary_apps: @[|typed_table|::BoundaryApplication],
+        edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
+        edge_count: @mutable u64,
+        machine_index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires machine_index <= machine_count && machine_count <= machines.length
+        terminates by machine_count - machine_index
+    {
+        let outcome: bool8 = match machine_index == machine_count {
+            true -> true,
+            false -> {
+                let m: |ir|::LoweredMachine = machines[machine_index];
+                let b_start: u64 = m.block_start as u64;
+                let b_count: u64 = m.block_count as u64;
+                let ok_blocks: bool8 = match b_start <= blocks.length && b_count <= blocks.length - b_start && machine_index < 4294967295u64 {
+                    false -> true,
+                    true ->
+                        walk_blocks(
+                            machines,
+                            machine_count,
+                            blocks,
+                            insts,
+                            boundary_apps,
+                            edges,
+                            edge_count,
+                            (machine_index + 1u64) as u32,
+                            b_start,
+                            b_start + b_count
+                        )
+                };
+                match ok_blocks {
+                    false -> false,
+                    true -> collect_call_edges(machines, machine_count, blocks, insts, boundary_apps, edges, edge_count, machine_index + 1u64)
+                }
+            }
+        };
+        outcome
+
+        machine append_edge(
+            edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
+            edge_count: @mutable u64,
+            edge: |policy|::PolicyCallEdge
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let idx: u64 = $edge_count;
+            let ok: bool8 = match idx < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|policy|::PolicyCallEdge>(edges, idx + 1u64) {
+                false -> false,
+                true -> {
+                    let s: @mutable [|policy|::PolicyCallEdge] = |dynamic_buffer|::as_mut_slice::<|policy|::PolicyCallEdge>(edges);
+                    match idx < s.length {
+                        true -> {
+                            s[idx] = edge;
+                            $edge_count = idx + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            ok
+        }
+
+        machine walk_insts(
+            machines: @[|ir|::LoweredMachine],
+            machine_count: u64,
+            insts: @[|ir|::LoweredInst],
+            boundary_apps: @[|typed_table|::BoundaryApplication],
+            edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
+            edge_count: @mutable u64,
+            caller_id: u32,
+            inst_index: u64,
+            inst_end: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            requires inst_index <= inst_end && inst_end <= insts.length && machine_count <= machines.length
+            terminates by inst_end - inst_index
+        {
+            let outcome: bool8 = match inst_index == inst_end {
+                true -> true,
+                false -> {
+                    let inst: |ir|::LoweredInst = insts[inst_index];
+                    let step_ok: bool8 = match {
+                        inst.op == |ir|::OP_CALL -> {
+                            let callee_id: u32 = find_lowered_machine_by_spec(machines, machine_count, inst.arg_a, 0u64);
+                            match callee_id != 0u32 {
+                                true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, callee_id, 0u32, false)),
+                                false -> true
+                            }
+                        },
+                        inst.op == |ir|::OP_BOUNDARY_CALL -> {
+                            let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                            let req_member: u32 = match inst.arg_a != 0u32 && app_slot < boundary_apps.length {
+                                true -> boundary_apps[app_slot].symbol,
+                                false -> 0u32
+                            };
+                            match req_member != 0u32 {
+                                true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, 0u32, req_member, true)),
+                                false -> true
+                            }
+                        },
+                        _ -> true
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> walk_insts(machines, machine_count, insts, boundary_apps, edges, edge_count, caller_id, inst_index + 1u64, inst_end)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine walk_blocks(
+            machines: @[|ir|::LoweredMachine],
+            machine_count: u64,
+            blocks: @[|ir|::LoweredBlock],
+            insts: @[|ir|::LoweredInst],
+            boundary_apps: @[|typed_table|::BoundaryApplication],
+            edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
+            edge_count: @mutable u64,
+            caller_id: u32,
+            block_index: u64,
+            block_end: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            requires block_index <= block_end && block_end <=
+            blocks.length && machine_count <= machines.length
+            terminates by block_end - block_index
+        {
+            let outcome: bool8 = match block_index == block_end {
+                true -> true,
+                false -> {
+                    let b: |ir|::LoweredBlock = blocks[block_index];
+                    let i_start: u64 = b.inst_start as u64;
+                    let i_count: u64 = b.inst_count as u64;
+                    let ok_insts: bool8 = match i_start <= insts.length && i_count <= insts.length - i_start {
+                        false -> true,
+                        true -> walk_insts(machines, machine_count, insts, boundary_apps, edges, edge_count, caller_id, i_start, i_start + i_count)
+                    };
+                    match ok_insts {
+                        false -> false,
+                        true -> walk_blocks(machines, machine_count, blocks, insts, boundary_apps, edges, edge_count, caller_id, block_index + 1u64, block_end)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine check_selected_traits_loop(
+        selections: @[|policy|::SelectedProviderBinding],
+        parent_links: @[|policy|::TraitParentLink],
+        attachments: @[|policy|::PolicyTraitAttachment],
+        edges: @[|policy|::PolicyCallEdge],
+        bindings: @[|policy|::PolicyProviderBinding],
+        queue: @mutable [u32],
+        visited: @mutable [bool8],
+        index: u64
+    ) -> CallingPolicyCheckOutcome
+        requires index <= selections.length
+        terminates by selections.length - index
+    {
+        let outcome: CallingPolicyCheckOutcome = match index == selections.length {
+            true -> policy_ok(),
+            false -> {
+                let sel_row: |policy|::SelectedProviderBinding = selections[index];
+                let subject_trait: u32 = |policy|::selected_provider_subject(sel_row);
+                let active: |policy|::PolicyTraitAttachment = |policy|::resolve_active_calling_policy(selections, parent_links, attachments, subject_trait);
+                let active_conf: u32 = |policy|::attachment_conformance(active);
+                let active_machine: u32 = |policy|::attachment_machine(active);
+                match active_conf == 0u32 && active_machine == 0u32 {
+                    true -> check_selected_traits_loop(selections, parent_links, attachments, edges, bindings, queue, visited, index + 1u64),
+                    false ->
+                        match active_machine == 0u32 {
+                            true -> policy_error(POLICY_CHECK_ERR_INVALID_POLICY, 0u32, 0u32, subject_trait),
+                            false -> {
+                                let closure: |policy|::PolicyProviderClosureResult = |policy|::check_calling_policy_provider_closure(
+                                    active_machine,
+                                    edges,
+                                    bindings,
+                                    queue,
+                                    visited
+                                );
+                                match |policy|::closure_complete(closure) {
+                                    true -> check_selected_traits_loop(selections, parent_links, attachments, edges, bindings, queue, visited, index + 1u64),
+                                    false ->
+                                        policy_error(
+                                            POLICY_CHECK_ERR_MISSING_PROVIDER,
+                                            |policy|::closure_missing_requirement(closure),
+                                            active_machine,
+                                            subject_trait
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_closure_over_choices(
+        choices: @[|declarations|::Choice],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        discovered: @[DiscoveredAttachment]
+    ) -> CallingPolicyCheckOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let m_count: u64 = program.machine_count as u64;
+        let machines: @[|ir|::LoweredMachine] = |ir|::machines_slice(program);
+        let parent_rows: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+        let p_count: u64 = resolved.trait_parent_count;
+        let sel_rows: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+        let s_count: u64 = program.boundary_provider_selection_count as u64;
+        let sel_alloc: u64 = match choices.length == 0u64 {
+            true -> 1u64,
+            false -> choices.length
+        };
+        let par_alloc: u64 = match p_count == 0u64 {
+            true -> 1u64,
+            false -> p_count
+        };
+        let att_alloc: u64 = match discovered.length == 0u64 {
+            true -> 1u64,
+            false -> discovered.length
+        };
+        let bnd_alloc: u64 = match s_count == 0u64 {
+            true -> 1u64,
+            false -> s_count
+        };
+        let q_alloc: u64 = match m_count == 0u64 {
+            true -> 1u64,
+            false -> m_count
+        };
+        let outcome: CallingPolicyCheckOutcome = match {
+            m_count > machines.length || p_count > parent_rows.length || s_count > sel_rows.length ->
+                policy_error(POLICY_CHECK_ERR_INVALID_POLICY, 0u32, 0u32, 0u32),
+            choices.length == 0u64 -> policy_ok(),
+            _ ->
+                match |dynamic_buffer|::allocate_zeroed::<|policy|::SelectedProviderBinding>(sel_alloc) {
+                    |dynamic_buffer|::CreateOutcome::<|policy|::SelectedProviderBinding>::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
+                    |dynamic_buffer|::CreateOutcome::<|policy|::SelectedProviderBinding>::Ok { buffer as owned_sels } ->
+                        match |dynamic_buffer|::allocate_zeroed::<|policy|::TraitParentLink>(par_alloc) {
+                            |dynamic_buffer|::CreateOutcome::<|policy|::TraitParentLink>::Failed -> {
+                                |dynamic_buffer|::release::<|policy|::SelectedProviderBinding>(move owned_sels);
+                                policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
+                            },
+                            |dynamic_buffer|::CreateOutcome::<|policy|::TraitParentLink>::Ok { buffer as owned_pars } ->
+                                match |dynamic_buffer|::allocate_zeroed::<|policy|::PolicyTraitAttachment>(att_alloc) {
+                                    |dynamic_buffer|::CreateOutcome::<|policy|::PolicyTraitAttachment>::Failed -> {
+                                        |dynamic_buffer|::release::<|policy|::TraitParentLink>(move owned_pars);
+                                        |dynamic_buffer|::release::<|policy|::SelectedProviderBinding>(move owned_sels);
+                                        policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<|policy|::PolicyTraitAttachment>::Ok { buffer as owned_atts } -> {
+                                        mutable sel_buf: |dynamic_buffer|::DynamicBuffer<|policy|::SelectedProviderBinding> = move owned_sels;
+                                        mutable par_buf: |dynamic_buffer|::DynamicBuffer<|policy|::TraitParentLink> = move owned_pars;
+                                        mutable att_buf: |dynamic_buffer|::DynamicBuffer<|policy|::PolicyTraitAttachment> = move owned_atts;
+                                        _ = fill_selections(
+                                            choices,
+                                            |dynamic_buffer|::as_mut_slice::<|policy|::SelectedProviderBinding>(@mutable sel_buf),
+                                            0u64
+                                        );
+                                        _ = fill_parents(
+                                            parent_rows,
+                                            p_count,
+                                            |dynamic_buffer|::as_mut_slice::<|policy|::TraitParentLink>(@mutable par_buf),
+                                            0u64
+                                        );
+                                        _ = fill_attachments(
+                                            machines,
+                                            m_count,
+                                            discovered,
+                                            |dynamic_buffer|::as_mut_slice::<|policy|::PolicyTraitAttachment>(@mutable att_buf),
+                                            0u64
+                                        );
+                                        let inner: CallingPolicyCheckOutcome = run_bfs_with_tables(
+                                            machines,
+                                            m_count,
+                                            sel_rows,
+                                            s_count,
+                                            bnd_alloc,
+                                            q_alloc,
+                                            typed,
+                                            program,
+                                            @(|dynamic_buffer|::as_slice::<|policy|::SelectedProviderBinding>(@sel_buf)[..choices.length]),
+                                            @(|dynamic_buffer|::as_slice::<|policy|::TraitParentLink>(@par_buf)[..p_count]),
+                                            @(|dynamic_buffer|::as_slice::<|policy|::PolicyTraitAttachment>(@att_buf)[..discovered.length])
+                                        );
+                                        |dynamic_buffer|::release::<|policy|::PolicyTraitAttachment>(move att_buf);
+                                        |dynamic_buffer|::release::<|policy|::TraitParentLink>(move par_buf);
+                                        |dynamic_buffer|::release::<|policy|::SelectedProviderBinding>(move sel_buf);
+                                        inner
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine run_bfs_with_tables(
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        sel_rows: @[|ir|::BoundaryProviderSelection],
+        sel_count: u64,
+        bnd_alloc: u64,
+        q_alloc: u64,
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        selections: @[|policy|::SelectedProviderBinding],
+        parent_links: @[|policy|::TraitParentLink],
+        attachments: @[|policy|::PolicyTraitAttachment]
+    ) -> CallingPolicyCheckOutcome
+        reaches |virtual_memory|::OsPageMemory
+        requires machine_count <= machines.length && sel_count <= sel_rows.length && sel_count <= bnd_alloc
+    {
+        let outcome: CallingPolicyCheckOutcome = match |dynamic_buffer|::allocate_zeroed::<|policy|::PolicyProviderBinding>(bnd_alloc) {
+            |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
+            |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Ok { buffer as owned_bnds } ->
+                match |dynamic_buffer|::allocate_zeroed::<|policy|::PolicyCallEdge>(16u64) {
+                    |dynamic_buffer|::CreateOutcome::<|policy|::PolicyCallEdge>::Failed -> {
+                        |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move owned_bnds);
+                        policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
+                    },
+                    |dynamic_buffer|::CreateOutcome::<|policy|::PolicyCallEdge>::Ok { buffer as owned_edges } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(q_alloc) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<|policy|::PolicyCallEdge>(move owned_edges);
+                                |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move owned_bnds);
+                                policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_q } ->
+                                match |dynamic_buffer|::allocate_zeroed::<bool8>(q_alloc) {
+                                    |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move owned_q);
+                                        |dynamic_buffer|::release::<|policy|::PolicyCallEdge>(move owned_edges);
+                                        |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move owned_bnds);
+                                        policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_vis } -> {
+                                        mutable bnd_buf: |dynamic_buffer|::DynamicBuffer<|policy|::PolicyProviderBinding> = move owned_bnds;
+                                        mutable edge_buf: |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge> = move owned_edges;
+                                        mutable q_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_q;
+                                        mutable vis_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_vis;
+                                        mutable edge_count: u64 = 0u64;
+                                        _ = fill_provider_bindings(
+                                            machines,
+                                            machine_count,
+                                            sel_rows,
+                                            sel_count,
+                                            |dynamic_buffer|::as_mut_slice::<|policy|::PolicyProviderBinding>(@mutable bnd_buf),
+                                            0u64
+                                        );
+                                        let edges_ok: bool8 = collect_call_edges(
+                                            machines,
+                                            machine_count,
+                                            |ir|::blocks_slice(program),
+                                            |ir|::insts_slice(program),
+                                            |dynamic_buffer|::as_slice::<|typed_table|::BoundaryApplication>(@typed.boundary_applications),
+                                            @mutable edge_buf,
+                                            @mutable edge_count,
+                                            0u64
+                                        );
+                                        let edge_slice: @[|policy|::PolicyCallEdge] = |dynamic_buffer|::as_slice::<|policy|::PolicyCallEdge>(@edge_buf);
+                                        let check_res: CallingPolicyCheckOutcome = match edges_ok && edge_count <= edge_slice.length {
+                                            false -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
+                                            true ->
+                                                check_selected_traits_loop(
+                                                    selections,
+                                                    parent_links,
+                                                    attachments,
+                                                    @edge_slice[..edge_count],
+                                                    @(|dynamic_buffer|::as_slice::<|policy|::PolicyProviderBinding>(@bnd_buf)[..sel_count]),
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable q_buf),
+                                                    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable vis_buf),
+                                                    0u64
+                                                )
+                                        };
+                                        |dynamic_buffer|::release::<bool8>(move vis_buf);
+                                        |dynamic_buffer|::release::<u32>(move q_buf);
+                                        |dynamic_buffer|::release::<|policy|::PolicyCallEdge>(move edge_buf);
+                                        |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move bnd_buf);
+                                        check_res
+                                    }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine append_bytes(
+    src: @[u8],
+    dest: @mutable [u8],
+    cursor: u64
+) -> u64
+    requires cursor <= dest.length
+    ensures result <= dest.length
+{
+    copy_loop(src, dest, cursor, 0u64)
+
+    machine copy_loop(
+        src: @[u8],
+        dest: @mutable [u8],
+        cursor: u64,
+        index: u64
+    ) -> u64
+        requires cursor <= dest.length && index <= src.length
+        ensures result <= dest.length
+        terminates by src.length - index
+    {
+        let outcome: u64 = match index == src.length || cursor == dest.length {
+            true -> cursor,
+            false -> {
+                dest[cursor] = src[index];
+                copy_loop(src, dest, cursor + 1u64, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+// Format a human-readable diagnostic matching Rust `calling_policy_plans/execution.rs`.
+public machine format_calling_policy_check_error(
+    outcome: CallingPolicyCheckOutcome,
+    target_profile: u8,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let written: u64 = match outcome.status {
+        POLICY_CHECK_ERR_MISSING_PROVIDER -> {
+            let member: u32 = outcome.missing_requirement;
+            let member_slot: u64 = (member as u64) -| 1u64;
+            let owner: u32 = match member != 0u32 && member_slot < resolved.symbol_parent.length {
+                true -> |symbols|::symbol_parent_get(resolved, member_slot),
+                false -> 0u32
+            };
+            let owner_slot: u64 = (owner as u64) -| 1u64;
+            let member_name_id: u32 = match member != 0u32 && member_slot < resolved.symbol_name.length {
+                true -> |symbols|::symbol_name_get(resolved, member_slot),
+                false -> 0u32
+            };
+            let owner_name_id: u32 = match owner != 0u32 && owner_slot < resolved.symbol_name.length {
+                true -> |symbols|::symbol_name_get(resolved, owner_slot),
+                false -> 0u32
+            };
+            let member_name: @[u8] = |symbols|::name_path(@resolved.names, member_name_id);
+            let owner_name: @[u8] = |symbols|::name_path(@resolved.names, owner_name_id);
+            let target_name: @[u8] = |targets|::profile_target_name(target_profile);
+            let p1: u64 = append_bytes("calling policy calls `", output, 0u64);
+            let p2: u64 = match owner_name.length != 0u64 {
+                true -> {
+                    let a: u64 = append_bytes(owner_name, output, p1);
+                    append_bytes("::", output, a)
+                },
+                false -> p1
+            };
+            let p3: u64 = append_bytes(member_name, output, p2);
+            let p4: u64 = append_bytes("` without a selected provider for target `", output, p3);
+            let p5: u64 = append_bytes(target_name, output, p4);
+            append_bytes("`", output, p5)
+        },
+        POLICY_CHECK_ERR_AMBIGUOUS_POLICY -> append_bytes("ambiguous or duplicate calling policy on boundary trait", output, 0u64),
+        POLICY_CHECK_ERR_ALLOCATION -> append_bytes("calling policy check ran out of host memory", output, 0u64),
+        _ -> append_bytes("calling policy specification or plan is invalid", output, 0u64)
+    };
+    written
+}

@@ -1,0 +1,2114 @@
+// Target-aware `BoundaryEntryPlan` and `BoundaryPlanResult` validation for
+// calling policies (`wiki/spec/build/calling_plans.md`).
+// Mirrors Rust `calling-conventions/src/plans/{plans.rs, call_plan_evaluation.rs}`
+// and `calling_policy_plans/signatures/policy_signature.rs` 1:1.
+
+use {system}/calling/calling.omg;
+
+// Architecture tags matching `psi-to-code/targets/target/target_profile.omg`.
+public const TARGET_ARCH_AARCH64: u8 = 0u8;
+public const TARGET_ARCH_X86_64: u8 = 1u8;
+public const TARGET_ARCH_WASM32: u8 = 2u8;
+public const TARGET_ARCH_WASM64: u8 = 3u8;
+public const TARGET_ARCH_ALPHA: u8 = 4u8;
+public const TARGET_ARCH_RISCV64: u8 = 5u8;
+public const TARGET_ARCH_UNKNOWN: u8 = 255u8;
+
+// Validation status codes (0 = valid, nonzero = fail-closed refusal).
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_REJECTED: u8 = 1u8;
+public const PLAN_ERR_UNKNOWN_ARCH: u8 = 2u8;
+public const PLAN_ERR_SIGNATURE_INVALID: u8 = 3u8;
+public const PLAN_ERR_PARAM_COUNT_MISMATCH: u8 = 4u8;
+public const PLAN_ERR_RESULT_PRESENCE_MISMATCH: u8 = 5u8;
+public const PLAN_ERR_LOCATION_COUNT_EXCEEDS_LIMIT: u8 = 6u8;
+public const PLAN_ERR_SHAPE_MISMATCH: u8 = 7u8;
+public const PLAN_ERR_ZST_HAS_LOCATIONS: u8 = 8u8;
+public const PLAN_ERR_EMPTY_PLACEMENT: u8 = 9u8;
+public const PLAN_ERR_ZERO_SIZE_LOCATION: u8 = 10u8;
+public const PLAN_ERR_EXCEEDS_SHAPE: u8 = 11u8;
+public const PLAN_ERR_OVERLAPPING_SOURCE_BYTES: u8 = 12u8;
+public const PLAN_ERR_INCOMPLETE_SOURCE_BYTES: u8 = 13u8;
+public const PLAN_ERR_REGISTER_ARCH_MISMATCH: u8 = 14u8;
+public const PLAN_ERR_REGISTER_WIDTH_EXCEEDED: u8 = 15u8;
+public const PLAN_ERR_DUPLICATE_REGISTER: u8 = 16u8;
+public const PLAN_ERR_MISALIGNED_STACK: u8 = 17u8;
+public const PLAN_ERR_OVERLAPPING_STACK: u8 = 18u8;
+public const PLAN_ERR_BAD_INDIRECT_SHAPE: u8 = 19u8;
+public const PLAN_ERR_INVALID_STACK_ALIGNMENT: u8 = 20u8;
+public const PLAN_ERR_INVALID_SHADOW_BYTES: u8 = 21u8;
+public const PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH: u8 = 22u8;
+public const PLAN_ERR_CLOBBER_ARCH_MISMATCH: u8 = 23u8;
+public const PLAN_ERR_STATE_REGIME_MISMATCH: u8 = 24u8;
+public const PLAN_ERR_STATE_SAVED_NOT_INTERRUPTED: u8 = 25u8;
+public const PLAN_ERR_STATE_SAVED_NE_RESTORED: u8 = 26u8;
+public const PLAN_ERR_STATE_UNSAVED_PERMITTED: u8 = 27u8;
+public const PLAN_ERR_STATE_UNPERMITTED_USE: u8 = 28u8;
+public const PLAN_ERR_INVALID_TABLE_ARGUMENTS: u8 = 29u8;
+public const PLAN_ERR_INVALID_CALLBACK_MATERIALIZATION: u8 = 30u8;
+
+const STATE_BIT_GENERAL: u16 = 1u16;
+const STATE_BIT_VECTOR: u16 = 2u16;
+const STATE_BIT_FLAGS: u16 = 4u16;
+const STATE_BIT_IP: u16 = 8u16;
+const STATE_BIT_SP: u16 = 16u16;
+const STATE_BIT_SEGMENT: u16 = 32u16;
+const STATE_BIT_CONTROL: u16 = 64u16;
+const STATE_BIT_DEBUG: u16 = 128u16;
+const STATE_BIT_EXTENDED: u16 = 256u16;
+
+public data BoundaryPlanValidation [copy] {
+    status: u8;
+    value_index: u64;
+    is_result: bool8;
+}
+
+data ByteSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+data StackSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+data RegisterClassUsage [copy] {
+    uses_general: bool8;
+    uses_vector: bool8;
+}
+
+data RegisterTracker [copy] {
+    words: [u64; 4];
+}
+
+data PlacementCheckState [copy] {
+    status: u8;
+    registers: RegisterTracker;
+    stack_count: u64;
+    usage: RegisterClassUsage;
+}
+
+machine state_with_status(
+    state: PlacementCheckState,
+    status: u8
+) -> PlacementCheckState
+    ensures result.stack_count == state.stack_count
+{
+    PlacementCheckState {
+        status: status,
+        registers: state.registers,
+        stack_count: state.stack_count,
+        usage: state.usage
+    }
+}
+
+data TableArgCheck [copy] {
+    ok: bool8;
+    expected_parameter_count: u64;
+    has_dispatch_only: bool8;
+    dispatch_formal_ordinal: u64;
+}
+
+public machine plan_ok(
+) -> BoundaryPlanValidation {
+    BoundaryPlanValidation { status: PLAN_OK, value_index: 0u64, is_result: false }
+}
+
+public machine plan_error(
+    status: u8,
+    value_index: u64,
+    is_result: bool8
+) -> BoundaryPlanValidation {
+    BoundaryPlanValidation {
+        status: status,
+        value_index: value_index,
+        is_result: is_result
+    }
+}
+
+machine is_power_of_two(
+    value: u64
+) -> bool8
+    ensures !result || value > 0u64
+{
+    value != 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+machine target_arch_valid(
+    target_arch: u8
+) -> bool8 {
+    target_arch == TARGET_ARCH_AARCH64 || target_arch == TARGET_ARCH_X86_64 || target_arch == TARGET_ARCH_WASM32 || target_arch == TARGET_ARCH_WASM64
+        || target_arch == TARGET_ARCH_ALPHA || target_arch == TARGET_ARCH_RISCV64
+}
+
+machine target_pointer_byte_size(
+    target_arch: u8
+) -> u64 {
+    transition target_arch == TARGET_ARCH_WASM32 {
+        true -> 4u64,
+        false -> 8u64
+    }
+}
+
+machine target_min_stack_alignment(
+    target_arch: u8
+) -> u64 {
+    let uses_16: bool8 = target_arch == TARGET_ARCH_X86_64 || target_arch == TARGET_ARCH_AARCH64 || target_arch == TARGET_ARCH_RISCV64;
+    let uses_8: bool8 = target_arch == TARGET_ARCH_ALPHA || target_arch == TARGET_ARCH_WASM32 || target_arch == TARGET_ARCH_WASM64;
+    let outcome: u64 = match uses_16 {
+        true -> 16u64,
+        false ->
+            match uses_8 {
+                true -> 8u64,
+                false -> 0u64
+            }
+    };
+    outcome
+}
+
+machine register_matches_arch(
+    register: |calling|::MachineRegister,
+    target_arch: u8
+) -> bool8 {
+    transition register {
+        |calling|::MachineRegister::X86Rax -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rcx -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rdx -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rbx -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rsp -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rbp -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rsi -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Rdi -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R8 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R9 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R10 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R11 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R12 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R13 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R14 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86R15 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegister::X86Xmm { index } -> target_arch == TARGET_ARCH_X86_64 && index < 16u64,
+        |calling|::MachineRegister::Aarch64X { index } -> target_arch == TARGET_ARCH_AARCH64 && index <= 30u64,
+        |calling|::MachineRegister::Aarch64V { index } -> target_arch == TARGET_ARCH_AARCH64 && index < 32u64,
+        |calling|::MachineRegister::Alpha { index } -> target_arch == TARGET_ARCH_ALPHA && index < 32u64,
+        |calling|::MachineRegister::RiscvX { index } -> target_arch == TARGET_ARCH_RISCV64 && index < 32u64
+    }
+}
+
+machine register_is_vector(
+    register: |calling|::MachineRegister
+) -> bool8 {
+    transition register {
+        |calling|::MachineRegister::X86Xmm { .. } -> true,
+        |calling|::MachineRegister::Aarch64V { .. } -> true,
+        |calling|::MachineRegister::X86Rax -> false,
+        |calling|::MachineRegister::X86Rcx -> false,
+        |calling|::MachineRegister::X86Rdx -> false,
+        |calling|::MachineRegister::X86Rbx -> false,
+        |calling|::MachineRegister::X86Rsp -> false,
+        |calling|::MachineRegister::X86Rbp -> false,
+        |calling|::MachineRegister::X86Rsi -> false,
+        |calling|::MachineRegister::X86Rdi -> false,
+        |calling|::MachineRegister::X86R8 -> false,
+        |calling|::MachineRegister::X86R9 -> false,
+        |calling|::MachineRegister::X86R10 -> false,
+        |calling|::MachineRegister::X86R11 -> false,
+        |calling|::MachineRegister::X86R12 -> false,
+        |calling|::MachineRegister::X86R13 -> false,
+        |calling|::MachineRegister::X86R14 -> false,
+        |calling|::MachineRegister::X86R15 -> false,
+        |calling|::MachineRegister::Aarch64X { .. } -> false,
+        |calling|::MachineRegister::Alpha { .. } -> false,
+        |calling|::MachineRegister::RiscvX { .. } -> false
+    }
+}
+
+machine register_max_byte_size(
+    register: |calling|::MachineRegister
+) -> u64 {
+    let is_vec: bool8 = register_is_vector(register);
+    transition is_vec {
+        true -> 16u64,
+        false -> 8u64
+    }
+}
+
+// Dense unique slot in 0..255 for physical register uniqueness checking.
+machine register_slot_id(
+    register: |calling|::MachineRegister
+) -> u64 {
+    transition register {
+        |calling|::MachineRegister::X86Rax -> 0u64,
+        |calling|::MachineRegister::X86Rcx -> 1u64,
+        |calling|::MachineRegister::X86Rdx -> 2u64,
+        |calling|::MachineRegister::X86Rbx -> 3u64,
+        |calling|::MachineRegister::X86Rsp -> 4u64,
+        |calling|::MachineRegister::X86Rbp -> 5u64,
+        |calling|::MachineRegister::X86Rsi -> 6u64,
+        |calling|::MachineRegister::X86Rdi -> 7u64,
+        |calling|::MachineRegister::X86R8 -> 8u64,
+        |calling|::MachineRegister::X86R9 -> 9u64,
+        |calling|::MachineRegister::X86R10 -> 10u64,
+        |calling|::MachineRegister::X86R11 -> 11u64,
+        |calling|::MachineRegister::X86R12 -> 12u64,
+        |calling|::MachineRegister::X86R13 -> 13u64,
+        |calling|::MachineRegister::X86R14 -> 14u64,
+        |calling|::MachineRegister::X86R15 -> 15u64,
+        |calling|::MachineRegister::X86Xmm { index } -> 16u64 +| (index & 15u64),
+        |calling|::MachineRegister::Aarch64X { index } -> 32u64 +| (index & 31u64),
+        |calling|::MachineRegister::Aarch64V { index } -> 64u64 +| (index & 31u64),
+        |calling|::MachineRegister::Alpha { index } -> 96u64 +| (index & 31u64),
+        |calling|::MachineRegister::RiscvX { index } -> 128u64 +| (index & 31u64)
+    }
+}
+
+machine tracker_has_register(
+    tracker: RegisterTracker,
+    register: |calling|::MachineRegister
+) -> bool8 {
+    let slot: u64 = register_slot_id(register);
+    let word_index: u64 = slot >> 6u64;
+    let bit_offset: u64 = slot & 63u64;
+    let outcome: bool8 = match word_index < 4u64 {
+        true -> (tracker.words[word_index] & (1u64 << bit_offset)) != 0u64,
+        false -> true
+    };
+    outcome
+}
+
+machine tracker_insert_register(
+    tracker: RegisterTracker,
+    register: |calling|::MachineRegister
+) -> RegisterTracker {
+    mutable updated: RegisterTracker = tracker;
+    let slot: u64 = register_slot_id(register);
+    let word_index: u64 = slot >> 6u64;
+    let bit_offset: u64 = slot & 63u64;
+    match word_index < 4u64 {
+        true -> {
+            updated.words[word_index] = updated.words[word_index] | (1u64 << bit_offset);
+        },
+        false -> {}
+    };
+    updated
+}
+
+machine record_register_usage(
+    usage: RegisterClassUsage,
+    register: |calling|::MachineRegister
+) -> RegisterClassUsage {
+    let is_vec: bool8 = register_is_vector(register);
+    transition is_vec {
+        true -> RegisterClassUsage { uses_general: usage.uses_general, uses_vector: true },
+        false -> RegisterClassUsage { uses_general: true, uses_vector: usage.uses_vector }
+    }
+}
+
+machine state_set_bits(
+    state_set: @|calling|::MachineStateSet
+) -> u16 {
+    let bit0: u16 = match state_set.general_registers {
+        true -> STATE_BIT_GENERAL,
+        false -> 0u16
+    };
+    let bit1: u16 = match state_set.vector_registers {
+        true -> STATE_BIT_VECTOR,
+        false -> 0u16
+    };
+    let bit2: u16 = match state_set.flags {
+        true -> STATE_BIT_FLAGS,
+        false -> 0u16
+    };
+    let bit3: u16 = match state_set.instruction_pointer {
+        true -> STATE_BIT_IP,
+        false -> 0u16
+    };
+    let bit4: u16 = match state_set.stack_pointer {
+        true -> STATE_BIT_SP,
+        false -> 0u16
+    };
+    let bit5: u16 = match state_set.segment_state {
+        true -> STATE_BIT_SEGMENT,
+        false -> 0u16
+    };
+    let bit6: u16 = match state_set.control_state {
+        true -> STATE_BIT_CONTROL,
+        false -> 0u16
+    };
+    let bit7: u16 = match state_set.debug_state {
+        true -> STATE_BIT_DEBUG,
+        false -> 0u16
+    };
+    let bit8: u16 = match state_set.extended_state {
+        true -> STATE_BIT_EXTENDED,
+        false -> 0u16
+    };
+    bit0 | bit1 | bit2 | bit3 | bit4 | bit5 | bit6 | bit7 | bit8
+}
+
+machine regime_matches_arch(
+    regime: @|calling|::MachineRegime,
+    target_arch: u8
+) -> bool8 {
+    transition regime {
+        |calling|::MachineRegime::X86Long64 -> target_arch == TARGET_ARCH_X86_64,
+        |calling|::MachineRegime::Aarch64A64 { exception_level } -> target_arch == TARGET_ARCH_AARCH64 && exception_level <= 3u64,
+        |calling|::MachineRegime::Wasm32Linear -> target_arch == TARGET_ARCH_WASM32,
+        |calling|::MachineRegime::Wasm64Linear -> target_arch == TARGET_ARCH_WASM64,
+        |calling|::MachineRegime::Alpha -> target_arch == TARGET_ARCH_ALPHA,
+        |calling|::MachineRegime::Riscv64 -> target_arch == TARGET_ARCH_RISCV64
+    }
+}
+
+machine validate_signature_shapes(
+    signature: @|calling|::BoundarySignature,
+    shape_index: u64
+) -> bool8
+    requires shape_index <= signature.shape_count
+    requires signature.shape_count <= 256u64
+    terminates by signature.shape_count - shape_index
+{
+    let outcome: bool8 = match shape_index == signature.shape_count {
+        true -> true,
+        false -> {
+            let shape: |calling|::ValueShape = signature.shapes[shape_index];
+            let shape_ok: bool8 = is_power_of_two(shape.alignment) && match shape.class {
+                |calling|::ValueClass::Integer -> true,
+                |calling|::ValueClass::Float -> shape.byte_size == 4u64 || shape.byte_size == 8u64,
+                |calling|::ValueClass::Reference -> shape.byte_size == 4u64 || shape.byte_size == 8u64 || shape.byte_size == 16u64,
+                |calling|::ValueClass::FixedArray { element, length } ->
+                    element < signature.shape_count && (length == 0u64 || shape.byte_size >= signature.shapes[element].byte_size),
+                |calling|::ValueClass::Record { first_field, field_count } ->
+                    first_field <= signature.field_count && field_count <= signature.field_count - first_field
+            };
+            match shape_ok {
+                true -> validate_signature_shapes(signature, shape_index + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_signature_fields(
+    signature: @|calling|::BoundarySignature,
+    field_index: u64
+) -> bool8
+    requires field_index <= signature.field_count
+    requires signature.field_count <= 256u64
+    terminates by signature.field_count - field_index
+{
+    let outcome: bool8 = match field_index == signature.field_count {
+        true -> true,
+        false -> {
+            let field: |calling|::ValueField = signature.fields[field_index];
+            match field.shape < signature.shape_count {
+                true -> validate_signature_fields(signature, field_index + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_signature_parameters(
+    signature: @|calling|::BoundarySignature,
+    param_index: u64
+) -> bool8
+    requires param_index <= signature.parameter_count
+    requires signature.parameter_count <= 32u64
+    terminates by signature.parameter_count - param_index
+{
+    let outcome: bool8 = match param_index == signature.parameter_count {
+        true -> true,
+        false ->
+            match signature.parameters[param_index] < signature.shape_count {
+                true -> validate_signature_parameters(signature, param_index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine validate_signature_native_parameters(
+    signature: @|calling|::BoundarySignature,
+    native_index: u64
+) -> bool8
+    requires native_index <= signature.native_parameter_count
+    requires signature.native_parameter_count <= 32u64
+    terminates by signature.native_parameter_count - native_index
+{
+    let outcome: bool8 = match native_index == signature.native_parameter_count {
+        true -> true,
+        false -> {
+            let row: |calling|::NativeParameterIdentity = signature.native_parameters[native_index];
+            let origin_ok: bool8 = match row.origin {
+                |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal } -> formal_ordinal < signature.parameter_count,
+                |calling|::NativeParameterOrigin::PrivateCallback { .. } -> true
+            };
+            let shape_ok: bool8 = match row.shape {
+                |calling|::NativeParameterShape::Semantic { root } -> root < signature.shape_count,
+                |calling|::NativeParameterShape::TargetFunctionPointer { byte_size, alignment } -> byte_size > 0u64 && is_power_of_two(alignment)
+            };
+            match origin_ok && shape_ok {
+                true -> validate_signature_native_parameters(signature, native_index + 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_boundary_signature(
+    signature: @|calling|::BoundarySignature
+) -> bool8 {
+    let counts_ok: bool8 = signature.shape_count <= 256u64 && signature.field_count <= 256u64 && signature.parameter_count <= 32u64 && signature.native_parameter_count <= 32u64
+        && signature.callback_binder_count <= 64u64 && signature.callback_demand_count <= 64u64;
+    let result_ok: bool8 = !signature.has_result || signature.result < signature.shape_count;
+    counts_ok && result_ok && validate_signature_shapes(signature, 0u64) && validate_signature_fields(signature, 0u64) && validate_signature_parameters(
+        signature,
+        0u64
+    ) && validate_signature_native_parameters(signature, 0u64)
+}
+
+machine find_native_semantic_formal(
+    signature: @|calling|::BoundarySignature,
+    parameter_identity: u64,
+    index: u64
+) -> TableArgCheck
+    requires index <= signature.native_parameter_count
+    requires signature.native_parameter_count <= 32u64
+    terminates by signature.native_parameter_count - index
+{
+    let outcome: TableArgCheck = match index == signature.native_parameter_count {
+        true -> TableArgCheck {
+                ok: false,
+                expected_parameter_count: 0u64,
+                has_dispatch_only: false,
+                dispatch_formal_ordinal: 0u64
+            },
+        false -> {
+            let row: |calling|::NativeParameterIdentity = signature.native_parameters[index];
+            match row.identity == parameter_identity {
+                true ->
+                    match row.origin {
+                        |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal } ->
+                            TableArgCheck {
+                                ok: formal_ordinal < signature.parameter_count,
+                                expected_parameter_count: 1u64,
+                                has_dispatch_only: true,
+                                dispatch_formal_ordinal: formal_ordinal
+                            },
+                        |calling|::NativeParameterOrigin::PrivateCallback { .. } ->
+                            TableArgCheck {
+                                ok: false,
+                                expected_parameter_count: 0u64,
+                                has_dispatch_only: false,
+                                dispatch_formal_ordinal: 0u64
+                            }
+                    },
+                false -> find_native_semantic_formal(signature, parameter_identity, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_table_arguments(
+    signature: @|calling|::BoundarySignature,
+    table_arguments: |calling|::TableArguments
+) -> TableArgCheck {
+    let base_count: u64 = match signature.native_parameter_count > 0u64 {
+        true -> signature.native_parameter_count,
+        false -> signature.parameter_count
+    };
+    let outcome: TableArgCheck = match table_arguments {
+        |calling|::TableArguments::PassAll ->
+            TableArgCheck {
+                ok: true,
+                expected_parameter_count: base_count,
+                has_dispatch_only: false,
+                dispatch_formal_ordinal: 0u64
+            },
+        |calling|::TableArguments::DispatchOnly { parameter } ->
+            match signature.native_parameter_count > 0u64 {
+                true -> find_native_semantic_formal(signature, parameter, 0u64),
+                false -> TableArgCheck {
+                        ok: false,
+                        expected_parameter_count: 0u64,
+                        has_dispatch_only: false,
+                        dispatch_formal_ordinal: 0u64
+                    }
+            }
+    };
+    outcome
+}
+
+machine abi_shape_matches_semantic(
+    semantic_shape: |calling|::ValueShape,
+    abi_shape: @|calling|::AbiValueShape,
+    target_arch: u8
+) -> bool8 {
+    let size_and_align_ok: bool8 = abi_shape.byte_size == semantic_shape.byte_size && abi_shape.alignment == semantic_shape.alignment && is_power_of_two(abi_shape.alignment);
+    let class_ok: bool8 = match @abi_shape.class {
+        |calling|::AbiValueClass::Integer ->
+            match semantic_shape.class {
+                |calling|::ValueClass::Integer -> true,
+                |calling|::ValueClass::Reference -> true,
+                |calling|::ValueClass::Record { .. } -> true,
+                |calling|::ValueClass::FixedArray { .. } -> true,
+                |calling|::ValueClass::Float -> false
+            },
+        |calling|::AbiValueClass::IntegerAggregate ->
+            match semantic_shape.class {
+                |calling|::ValueClass::Record { .. } -> true,
+                |calling|::ValueClass::FixedArray { .. } -> true,
+                |calling|::ValueClass::Integer -> false,
+                |calling|::ValueClass::Float -> false,
+                |calling|::ValueClass::Reference -> false
+            },
+        |calling|::AbiValueClass::Float ->
+            (abi_shape.byte_size == 4u64 || abi_shape.byte_size == 8u64) && match semantic_shape.class {
+                |calling|::ValueClass::Float -> true,
+                |calling|::ValueClass::Record { .. } -> true,
+                |calling|::ValueClass::FixedArray { .. } -> true,
+                |calling|::ValueClass::Integer -> false,
+                |calling|::ValueClass::Reference -> false
+            },
+        |calling|::AbiValueClass::HomogeneousFloatAggregate { members } ->
+            members >= 1u64 && members <= 4u64 && (abi_shape.byte_size == members * 4u64 || abi_shape.byte_size == members * 8u64) && match semantic_shape.class {
+                |calling|::ValueClass::Record { .. } -> true,
+                |calling|::ValueClass::FixedArray { .. } -> true,
+                |calling|::ValueClass::Float -> members == 1u64,
+                |calling|::ValueClass::Integer -> false,
+                |calling|::ValueClass::Reference -> false
+            },
+        |calling|::AbiValueClass::SystemVAggregate { .. } ->
+            target_arch == TARGET_ARCH_X86_64 && abi_shape.byte_size >= 1u64 && abi_shape.byte_size <= 16u64 && match semantic_shape.class {
+                |calling|::ValueClass::Record { .. } -> true,
+                |calling|::ValueClass::FixedArray { .. } -> true,
+                |calling|::ValueClass::Integer -> false,
+                |calling|::ValueClass::Float -> false,
+                |calling|::ValueClass::Reference -> false
+            }
+    };
+    size_and_align_ok && class_ok
+}
+
+machine abi_shape_matches_fn_ptr(
+    expected_byte_size: u64,
+    expected_alignment: u64,
+    abi_shape: @|calling|::AbiValueShape
+) -> bool8 {
+    let is_int: bool8 = match @abi_shape.class {
+        |calling|::AbiValueClass::Integer -> true,
+        |calling|::AbiValueClass::IntegerAggregate -> false,
+        |calling|::AbiValueClass::Float -> false,
+        |calling|::AbiValueClass::HomogeneousFloatAggregate { .. } -> false,
+        |calling|::AbiValueClass::SystemVAggregate { .. } -> false
+    };
+    is_int && abi_shape.byte_size == expected_byte_size && abi_shape.alignment == expected_alignment
+}
+
+machine stack_spans_overlap(
+    left: StackSpan,
+    right: StackSpan
+) -> bool8 {
+    left.start < right.end && right.start < left.end
+}
+
+machine check_stack_overlap_against_existing(
+    existing: @[StackSpan],
+    existing_count: u64,
+    candidate: StackSpan,
+    index: u64
+) -> bool8
+    requires existing_count <= existing.length && index <= existing_count
+    terminates by existing_count - index
+{
+    let outcome: bool8 = match index == existing_count {
+        true -> false,
+        false ->
+            match stack_spans_overlap(existing[index], candidate) {
+                true -> true,
+                false -> check_stack_overlap_against_existing(existing, existing_count, candidate, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Insertion-sort up to 16 source byte intervals by `(start, end)`.
+machine insert_sorted_interval(
+    intervals: @mutable [ByteSpan],
+    count: u64,
+    span: ByteSpan,
+    position: u64
+)
+    requires count < intervals.length && position <= count
+    terminates by position
+{
+    let should_shift: bool8 = match position == 0u64 {
+        true -> {
+            intervals[0u64] = span;
+            false
+        },
+        false -> {
+            let prev: ByteSpan = intervals[position - 1u64];
+            let comes_before: bool8 = span.start < prev.start || (span.start == prev.start && span.end < prev.end);
+            match comes_before {
+                true -> {
+                    intervals[position] = prev;
+                    true
+                },
+                false -> {
+                    intervals[position] = span;
+                    false
+                }
+            }
+        }
+    };
+    transition should_shift && position > 0u64 {
+        true -> insert_sorted_interval(intervals, count, span, position - 1u64),
+        false -> {}
+    }
+}
+
+// Verify sorted source intervals partition `[0, total_byte_size)` with zero overlaps and zero gaps.
+machine verify_exact_byte_coverage(
+    intervals: @[ByteSpan],
+    count: u64,
+    total_byte_size: u64,
+    index: u64,
+    covered_end: u64
+) -> u8
+    requires count <= intervals.length && index <= count
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
+        true ->
+            match covered_end == total_byte_size {
+                true -> PLAN_OK,
+                false -> PLAN_ERR_INCOMPLETE_SOURCE_BYTES
+            },
+        false -> {
+            let current: ByteSpan = intervals[index];
+            match current.start < covered_end {
+                true -> PLAN_ERR_OVERLAPPING_SOURCE_BYTES,
+                false ->
+                    match current.start > covered_end {
+                        true -> PLAN_ERR_INCOMPLETE_SOURCE_BYTES,
+                        false -> verify_exact_byte_coverage(intervals, count, total_byte_size, index + 1u64, current.end)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_one_location(
+    placement: @|calling|::ValuePlacement,
+    target_arch: u8,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    intervals: @mutable [ByteSpan],
+    stack_spans: @mutable [StackSpan],
+    location_index: u64,
+    state: PlacementCheckState
+) -> PlacementCheckState
+    requires placement.location_count <= 16u64
+    requires intervals.length >= 16u64
+    requires location_index < placement.location_count
+    requires state.stack_count <= stack_spans.length
+    ensures result.stack_count <= stack_spans.length
+{
+    let location: @|calling|::ValueLocation = @placement.locations[location_index];
+    let ptr_size: u64 = target_pointer_byte_size(target_arch);
+    let outcome: PlacementCheckState = match location {
+        |calling|::ValueLocation::Register { register, value_byte_offset, byte_size } ->
+            match !register_matches_arch(register, target_arch) {
+                true -> state_with_status(state, PLAN_ERR_REGISTER_ARCH_MISMATCH),
+                false ->
+                    match byte_size == 0u64 {
+                        true -> state_with_status(state, PLAN_ERR_ZERO_SIZE_LOCATION),
+                        false ->
+                            match byte_size > register_max_byte_size(register) {
+                                true -> state_with_status(state, PLAN_ERR_REGISTER_WIDTH_EXCEEDED),
+                                false ->
+                                    match value_byte_offset > shape_byte_size || byte_size > shape_byte_size - value_byte_offset {
+                                        true -> state_with_status(state, PLAN_ERR_EXCEEDS_SHAPE),
+                                        false ->
+                                            match tracker_has_register(state.registers, register) {
+                                                true -> state_with_status(state, PLAN_ERR_DUPLICATE_REGISTER),
+                                                false -> {
+                                                    let span: ByteSpan = ByteSpan { start: value_byte_offset, end: value_byte_offset + byte_size };
+                                                    insert_sorted_interval(intervals, location_index, span, location_index);
+                                                    PlacementCheckState {
+                                                        status: PLAN_OK,
+                                                        registers: tracker_insert_register(state.registers, register),
+                                                        stack_count: state.stack_count,
+                                                        usage: record_register_usage(state.usage, register)
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            },
+        |calling|::ValueLocation::Stack { stack_byte_offset, value_byte_offset, byte_size, alignment } ->
+            match byte_size == 0u64 {
+                true -> state_with_status(state, PLAN_ERR_ZERO_SIZE_LOCATION),
+                false ->
+                    match alignment == 0u64 || !is_power_of_two(alignment) || (stack_byte_offset % alignment) != 0u64 {
+                        true -> state_with_status(state, PLAN_ERR_MISALIGNED_STACK),
+                        false ->
+                            match value_byte_offset > shape_byte_size || byte_size > shape_byte_size - value_byte_offset {
+                                true -> state_with_status(state, PLAN_ERR_EXCEEDS_SHAPE),
+                                false ->
+                                    match stack_byte_offset > 18446744073709551615u64 - byte_size {
+                                        true -> state_with_status(state, PLAN_ERR_MISALIGNED_STACK),
+                                        false -> {
+                                            let candidate: StackSpan = StackSpan { start: stack_byte_offset, end: stack_byte_offset + byte_size };
+                                            match check_stack_overlap_against_existing(@$stack_spans, state.stack_count, candidate, 0u64) {
+                                                true -> state_with_status(state, PLAN_ERR_OVERLAPPING_STACK),
+                                                false -> {
+                                                    let next_stack_count: u64 = match state.stack_count < stack_spans.length {
+                                                        true -> {
+                                                            stack_spans[state.stack_count] = candidate;
+                                                            state.stack_count + 1u64
+                                                        },
+                                                        false -> state.stack_count
+                                                    };
+                                                    let span: ByteSpan = ByteSpan { start: value_byte_offset, end: value_byte_offset + byte_size };
+                                                    insert_sorted_interval(intervals, location_index, span, location_index);
+                                                    PlacementCheckState {
+                                                        status: PLAN_OK,
+                                                        registers: state.registers,
+                                                        stack_count: next_stack_count,
+                                                        usage: state.usage
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            },
+        |calling|::ValueLocation::Indirect { pointer, has_copy, copy_stack_byte_offset, byte_size, alignment } -> {
+            let shape_ok: bool8 = byte_size > 0u64 && byte_size == shape_byte_size && alignment > 0u64 && is_power_of_two(alignment) && alignment >= shape_alignment
+                && (!has_copy || (copy_stack_byte_offset % alignment) == 0u64);
+            match !shape_ok {
+                true -> state_with_status(state, PLAN_ERR_BAD_INDIRECT_SHAPE),
+                false ->
+                    match pointer {
+                        |calling|::IndirectPointerLocation::Register { register } ->
+                            match !register_matches_arch(register, target_arch) || register_is_vector(register) {
+                                true -> state_with_status(state, PLAN_ERR_REGISTER_ARCH_MISMATCH),
+                                false ->
+                                    match tracker_has_register(state.registers, register) {
+                                        true -> state_with_status(state, PLAN_ERR_DUPLICATE_REGISTER),
+                                        false -> {
+                                            let span: ByteSpan = ByteSpan { start: 0u64, end: byte_size };
+                                            insert_sorted_interval(intervals, location_index, span, location_index);
+                                            PlacementCheckState {
+                                                status: PLAN_OK,
+                                                registers: tracker_insert_register(state.registers, register),
+                                                stack_count: state.stack_count,
+                                                usage: record_register_usage(state.usage, register)
+                                            }
+                                        }
+                                    }
+                            },
+                        |calling|::IndirectPointerLocation::Stack { stack_byte_offset, alignment as ptr_alignment } ->
+                            match ptr_alignment == 0u64 || !is_power_of_two(ptr_alignment) || ptr_alignment < ptr_size || (stack_byte_offset % ptr_alignment) != 0u64
+                                    || stack_byte_offset > 18446744073709551615u64 - ptr_size {
+                                true -> state_with_status(state, PLAN_ERR_BAD_INDIRECT_SHAPE),
+                                false -> {
+                                    let candidate: StackSpan = StackSpan { start: stack_byte_offset, end: stack_byte_offset + ptr_size };
+                                    match check_stack_overlap_against_existing(@$stack_spans, state.stack_count, candidate, 0u64) {
+                                        true -> state_with_status(state, PLAN_ERR_OVERLAPPING_STACK),
+                                        false -> {
+                                            let next_stack_count: u64 = match state.stack_count < stack_spans.length {
+                                                true -> {
+                                                    stack_spans[state.stack_count] = candidate;
+                                                    state.stack_count + 1u64
+                                                },
+                                                false -> state.stack_count
+                                            };
+                                            let span: ByteSpan = ByteSpan { start: 0u64, end: byte_size };
+                                            insert_sorted_interval(intervals, location_index, span, location_index);
+                                            PlacementCheckState {
+                                                status: PLAN_OK,
+                                                registers: state.registers,
+                                                stack_count: next_stack_count,
+                                                usage: state.usage
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_locations_loop(
+    placement: @|calling|::ValuePlacement,
+    target_arch: u8,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    intervals: @mutable [ByteSpan],
+    stack_spans: @mutable [StackSpan],
+    location_index: u64,
+    state: PlacementCheckState
+) -> PlacementCheckState
+    requires placement.location_count <= 16u64
+    requires intervals.length >= 16u64
+    requires location_index <= placement.location_count
+    requires state.stack_count <= stack_spans.length
+    ensures result.stack_count <= stack_spans.length
+    terminates by placement.location_count - location_index
+{
+    let outcome: PlacementCheckState = match location_index == placement.location_count {
+        true -> state,
+        false -> {
+            let next_state: PlacementCheckState = check_one_location(
+                placement,
+                target_arch,
+                shape_byte_size,
+                shape_alignment,
+                intervals,
+                stack_spans,
+                location_index,
+                state
+            );
+            match next_state.status != PLAN_OK {
+                true -> next_state,
+                false ->
+                    check_locations_loop(placement, target_arch, shape_byte_size, shape_alignment, intervals, stack_spans, location_index + 1u64, next_state)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_single_placement(
+    placement: @|calling|::ValuePlacement,
+    expected_byte_size: u64,
+    expected_alignment: u64,
+    is_reference: bool8,
+    shape_matches: bool8,
+    target_arch: u8,
+    stack_spans: @mutable [StackSpan],
+    state: PlacementCheckState
+) -> PlacementCheckState
+    requires state.stack_count <= stack_spans.length
+    ensures result.stack_count <= stack_spans.length
+{
+    let is_zst: bool8 = expected_byte_size == 0u64 && !is_reference;
+    let outcome: PlacementCheckState = match !shape_matches {
+        true -> state_with_status(state, PLAN_ERR_SHAPE_MISMATCH),
+        false ->
+            match is_zst {
+                true ->
+                    match placement.location_count == 0u64 {
+                        true -> state_with_status(state, PLAN_OK),
+                        false -> state_with_status(state, PLAN_ERR_ZST_HAS_LOCATIONS)
+                    },
+                false ->
+                    match placement.location_count == 0u64 {
+                        true -> state_with_status(state, PLAN_ERR_EMPTY_PLACEMENT),
+                        false -> {
+                            mutable intervals: [ByteSpan; 16];
+                            let checked: PlacementCheckState = check_locations_loop(
+                                placement,
+                                target_arch,
+                                expected_byte_size,
+                                expected_alignment,
+                                @mutable intervals[..],
+                                stack_spans,
+                                0u64,
+                                state
+                            );
+                            match checked.status != PLAN_OK {
+                                true -> checked,
+                                false -> {
+                                    let coverage_status: u8 = verify_exact_byte_coverage(
+                                        @intervals[..],
+                                        placement.location_count,
+                                        expected_byte_size,
+                                        0u64,
+                                        0u64
+                                    );
+                                    state_with_status(checked, coverage_status)
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+data ParameterValidationOutcome [copy] {
+    validation: BoundaryPlanValidation;
+    usage: RegisterClassUsage;
+}
+
+machine validate_parameters_loop(
+    signature: @|calling|::BoundarySignature,
+    plan: @|calling|::CallPlan,
+    table_check: TableArgCheck,
+    target_arch: u8,
+    stack_spans: @mutable [StackSpan],
+    param_index: u64,
+    state: PlacementCheckState
+) -> ParameterValidationOutcome
+    requires plan.parameter_count <= 32u64
+    requires signature.shape_count <= 256u64
+    requires signature.parameter_count <= 32u64
+    requires signature.native_parameter_count <= 32u64
+    requires param_index <= plan.parameter_count
+    requires state.stack_count <= stack_spans.length
+    terminates by plan.parameter_count - param_index
+{
+    let outcome: ParameterValidationOutcome = match param_index == plan.parameter_count {
+        true -> ParameterValidationOutcome { validation: plan_ok(), usage: state.usage },
+        false -> {
+            let placement: @|calling|::ValuePlacement = @plan.parameters[param_index];
+            let use_native_rows: bool8 = !table_check.has_dispatch_only && signature.native_parameter_count > 0u64 && param_index < signature.native_parameter_count;
+            let checked: PlacementCheckState = match use_native_rows {
+                true -> {
+                    let native_row: |calling|::NativeParameterIdentity = signature.native_parameters[param_index];
+                    match native_row.shape {
+                        |calling|::NativeParameterShape::Semantic { root } -> {
+                            match root < signature.shape_count {
+                                false -> state_with_status(state, PLAN_ERR_SIGNATURE_INVALID),
+                                true -> {
+                                    let semantic_shape: |calling|::ValueShape = signature.shapes[root];
+                                    let is_ref: bool8 = semantic_shape.class in |calling|::ValueClass::Reference;
+                                    let matches: bool8 = abi_shape_matches_semantic(semantic_shape, @placement.shape, target_arch);
+                                    validate_single_placement(
+                                        placement,
+                                        semantic_shape.byte_size,
+                                        semantic_shape.alignment,
+                                        is_ref,
+                                        matches,
+                                        target_arch,
+                                        stack_spans,
+                                        state
+                                    )
+                                }
+                            }
+                        },
+                        |calling|::NativeParameterShape::TargetFunctionPointer { byte_size, alignment } -> {
+                            let matches: bool8 = abi_shape_matches_fn_ptr(byte_size, alignment, @placement.shape);
+                            validate_single_placement(placement, byte_size, alignment, false, matches, target_arch, stack_spans, state)
+                        }
+                    }
+                },
+                false -> {
+                    let formal_index: u64 = match table_check.has_dispatch_only {
+                        true -> table_check.dispatch_formal_ordinal,
+                        false -> param_index
+                    };
+                    match formal_index < signature.parameter_count {
+                        false -> state_with_status(state, PLAN_ERR_SIGNATURE_INVALID),
+                        true -> {
+                            let root: u64 = signature.parameters[formal_index];
+                            match root < signature.shape_count {
+                                false -> state_with_status(state, PLAN_ERR_SIGNATURE_INVALID),
+                                true -> {
+                                    let semantic_shape: |calling|::ValueShape = signature.shapes[root];
+                                    let is_ref: bool8 = semantic_shape.class in |calling|::ValueClass::Reference;
+                                    let matches: bool8 = abi_shape_matches_semantic(semantic_shape, @placement.shape, target_arch);
+                                    validate_single_placement(
+                                        placement,
+                                        semantic_shape.byte_size,
+                                        semantic_shape.alignment,
+                                        is_ref,
+                                        matches,
+                                        target_arch,
+                                        stack_spans,
+                                        state
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match checked.status != PLAN_OK {
+                true -> ParameterValidationOutcome {
+                        validation: plan_error(checked.status, param_index, false),
+                        usage: checked.usage
+                    },
+                false -> validate_parameters_loop(signature, plan, table_check, target_arch, stack_spans, param_index + 1u64, checked)
+            }
+        }
+    };
+    outcome
+}
+
+data ClobberCheckOutcome [copy] {
+    ok: bool8;
+    usage: RegisterClassUsage;
+}
+
+machine validate_clobbers_loop(
+    clobbers: @|calling|::RegisterSet,
+    target_arch: u8,
+    index: u64,
+    usage: RegisterClassUsage
+) -> ClobberCheckOutcome
+    requires
+    clobbers.register_count <= 64u64
+    requires index <=
+    clobbers.register_count
+    terminates by
+    clobbers.register_count - index
+{
+    let outcome: ClobberCheckOutcome = match index == clobbers.register_count {
+        true -> ClobberCheckOutcome { ok: true, usage: usage },
+        false -> {
+            let register: |calling|::MachineRegister = clobbers.registers[index];
+            match register_matches_arch(register, target_arch) {
+                false -> ClobberCheckOutcome { ok: false, usage: usage },
+                true -> validate_clobbers_loop(clobbers, target_arch, index + 1u64, record_register_usage(usage, register))
+            }
+        }
+    };
+    outcome
+}
+
+machine native_places_equal(
+    left: |calling|::NativePlace,
+    right: |calling|::NativePlace
+) -> bool8 {
+    let outcome: bool8 = match left {
+        |calling|::NativePlace::Parameter { parameter as left_param } ->
+            match right {
+                |calling|::NativePlace::Parameter { parameter as right_param } -> left_param == right_param,
+                |calling|::NativePlace::Field { .. } -> false
+            },
+        |calling|::NativePlace::Field { parameter as left_param, layout as left_layout, field_path as left_path, field_path_count as left_count } ->
+            match right {
+                |calling|::NativePlace::Parameter { .. } -> false,
+                |calling|::NativePlace::Field { parameter as right_param, layout as right_layout, field_path as right_path, field_path_count as right_count } ->
+                    left_param == right_param && left_layout == right_layout && left_count == right_count && left_count <= 16u64 && field_paths_equal(
+                        @left_path[..],
+                        @right_path[..],
+                        left_count,
+                        0u64
+                    )
+            }
+    };
+    outcome
+
+    machine field_paths_equal(
+        left: @[u64],
+        right: @[u64],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= left.length && count <= right.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false ->
+                match left[index] != right[index] {
+                    true -> false,
+                    false -> field_paths_equal(left, right, count, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine binder_exists_for_requirement(
+    signature: @|calling|::BoundarySignature,
+    binder_id: u64,
+    requirement_id: u64,
+    index: u64
+) -> bool8
+    requires signature.callback_binder_count <= 64u64
+    requires index <= signature.callback_binder_count
+    terminates by signature.callback_binder_count - index
+{
+    let outcome: bool8 = match index == signature.callback_binder_count {
+        true -> false,
+        false ->
+            match signature.callback_binders[index].binder == binder_id && signature.callback_binders[index].requirement == requirement_id {
+                true -> true,
+                false -> binder_exists_for_requirement(signature, binder_id, requirement_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_matching_demand(
+    signature: @|calling|::BoundarySignature,
+    destination: |calling|::NativePlace,
+    index: u64
+) -> u64
+    requires signature.callback_demand_count <= 64u64
+    requires index <= signature.callback_demand_count
+    terminates by signature.callback_demand_count - index
+{
+    let outcome: u64 = match index == signature.callback_demand_count {
+        true -> signature.callback_demand_count,
+        false ->
+            match native_places_equal(signature.callback_demands[index].destination, destination) {
+                true -> index,
+                false -> find_matching_demand(signature, destination, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine validate_callback_materializations(
+    signature: @|calling|::BoundarySignature,
+    plan: @|calling|::CallPlan
+) -> bool8
+    requires signature.callback_binder_count <= 64u64
+    requires signature.callback_demand_count <= 64u64
+{
+    let count: u64 = plan.callback_materialization_count;
+    let outcome: bool8 = match signature.callback_demand_count == 0u64 && signature.callback_binder_count == 0u64 {
+        true -> count == 0u64,
+        false ->
+            match count != signature.callback_demand_count {
+                true -> false,
+                false -> check_rows(signature, plan, count, 0u64, 0u64)
+            }
+    };
+    outcome
+
+    machine check_rows(
+        signature: @|calling|::BoundarySignature,
+        plan: @|calling|::CallPlan,
+        count: u64,
+        index: u64,
+        seen_mask: u64
+    ) -> bool8
+        requires count <= 64u64 && index <= count
+        requires signature.callback_binder_count <= 64u64
+        requires signature.callback_demand_count <= 64u64
+        terminates by count - index
+    {
+        let result: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let row: @|calling|::CallbackMaterialization = @plan.callback_materializations[index];
+                let demand_index: u64 = find_matching_demand(signature, row.destination, 0u64);
+                match demand_index >= signature.callback_demand_count {
+                    true -> false,
+                    false -> {
+                        let bit: u64 = 1u64 << demand_index;
+                        let req_id: u64 = signature.callback_demands[demand_index].requirement;
+                        match (seen_mask & bit) != 0u64 || !binder_exists_for_requirement(signature, row.binder, req_id, 0u64) {
+                            true -> false,
+                            false -> check_rows(signature, plan, count, index + 1u64, seen_mask | bit)
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+}
+
+machine validate_entry_control(
+    entry_control: @|calling|::EntryControl,
+    target_arch: u8,
+    usage: RegisterClassUsage
+) -> ClobberCheckOutcome {
+    let outcome: ClobberCheckOutcome = match entry_control {
+        |calling|::EntryControl::CallReturn -> ClobberCheckOutcome { ok: true, usage: usage },
+        |calling|::EntryControl::SupervisorCall { number_register,.. } -> {
+            let reg_ok: bool8 = target_arch != TARGET_ARCH_WASM32 && target_arch != TARGET_ARCH_WASM64 && register_matches_arch(number_register, target_arch)
+                && !register_is_vector(number_register);
+            ClobberCheckOutcome {
+                ok: reg_ok,
+                usage: record_register_usage(usage, number_register)
+            }
+        },
+        |calling|::EntryControl::InterruptReturn ->
+            ClobberCheckOutcome {
+                ok: target_arch != TARGET_ARCH_WASM32 && target_arch != TARGET_ARCH_WASM64,
+                usage: usage
+            }
+    };
+    outcome
+}
+
+machine validate_state_plan(
+    state: @|calling|::StatePlan,
+    target_arch: u8,
+    usage: RegisterClassUsage
+) -> u8 {
+    let interrupted: u16 = state_set_bits(@state.interrupted_state);
+    let saved: u16 = state_set_bits(@state.saved_state);
+    let restored: u16 = state_set_bits(@state.restored_state);
+    let permitted: u16 = state_set_bits(@state.permitted_transitive_use);
+    let required_general: u16 = match usage.uses_general {
+        true -> STATE_BIT_GENERAL,
+        false -> 0u16
+    };
+    let required_vector: u16 = match usage.uses_vector {
+        true -> STATE_BIT_VECTOR,
+        false -> 0u16
+    };
+    let required_use: u16 = required_general | required_vector;
+    let endangered: u16 = permitted & interrupted;
+    let outcome: u8 = match !regime_matches_arch(@state.initial_regime, target_arch) {
+        true -> PLAN_ERR_STATE_REGIME_MISMATCH,
+        false ->
+            match (saved & interrupted) != saved {
+                true -> PLAN_ERR_STATE_SAVED_NOT_INTERRUPTED,
+                false ->
+                    match saved != restored {
+                        true -> PLAN_ERR_STATE_SAVED_NE_RESTORED,
+                        false ->
+                            match (endangered & saved) != endangered {
+                                true -> PLAN_ERR_STATE_UNSAVED_PERMITTED,
+                                false ->
+                                    match (required_use & permitted) != required_use {
+                                        true -> PLAN_ERR_STATE_UNPERMITTED_USE,
+                                        false -> PLAN_OK
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Validate an accepted `BoundaryEntryPlan` against `signature` and `target_arch`.
+// Matches Rust `validate_calling_policy_result` + `validate_boundary_entry_plan` 1:1.
+public machine validate_boundary_entry_plan(
+    signature: @|calling|::BoundarySignature,
+    plan: @|calling|::BoundaryEntryPlan,
+    target_arch: u8
+) -> BoundaryPlanValidation {
+    let min_align: u64 = target_min_stack_alignment(target_arch);
+    let outcome: BoundaryPlanValidation = match !target_arch_valid(target_arch) {
+        true -> plan_error(PLAN_ERR_UNKNOWN_ARCH, 0u64, false),
+        false ->
+            match !validate_boundary_signature(signature) {
+                true -> plan_error(PLAN_ERR_SIGNATURE_INVALID, 0u64, false),
+                false -> {
+                    let table_check: TableArgCheck = validate_table_arguments(signature, plan.table_arguments);
+                    match !table_check.ok {
+                        true -> plan_error(PLAN_ERR_INVALID_TABLE_ARGUMENTS, 0u64, false),
+                        false ->
+                            match plan.call.parameter_count != table_check.expected_parameter_count {
+                                true -> plan_error(PLAN_ERR_PARAM_COUNT_MISMATCH, 0u64, false),
+                                false ->
+                                    match plan.call.has_result != signature.has_result {
+                                        true -> plan_error(PLAN_ERR_RESULT_PRESENCE_MISMATCH, 0u64, true),
+                                        false ->
+                                            match !is_power_of_two(plan.call.stack_alignment) || plan.call.stack_alignment < min_align {
+                                                true -> plan_error(PLAN_ERR_INVALID_STACK_ALIGNMENT, 0u64, false),
+                                                false ->
+                                                    match (plan.call.shadow_bytes % 8u64) != 0u64 || plan.call.shadow_bytes > 65535u64 || (target_arch == TARGET_ARCH_RISCV64
+                                                            && plan.call.shadow_bytes != 0u64) {
+                                                        true -> plan_error(PLAN_ERR_INVALID_SHADOW_BYTES, 0u64, false),
+                                                        false ->
+                                                            match !validate_callback_materializations(signature, @plan.call) {
+                                                                true -> plan_error(PLAN_ERR_INVALID_CALLBACK_MATERIALIZATION, 0u64, false),
+                                                                false ->
+                                                                    match signature.has_result && signature.result >= signature.shape_count {
+                                                                        true -> plan_error(PLAN_ERR_SIGNATURE_INVALID, 0u64, true),
+                                                                        false -> validate_placements_and_state(signature, plan, table_check, target_arch)
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine validate_placements_and_state(
+        signature: @|calling|::BoundarySignature,
+        plan: @|calling|::BoundaryEntryPlan,
+        table_check: TableArgCheck,
+        target_arch: u8
+    ) -> BoundaryPlanValidation
+        requires plan.call.parameter_count <= 32u64
+        requires plan.call.ordinary_clobbers.register_count <= 64u64
+        requires signature.shape_count <= 256u64
+        requires signature.parameter_count <= 32u64
+        requires signature.native_parameter_count <= 32u64
+        requires !signature.has_result || signature.result < signature.shape_count
+    {
+        // Up to 32 parameters * 16 locations = 512 stack spans max.
+        mutable param_stack_spans: [StackSpan; 512];
+        let init_state: PlacementCheckState = PlacementCheckState {
+            status: PLAN_OK,
+            registers: RegisterTracker { .. },
+            stack_count: 0u64,
+            usage: RegisterClassUsage { uses_general: false, uses_vector: false }
+        };
+        let param_outcome: ParameterValidationOutcome = validate_parameters_loop(
+            signature,
+            @plan.call,
+            table_check,
+            target_arch,
+            @mutable param_stack_spans[..],
+            0u64,
+            init_state
+        );
+        let outcome: BoundaryPlanValidation = match param_outcome.validation.status != PLAN_OK {
+            true -> param_outcome.validation,
+            false -> {
+                // Result placements use a fresh register & stack tracker; value index follows parameters
+                // (matches Rust `validate_call_plan`: value 0 when parameter_count == 0).
+                let result_outcome: ParameterValidationOutcome = match plan.call.has_result && signature.has_result {
+                    false -> ParameterValidationOutcome { validation: plan_ok(), usage: param_outcome.usage },
+                    true -> {
+                        mutable result_stack_spans: [StackSpan; 16];
+                        let root: u64 = signature.result;
+                        let semantic_shape: |calling|::ValueShape = signature.shapes[root];
+                        let is_ref: bool8 = semantic_shape.class in |calling|::ValueClass::Reference;
+                        let matches: bool8 = abi_shape_matches_semantic(semantic_shape, @plan.call.result.shape, target_arch);
+                        let res_init: PlacementCheckState = PlacementCheckState {
+                            status: PLAN_OK,
+                            registers: RegisterTracker { .. },
+                            stack_count: 0u64,
+                            usage: param_outcome.usage
+                        };
+                        let checked_res: PlacementCheckState = validate_single_placement(
+                            @plan.call.result,
+                            semantic_shape.byte_size,
+                            semantic_shape.alignment,
+                            is_ref,
+                            matches,
+                            target_arch,
+                            @mutable result_stack_spans[..],
+                            res_init
+                        );
+                        match checked_res.status != PLAN_OK {
+                            true ->
+                                ParameterValidationOutcome {
+                                    validation: plan_error(checked_res.status, plan.call.parameter_count, true),
+                                    usage: checked_res.usage
+                                },
+                            false -> ParameterValidationOutcome { validation: plan_ok(), usage: checked_res.usage }
+                        }
+                    }
+                };
+                match result_outcome.validation.status != PLAN_OK {
+                    true -> result_outcome.validation,
+                    false -> {
+                        let clobber_check: ClobberCheckOutcome = validate_clobbers_loop(@plan.call.ordinary_clobbers, target_arch, 0u64, result_outcome.usage);
+                        match !clobber_check.ok {
+                            true -> plan_error(PLAN_ERR_CLOBBER_ARCH_MISMATCH, 0u64, false),
+                            false -> {
+                                let ctrl_check: ClobberCheckOutcome = validate_entry_control(@plan.call.entry_control, target_arch, clobber_check.usage);
+                                match !ctrl_check.ok {
+                                    true -> plan_error(PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH, 0u64, false),
+                                    false -> {
+                                        let state_status: u8 = validate_state_plan(@plan.state, target_arch, ctrl_check.usage);
+                                        match state_status != PLAN_OK {
+                                            true -> plan_error(state_status, 0u64, false),
+                                            false -> plan_ok()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validate a full `BoundaryPlanResult` (refusing `Rejected` fail-closed).
+public machine validate_boundary_plan_result(
+    signature: @|calling|::BoundarySignature,
+    plan_result: @|calling|::BoundaryPlanResult,
+    target_arch: u8
+) -> BoundaryPlanValidation {
+    transition plan_result {
+        |calling|::BoundaryPlanResult::Rejected { .. } -> plan_error(PLAN_ERR_REJECTED, 0u64, false),
+        |calling|::BoundaryPlanResult::Accepted { plan } -> validate_boundary_entry_plan(signature, plan, target_arch)
+    }
+}
+
+// Pure provider-selection & trait-hierarchy helpers for calling-policy discovery
+// and transitive policy provider-closure checks.
+public data SelectedProviderBinding [copy] {
+    subject_trait: u32;
+    provider_conformance: u32;
+}
+
+public data TraitParentLink [copy] {
+    child_trait: u32;
+    parent_trait: u32;
+}
+
+public data PolicyTraitAttachment [copy] {
+    trait_symbol: u32;
+    policy_conformance: u32;
+    policy_plan_machine: u32;
+}
+
+public data PolicyCallEdge [copy] {
+    caller_machine: u32;
+    callee_machine: u32;
+    is_boundary_call: bool8;
+    boundary_requirement: u32;
+}
+
+public data PolicyProviderBinding [copy] {
+    requirement_member: u32;
+    provider_machine: u32;
+}
+
+public data PolicyProviderClosureResult [copy] {
+    complete: bool8;
+    missing_requirement: u32;
+}
+
+// Check whether `ancestor_trait` is reachable from `start_trait` along `parent_links`
+// via non-mutual BFS relaxation (supports diamond inheritance and guards against cycles).
+data PushParentsResult [copy] {
+    reached: bool8;
+    tail: u64;
+}
+
+machine trait_has_ancestor(
+    parent_links: @[TraitParentLink],
+    start_trait: u32,
+    ancestor_trait: u32,
+    max_hops: u64
+) -> bool8 {
+    let outcome: bool8 = match start_trait == ancestor_trait {
+        true -> true,
+        false -> {
+            mutable frontier: [u32; 256];
+            frontier[0u64] = start_trait;
+            expand_frontier(parent_links, ancestor_trait, @mutable frontier[..], 0u64, 1u64, max_hops)
+        }
+    };
+    outcome
+
+    machine frontier_contains(
+        frontier: @[u32],
+        count: u64,
+        target: u32,
+        index: u64
+    ) -> bool8
+        requires count <= frontier.length && index <= count
+        terminates by count - index
+    {
+        let found: bool8 = match index == count {
+            true -> false,
+            false ->
+                match frontier[index] == target {
+                    true -> true,
+                    false -> frontier_contains(frontier, count, target, index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine push_direct_parents(
+        parent_links: @[TraitParentLink],
+        current: u32,
+        ancestor_trait: u32,
+        frontier: @mutable [u32],
+        tail: u64,
+        edge_index: u64
+    ) -> PushParentsResult
+        requires tail <= frontier.length && edge_index <= parent_links.length
+        ensures result.tail >= tail && result.tail <= frontier.length
+        terminates by parent_links.length - edge_index
+    {
+        let outcome: PushParentsResult = match edge_index == parent_links.length {
+            true -> PushParentsResult { reached: false, tail: tail },
+            false -> {
+                let link: TraitParentLink = parent_links[edge_index];
+                match link.child_trait != current {
+                    true -> push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, edge_index + 1u64),
+                    false ->
+                        match link.parent_trait == ancestor_trait {
+                            true -> PushParentsResult { reached: true, tail: tail },
+                            false ->
+                                match tail < frontier.length && !frontier_contains(@$frontier, tail, link.parent_trait, 0u64) {
+                                    true -> {
+                                        frontier[tail] = link.parent_trait;
+                                        push_direct_parents(parent_links, current, ancestor_trait, frontier, tail + 1u64, edge_index + 1u64)
+                                    },
+                                    false -> push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, edge_index + 1u64)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine expand_frontier(
+        parent_links: @[TraitParentLink],
+        ancestor_trait: u32,
+        frontier: @mutable [u32],
+        head: u64,
+        tail: u64,
+        budget: u64
+    ) -> bool8
+        requires head <= tail && tail <= frontier.length
+        terminates by budget
+    {
+        let reached: bool8 = match head == tail || budget == 0u64 {
+            true -> false,
+            false -> {
+                let current: u32 = frontier[head];
+                let pushed: PushParentsResult = push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, 0u64);
+                match pushed.reached {
+                    true -> true,
+                    false -> expand_frontier(parent_links, ancestor_trait, frontier, head + 1u64, pushed.tail, budget - 1u64)
+                }
+            }
+        };
+        reached
+    }
+}
+
+// Resolve the selected provider conformance for `required_trait`, honoring
+// inherited providers (`ValuePlan: ParentValuePlan`) while ignoring unselected
+// descendants (`UnusedChild: ValuePlan`).
+public machine resolve_selected_provider_for_trait(
+    selections: @[SelectedProviderBinding],
+    parent_links: @[TraitParentLink],
+    required_trait: u32
+) -> u32 {
+    scan_selections(selections, parent_links, required_trait, 0u64, 0u32)
+
+    machine scan_selections(
+        selections: @[SelectedProviderBinding],
+        parent_links: @[TraitParentLink],
+        required_trait: u32,
+        index: u64,
+        found_provider: u32
+    ) -> u32
+        requires index <= selections.length
+        terminates by selections.length - index
+    {
+        let outcome: u32 = match index == selections.length {
+            true -> found_provider,
+            false -> {
+                let row: SelectedProviderBinding = selections[index];
+                let matches: bool8 = row.subject_trait == required_trait || trait_has_ancestor(
+                    parent_links,
+                    row.subject_trait,
+                    required_trait,
+                    parent_links.length
+                );
+                match matches {
+                    false -> scan_selections(selections, parent_links, required_trait, index + 1u64, found_provider),
+                    true ->
+                        match found_provider == 0u32 || found_provider == row.provider_conformance {
+                            true -> scan_selections(selections, parent_links, required_trait, index + 1u64, row.provider_conformance),
+                            // Ambiguous competing providers fail closed (0).
+                            false -> 0u32
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Resolve the active calling policy for a boundary trait selected on this target.
+// Only selected traits activate their `Calling<Policy>` clause; an unselected
+// sibling inheriting the same parent (`UnusedEntry: ParentEntry + Calling<OtherPolicy>`)
+// never overrides the selected root (`LocalEntry: ParentEntry + Calling<GenericPolicy<...>>`).
+public machine resolve_active_calling_policy(
+    selections: @[SelectedProviderBinding],
+    parent_links: @[TraitParentLink],
+    attachments: @[PolicyTraitAttachment],
+    called_trait: u32
+) -> PolicyTraitAttachment {
+    scan_selected_roots(selections, parent_links, attachments, called_trait, 0u64)
+
+    machine find_attachment_on_hierarchy(
+        parent_links: @[TraitParentLink],
+        attachments: @[PolicyTraitAttachment],
+        trait_symbol: u32,
+        attach_index: u64
+    ) -> PolicyTraitAttachment
+        requires attach_index <= attachments.length
+        terminates by attachments.length - attach_index
+    {
+        let outcome: PolicyTraitAttachment = match attach_index == attachments.length {
+            true -> PolicyTraitAttachment {
+                    trait_symbol: 0u32,
+                    policy_conformance: 0u32,
+                    policy_plan_machine: 0u32
+                },
+            false -> {
+                let row: PolicyTraitAttachment = attachments[attach_index];
+                match trait_has_ancestor(parent_links, trait_symbol, row.trait_symbol, parent_links.length) {
+                    true -> row,
+                    false -> find_attachment_on_hierarchy(parent_links, attachments, trait_symbol, attach_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_selected_roots(
+        selections: @[SelectedProviderBinding],
+        parent_links: @[TraitParentLink],
+        attachments: @[PolicyTraitAttachment],
+        called_trait: u32,
+        index: u64
+    ) -> PolicyTraitAttachment
+        requires index <= selections.length
+        terminates by selections.length - index
+    {
+        let outcome: PolicyTraitAttachment = match index == selections.length {
+            true -> PolicyTraitAttachment {
+                    trait_symbol: 0u32,
+                    policy_conformance: 0u32,
+                    policy_plan_machine: 0u32
+                },
+            false -> {
+                let row: SelectedProviderBinding = selections[index];
+                match trait_has_ancestor(parent_links, row.subject_trait, called_trait, parent_links.length) {
+                    false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64),
+                    true -> {
+                        let attached: PolicyTraitAttachment = find_attachment_on_hierarchy(parent_links, attachments, row.subject_trait, 0u64);
+                        match attached.policy_plan_machine != 0u32 || attached.policy_conformance != 0u32 {
+                            true -> attached,
+                            false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Verify transitive calling-policy provider closure over caller-supplied BFS storage
+// (zero fixed capacity; caller sizes `queue` and `visited` to `machine_count`).
+data EdgeScanResult [copy] {
+    ok: bool8;
+    missing_requirement: u32;
+    tail: u64;
+}
+
+public machine check_calling_policy_provider_closure(
+    entry_policy_machine: u32,
+    edges: @[PolicyCallEdge],
+    bindings: @[PolicyProviderBinding],
+    queue: @mutable [u32],
+    visited: @mutable [bool8]
+) -> PolicyProviderClosureResult {
+    let outcome: PolicyProviderClosureResult = match entry_policy_machine == 0u32 || queue.length == 0u64 || (entry_policy_machine as u64) > visited.length {
+        true -> PolicyProviderClosureResult { complete: false, missing_requirement: 0u32 },
+        false -> {
+            clear_visited(visited, 0u64);
+            visited[(entry_policy_machine as u64) - 1u64] = true;
+            queue[0u64] = entry_policy_machine;
+            bfs_step(edges, bindings, queue, visited, 0u64, 1u64, queue.length)
+        }
+    };
+    outcome
+
+    machine clear_visited(
+        visited: @mutable [bool8],
+        index: u64
+    )
+        requires index <= visited.length
+        terminates by visited.length - index
+    {
+        match index < visited.length {
+            true -> {
+                visited[index] = false;
+            },
+            false -> {}
+        };
+        transition index < visited.length {
+            true -> clear_visited(visited, index + 1u64),
+            false -> {}
+        }
+    }
+
+    machine lookup_bound_provider(
+        bindings: @[PolicyProviderBinding],
+        requirement: u32,
+        index: u64
+    ) -> u32
+        requires index <= bindings.length
+        terminates by bindings.length - index
+    {
+        let outcome: u32 = match index == bindings.length {
+            true -> 0u32,
+            false ->
+                match bindings[index].requirement_member == requirement {
+                    true -> bindings[index].provider_machine,
+                    false -> lookup_bound_provider(bindings, requirement, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine scan_edges_for_machine(
+        edges: @[PolicyCallEdge],
+        bindings: @[PolicyProviderBinding],
+        current_machine: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        visited: @mutable [bool8],
+        tail: u64
+    ) -> EdgeScanResult
+        requires edge_index <= edges.length && tail <= queue.length
+        ensures result.tail >= tail && result.tail <= queue.length
+        terminates by edges.length - edge_index
+    {
+        let result: EdgeScanResult = match edge_index == edges.length {
+            true -> EdgeScanResult { ok: true, missing_requirement: 0u32, tail: tail },
+            false -> {
+                let edge: PolicyCallEdge = edges[edge_index];
+                match edge.caller_machine != current_machine {
+                    true -> scan_edges_for_machine(edges, bindings, current_machine, edge_index + 1u64, queue, visited, tail),
+                    false -> {
+                        let target_machine: u32 = match edge.is_boundary_call {
+                            false -> edge.callee_machine,
+                            true -> lookup_bound_provider(bindings, edge.boundary_requirement, 0u64)
+                        };
+                        match edge.is_boundary_call && target_machine == 0u32 {
+                            true -> EdgeScanResult {
+                                    ok: false,
+                                    missing_requirement: edge.boundary_requirement,
+                                    tail: tail
+                                },
+                            false ->
+                                match target_machine == 0u32 {
+                                    true -> scan_edges_for_machine(edges, bindings, current_machine, edge_index + 1u64, queue, visited, tail),
+                                    false ->
+                                        match (target_machine as u64) > visited.length {
+                                            true -> EdgeScanResult {
+                                                    ok: false,
+                                                    missing_requirement: edge.boundary_requirement,
+                                                    tail: tail
+                                                },
+                                            false ->
+                                                match visited[(target_machine as u64) - 1u64] {
+                                                    true -> scan_edges_for_machine(edges, bindings, current_machine, edge_index + 1u64, queue, visited, tail),
+                                                    false ->
+                                                        match tail >= queue.length {
+                                                            true -> EdgeScanResult {
+                                                                    ok: false,
+                                                                    missing_requirement: edge.boundary_requirement,
+                                                                    tail: tail
+                                                                },
+                                                            false -> {
+                                                                visited[(target_machine as u64) - 1u64] = true;
+                                                                queue[tail] = target_machine;
+                                                                scan_edges_for_machine(
+                                                                    edges,
+                                                                    bindings,
+                                                                    current_machine,
+                                                                    edge_index + 1u64,
+                                                                    queue,
+                                                                    visited,
+                                                                    tail + 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine bfs_step(
+        edges: @[PolicyCallEdge],
+        bindings: @[PolicyProviderBinding],
+        queue: @mutable [u32],
+        visited: @mutable [bool8],
+        head: u64,
+        tail: u64,
+        step_budget: u64
+    ) -> PolicyProviderClosureResult
+        requires head <= tail && tail <= queue.length
+        terminates by step_budget
+    {
+        let result: PolicyProviderClosureResult = match head == tail {
+            true -> PolicyProviderClosureResult { complete: true, missing_requirement: 0u32 },
+            false ->
+                match step_budget == 0u64 {
+                    true -> PolicyProviderClosureResult { complete: false, missing_requirement: 0u32 },
+                    false -> {
+                        let current_machine: u32 = queue[head];
+                        let scanned: EdgeScanResult = scan_edges_for_machine(edges, bindings, current_machine, 0u64, queue, visited, tail);
+                        match scanned.ok {
+                            false -> PolicyProviderClosureResult {
+                                    complete: false,
+                                    missing_requirement: scanned.missing_requirement
+                                },
+                            true -> bfs_step(edges, bindings, queue, visited, head + 1u64, scanned.tail, step_budget - 1u64)
+                        }
+                    }
+                }
+        };
+        result
+    }
+}
+
+// Human-readable diagnostic formatting matching Rust `calling-conventions/src/plans/plans.rs` 1:1.
+machine append_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    text: @[u8],
+    index: u64
+) -> u64
+    requires offset <= destination.length && index <= text.length
+    ensures result <= destination.length
+    terminates by text.length - index
+{
+    let outcome: u64 = match index == text.length || offset == destination.length {
+        true -> offset,
+        false -> {
+            destination[offset] = text[index];
+            append_bytes(destination, offset + 1u64, text, index + 1u64)
+        }
+    };
+    outcome
+}
+
+machine append_u64_decimal(
+    destination: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> u64
+    requires offset <= destination.length
+    ensures result <= destination.length
+{
+    mutable digits: [u8; 20];
+    let count: u64 = extract_digits(@mutable digits[..], value, 0u64);
+    write_reversed(destination, offset, @digits[..], count)
+
+    machine extract_digits(
+        digits: @mutable [u8],
+        remaining: u64,
+        count: u64
+    ) -> u64
+        requires count < digits.length
+        ensures result <= digits.length
+        terminates by digits.length - count
+    {
+        let digit: u8 = ((remaining % 10u64) as u8) + 48u8;
+        digits[count] = digit;
+        let next: u64 = remaining / 10u64;
+        transition next == 0u64 || count + 1u64 == digits.length {
+            true -> count + 1u64,
+            false -> extract_digits(digits, next, count + 1u64)
+        }
+    }
+
+    machine write_reversed(
+        destination: @mutable [u8],
+        offset: u64,
+        digits: @[u8],
+        remaining: u64
+    ) -> u64
+        requires offset <= destination.length && remaining <= digits.length
+        ensures result <= destination.length
+        terminates by remaining
+    {
+        let written: u64 = match remaining == 0u64 || offset == destination.length {
+            true -> offset,
+            false -> {
+                destination[offset] = digits[remaining - 1u64];
+                write_reversed(destination, offset + 1u64, digits, remaining - 1u64)
+            }
+        };
+        written
+    }
+}
+
+machine invalid_plan_message(
+    status: u8
+) -> @[u8] {
+    let outcome: @[u8] = match status == PLAN_ERR_REGISTER_ARCH_MISMATCH {
+        true -> "calling policy accepted an invalid plan: placement register does not match target architecture",
+        false ->
+            match status == PLAN_ERR_REGISTER_WIDTH_EXCEEDED {
+                true -> "calling policy accepted an invalid plan: placement exceeds register width",
+                false ->
+                    match status == PLAN_ERR_DUPLICATE_REGISTER {
+                        true -> "calling policy accepted an invalid plan: duplicate physical register in placement",
+                        false ->
+                            match status == PLAN_ERR_MISALIGNED_STACK {
+                                true -> "calling policy accepted an invalid plan: misaligned stack placement",
+                                false ->
+                                    match status == PLAN_ERR_OVERLAPPING_STACK {
+                                        true -> "calling policy accepted an invalid plan: overlapping stack placement",
+                                        false ->
+                                            match status == PLAN_ERR_BAD_INDIRECT_SHAPE {
+                                                true -> "calling policy accepted an invalid plan: invalid indirect placement shape or pointer",
+                                                false ->
+                                                    match status == PLAN_ERR_INVALID_STACK_ALIGNMENT {
+                                                        true -> "calling policy accepted an invalid plan: stack alignment must be a valid power of two",
+                                                        false ->
+                                                            match status == PLAN_ERR_INVALID_SHADOW_BYTES {
+                                                                true -> "calling policy accepted an invalid plan: invalid shadow bytes for target",
+                                                                false -> invalid_plan_message_tail(status)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine invalid_plan_message_tail(
+        status: u8
+    ) -> @[u8] {
+        let outcome: @[u8] = match status == PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH {
+            true -> "calling policy accepted an invalid plan: entry control does not match target architecture",
+            false ->
+                match status == PLAN_ERR_CLOBBER_ARCH_MISMATCH {
+                    true -> "calling policy accepted an invalid plan: ordinary clobbers do not match target architecture",
+                    false ->
+                        match status == PLAN_ERR_STATE_REGIME_MISMATCH {
+                            true -> "calling policy accepted an invalid plan: state plan initial regime does not match target architecture",
+                            false ->
+                                match status == PLAN_ERR_STATE_SAVED_NOT_INTERRUPTED {
+                                    true -> "calling policy accepted an invalid plan: saved state exceeds interrupted state",
+                                    false ->
+                                        match status == PLAN_ERR_STATE_SAVED_NE_RESTORED {
+                                            true -> "calling policy accepted an invalid plan: saved state does not equal restored state",
+                                            false ->
+                                                match status == PLAN_ERR_STATE_UNSAVED_PERMITTED {
+                                                    true ->
+                                                        "calling policy accepted an invalid plan: permitted transitive state overlaps unsaved interrupted state",
+                                                    false ->
+                                                        match status == PLAN_ERR_STATE_UNPERMITTED_USE {
+                                                            true ->
+                                                                "calling policy accepted an invalid plan: placement or clobbers use state outside permitted transitive use",
+                                                            false -> invalid_plan_message_leaf(status)
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine invalid_plan_message_leaf(
+        status: u8
+    ) -> @[u8] {
+        let outcome: @[u8] = match status == PLAN_ERR_INVALID_TABLE_ARGUMENTS {
+            true -> "calling policy accepted an invalid plan: dispatch must select a semantic formal from this requirement",
+            false ->
+                match status == PLAN_ERR_INVALID_CALLBACK_MATERIALIZATION {
+                    true -> "calling policy accepted an invalid plan: callback materializations do not satisfy signature demands",
+                    false ->
+                        match status == PLAN_ERR_PARAM_COUNT_MISMATCH {
+                            true -> "calling policy accepted an invalid plan: plan parameter count does not match signature",
+                            false ->
+                                match status == PLAN_ERR_RESULT_PRESENCE_MISMATCH {
+                                    true -> "calling policy accepted an invalid plan: plan result presence does not match the boundary signature",
+                                    false ->
+                                        match status == PLAN_ERR_SHAPE_MISMATCH {
+                                            true -> "calling policy accepted an invalid plan: placement shape does not match signature",
+                                            false ->
+                                                match status == PLAN_ERR_ZST_HAS_LOCATIONS {
+                                                    true -> "calling policy accepted an invalid plan: zero-sized value cannot have physical locations",
+                                                    false ->
+                                                        match status == PLAN_ERR_EMPTY_PLACEMENT {
+                                                            true -> "calling policy accepted an invalid plan: non-zero value placement has no locations",
+                                                            false ->
+                                                                match status == PLAN_ERR_ZERO_SIZE_LOCATION {
+                                                                    true ->
+                                                                        "calling policy accepted an invalid plan: value placement location has zero byte size",
+                                                                    false ->
+                                                                        match status == PLAN_ERR_EXCEEDS_SHAPE {
+                                                                            true ->
+                                                                                "calling policy accepted an invalid plan: value placement location exceeds value byte size",
+                                                                            false ->
+                                                                                match status == PLAN_ERR_LOCATION_COUNT_EXCEEDS_LIMIT {
+                                                                                    true ->
+                                                                                        "calling policy accepted an invalid plan: value placement exceeds location limit",
+                                                                                    false ->
+                                                                                        match status == PLAN_ERR_SIGNATURE_INVALID {
+                                                                                            true ->
+                                                                                                "calling policy accepted an invalid plan: malformed boundary signature",
+                                                                                            false ->
+                                                                                                "calling policy accepted an invalid plan: invalid target architecture or plan"
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+public machine format_boundary_plan_diagnostic(
+    validation: BoundaryPlanValidation,
+    rejection_reason: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let outcome: u64 = match validation.status == PLAN_OK {
+        true -> 0u64,
+        false ->
+            match validation.status == PLAN_ERR_REJECTED {
+                true -> {
+                    let prefix_end: u64 = append_bytes(output, 0u64, "calling policy rejected the boundary: ", 0u64);
+                    append_bytes(output, prefix_end, rejection_reason, 0u64)
+                },
+                false ->
+                    match validation.status == PLAN_ERR_INCOMPLETE_SOURCE_BYTES {
+                        true -> {
+                            let prefix_end: u64 = append_bytes(output, 0u64, "calling policy accepted an invalid plan: value ", 0u64);
+                            let index_end: u64 = append_u64_decimal(output, prefix_end, validation.value_index);
+                            append_bytes(output, index_end, " placement does not cover every source byte", 0u64)
+                        },
+                        false ->
+                            match validation.status == PLAN_ERR_OVERLAPPING_SOURCE_BYTES {
+                                true -> {
+                                    let prefix_end: u64 = append_bytes(output, 0u64, "calling policy accepted an invalid plan: value ", 0u64);
+                                    let index_end: u64 = append_u64_decimal(output, prefix_end, validation.value_index);
+                                    append_bytes(output, index_end, " placement covers overlapping source bytes", 0u64)
+                                },
+                                false -> append_bytes(output, 0u64, invalid_plan_message(validation.status), 0u64)
+                            }
+                    }
+            }
+    };
+    outcome
+}

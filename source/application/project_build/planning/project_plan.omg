@@ -26,6 +26,8 @@ use {build_entry}/product/local_product.omg as local;
 use {source_admission}/custody.omg;
 use {build_entry}/activation/returned_providers.omg;
 use project_build/planning/provider_declarations.omg as providers;
+use project_build/planning/calling_policy_check.omg as calling_policies;
+use {build_entry}/activation/calling_policy.omg as calling_policy_exec;
 use arguments/build_inputs.omg as capture;
 use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
@@ -383,6 +385,11 @@ public data ProductStep [copy] {
     case Ready;
 }
 
+public data RetainedPackages<'pkgs> [copy] {
+    case None;
+    case Present(packages_bufs: @'pkgs |packages|::ClosureBuffers);
+}
+
 public machine lower_resolved(
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
@@ -391,6 +398,35 @@ public machine lower_resolved(
     prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> ProductStep
+    terminates?
+    crashes? Trap
+{
+    lower_resolved_with_children(
+        inputs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        RetainedChildren::None,
+        RetainedPackages::None,
+        workspace
+    )
+}
+
+public machine lower_resolved_with_children<'children, 'pkgs>(
+    inputs: @mutable |build_sources|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    retained_children: RetainedChildren<'children>,
+    retained_packages: RetainedPackages<'pkgs>,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> ProductStep
     terminates?
@@ -409,7 +445,18 @@ public machine lower_resolved(
     );
     let outcome: ProductStep = match typed_result {
         |typing|::ModuleResult::Complete ->
-            match lower_batch(inputs, additional, additional_bindings, @$typed_pages, prepared_pages, scratch, product_pool, workspace) {
+            match lower_batch_with_children(
+                    inputs,
+                    additional,
+                    additional_bindings,
+                    @$typed_pages,
+                    prepared_pages,
+                    scratch,
+                    product_pool,
+                    retained_children,
+                    retained_packages,
+                    workspace
+                ) {
                 BatchStep::Failed { reason } -> ProductStep::BatchFailure { reason: reason },
                 BatchStep::Ready -> ProductStep::Ready
             },
@@ -503,6 +550,21 @@ public machine product_proof_terms(
     }
 }
 
+public machine check_selected_entry_unsafe(
+    product: @|bound|::Workspace,
+    proof: @|verdict|::CheckedProgramVerdict
+) -> |bound|::Preparation {
+    let outcome: |bound|::Preparation = match product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION {
+        false -> |bound|::Preparation::Ready,
+        true ->
+            match |calling_policy_exec|::admit_product_unsafe_entry(proof, product.machine_id, product.enabled_unsafe_atoms, 15u8, false) {
+                true -> |bound|::Preparation::Ready,
+                false -> |bound|::Preparation::UnauthorizedUnsafe
+            }
+    };
+    outcome
+}
+
 public machine checked_bound_member(
     checked: SourceCheck,
     pages: @|build_sources|::Workspace,
@@ -510,12 +572,26 @@ public machine checked_bound_member(
     proof: @|verdict|::CheckedProgramVerdict
 ) -> |bound|::Preparation {
     let preparation: |bound|::Preparation = bound_member_preparation(checked);
-    let allowed: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
-    let used: u8 = |verdict|::program_unsafe_atoms_union(proof);
-    transition preparation in |bound|::Preparation::Ready && (used & (allowed ^ 15u8)) != 0u8 {
-        true -> |bound|::Preparation::UnauthorizedUnsafe,
-        false -> preparation
-    }
+    let outcome: |bound|::Preparation = match {
+        !(preparation in |bound|::Preparation::Ready) -> preparation,
+        product.machine_id != 0u64 ->
+            match |calling_policy_exec|::admit_product_unsafe_entry(proof, product.machine_id, product.enabled_unsafe_atoms, 15u8, false) {
+                true -> preparation,
+                false -> |bound|::Preparation::UnauthorizedUnsafe
+            },
+        // Applications run per-entry admission immediately after `select_entry` binds `product.machine_id`,
+        // so unused library unsafe helpers stay auditable without falsely rejecting safe applications.
+        product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION -> preparation,
+        _ -> {
+            let allowed: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
+            let used: u8 = |verdict|::program_unsafe_atoms_union(proof);
+            match (used & (allowed ^ 15u8)) != 0u8 {
+                true -> |bound|::Preparation::UnauthorizedUnsafe,
+                false -> preparation
+            }
+        }
+    };
+    outcome
 }
 
 public machine lowering_verdict(
@@ -651,6 +727,7 @@ public machine advance(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let joined: u64 = match joined_request {
         true -> validated.dependency_count,
@@ -781,6 +858,7 @@ public machine evaluate_child(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     |installed|::clear(@mutable runtime.dependencies, session_buffers);
     let path: @[u8] = match entry {
@@ -868,6 +946,7 @@ machine evaluate_retained(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     transition retained {
         |batch|::BatchResult::Complete { .. } ->
@@ -930,6 +1009,7 @@ machine evaluate_captured(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let size: u64 = inputs.source_length;
     let outcome: BuildInputResult = match size <= product_pool.length {
@@ -1004,6 +1084,7 @@ machine evaluate_stage(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let outcome: BuildInputResult = match |build_sources|::prepare(plan, logical_path, inputs, additional, scratch, product_pool) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
@@ -1314,7 +1395,50 @@ public machine lower_batch(
     crashes? Trap
 {
     mutable none: [|adapter_requests|::Request; 1];
-    lower_with_adapters(inputs, additional, additional_bindings, typed_pages, prepared_pages, scratch, product_pool, frontend_workspace, @none[..0])
+    lower_with_adapters_and_children(
+        inputs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        RetainedChildren::None,
+        RetainedPackages::None,
+        frontend_workspace,
+        @none[..0]
+    )
+}
+
+public machine lower_batch_with_children<'children, 'pkgs>(
+    inputs: @mutable |build_sources|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @|typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    retained_children: RetainedChildren<'children>,
+    retained_packages: RetainedPackages<'pkgs>,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> BatchStep
+    terminates?
+    crashes? Trap
+{
+    mutable none: [|adapter_requests|::Request; 1];
+    lower_with_adapters_and_children(
+        inputs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        retained_children,
+        retained_packages,
+        frontend_workspace,
+        @none[..0]
+    )
 }
 
 public machine lower_with_adapters(
@@ -1325,6 +1449,37 @@ public machine lower_with_adapters(
     page_prepared_pages: @mutable |preparation|::PreparedBatch,
     scratch: @mutable |slab_views|::Scratch,
     product_pool: @[u8],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    adapters: @[|adapter_requests|::Request]
+) -> BatchStep
+    terminates?
+    crashes? Trap
+{
+    lower_with_adapters_and_children(
+        inputs,
+        page_additional,
+        page_additional_bindings,
+        page_typed_pages,
+        page_prepared_pages,
+        scratch,
+        product_pool,
+        RetainedChildren::None,
+        RetainedPackages::None,
+        frontend_workspace,
+        adapters
+    )
+}
+
+public machine lower_with_adapters_and_children<'children, 'pkgs>(
+    inputs: @mutable |build_sources|::Workspace,
+    page_additional: @|packed|::Block,
+    page_additional_bindings: @[|resolver|::ResolvedPage],
+    page_typed_pages: @|typing|::TypedBatch,
+    page_prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    retained_children: RetainedChildren<'children>,
+    retained_packages: RetainedPackages<'pkgs>,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request]
 ) -> BatchStep
@@ -1351,6 +1506,8 @@ public machine lower_with_adapters(
                 @additional_bindings[..count],
                 typed_pages,
                 prepared_pages,
+                retained_children,
+                retained_packages,
                 frontend_workspace,
                 adapters,
                 scratch
@@ -1360,7 +1517,7 @@ public machine lower_with_adapters(
 }
 
 // Takes the whole scratch element so its pages can be borrowed separately.
-machine lower_pages(
+machine lower_pages<'children, 'pkgs>(
     inputs: @|build_sources|::Workspace,
     inputs_pool: @[u8],
     additional: @|packed|::Block,
@@ -1368,6 +1525,8 @@ machine lower_pages(
     additional_bindings: @[|resolver|::ResolvedPage],
     typed_pages: @|typing|::TypedBatch,
     prepared_pages: @mutable |preparation|::PreparedBatch,
+    retained_children: RetainedChildren<'children>,
+    retained_packages: RetainedPackages<'pkgs>,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request],
     scratch: @mutable |slab_views|::Scratch
@@ -1393,26 +1552,64 @@ machine lower_pages(
             );
             match result in |preparation|::ModuleResult::Complete {
                 true -> {
-                    let lowered: |lowering|::ModuleResult = |lowering|::summarize_with_scratch(
-                        @inputs_pool[..length],
+                    let policy_plan_status: u8 = |calling_policies|::plan_calling_policy_specs(
+                        inputs,
+                        inputs_pool,
                         @frontend_workspace.parsed,
-                        @inputs.entry_binding,
-                        @inputs_pool[..used],
                         additional_view,
                         additional_bindings,
-                        typed_pages,
-                        @$prepared_pages,
-                        @mutable frontend_workspace.resolved,
-                        @mutable frontend_workspace.typed,
-                        @mutable frontend_workspace.prepared,
-                        @mutable frontend_workspace.lowered,
-                        @mutable scratch.saved_types,
-                        @mutable scratch.saved_facts,
-                        @mutable scratch.parsed
+                        @mutable scratch.parsed,
+                        @frontend_workspace.resolved,
+                        @frontend_workspace.typed,
+                        @mutable frontend_workspace.prepared
                     );
-                    match lowered in |lowering|::ModuleResult::Complete {
-                        true -> BatchStep::Ready,
-                        false -> BatchStep::Failed { reason: BuildInputResult::Lowering { result: lowered } }
+                    let child_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK {
+                        false -> |child_selections|::BIND_OK,
+                        true ->
+                            match retained_children {
+                                RetainedChildren::None -> |child_selections|::BIND_OK,
+                                RetainedChildren::Present { retained } ->
+                                    match retained_packages {
+                                        RetainedPackages::None -> |child_selections|::BIND_OK,
+                                        RetainedPackages::Present { packages_bufs } ->
+                                            |child_selections|::prepare_provider_specs(
+                                                retained,
+                                                |build_sources|::product_view(inputs, @scratch.sources),
+                                                packages_bufs,
+                                                additional_bindings,
+                                                inputs_pool,
+                                                @frontend_workspace.resolved,
+                                                @mutable frontend_workspace.typed,
+                                                @mutable frontend_workspace.prepared
+                                            )
+                                    }
+                            }
+                    };
+                    match policy_plan_status != |calling_policies|::POLICY_CHECK_OK || child_plan_status != |child_selections|::BIND_OK {
+                        true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
+                        false -> {
+                            let lowered: |lowering|::ModuleResult = |lowering|::summarize_with_scratch(
+                                @inputs_pool[..length],
+                                @frontend_workspace.parsed,
+                                @inputs.entry_binding,
+                                @inputs_pool[..used],
+                                additional_view,
+                                additional_bindings,
+                                typed_pages,
+                                @$prepared_pages,
+                                @mutable frontend_workspace.resolved,
+                                @mutable frontend_workspace.typed,
+                                @mutable frontend_workspace.prepared,
+                                @mutable frontend_workspace.lowered,
+                                @mutable scratch.saved_types,
+                                @mutable scratch.saved_facts,
+                                @mutable scratch.parsed
+                            );
+                            match lowered in |lowering|::ModuleResult::Complete {
+                                true -> BatchStep::Ready,
+                                false -> BatchStep::Failed { reason: BuildInputResult::Lowering { result: lowered } }
+                            }
+                        }
                     }
                 },
                 false -> BatchStep::Failed { reason: BuildInputResult::Preparation { result: result } }
@@ -2381,7 +2578,7 @@ public machine bind_bound_member(
             @checked.resolved,
             @checked.typed,
             @mutable checked.lowered
-        ) || !|child_selections|::bind(
+        ) || !|child_selections|::bind_with_prepared(
             retained_children,
             pages,
             packages_bufs,
@@ -2389,6 +2586,7 @@ public machine bind_bound_member(
             product_pool,
             @checked.resolved,
             @checked.typed,
+            @checked.prepared,
             @mutable checked.lowered
         )) {
         true -> |ir|::record_refusal(@mutable checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),

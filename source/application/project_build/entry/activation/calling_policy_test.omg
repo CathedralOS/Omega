@@ -1,0 +1,1000 @@
+// Positive and fail-closed negative twins for `calling_policy.omg`.
+// Exercises live Psi-interpreter execution, decoding, and validation of
+// `BoundaryPlanResult` (`Accepted` valid width 8 vs invalid width 4, and
+// `Rejected` with UTF-8 reason) through `calling_policy::execute_published_policy`.
+
+use activation/calling_policy.omg as policy;
+use activation/receiver_inputs_test.omg as fixtures;
+use activation/schema_publication_test.omg as declarations;
+use {backend_target}/target_profile.omg as targets;
+use {build_package_review}/calling_policy_plan.omg as plan_check;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_block_wire}/block_wire.omg as block;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {system}/calling/calling.omg;
+
+public trait CallingPolicyExecutionTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+const TY_ABI_CLASS: u64 = 1u64;
+const TY_ABI_SHAPE: u64 = 2u64;
+const TY_REGISTER: u64 = 3u64;
+const TY_VALUE_LOC: u64 = 4u64;
+const TY_VALUE_LOC_ARR: u64 = 5u64;
+const TY_PLACEMENT: u64 = 6u64;
+const TY_PLACEMENT_ARR: u64 = 7u64;
+const TY_REG_ARR: u64 = 8u64;
+const TY_REG_SET: u64 = 9u64;
+const TY_ENTRY_CTRL: u64 = 10u64;
+const TY_CALL_PLAN: u64 = 11u64;
+const TY_REGIME: u64 = 12u64;
+const TY_STATE_SET: u64 = 13u64;
+const TY_ENTRY_STACK: u64 = 14u64;
+const TY_PREEMPTION: u64 = 15u64;
+const TY_STATE_PLAN: u64 = 16u64;
+const TY_TABLE_ARGS: u64 = 17u64;
+const TY_ENTRY_PLAN: u64 = 18u64;
+const TY_BYTE_SLICE: u64 = 19u64;
+const TY_REJECTION: u64 = 20u64;
+const TY_PLAN_RESULT: u64 = 21u64;
+
+const CASE_ABI_INTEGER: u64 = 1u64;
+const CASE_REG_AARCH64_X: u64 = 2u64;
+const CASE_LOC_REGISTER: u64 = 3u64;
+const CASE_CTRL_CALL_RETURN: u64 = 4u64;
+const CASE_REGIME_AARCH64: u64 = 5u64;
+const CASE_STACK_PROVIDER: u64 = 6u64;
+const CASE_PREEMPT_NA: u64 = 7u64;
+const CASE_TABLE_PASS_ALL: u64 = 8u64;
+const CASE_RESULT_ACCEPTED: u64 = 9u64;
+const CASE_RESULT_REJECTED: u64 = 10u64;
+
+machine check(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match left.length != right.length {
+        true -> false,
+        false -> compare(left, right, 0u64)
+    };
+    outcome
+
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        let outcome: bool8 = match index == left.length {
+            true -> true,
+            false ->
+                match left[index] != right[index] {
+                    true -> false,
+                    false -> compare(left, right, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+machine u64_result_signature(
+) -> |calling|::BoundarySignature {
+    mutable signature: |calling|::BoundarySignature;
+    signature.shape_count = 1u64;
+    signature.shapes[0u64] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Integer,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    signature.has_result = true;
+    signature.result = 0u64;
+    signature
+}
+
+machine word(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::unsigned_type(64u16) }
+}
+
+machine bool_word(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::boolean_type() }
+}
+
+machine emit_struct_unit(
+    input: @mutable |publish|::CanonicalPublishInput,
+    operation: |publish|::PublishedStructOp
+)
+    crashes? Trap
+{
+    let slot: u64 = input.op_count;
+    let index: u64 = input.struct_op_count;
+    check(slot < input.ops.length && slot < 1000000u64 && index < input.struct_ops.length && index < 1000000u64);
+    input.struct_ops[index] = operation;
+    input.struct_op_count = index + 1u64;
+    input.ops[slot] = |scalar|::ScalarOperation {
+        id: slot + 1u64,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        constant: index,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    input.op_count = slot + 1u64;
+}
+
+machine emit_u64_const(
+    input: @mutable |publish|::CanonicalPublishInput,
+    value_id: u64,
+    literal: u64
+)
+    crashes? Trap
+{
+    let slot: u64 = input.op_count;
+    check(slot < input.ops.length && slot < 1000000u64);
+    input.ops[slot] = |scalar|::integer_constant(slot + 1u64, word(value_id), literal, 0u64);
+    input.op_count = slot + 1u64;
+}
+
+machine emit_bool_const(
+    input: @mutable |publish|::CanonicalPublishInput,
+    value_id: u64,
+    flag: bool8
+)
+    crashes? Trap
+{
+    let slot: u64 = input.op_count;
+    check(slot < input.ops.length && slot < 1000000u64);
+    let bit: u64 = match flag {
+        true -> 1u64,
+        false -> 0u64
+    };
+    input.ops[slot] = |scalar|::ScalarOperation {
+        id: slot + 1u64,
+        kind: |scalar|::BOOLEAN_CONSTANT,
+        constant: bit,
+        result: bool_word(value_id),
+        ..
+    };
+    input.op_count = slot + 1u64;
+}
+
+machine add_scalar_init(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field_id: u64,
+    scalar_val_id: u64
+)
+    crashes? Trap
+{
+    let slot: u64 = input.record_field_init_count;
+    check(slot < input.record_field_inits.length && slot < 1000000u64);
+    input.record_field_inits[slot] = |publish|::PublishedRecordFieldInit {
+        field_id: field_id,
+        value_tag: |structural|::RECORD_FIELD_SCALAR,
+        scalar_value: scalar_val_id,
+        ..
+    };
+    input.record_field_init_count = slot + 1u64;
+}
+
+machine add_struct_arg(
+    input: @mutable |publish|::CanonicalPublishInput,
+    place_id: u64,
+    access: u8
+) -> u32
+    crashes? Trap
+{
+    let slot: u64 = input.struct_arg_count;
+    check(slot < input.struct_args.length && slot < 1000000u64);
+    input.struct_args[slot] = |publish|::PublishedStructArg { place_id: place_id, access: access, .. };
+    input.struct_arg_count = slot + 1u64;
+    slot as u32
+}
+
+machine add_struct_init(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field_id: u64,
+    place_id: u64,
+    access: u8
+)
+    crashes? Trap
+{
+    let arg_idx: u32 = add_struct_arg(input, place_id, access);
+    let slot: u64 = input.record_field_init_count;
+    check(slot < input.record_field_inits.length && slot < 1000000u64);
+    input.record_field_inits[slot] = |publish|::PublishedRecordFieldInit {
+        field_id: field_id,
+        value_tag: |structural|::RECORD_FIELD_STRUCTURAL,
+        struct_arg_idx: arg_idx,
+        ..
+    };
+    input.record_field_init_count = slot + 1u64;
+}
+
+machine push_seg_field(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field_id: u64
+) -> u32
+    crashes? Trap
+{
+    let slot: u64 = input.path_seg_count;
+    check(slot < input.path_segs.length && slot < 1000000u64);
+    input.path_segs[slot] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: field_id, .. };
+    input.path_seg_count = slot + 1u64;
+    slot as u32
+}
+
+machine push_struct_id(
+    input: @mutable |publish|::CanonicalPublishInput,
+    place_id: u64
+)
+    crashes? Trap
+{
+    let slot: u64 = input.struct_id_count;
+    check(slot < input.struct_ids.length && slot < 1000000u64);
+    input.struct_ids[slot] = place_id;
+    input.struct_id_count = slot + 1u64;
+}
+
+machine push_struct_id_4(
+    input: @mutable |publish|::CanonicalPublishInput,
+    place_id: u64
+)
+    crashes? Trap
+{
+    push_struct_id(input, place_id);
+    push_struct_id(input, place_id);
+    push_struct_id(input, place_id);
+    push_struct_id(input, place_id);
+}
+
+machine push_struct_id_16(
+    input: @mutable |publish|::CanonicalPublishInput,
+    place_id: u64
+)
+    crashes? Trap
+{
+    push_struct_id_4(input, place_id);
+    push_struct_id_4(input, place_id);
+    push_struct_id_4(input, place_id);
+    push_struct_id_4(input, place_id);
+}
+
+machine store_scalar(
+    input: @mutable |publish|::CanonicalPublishInput,
+    dest_place: u64,
+    field_id: u64,
+    first_seg: u32,
+    seg_count: u32,
+    scalar_val: u64
+)
+    crashes? Trap
+{
+    emit_struct_unit(
+        input,
+        |publish|::PublishedStructOp {
+            op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+            result_kind: |block|::TAG_OP_RESULT_UNIT,
+            id_a: dest_place,
+            id_b: field_id,
+            id_c: scalar_val,
+            first_a: first_seg,
+            count_a: seg_count,
+            ..
+        }
+    );
+}
+
+machine store_structural(
+    input: @mutable |publish|::CanonicalPublishInput,
+    dest_place: u64,
+    field_id: u64,
+    first_seg: u32,
+    seg_count: u32,
+    source_place: u64
+)
+    crashes? Trap
+{
+    let arg_idx: u32 = add_struct_arg(input, source_place, |tags|::ACCESS_OWNED);
+    emit_struct_unit(
+        input,
+        |publish|::PublishedStructOp {
+            op_tag: |block|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+            result_kind: |block|::TAG_OP_RESULT_UNIT,
+            id_a: dest_place,
+            id_b: field_id,
+            first_a: first_seg,
+            count_a: seg_count,
+            first_b: arg_idx,
+            count_b: 1u32,
+            ..
+        }
+    );
+}
+
+machine add_bool_member(
+    input: @mutable |publish|::CanonicalPublishInput,
+    field_id: u64,
+    name: @[u8]
+)
+    crashes? Trap
+{
+    |pub_test_storage|::require_test_input(input);
+    let slot: u64 = input.structural_field_count;
+    |declarations|::member(input, field_id, name, 0u64);
+    check(slot < input.structural_fields.length);
+    input.structural_fields[slot].field_type = |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL,.. });
+}
+
+machine declare_calling_schema(
+    input: @mutable |publish|::CanonicalPublishInput
+)
+    crashes? Trap
+{
+    |pub_test_storage|::require_test_input(input);
+    |declarations|::declare(
+        input,
+        "AbiValueClass",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_ABI_CLASS,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_ABI_INTEGER, "Integer", 0u64);
+
+    |declarations|::declare(
+        input,
+        "AbiValueShape",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_ABI_SHAPE,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 3u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 1u64, "class", TY_ABI_CLASS);
+    |declarations|::member(input, 2u64, "byte_size", 0u64);
+    |declarations|::member(input, 3u64, "alignment", 0u64);
+
+    |declarations|::declare(
+        input,
+        "MachineRegister",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_REGISTER,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_REG_AARCH64_X, "Aarch64X", 1u64);
+    |declarations|::member(input, 4u64, "index", 0u64);
+
+    |declarations|::declare(
+        input,
+        "ValueLocation",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_VALUE_LOC,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_LOC_REGISTER, "Register", 3u64);
+    |declarations|::member(input, 5u64, "register", TY_REGISTER);
+    |declarations|::member(input, 6u64, "value_byte_offset", 0u64);
+    |declarations|::member(input, 7u64, "byte_size", 0u64);
+
+    |declarations|::declare(
+        input,
+        "Locations",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_VALUE_LOC_ARR,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: TY_VALUE_LOC,
+            array_length: 16u64,
+            ..
+        }
+    );
+
+    |declarations|::declare(
+        input,
+        "ValuePlacement",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_PLACEMENT,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 3u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 8u64, "shape", TY_ABI_SHAPE);
+    |declarations|::member(input, 9u64, "locations", TY_VALUE_LOC_ARR);
+    |declarations|::member(input, 10u64, "location_count", 0u64);
+
+    |declarations|::declare(
+        input,
+        "Parameters",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_PLACEMENT_ARR,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: TY_PLACEMENT,
+            array_length: 32u64,
+            ..
+        }
+    );
+
+    |declarations|::declare(
+        input,
+        "Registers",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_REG_ARR,
+            shape_tag: |types|::TAG_FIXED_ARRAY,
+            target_type: TY_REGISTER,
+            array_length: 64u64,
+            ..
+        }
+    );
+
+    |declarations|::declare(
+        input,
+        "RegisterSet",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_REG_SET,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 2u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 11u64, "registers", TY_REG_ARR);
+    |declarations|::member(input, 12u64, "register_count", 0u64);
+
+    |declarations|::declare(
+        input,
+        "EntryControl",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_ENTRY_CTRL,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_CTRL_CALL_RETURN, "CallReturn", 0u64);
+
+    |declarations|::declare(
+        input,
+        "CallPlan",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_CALL_PLAN,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 9u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 13u64, "parameters", TY_PLACEMENT_ARR);
+    |declarations|::member(input, 14u64, "parameter_count", 0u64);
+    add_bool_member(input, 15u64, "has_result");
+    |declarations|::member(input, 16u64, "result", TY_PLACEMENT);
+    |declarations|::member(input, 17u64, "callback_materialization_count", 0u64);
+    |declarations|::member(input, 18u64, "ordinary_clobbers", TY_REG_SET);
+    |declarations|::member(input, 19u64, "stack_alignment", 0u64);
+    |declarations|::member(input, 20u64, "shadow_bytes", 0u64);
+    |declarations|::member(input, 21u64, "entry_control", TY_ENTRY_CTRL);
+
+    |declarations|::declare(input, "MachineRegime", |publish|::PublishedStructuralTypeSpec { id: TY_REGIME, shape_tag: |types|::TAG_SUM, case_count: 1u64,.. });
+    |declarations|::variant(input, CASE_REGIME_AARCH64, "Aarch64A64", 1u64);
+    |declarations|::member(input, 22u64, "exception_level", 0u64);
+
+    |declarations|::declare(
+        input,
+        "MachineStateSet",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_STATE_SET,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 9u64,
+            ..
+        }
+    );
+    add_bool_member(input, 23u64, "general_registers");
+    add_bool_member(input, 24u64, "vector_registers");
+    add_bool_member(input, 25u64, "flags");
+    add_bool_member(input, 26u64, "instruction_pointer");
+    add_bool_member(input, 27u64, "stack_pointer");
+    add_bool_member(input, 28u64, "segment_state");
+    add_bool_member(input, 29u64, "control_state");
+    add_bool_member(input, 30u64, "debug_state");
+    add_bool_member(input, 31u64, "extended_state");
+
+    |declarations|::declare(
+        input,
+        "EntryStack",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_ENTRY_STACK,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_STACK_PROVIDER, "ProviderSelected", 0u64);
+
+    |declarations|::declare(input, "Preemption", |publish|::PublishedStructuralTypeSpec { id: TY_PREEMPTION, shape_tag: |types|::TAG_SUM, case_count: 1u64,.. });
+    |declarations|::variant(input, CASE_PREEMPT_NA, "NotApplicable", 0u64);
+
+    |declarations|::declare(
+        input,
+        "StatePlan",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_STATE_PLAN,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 7u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 32u64, "initial_regime", TY_REGIME);
+    |declarations|::member(input, 33u64, "interrupted_state", TY_STATE_SET);
+    |declarations|::member(input, 34u64, "saved_state", TY_STATE_SET);
+    |declarations|::member(input, 35u64, "restored_state", TY_STATE_SET);
+    |declarations|::member(input, 36u64, "permitted_transitive_use", TY_STATE_SET);
+    |declarations|::member(input, 37u64, "stack", TY_ENTRY_STACK);
+    |declarations|::member(input, 38u64, "preemption", TY_PREEMPTION);
+
+    |declarations|::declare(
+        input,
+        "TableArguments",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_TABLE_ARGS,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 1u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_TABLE_PASS_ALL, "PassAll", 0u64);
+
+    |declarations|::declare(
+        input,
+        "BoundaryEntryPlan",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_ENTRY_PLAN,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 3u64,
+            ..
+        }
+    );
+    |declarations|::member(input, 39u64, "table_arguments", TY_TABLE_ARGS);
+    |declarations|::member(input, 40u64, "call", TY_CALL_PLAN);
+    |declarations|::member(input, 41u64, "state", TY_STATE_PLAN);
+
+    |declarations|::declare(
+        input,
+        "ByteSlice",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_BYTE_SLICE,
+            shape_tag: |types|::TAG_BYTE_SEQUENCE,
+            has_target_access: true,
+            target_access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        }
+    );
+
+    |declarations|::declare(
+        input,
+        "CallingPolicyRejection",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_REJECTION,
+            shape_tag: |types|::TAG_RECORD_PACKED,
+            field_count: 1u64,
+            ..
+        }
+    );
+    let rej_slot: u64 = input.structural_field_count;
+    |declarations|::member(input, 42u64, "reason", TY_BYTE_SLICE);
+    check(rej_slot < input.structural_fields.length);
+    input.structural_fields[rej_slot].inline_carrier = TY_BYTE_SLICE;
+    input.structural_fields[rej_slot].field_type = |fields|::FieldType::ByteSequence {
+        carrier: |fields|::ByteSequenceCarrierRecord {
+            tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+            access: |fields|::TAG_ACCESS_SHARED_BORROW,
+            capacity: 0u64
+        }
+    };
+
+    |declarations|::declare(
+        input,
+        "BoundaryPlanResult",
+        |publish|::PublishedStructuralTypeSpec {
+            id: TY_PLAN_RESULT,
+            shape_tag: |types|::TAG_SUM,
+            case_count: 2u64,
+            ..
+        }
+    );
+    |declarations|::variant(input, CASE_RESULT_ACCEPTED, "Accepted", 1u64);
+    |declarations|::member(input, 43u64, "plan", TY_ENTRY_PLAN);
+    |declarations|::variant(input, CASE_RESULT_REJECTED, "Rejected", 1u64);
+    |declarations|::member(input, 44u64, "reason", TY_REJECTION);
+}
+
+machine finish_and_publish_policy(
+    buffers: @mutable |fixtures|::Buffers,
+    machine_name: @[u8],
+    result_place: u64,
+    returned_place: u64
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, machine_name);
+    buffers.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: buffers.input.op_count,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    check(|publish|::push_structural_return(@mutable buffers.input, 0u64, 1u64, returned_place));
+    let places: u64 = buffers.input.structural_place_count;
+    check(places <= buffers.input.structural_places.length && places <= 4294967295u64);
+    mutable key: [u8; 32];
+    key[0u64] = 29u8;
+    buffers.input.machines[0u64] = |publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: name_start,
+        name_len: machine_name.length,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        result_kind: |callable|::MACHINE_RESULT_STRUCTURAL,
+        result_multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        result_place_id: result_place,
+        result_structural_type: TY_PLAN_RESULT,
+        block_ext_count: 1u32,
+        structural_place_count: places as u32,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let result: |publish|::CanonicalPublishResult = |publish|::publish_source_psiart_v4(
+        @mutable buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(result.ok && result.written > 0u64);
+    result
+}
+
+machine publish_accepted_plan_artifact(
+    buffers: @mutable |fixtures|::Buffers,
+    width: u64
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    let input: @mutable |publish|::CanonicalPublishInput = @mutable buffers.input;
+    |publish|::reset_publish_input(input);
+    declare_calling_schema(input);
+
+    let result_place: u64 = |publish|::push_result_place(input);
+    check(result_place != 0u64);
+
+    // Scalar constants: 1=0, 2=8, 3=width, 4=1, 5=16, 6=true.
+    emit_u64_const(input, 1u64, 0u64);
+    emit_u64_const(input, 2u64, 8u64);
+    emit_u64_const(input, 3u64, width);
+    emit_u64_const(input, 4u64, 1u64);
+    emit_u64_const(input, 5u64, 16u64);
+    emit_bool_const(input, 6u64, true);
+
+    let plan_place: u64 = |publish|::push_zeroed_storage(input, input.op_count +| 1u64, TY_ENTRY_PLAN);
+    check(plan_place != 0u64);
+
+    // AbiValueClass::Integer -> plan.call.result.shape.class
+    let cls_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_ABI_CLASS, CASE_ABI_INTEGER, input.record_field_init_count, 0u64);
+    check(cls_place != 0u64);
+    let p_shape: u32 = push_seg_field(input, 40u64);
+    _ = push_seg_field(input, 16u64);
+    _ = push_seg_field(input, 8u64);
+    store_structural(input, plan_place, 1u64, p_shape, 3u32, cls_place);
+
+    // plan.call.has_result = true, stack_alignment = 16
+    let p_call: u32 = push_seg_field(input, 40u64);
+    store_scalar(input, plan_place, 15u64, p_call, 1u32, 6u64);
+    store_scalar(input, plan_place, 19u64, p_call, 1u32, 5u64);
+
+    // plan.call.result.shape.{byte_size, alignment} = 8
+    store_scalar(input, plan_place, 2u64, p_shape, 3u32, 2u64);
+    store_scalar(input, plan_place, 3u64, p_shape, 3u32, 2u64);
+
+    // plan.call.result.location_count = 1
+    let p_res: u32 = push_seg_field(input, 40u64);
+    _ = push_seg_field(input, 16u64);
+    store_scalar(input, plan_place, 10u64, p_res, 2u32, 4u64);
+
+    // MachineRegister::Aarch64X { index: 0 }
+    let init_reg: u64 = input.record_field_init_count;
+    add_scalar_init(input, 4u64, 1u64);
+    let reg_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_REGISTER, CASE_REG_AARCH64_X, init_reg, 1u64);
+    check(reg_place != 0u64);
+
+    // TableArguments::PassAll -> plan.table_arguments
+    let table_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_TABLE_ARGS, CASE_TABLE_PASS_ALL, input.record_field_init_count, 0u64);
+    check(table_place != 0u64);
+    store_structural(input, plan_place, 39u64, 0u32, 0u32, table_place);
+
+    // ValueLocation::Register { register: X0, value_byte_offset: 0, byte_size: width }
+    let init_loc: u64 = input.record_field_init_count;
+    add_struct_init(input, 5u64, reg_place, |tags|::ACCESS_OWNED);
+    add_scalar_init(input, 6u64, 1u64);
+    add_scalar_init(input, 7u64, 3u64);
+    let loc_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_VALUE_LOC, CASE_LOC_REGISTER, init_loc, 3u64);
+    check(loc_place != 0u64);
+    let first_loc_id: u64 = input.struct_id_count;
+    push_struct_id_16(input, loc_place);
+    let locs_arr_place: u64 = |publish|::push_fixed_array(input, input.op_count +| 1u64, TY_VALUE_LOC_ARR, first_loc_id, 16u64);
+    check(locs_arr_place != 0u64);
+    store_structural(input, plan_place, 9u64, p_res, 2u32, locs_arr_place);
+
+    // EntryControl::CallReturn -> plan.call.entry_control
+    let ctrl_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_ENTRY_CTRL, CASE_CTRL_CALL_RETURN, input.record_field_init_count, 0u64);
+    check(ctrl_place != 0u64);
+    store_structural(input, plan_place, 21u64, p_call, 1u32, ctrl_place);
+
+    // MachineRegime::Aarch64A64 { exception_level: 0 } -> plan.state.initial_regime
+    let init_regime: u64 = input.record_field_init_count;
+    add_scalar_init(input, 22u64, 1u64);
+    let regime_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_REGIME, CASE_REGIME_AARCH64, init_regime, 1u64);
+    check(regime_place != 0u64);
+    let p_state: u32 = push_seg_field(input, 41u64);
+    store_structural(input, plan_place, 32u64, p_state, 1u32, regime_place);
+
+    // plan.state.permitted_transitive_use.{general_registers, flags} = true
+    let p_perm: u32 = push_seg_field(input, 41u64);
+    _ = push_seg_field(input, 36u64);
+    store_scalar(input, plan_place, 23u64, p_perm, 2u32, 6u64);
+    store_scalar(input, plan_place, 25u64, p_perm, 2u32, 6u64);
+
+    // EntryStack::ProviderSelected -> plan.state.stack
+    let stack_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_ENTRY_STACK, CASE_STACK_PROVIDER, input.record_field_init_count, 0u64);
+    check(stack_place != 0u64);
+    store_structural(input, plan_place, 37u64, p_state, 1u32, stack_place);
+
+    // Preemption::NotApplicable -> plan.state.preemption
+    let preempt_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_PREEMPTION, CASE_PREEMPT_NA, input.record_field_init_count, 0u64);
+    check(preempt_place != 0u64);
+    store_structural(input, plan_place, 38u64, p_state, 1u32, preempt_place);
+
+    // BoundaryPlanResult::Accepted { plan: plan_place }
+    let init_acc: u64 = input.record_field_init_count;
+    add_struct_init(input, 43u64, plan_place, |tags|::ACCESS_OWNED);
+    let res_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_PLAN_RESULT, CASE_RESULT_ACCEPTED, init_acc, 1u64);
+    check(res_place != 0u64);
+
+    finish_and_publish_policy(buffers, "policy_harness", result_place, res_place)
+}
+
+machine publish_rejected_plan_artifact(
+    buffers: @mutable |fixtures|::Buffers,
+    reason_text: @[u8]
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    let input: @mutable |publish|::CanonicalPublishInput = @mutable buffers.input;
+    |publish|::reset_publish_input(input);
+    declare_calling_schema(input);
+
+    let result_place: u64 = |publish|::push_result_place(input);
+    check(result_place != 0u64);
+
+    let bytes_place: u64 = |publish|::push_byte_literal(input, input.op_count +| 1u64, 0u32, TY_BYTE_SLICE, reason_text);
+    check(bytes_place != 0u64);
+
+    let init_rej_rec: u64 = input.record_field_init_count;
+    add_struct_init(input, 42u64, bytes_place, |tags|::ACCESS_SHARED_BORROW);
+    let rej_rec_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_REJECTION, 0u64, init_rej_rec, 1u64);
+    check(rej_rec_place != 0u64);
+
+    let init_rej_sum: u64 = input.record_field_init_count;
+    add_struct_init(input, 44u64, rej_rec_place, |tags|::ACCESS_OWNED);
+    let res_place: u64 = |publish|::push_constructor(input, input.op_count +| 1u64, TY_PLAN_RESULT, CASE_RESULT_REJECTED, init_rej_sum, 1u64);
+    check(res_place != 0u64);
+
+    finish_and_publish_policy(buffers, "reject_harness", result_place, res_place)
+}
+
+public machine test_execute_valid_calling_policy(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies CallingPolicyExecutionTests::run
+    terminates?
+    crashes? Trap
+{
+    let signature: |calling|::BoundarySignature = u64_result_signature();
+    mutable decoded_plan: |calling|::BoundaryEntryPlan;
+    mutable reason_buf: [u8; 256];
+    mutable identities: [|prefix|::IdentitySlot; 256];
+
+    // Positive twin: width = 8 covers all 8 bytes of `u64` in Aarch64X(0) -> Valid!
+    let valid_pub: |publish|::CanonicalPublishResult = publish_accepted_plan_artifact(buffers, 8u64);
+    check(valid_pub.ok && valid_pub.written <= buffers.artifact.length);
+    let valid_eval: |policy|::CallingPolicyEvaluation = |policy|::execute_published_policy(
+        @buffers.artifact[..valid_pub.written],
+        valid_pub.fingerprint,
+        1u64,
+        |targets|::PROFILE_MACOS_ARM64,
+        @signature,
+        100000u64,
+        @mutable identities[..],
+        @mutable buffers.declarations[..],
+        @mutable buffers.metadata,
+        @mutable buffers.tables,
+        @mutable buffers.session_buffers.catalog_bufs,
+        @mutable buffers.vm,
+        @mutable decoded_plan,
+        @mutable reason_buf[..]
+    );
+    check(valid_eval in |policy|::CallingPolicyEvaluation::Valid);
+}
+
+public machine test_execute_invalid_width_calling_policy(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies CallingPolicyExecutionTests::run
+    terminates?
+    crashes? Trap
+{
+    let signature: |calling|::BoundarySignature = u64_result_signature();
+    mutable decoded_plan: |calling|::BoundaryEntryPlan;
+    mutable reason_buf: [u8; 256];
+    mutable identities: [|prefix|::IdentitySlot; 256];
+
+    // Negative twin (`invalid_local`, `invalid_target_body`, `invalid_inherited_helper`,
+    // `invalid_shared_parent_roots`, `invalid_unused_descendant`): PolicyWidth = 4 for 8-byte u64.
+    let invalid_pub: |publish|::CanonicalPublishResult = publish_accepted_plan_artifact(buffers, 4u64);
+    check(invalid_pub.ok && invalid_pub.written <= buffers.artifact.length);
+    let invalid_eval: |policy|::CallingPolicyEvaluation = |policy|::execute_published_policy(
+        @buffers.artifact[..invalid_pub.written],
+        invalid_pub.fingerprint,
+        1u64,
+        |targets|::PROFILE_MACOS_ARM64,
+        @signature,
+        100000u64,
+        @mutable identities[..],
+        @mutable buffers.declarations[..],
+        @mutable buffers.metadata,
+        @mutable buffers.tables,
+        @mutable buffers.session_buffers.catalog_bufs,
+        @mutable buffers.vm,
+        @mutable decoded_plan,
+        @mutable reason_buf[..]
+    );
+    let invalid_ok: bool8 = match invalid_eval {
+        |policy|::CallingPolicyEvaluation::InvalidPlan { validation } -> {
+            mutable diag: [u8; 256];
+            let written: u64 = |plan_check|::format_boundary_plan_diagnostic(validation, "", @mutable diag[..]);
+            validation.status == |plan_check|::PLAN_ERR_INCOMPLETE_SOURCE_BYTES && validation.value_index == 0u64 && bytes_equal(
+                @diag[..written],
+                "calling policy accepted an invalid plan: value 0 placement does not cover every source byte"
+            )
+        },
+        _ -> false
+    };
+    check(invalid_ok);
+}
+
+public machine test_execute_rejected_calling_policy(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies CallingPolicyExecutionTests::run
+    terminates?
+    crashes? Trap
+{
+    let signature: |calling|::BoundarySignature = u64_result_signature();
+    mutable decoded_plan: |calling|::BoundaryEntryPlan;
+    mutable reason_buf: [u8; 256];
+    mutable identities: [|prefix|::IdentitySlot; 256];
+
+    // Negative twin (`controls/selected_rejection`): policy returns Rejected with UTF-8 reason.
+    let rej_pub: |publish|::CanonicalPublishResult = publish_rejected_plan_artifact(buffers, "selected policy helper denied this signature");
+    check(rej_pub.ok && rej_pub.written <= buffers.artifact.length);
+    let rej_eval: |policy|::CallingPolicyEvaluation = |policy|::execute_published_policy(
+        @buffers.artifact[..rej_pub.written],
+        rej_pub.fingerprint,
+        1u64,
+        |targets|::PROFILE_MACOS_ARM64,
+        @signature,
+        100000u64,
+        @mutable identities[..],
+        @mutable buffers.declarations[..],
+        @mutable buffers.metadata,
+        @mutable buffers.tables,
+        @mutable buffers.session_buffers.catalog_bufs,
+        @mutable buffers.vm,
+        @mutable decoded_plan,
+        @mutable reason_buf[..]
+    );
+    let rej_ok: bool8 = match rej_eval {
+        |policy|::CallingPolicyEvaluation::Rejected { reason_length } ->
+            match reason_length <= reason_buf.length {
+                true -> {
+                    mutable diag: [u8; 256];
+                    let written: u64 = |plan_check|::format_boundary_plan_diagnostic(
+                        |plan_check|::plan_error(|plan_check|::PLAN_ERR_REJECTED, 0u64, false),
+                        @reason_buf[..reason_length],
+                        @mutable diag[..]
+                    );
+                    bytes_equal(@diag[..written], "calling policy rejected the boundary: selected policy helper denied this signature")
+                },
+                false -> false
+            },
+        _ -> false
+    };
+    check(rej_ok);
+}
+
+public machine test_admit_product_unsafe_entry_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies CallingPolicyExecutionTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    check(buffers.artifact.length > 0u64);
+    match |verdict|::verdict_create() {
+        |verdict|::VerdictCreateOutcome::Failed -> check(false),
+        |verdict|::VerdictCreateOutcome::Ok { verdict as owned } -> {
+            mutable proof: |verdict|::CheckedProgramVerdict = move owned;
+            proof.admitted = true;
+            // Machine 1 (slot 0, entry): safe; Machine 2 (slot 1, unused library helper): RAW_MEMORY_WRITE.
+            |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, 0u8, 0u8);
+            |verdict|::set_machine_unsafe_atoms(@mutable proof, 1u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE);
+            // Positive twin 1: safe entry admitted even when unused library helper uses Unsafe.
+            check(|policy|::admit_product_unsafe_entry(@proof, 1u64, 0u8, 15u8, false));
+            // Negative twin 1: entry_machine_id == 0 fails closed.
+            check(!|policy|::admit_product_unsafe_entry(@proof, 0u64, 15u8, 15u8, false));
+            // Negative twin 2: entry reaching unenabled atom fails closed (child unsafe never leaks).
+            let rw_bits: u8 = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
+            |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
+            check(!|policy|::admit_product_unsafe_entry(@proof, 1u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, 15u8, false));
+            // Positive twin 2: entry reaching Read+Write with product opt-in admitted.
+            check(|policy|::admit_product_unsafe_entry(@proof, 1u64, rw_bits, rw_bits, true));
+            // Negative twin 3: dependency edge missing atom fails closed when crossing.
+            check(!|policy|::admit_product_unsafe_entry(@proof, 1u64, rw_bits, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, true));
+            // Negative twin 4: invalid policy mask bit (>= 16) fails closed.
+            check(!|policy|::admit_product_unsafe_entry(@proof, 1u64, 16u8, 15u8, false));
+            |verdict|::verdict_release(move proof);
+        }
+    };
+}
