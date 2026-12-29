@@ -29,6 +29,7 @@
 
 #[path = "dependency_reach/dependency_reach.rs"]
 pub mod dependency_reach;
+mod direct_reach;
 pub mod logical_reach;
 
 #[path = "component/component.rs"]

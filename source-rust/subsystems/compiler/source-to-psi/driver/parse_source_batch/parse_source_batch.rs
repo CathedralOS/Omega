@@ -1,7 +1,6 @@
-// Discovery keeps the source slab and parser-issued headers. Each invocation
-// shares those headers across dependency openings without sharing source IDs.
-// Once a stage requests bodies, parse the selected slabs under that stage's
-// coordinates. The parser and diagnostic precedence are common to both uses.
+// Discovery retains file-local syntax pages and headers across dependency
+// openings. When a stage requests bodies, relocate its selected pages to
+// the admitted source IDs and generations without parsing them again.
 //
 // This module owns lexing, parsing, canonical source order and import usage.
 // Resolution, typing and Build execution belong to their downstream stages.
@@ -42,14 +41,30 @@ impl CompilationSources {
         }
     }
 
+    /// Start an isolated source-ID catalogue (`admission`) that shares only
+    /// the immutable, content-addressed `ParsedUnitTable` with `self`.
+    pub fn with_shared_parsed_table(&self) -> Self {
+        Self {
+            admission: crate::source_inputs::SourceCatalogue::default(),
+            parsed: std::sync::Arc::clone(&self.parsed),
+        }
+    }
+
     /// Release all retained parsed units and admitted source catalogue entries
     /// once project opening has finished assembling syntax for every target.
     pub fn clear(&mut self) {
         self.admission = Default::default();
-        self.parsed
+        let entries = self
+            .parsed
             .write()
             .unwrap_or_else(|error| error.into_inner())
-            .clear();
+            .take_entries_for_clear();
+        if entries.len() >= 16 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            entries.into_par_iter().for_each(drop);
+        } else {
+            drop(entries);
+        }
     }
 
     /// Drop admitted source coordinates and uniquely-owned parsed units in parallel.
@@ -250,29 +265,6 @@ impl SourceInput {
                     records.push(file);
                 }
             }
-            Layout::ParallelLanes => {
-                let pages = batch::parse_parallel_lanes(self.0, first_page, timings)?;
-                for (incoming, files) in pages {
-                    if let Some(forest) = &mut staged {
-                        forest.adopt_page(incoming);
-                    } else {
-                        staged = Some(incoming);
-                    }
-                    records.extend(files);
-                }
-            }
-            Layout::ParallelLanesDeclarationsOnly => {
-                let pages =
-                    batch::parse_parallel_lanes_declarations_only(self.0, first_page, timings)?;
-                for (incoming, files) in pages {
-                    if let Some(forest) = &mut staged {
-                        forest.adopt_page(incoming);
-                    } else {
-                        staged = Some(incoming);
-                    }
-                    records.extend(files);
-                }
-            }
             Layout::Shared => {
                 batch::for_each_page(self.0, first_page, layout, timings, |page, files| {
                     page.shrink_to_fit_exact();
@@ -294,8 +286,9 @@ impl SourceInput {
         Ok(ParsedSources { sources, batch })
     }
 
-    /// Each discovery page has private coordinates. Retain only file-local
-    /// spans and exact names so its scratch can be reset for the next source.
+    /// Each discovery page has private coordinates (`SourceId(1)`, generation `1`).
+    /// Retain both file-local header summaries and the shrunk standalone `SyntaxTrees`
+    /// page so deferred adoption relocates in place without re-lexing or re-parsing.
     pub fn into_parsed_units(
         mut self,
         timings: &mut CompileTimings,
@@ -306,8 +299,10 @@ impl SourceInput {
         for file in files.iter_mut() {
             file.source_id = source_text::SourceId(1);
         }
-        batch::map_independent_pages(self.0, 1, timings, |syntax, file| {
-            RetainedSourceParse::project(syntax, &file)
+        batch::map_independent_units(self.0, timings, |syntax, file| {
+            syntax.shrink_to_fit_exact();
+            let page = std::mem::take(syntax);
+            RetainedSourceParse::project(page, file)
         })
     }
 }

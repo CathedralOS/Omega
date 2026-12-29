@@ -322,12 +322,15 @@ impl SyntaxTrees {
     /// Moves a standalone single-page forest, parsed under private source
     /// coordinates, to the admitted `source_id` and to `generation`, a page
     /// the receiving forest has not used. A forest with more than one page,
-    /// or whose rows were rewritten after parsing, is refused.
-    fn relocate_unit(
+    /// a zero generation, or rows rewritten after parsing is refused.
+    pub fn relocate_unit(
         &mut self,
         source_id: SourceId,
         generation: u32,
     ) -> Result<PageRelocation, &'static str> {
+        if generation == 0 {
+            return Err("syntax page identity must be nonzero");
+        }
         if self.page_count() != 1 {
             return Err("only a standalone unit page can be relocated");
         }

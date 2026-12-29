@@ -83,6 +83,10 @@ impl AdmittedProviderInstallation {
     pub fn installed_provider_calls(&self) -> Vec<InstalledProviderCallEvidence> {
         self.installed_calls.clone()
     }
+
+    pub fn installed_provider_call_evidence(&self) -> &[InstalledProviderCallEvidence] {
+        &self.installed_calls
+    }
 }
 
 pub(crate) fn admit_provider_installation_with_projection(
