@@ -1,4 +1,4 @@
-use subjects/flat_set_and_tier_scan.omg as fsts;
+use subjects/flat_set_and_tier_scan.omg;
 use denotation/ieee_and_numerals.omg;
 use subjects/transport_rewrite.omg;
 use subjects/vocabulary_and_data_subjects.omg;
@@ -19,10 +19,294 @@ machine require_true(
 {
     transition ok {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_prop_node(
+    node_kind: u8,
+    atom_id: u32,
+    child_start: u32,
+    child_count: u32
+) -> |logical_and_boolean_denotation|::LogicalPropNode {
+    |logical_and_boolean_denotation|::LogicalPropNode {
+        node_kind: node_kind,
+        atom_id: atom_id,
+        child_start: child_start,
+        child_count: child_count
+    }
+}
+
+machine make_bool_node(
+    tag: u8,
+    payload: u32,
+    c0: u32,
+    c1: u32,
+    c2: u32,
+    c3: u32
+) -> |logical_and_boolean_denotation|::BoolTermNode {
+    |logical_and_boolean_denotation|::BoolTermNode { tag: tag, payload: payload, c0: c0, c1: c1, c2: c2, c3: c3 }
+}
+
+machine make_signed_val(
+    value: i64
+) -> |bounds_and_multiple_remainder|::SignedOrUnsigned {
+    |bounds_and_multiple_remainder|::SignedOrUnsigned { is_signed: true, signed_val: value, unsigned_val: 0u64 }
+}
+
+machine make_unsigned_val(
+    value: u64
+) -> |bounds_and_multiple_remainder|::SignedOrUnsigned {
+    |bounds_and_multiple_remainder|::SignedOrUnsigned { is_signed: false, signed_val: 0i64, unsigned_val: value }
+}
+
+machine check_quot_const_bound(
+    value: i64,
+    is_lower: bool8,
+    divisor: i64,
+    expected_route: u8,
+    expected_quotient: i64,
+    expected_multiplier: i64,
+    expected_next_lower: bool8
+)
+    crashes? Trap
+{
+    let plan: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(value, is_lower, divisor);
+    require_true(plan.ok && plan.route == expected_route && plan.quotient == expected_quotient && plan.witness_multiplier == expected_multiplier
+        && plan.next_lower == expected_next_lower);
+}
+
+machine run_chain_step(
+    kind: |bounds_and_multiple_remainder|::ChainOpKind,
+    operand: i64,
+    shift_amount: u32,
+    value: i64,
+    is_lower: bool8,
+    lo: i64,
+    hi: i64
+) -> |bounds_and_multiple_remainder|::ChainBoundResult {
+    |bounds_and_multiple_remainder|::chain_step_propagate_bound(
+        |bounds_and_multiple_remainder|::ChainOpSpec {
+            kind: kind,
+            div_policy: |bounds_and_multiple_remainder|::DivPolicy::Exact,
+            operand: operand,
+            shift_amount: shift_amount
+        },
+        value,
+        is_lower,
+        lo,
+        hi
+    )
+}
+
+data IdentityBfsScratch16 {
+    queue_node: [u32; 16];
+    queue_hops: [u64; 16];
+    seen_keys: [u64; 16];
+    seen_buckets: [u64; 32];
+    failed_keys: [u64; 16];
+    failed_buckets: [u64; 32];
+    failed_header: |flat_set_and_tier_scan|::FlatU64SetHeader;
+}
+
+machine run_identity_bfs_16(
+    edges: @[|flat_set_and_tier_scan|::IdentityEdge],
+    start: u32,
+    end: u32,
+    scratch: @mutable IdentityBfsScratch16
+) -> |flat_set_and_tier_scan|::PathSearchSliceResult {
+    |flat_set_and_tier_scan|::identity_graph_find_path_with_scratch(
+        edges,
+        1u32,
+        start,
+        end,
+        @mutable scratch.queue_node[..],
+        @mutable scratch.queue_hops[..],
+        @mutable scratch.seen_keys[..],
+        @mutable scratch.seen_buckets[..],
+        @mutable scratch.failed_keys[..],
+        @mutable scratch.failed_buckets[..],
+        @mutable scratch.failed_header
+    )
+}
+
+data IdentityBfsScratch80 {
+    queue_node: [u32; 80];
+    queue_hops: [u64; 80];
+    seen_keys: [u64; 80];
+    seen_buckets: [u64; 160];
+    failed_keys: [u64; 32];
+    failed_buckets: [u64; 64];
+    failed_header: |flat_set_and_tier_scan|::FlatU64SetHeader;
+}
+
+machine run_bdc_identity_bfs_80(
+    edges: @[|flat_set_and_tier_scan|::IdentityEdge],
+    target: u32,
+    queue_len: u64,
+    scratch: @mutable IdentityBfsScratch80
+) -> |flat_set_and_tier_scan|::PathSearchSliceResult
+    requires queue_len <= 80u64
+{
+    |bounded_denotation_core|::bdc_identity_graph_find_path_with_scratch(
+        edges,
+        1u32,
+        0u32,
+        target,
+        @mutable scratch.queue_node[0u64..queue_len],
+        @mutable scratch.queue_hops[0u64..queue_len],
+        @mutable scratch.seen_keys[..],
+        @mutable scratch.seen_buckets[..],
+        @mutable scratch.failed_keys[..],
+        @mutable scratch.failed_buckets[..],
+        @mutable scratch.failed_header
+    )
+}
+
+data DagScanScratch140 {
+    vis_keys: [u64; 140];
+    vis_buckets: [u64; 280];
+    stack: [u64; 160];
+}
+
+machine run_bdc_dag_scan_140(
+    dag: @[|flat_set_and_tier_scan|::ProofDagNode],
+    vis_len: u64,
+    stack_len: u64,
+    scratch: @mutable DagScanScratch140
+) -> |flat_set_and_tier_scan|::DagScanSliceResult
+    requires vis_len <= 140u64 && stack_len <= 160u64
+{
+    mutable header: |flat_set_and_tier_scan|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
+    |bounded_denotation_core|::bdc_scan_proof_dag_tier_with_scratch(
+        dag,
+        0u64,
+        @mutable scratch.vis_keys[0u64..vis_len],
+        @mutable scratch.vis_buckets[..],
+        @mutable header,
+        @mutable scratch.stack[0u64..stack_len]
+    )
+}
+
+data LogicalDenoteScratch80 {
+    atom_ids: [u32; 80];
+    atom_keys: [u32; 80];
+    key_pool: [u32; 160];
+    logical_entries: [|logical_and_boolean_denotation|::LogicalEntry; 16];
+    logical_buckets: [u32; 32];
+    term_present: [bool8; 80];
+    term_handles: [u32; 80];
+    counts: |logical_and_boolean_denotation|::LogicalTableCounts;
+    work_is_close: [bool8; 80];
+    work_arg0: [u32; 80];
+    work_arg1: [u32; 80];
+    value_keys: [u32; 80];
+    value_terms: [u32; 80];
+}
+
+machine run_bdc_denote_logical_80(
+    nodes: @[|logical_and_boolean_denotation|::LogicalPropNode],
+    edges: @[u32],
+    work_len: u64,
+    scratch: @mutable LogicalDenoteScratch80
+) -> |logical_and_boolean_denotation|::LogicalDenoteResult
+    requires work_len <= 80u64
+{
+    |bounded_denotation_core|::bdc_denote_logical_dag_into(
+        @mutable scratch.atom_ids[..],
+        @mutable scratch.atom_keys[..],
+        @mutable scratch.key_pool[..],
+        @mutable scratch.logical_entries[..],
+        @mutable scratch.logical_buckets[..],
+        @mutable scratch.term_present[..],
+        @mutable scratch.term_handles[..],
+        @mutable scratch.counts,
+        nodes,
+        edges,
+        72u32,
+        1000u32,
+        512u64,
+        @mutable scratch.work_is_close[0u64..work_len],
+        @mutable scratch.work_arg0[0u64..work_len],
+        @mutable scratch.work_arg1[0u64..work_len],
+        @mutable scratch.value_keys[..],
+        @mutable scratch.value_terms[..]
+    )
+}
+
+data LogicalDirScratch {
+    atom_ids: [u32; 2];
+    atom_keys: [u32; 2];
+    key_pool: [u32; 4];
+    entries: [|logical_and_boolean_denotation|::LogicalEntry; 2];
+    buckets: [u32; 4];
+    present: [bool8; 4];
+    handles: [u32; 4];
+    counts: |logical_and_boolean_denotation|::LogicalTableCounts;
+}
+
+machine run_bdc_intern_atom_dir(
+    scratch: @mutable LogicalDirScratch,
+    atom_id: u32
+) -> |logical_and_boolean_denotation|::LogicalInternResult {
+    |bounded_denotation_core|::bdc_logical_table_intern_atom_into(
+        @mutable scratch.atom_ids[..],
+        @mutable scratch.atom_keys[..],
+        @mutable scratch.present[..],
+        @mutable scratch.handles[..],
+        @mutable scratch.counts,
+        atom_id
+    )
+}
+
+machine run_bdc_intern_logical_dir(
+    scratch: @mutable LogicalDirScratch,
+    pool_len: u64,
+    kind: |logical_and_boolean_denotation|::LogicalKind,
+    children: @[u32]
+) -> |logical_and_boolean_denotation|::LogicalInternResult
+    requires pool_len <= 4u64
+{
+    |bounded_denotation_core|::bdc_logical_table_intern_logical_into(
+        @mutable scratch.key_pool[0u64..pool_len],
+        @mutable scratch.entries[..],
+        @mutable scratch.buckets[..],
+        @mutable scratch.present[..],
+        @mutable scratch.handles[..],
+        @mutable scratch.counts,
+        kind,
+        children
+    )
+}
+
+data BoolContScratch64 {
+    cont_kind: [u8; 64];
+    cont_a: [u32; 64];
+    cont_b: [u32; 64];
+}
+
+machine run_boolean_eval(
+    nodes: @[|logical_and_boolean_denotation|::BoolTermNode],
+    declarations: @[|logical_and_boolean_denotation|::BoolDeclSpec],
+    term: u32,
+    budget: u64,
+    cont_len: u64,
+    scratch: @mutable BoolContScratch64
+) -> |logical_and_boolean_denotation|::BooleanEvalResult
+    requires cont_len <= 64u64
+{
+    |bounded_denotation_core|::bdc_boolean_eval_into(
+        nodes,
+        declarations,
+        0u32,
+        term,
+        budget,
+        @mutable scratch.cont_kind[0u64..cont_len],
+        @mutable scratch.cont_a[0u64..cont_len],
+        @mutable scratch.cont_b[0u64..cont_len]
+    )
 }
 
 public machine test_ieee_float_parts_and_numeral_adoption()
@@ -31,47 +315,20 @@ public machine test_ieee_float_parts_and_numeral_adoption()
 {
     // f32: +0.0, -0.0, +Inf, -Inf, qNaN, -1.0 (0xbf80_0000 = 3212836864)
     let pz: |ieee_and_numerals|::IeeeFloatParts = |ieee_and_numerals|::classify_f32_parts(0u32);
-    require_true(
-        match pz.kind {
-            |ieee_and_numerals|::IeeeMeaningKind::Finite -> true,
-            _ -> false
-        }
-    );
-    require_true(!pz.finite_negative && pz.finite_magnitude == 0u64);
+    require_true(pz.kind == |ieee_and_numerals|::IeeeMeaningKind::Finite && !pz.finite_negative && pz.finite_magnitude == 0u64);
 
     let nz: |ieee_and_numerals|::IeeeFloatParts = |ieee_and_numerals|::classify_f32_parts(2147483648u32);
-    require_true(
-        match nz.kind {
-            |ieee_and_numerals|::IeeeMeaningKind::NegZero -> true,
-            _ -> false
-        }
-    );
+    require_true(nz.kind == |ieee_and_numerals|::IeeeMeaningKind::NegZero);
 
     let ieee_float_parts: |ieee_and_numerals|::IeeeFloatParts = |ieee_and_numerals|::classify_f32_parts(2143289345u32);
-    require_true(
-        match ieee_float_parts.kind {
-            |ieee_and_numerals|::IeeeMeaningKind::NaN -> true,
-            _ -> false
-        }
-    );
+    require_true(ieee_float_parts.kind == |ieee_and_numerals|::IeeeMeaningKind::NaN);
 
     let ieee_float_parts_2: |ieee_and_numerals|::IeeeFloatParts = |ieee_and_numerals|::classify_f32_parts(3212836864u32);
-    require_true(
-        match ieee_float_parts_2.kind {
-            |ieee_and_numerals|::IeeeMeaningKind::Finite -> true,
-            _ -> false
-        }
-    );
-    require_true(ieee_float_parts_2.finite_negative && ieee_float_parts_2.finite_magnitude == 1065353216u64);
+    require_true(ieee_float_parts_2.kind == |ieee_and_numerals|::IeeeMeaningKind::Finite && ieee_float_parts_2.finite_negative && ieee_float_parts_2.finite_magnitude == 1065353216u64);
 
     // f64: -Inf (0xfff0_0000_0000_0000 = 18442240474082181120)
     let ninf64: |ieee_and_numerals|::IeeeFloatParts = |ieee_and_numerals|::classify_f64_parts(18442240474082181120u64);
-    require_true(
-        match ninf64.kind {
-            |ieee_and_numerals|::IeeeMeaningKind::NegInf -> true,
-            _ -> false
-        }
-    );
+    require_true(ninf64.kind == |ieee_and_numerals|::IeeeMeaningKind::NegInf);
 
     // Numeral adoption:
     // 0: Zero -> 0
@@ -100,7 +357,7 @@ public machine test_ieee_float_parts_and_numeral_adoption()
             prev_slot: 0u64
         }
     ];
-    mutable values: [|ieee_and_numerals|::AdoptedNumeral; 6] = zero_value::<[|ieee_and_numerals|::AdoptedNumeral; 6]>();
+    mutable values: [|ieee_and_numerals|::AdoptedNumeral; 6];
     require_true(|ieee_and_numerals|::adopt_numerals(@declarations[..], @mutable values[..]));
     require_true(values[0u64].valid && values[0u64].value == 0i64);
     require_true(values[1u64].valid && values[1u64].value == 1i64);
@@ -120,42 +377,24 @@ public machine test_transport_bitset_dfs_and_split_atom()
     // 2: WrapRangeInBounds(child=0, lo=0, modulus=256, x=42) -> rewrites to 0!
     // 3: Apply2(1, 2)
     let nodes: [|transport_rewrite|::TermNode; 4] = [
-        |transport_rewrite|::TermNode {
-            kind: |transport_rewrite|::TermNodeKind::Atom,
-            child_a: 0u64,
-            child_b: 0u64,
-            lo: 0i64,
-            modulus: 0i64,
-            x: 0i64
-        },
-        |transport_rewrite|::TermNode {
-            kind: |transport_rewrite|::TermNodeKind::Apply2,
-            child_a: 0u64,
-            child_b: 0u64,
-            lo: 0i64,
-            modulus: 0i64,
-            x: 0i64
-        },
+        |transport_rewrite|::TermNode { kind: |transport_rewrite|::TermNodeKind::Atom, .. },
+        |transport_rewrite|::TermNode { kind: |transport_rewrite|::TermNodeKind::Apply2, .. },
         |transport_rewrite|::TermNode {
             kind: |transport_rewrite|::TermNodeKind::WrapRangeInBounds,
-            child_a: 0u64,
-            child_b: 0u64,
-            lo: 0i64,
             modulus: 256i64,
-            x: 42i64
+            x: 42i64,
+            ..
         },
         |transport_rewrite|::TermNode {
             kind: |transport_rewrite|::TermNodeKind::Apply2,
             child_a: 1u64,
             child_b: 2u64,
-            lo: 0i64,
-            modulus: 0i64,
-            x: 0i64
+            ..
         }
     ];
-    mutable visited: [u64; 2] = zero_value::<[u64; 2]>();
-    mutable work_node: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable work_phase: [u8; 16] = zero_value::<[u8; 16]>();
+    mutable visited: [u64; 2];
+    mutable work_node: [u64; 16];
+    mutable work_phase: [u8; 16];
     let hit: |transport_rewrite|::RewriteHit = |transport_rewrite|::find_transport_rewrite(
         @nodes[..],
         3u64,
@@ -163,35 +402,14 @@ public machine test_transport_bitset_dfs_and_split_atom()
         @mutable work_node[..],
         @mutable work_phase[..]
     );
-    require_true(hit.found);
-    require_true(hit.from_node == 2u64);
-    require_true(hit.to_node == 0u64);
     // Visits nodes 3, 1, 0 (once!), 2 -> exactly 4 steps!
-    require_true(hit.steps_used == 4u64);
+    require_true(hit.found && hit.from_node == 2u64 && hit.to_node == 0u64 && hit.steps_used == 4u64);
 
     // Split atom: ctx has (a == true), (a == b), (c == d) -> first unfixed atom is b!
     let context: [|transport_rewrite|::CtxBoolEq; 3] = [
-        |transport_rewrite|::CtxBoolEq {
-            is_two_carrier: true,
-            lhs_is_lit: false,
-            rhs_is_lit: true,
-            lhs_atom: 10u64,
-            rhs_atom: 0u64
-        },
-        |transport_rewrite|::CtxBoolEq {
-            is_two_carrier: true,
-            lhs_is_lit: false,
-            rhs_is_lit: false,
-            lhs_atom: 10u64,
-            rhs_atom: 20u64
-        },
-        |transport_rewrite|::CtxBoolEq {
-            is_two_carrier: true,
-            lhs_is_lit: false,
-            rhs_is_lit: false,
-            lhs_atom: 30u64,
-            rhs_atom: 40u64
-        }
+        |transport_rewrite|::CtxBoolEq { is_two_carrier: true, rhs_is_lit: true, lhs_atom: 10u64, .. },
+        |transport_rewrite|::CtxBoolEq { is_two_carrier: true, lhs_atom: 10u64, rhs_atom: 20u64, .. },
+        |transport_rewrite|::CtxBoolEq { is_two_carrier: true, lhs_atom: 30u64, rhs_atom: 40u64, .. }
     ];
     let split_atom_result: |transport_rewrite|::SplitAtomResult = |transport_rewrite|::pick_two_split_atom(@context[..], 99u64, true);
     require_true(split_atom_result.found && split_atom_result.atom == 20u64);
@@ -200,7 +418,7 @@ public machine test_transport_bitset_dfs_and_split_atom()
 machine insert_packed_range(
     keys: @mutable [u64],
     buckets: @mutable [u64],
-    flat_u64_set_header: @mutable |fsts|::FlatU64SetHeader,
+    flat_u64_set_header: @mutable |flat_set_and_tier_scan|::FlatU64SetHeader,
     index: u32,
     limit: u32
 )
@@ -211,23 +429,23 @@ machine insert_packed_range(
     match index == limit {
         true -> {},
         false -> {
-            let key: u64 = |fsts|::flat_u64_pack_pair(index, index *% 7u32);
-            let snap: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader {
+            let key: u64 = |flat_set_and_tier_scan|::flat_u64_pack_pair(index, index *% 7u32);
+            let snap: |flat_set_and_tier_scan|::FlatU64SetHeader = |flat_set_and_tier_scan|::FlatU64SetHeader {
                 len: flat_u64_set_header.len,
                 spilled: flat_u64_set_header.spilled
             };
-            require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap, key));
-            let flat_u64_set_insert_slices_result: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap, key);
-            require_true(flat_u64_set_insert_slices_result.ok && flat_u64_set_insert_slices_result.inserted);
-            flat_u64_set_header.len = flat_u64_set_insert_slices_result.len;
-            flat_u64_set_header.spilled = flat_u64_set_insert_slices_result.spilled;
-            let snap2: |fsts|::FlatU64SetHeader = |fsts|::FlatU64SetHeader {
+            require_true(!|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap, key));
+            let res: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(keys, buckets, snap, key);
+            require_true(res.ok && res.inserted);
+            flat_u64_set_header.len = res.len;
+            flat_u64_set_header.spilled = res.spilled;
+            let snap2: |flat_set_and_tier_scan|::FlatU64SetHeader = |flat_set_and_tier_scan|::FlatU64SetHeader {
                 len: flat_u64_set_header.len,
                 spilled: flat_u64_set_header.spilled
             };
-            let flat_u64_insert_slice_result: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(keys, buckets, snap2, key);
-            require_true(flat_u64_insert_slice_result.ok && !flat_u64_insert_slice_result.inserted);
-            require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap2, key));
+            let dup: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(keys, buckets, snap2, key);
+            require_true(dup.ok && !dup.inserted);
+            require_true(|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], snap2, key));
             insert_packed_range(keys, buckets, flat_u64_set_header, index + 1u32, limit)
         }
     };
@@ -237,52 +455,58 @@ public machine test_flat_u64_set_inline_and_spill()
     satisfies BoundedDenotationCoreTests::run
     crashes? Trap
 {
-    mutable keys: [u64; 64] = zero_value::<[u64; 64]>();
-    mutable buckets: [u64; 128] = zero_value::<[u64; 128]>();
-    mutable flat_u64_set_header: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
-    require_true(flat_u64_set_header.len == 0u64 && !flat_u64_set_header.spilled);
+    mutable keys: [u64; 64];
+    mutable buckets: [u64; 128];
+    mutable header: |flat_set_and_tier_scan|::FlatU64SetHeader = |flat_set_and_tier_scan|::flat_u64_set_header_empty();
+    require_true(header.len == 0u64 && !header.spilled);
     // Positive + negative twin for boundary keys 0 and u64::MAX while inline.
-    require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, 0u64));
-    let flat_u64_insert_slice_result: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(
+    require_true(!|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], header, 0u64));
+    let i0: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(
         @mutable keys[..],
         @mutable buckets[..],
-        flat_u64_set_header,
+        header,
         0u64
     );
-    require_true(flat_u64_insert_slice_result.ok && flat_u64_insert_slice_result.inserted);
-    flat_u64_set_header = |fsts|::FlatU64SetHeader {
-        len: flat_u64_insert_slice_result.len,
-        spilled: flat_u64_insert_slice_result.spilled
-    };
-    let i0_dup: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(@mutable keys[..], @mutable buckets[..], flat_u64_set_header, 0u64);
-    require_true(i0_dup.ok && !i0_dup.inserted);
-    require_true(flat_u64_set_header.len == 1u64 && !flat_u64_set_header.spilled);
-    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, 0u64));
-    let imax: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(
+    require_true(i0.ok && i0.inserted);
+    header = |flat_set_and_tier_scan|::FlatU64SetHeader { len: i0.len, spilled: i0.spilled };
+    let i0_dup: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(
         @mutable keys[..],
         @mutable buckets[..],
-        flat_u64_set_header,
+        header,
+        0u64
+    );
+    require_true(i0_dup.ok && !i0_dup.inserted && header.len == 1u64 && !header.spilled);
+    require_true(|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], header, 0u64));
+
+    let imax: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(
+        @mutable keys[..],
+        @mutable buckets[..],
+        header,
         18446744073709551615u64
     );
     require_true(imax.ok && imax.inserted);
-    flat_u64_set_header = |fsts|::FlatU64SetHeader { len: imax.len, spilled: imax.spilled };
-    let imax_dup: |fsts|::FlatU64InsertSliceResult = |fsts|::flat_u64_set_insert_slices(
+    header = |flat_set_and_tier_scan|::FlatU64SetHeader { len: imax.len, spilled: imax.spilled };
+    let imax_dup: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |flat_set_and_tier_scan|::flat_u64_set_insert_slices(
         @mutable keys[..],
         @mutable buckets[..],
-        flat_u64_set_header,
+        header,
         18446744073709551615u64
     );
-    require_true(imax_dup.ok && !imax_dup.inserted);
-    require_true(!flat_u64_set_header.spilled);
+    require_true(imax_dup.ok && !imax_dup.inserted && !header.spilled);
 
     // Spill past 16 entries into open-addressed buckets and verify every entry.
-    insert_packed_range(@mutable keys[..], @mutable buckets[..], @mutable flat_u64_set_header, 1u32, 48u32);
-    require_true(flat_u64_set_header.spilled);
-    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, 0u64));
-    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, 18446744073709551615u64));
-    require_true(|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, |fsts|::flat_u64_pack_pair(47u32, 329u32)));
+    insert_packed_range(@mutable keys[..], @mutable buckets[..], @mutable header, 1u32, 48u32);
+    require_true(header.spilled);
+    require_true(|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], header, 0u64));
+    require_true(|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], header, 18446744073709551615u64));
+    require_true(|flat_set_and_tier_scan|::flat_u64_set_contains_slices(
+        @keys[..],
+        @buckets[..],
+        header,
+        |flat_set_and_tier_scan|::flat_u64_pack_pair(47u32, 329u32)
+    ));
     // Negative twin: absent key must return false after spill.
-    require_true(!|fsts|::flat_u64_set_contains_slices(@keys[..], @buckets[..], flat_u64_set_header, 999999u64));
+    require_true(!|flat_set_and_tier_scan|::flat_u64_set_contains_slices(@keys[..], @buckets[..], header, 999999u64));
 }
 
 public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
@@ -295,45 +519,45 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
     // 2: Order -> child 0
     // 3: Core -> children 1, 2
     // Expected resolved tier = DivBitwise, visited_count = 4 (node 0 visited ONCE!).
-    let dag: [|fsts|::ProofDagNode; 4] = [
-        |fsts|::ProofDagNode {
+    let dag: [|flat_set_and_tier_scan|::ProofDagNode; 4] = [
+        |flat_set_and_tier_scan|::ProofDagNode {
             node_id: 100u64,
-            tier: |fsts|::IntegerTheoryTier::Div,
+            tier: |flat_set_and_tier_scan|::IntegerTheoryTier::Div,
             child_a: 0u64,
             has_child_a: false,
             child_b: 0u64,
             has_child_b: false
         },
-        |fsts|::ProofDagNode {
+        |flat_set_and_tier_scan|::ProofDagNode {
             node_id: 200u64,
-            tier: |fsts|::IntegerTheoryTier::Bitwise,
+            tier: |flat_set_and_tier_scan|::IntegerTheoryTier::Bitwise,
             child_a: 0u64,
             has_child_a: true,
             child_b: 0u64,
             has_child_b: false
         },
-        |fsts|::ProofDagNode {
+        |flat_set_and_tier_scan|::ProofDagNode {
             node_id: 300u64,
-            tier: |fsts|::IntegerTheoryTier::Order,
+            tier: |flat_set_and_tier_scan|::IntegerTheoryTier::Order,
             child_a: 0u64,
             has_child_a: true,
             child_b: 0u64,
             has_child_b: false
         },
-        |fsts|::ProofDagNode {
+        |flat_set_and_tier_scan|::ProofDagNode {
             node_id: 400u64,
-            tier: |fsts|::IntegerTheoryTier::Core,
+            tier: |flat_set_and_tier_scan|::IntegerTheoryTier::Core,
             child_a: 1u64,
             has_child_a: true,
             child_b: 2u64,
             has_child_b: true
         }
     ];
-    mutable vis_keys: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable vis_buckets: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable vis_header: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
-    mutable dag_stack: [u64; 16] = zero_value::<[u64; 16]>();
-    let outcome: |fsts|::DagScanSliceResult = |fsts|::scan_proof_dag_tier_with_scratch(
+    mutable vis_keys: [u64; 16];
+    mutable vis_buckets: [u64; 32];
+    mutable vis_header: |flat_set_and_tier_scan|::FlatU64SetHeader = |flat_set_and_tier_scan|::flat_u64_set_header_empty();
+    mutable dag_stack: [u64; 16];
+    let outcome: |flat_set_and_tier_scan|::DagScanSliceResult = |flat_set_and_tier_scan|::scan_proof_dag_tier_with_scratch(
         @dag[..],
         3u64,
         @mutable vis_keys[..],
@@ -341,79 +565,44 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
         @mutable vis_header,
         @mutable dag_stack[..]
     );
-    require_true(outcome.ok && |fsts|::tier_eq(outcome.tier, |fsts|::IntegerTheoryTier::DivBitwise));
-    require_true(outcome.visited_count == 4u64);
+    require_true(outcome.ok && |flat_set_and_tier_scan|::tier_eq(outcome.tier, |flat_set_and_tier_scan|::IntegerTheoryTier::DivBitwise) && outcome.visited_count == 4u64);
 
     // Lattice upgrade check: IeeeArith + Div -> IeeeDivSqrt; Order + Standard -> Standard.
-    let tier_needs: |fsts|::TierNeeds = |fsts|::tier_needs_need(
-        |fsts|::tier_needs_need(|fsts|::tier_needs_new(), |fsts|::IntegerTheoryTier::IeeeArith),
-        |fsts|::IntegerTheoryTier::Div
+    let tier_needs: |flat_set_and_tier_scan|::TierNeeds = |flat_set_and_tier_scan|::tier_needs_need(
+        |flat_set_and_tier_scan|::tier_needs_need(|flat_set_and_tier_scan|::tier_needs_new(), |flat_set_and_tier_scan|::IntegerTheoryTier::IeeeArith),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::Div
     );
-    require_true(|fsts|::tier_eq(|fsts|::tier_needs_resolve(tier_needs), |fsts|::IntegerTheoryTier::IeeeDivSqrt));
-    let tier_needs_2: |fsts|::TierNeeds = |fsts|::tier_needs_need(
-        |fsts|::tier_needs_need(|fsts|::tier_needs_new(), |fsts|::IntegerTheoryTier::Order),
-        |fsts|::IntegerTheoryTier::Standard
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |flat_set_and_tier_scan|::tier_needs_resolve(tier_needs),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::IeeeDivSqrt
+    ));
+    let tier_needs_2: |flat_set_and_tier_scan|::TierNeeds = |flat_set_and_tier_scan|::tier_needs_need(
+        |flat_set_and_tier_scan|::tier_needs_need(|flat_set_and_tier_scan|::tier_needs_new(), |flat_set_and_tier_scan|::IntegerTheoryTier::Order),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::Standard
     );
-    require_true(|fsts|::tier_eq(|fsts|::tier_needs_resolve(tier_needs_2), |fsts|::IntegerTheoryTier::Standard));
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |flat_set_and_tier_scan|::tier_needs_resolve(tier_needs_2),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::Standard
+    ));
 
     // IdentityGraph BFS + failed_pairs FlatU64Set memoization:
     // Carrier 1: 10 <-> 20 <-> 30; Carrier 2: 30 <-> 40 (wrong carrier!).
-    let edges: [|fsts|::IdentityEdge; 3] = [
-        |fsts|::IdentityEdge { carrier: 1u32, from: 20u32, to: 10u32 },
-        |fsts|::IdentityEdge { carrier: 1u32, from: 20u32, to: 30u32 },
-        |fsts|::IdentityEdge { carrier: 2u32, from: 30u32, to: 40u32 }
+    let edges: [|flat_set_and_tier_scan|::IdentityEdge; 3] = [
+        |flat_set_and_tier_scan|::IdentityEdge { carrier: 1u32, from: 20u32, to: 10u32 },
+        |flat_set_and_tier_scan|::IdentityEdge { carrier: 1u32, from: 20u32, to: 30u32 },
+        |flat_set_and_tier_scan|::IdentityEdge { carrier: 2u32, from: 30u32, to: 40u32 }
     ];
-    mutable q_node: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable q_hops: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable seen_k: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable seen_b: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable fail_k: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable fail_b: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable fail_header: |fsts|::FlatU64SetHeader = |fsts|::flat_u64_set_header_empty();
+    mutable bfs_scratch: IdentityBfsScratch16;
+    bfs_scratch.failed_header = |flat_set_and_tier_scan|::flat_u64_set_header_empty();
+
     // Positive twin: reverse edge 10 -> 20 -> 30 succeeds in 2 hops.
-    let p_ok: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
-        @edges[..],
-        1u32,
-        10u32,
-        30u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
+    let p_ok: |flat_set_and_tier_scan|::PathSearchSliceResult = run_identity_bfs_16(@edges[..], 10u32, 30u32, @mutable bfs_scratch);
     require_true(p_ok.ok && p_ok.found && p_ok.hops == 2u64 && !p_ok.cached_failure);
 
     // Negative twin: 10 -> 40 on carrier 1 fails and caches (10, 40) in failed_pairs.
-    let p_miss1: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
-        @edges[..],
-        1u32,
-        10u32,
-        40u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
+    let p_miss1: |flat_set_and_tier_scan|::PathSearchSliceResult = run_identity_bfs_16(@edges[..], 10u32, 40u32, @mutable bfs_scratch);
     require_true(p_miss1.ok && !p_miss1.found && !p_miss1.cached_failure);
-    let p_miss2: |fsts|::PathSearchSliceResult = |fsts|::identity_graph_find_path_with_scratch(
-        @edges[..],
-        1u32,
-        10u32,
-        40u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
+    let p_miss2: |flat_set_and_tier_scan|::PathSearchSliceResult = run_identity_bfs_16(@edges[..], 10u32, 40u32, @mutable bfs_scratch);
     require_true(p_miss2.ok && !p_miss2.found && p_miss2.cached_failure);
 }
 
@@ -431,18 +620,8 @@ public machine test_vocabulary_core_laws_and_affine_witness()
         -3i64
     );
     require_true(add_ok.ok && add_ok.value == 7i64);
-    let add_ovf: |vocabulary_and_data_subjects|::CheckedI64Result = |vocabulary_and_data_subjects|::binary_op_eval_i64(
-        |vocabulary_and_data_subjects|::BinaryOp::Add,
-        9223372036854775807i64,
-        1i64
-    );
-    require_true(!add_ovf.ok);
-    let mul_min: |vocabulary_and_data_subjects|::CheckedI64Result = |vocabulary_and_data_subjects|::binary_op_eval_i64(
-        |vocabulary_and_data_subjects|::BinaryOp::Mul,
-        -9223372036854775807i64 - 1i64,
-        -1i64
-    );
-    require_true(!mul_min.ok);
+    require_true(!|vocabulary_and_data_subjects|::binary_op_eval_i64(|vocabulary_and_data_subjects|::BinaryOp::Add, 9223372036854775807i64, 1i64).ok);
+    require_true(!|vocabulary_and_data_subjects|::binary_op_eval_i64(|vocabulary_and_data_subjects|::BinaryOp::Mul, -9223372036854775807i64 - 1i64, -1i64).ok);
     let mul_ok: |vocabulary_and_data_subjects|::CheckedI64Result = |vocabulary_and_data_subjects|::binary_op_eval_i64(
         |vocabulary_and_data_subjects|::BinaryOp::Mul,
         -7i64,
@@ -466,22 +645,18 @@ public machine test_vocabulary_core_laws_and_affine_witness()
     let ep_i8: |vocabulary_and_data_subjects|::RoundTripEndpointsResult = |vocabulary_and_data_subjects|::round_trip_endpoints_64(|vocabulary_and_data_subjects|::IntegerTypeSpec {
         is_signed: true,
         bit_width: 8u16,
-        is_address: false,
-        is_parametric: false
+        ..
     });
     require_true(ep_i8.ok && ep_i8.min_val == -128i64 && ep_i8.max_val == 127i64);
     let ep_u64: |vocabulary_and_data_subjects|::RoundTripEndpointsResult = |vocabulary_and_data_subjects|::round_trip_endpoints_64(|vocabulary_and_data_subjects|::IntegerTypeSpec {
-        is_signed: false,
         bit_width: 64u16,
-        is_address: false,
-        is_parametric: false
+        ..
     });
     require_true(ep_u64.ok && ep_u64.min_val == 0i64 && ep_u64.max_val_u64 == 18446744073709551615u64);
     require_true(!|vocabulary_and_data_subjects|::round_trip_endpoints_64(|vocabulary_and_data_subjects|::IntegerTypeSpec {
-        is_signed: false,
         bit_width: 64u16,
         is_address: true,
-        is_parametric: false
+        ..
     }).ok);
 
     // Affine equality lookup & witness root resolution (both orientations).
@@ -527,7 +702,7 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
         @mutable decl_buf[..],
         @mutable subj_buf[..]
     );
-    let data_tables_register_subject_result: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
+    let r1: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
         @mutable tables,
         1u32,
         500u32,
@@ -535,34 +710,20 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
         3u32,
         10u32
     );
-    require_true(data_tables_register_subject_result.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK && !data_tables_register_subject_result.reused_declaration
-        && data_tables_register_subject_result.sum_entry == 10u32 && data_tables_register_subject_result.input_entry == 15u32 && data_tables_register_subject_result.next_decl_entry == 16u32);
-    let register_data_subject_result: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
+    require_true(r1.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK && !r1.reused_declaration && r1.sum_entry == 10u32 && r1.input_entry == 15u32
+        && r1.next_decl_entry == 16u32);
+    let r2: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
         @mutable tables,
         2u32,
         500u32,
         12345u64,
         3u32,
-        data_tables_register_subject_result.next_decl_entry
+        r1.next_decl_entry
     );
-    require_true(register_data_subject_result.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK && register_data_subject_result.reused_declaration
-        && register_data_subject_result.sum_entry == 10u32 && register_data_subject_result.input_entry == 16u32 && register_data_subject_result.next_decl_entry == 17u32);
-    require_true(|vocabulary_and_data_subjects|::data_tables_register_subject(
-        @mutable tables,
-        1u32,
-        500u32,
-        12345u64,
-        3u32,
-        register_data_subject_result.next_decl_entry
-    ).status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_DUPLICATE_PLACE);
-    require_true(|vocabulary_and_data_subjects|::data_tables_register_subject(
-        @mutable tables,
-        3u32,
-        500u32,
-        99999u64,
-        3u32,
-        register_data_subject_result.next_decl_entry
-    ).status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_SHAPE_MISMATCH);
+    require_true(r2.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK && r2.reused_declaration && r2.sum_entry == 10u32 && r2.input_entry == 16u32
+        && r2.next_decl_entry == 17u32);
+    require_true(|vocabulary_and_data_subjects|::data_tables_register_subject(@mutable tables, 1u32, 500u32, 12345u64, 3u32, r2.next_decl_entry).status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_DUPLICATE_PLACE);
+    require_true(|vocabulary_and_data_subjects|::data_tables_register_subject(@mutable tables, 3u32, 500u32, 99999u64, 3u32, r2.next_decl_entry).status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_SHAPE_MISMATCH);
 
     // Data identity match between place 1 and place 2 (same sum 500 -> entries 10, 15, 16).
     let id_ok: |vocabulary_and_data_subjects|::DataIdentityResult = |vocabulary_and_data_subjects|::data_identity_match(
@@ -584,7 +745,7 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
     let perm: [u32; 3] = [30u32, 10u32, 20u32];
     let missing: [u32; 2] = [30u32, 10u32];
     let duplicate: [u32; 3] = [10u32, 10u32, 20u32];
-    mutable map: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable map: [u64; 3];
     require_true(|vocabulary_and_data_subjects|::data_validate_case_exhaustion(@declared[..], @perm[..], @mutable map[..]) == |vocabulary_and_data_subjects|::DATA_SUBJECT_OK);
     require_true(map[0u64] == 1u64 && map[1u64] == 2u64 && map[2u64] == 0u64);
     require_true(|vocabulary_and_data_subjects|::data_validate_case_exhaustion(@declared[..], @missing[..], @mutable map[..]) == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_OMITTED_CASE);
@@ -593,16 +754,10 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
     require_true(|vocabulary_and_data_subjects|::data_case_exhaustion_depth(3u64, 0u64) == 1u64);
     require_true(|vocabulary_and_data_subjects|::data_case_exhaustion_depth(3u64, 1u64) == 2u64);
     require_true(|vocabulary_and_data_subjects|::data_case_exhaustion_depth(3u64, 2u64) == 2u64);
-    let disjunction_injection_plan_2: |vocabulary_and_data_subjects|::DisjunctionInjectionPlan = |vocabulary_and_data_subjects|::disjunction_injection_plan(
-        3u64,
-        0u64
-    );
-    let disjunction_injection_plan_3: |vocabulary_and_data_subjects|::DisjunctionInjectionPlan = |vocabulary_and_data_subjects|::disjunction_injection_plan(
-        3u64,
-        2u64
-    );
-    require_true(disjunction_injection_plan_2.valid && disjunction_injection_plan_2.emit_zero_tag && disjunction_injection_plan_2.one_tag_count == 0u64);
-    require_true(disjunction_injection_plan_3.valid && !disjunction_injection_plan_3.emit_zero_tag && disjunction_injection_plan_3.one_tag_count == 2u64);
+    let plan0: |vocabulary_and_data_subjects|::DisjunctionInjectionPlan = |vocabulary_and_data_subjects|::disjunction_injection_plan(3u64, 0u64);
+    let plan2: |vocabulary_and_data_subjects|::DisjunctionInjectionPlan = |vocabulary_and_data_subjects|::disjunction_injection_plan(3u64, 2u64);
+    require_true(plan0.valid && plan0.emit_zero_tag && plan0.one_tag_count == 0u64);
+    require_true(plan2.valid && !plan2.emit_zero_tag && plan2.one_tag_count == 2u64);
 
     // Payload read validation: scalar field matches carrier; recursive field rejected.
     let f_ids: [u32; 2] = [7u32, 8u32];
@@ -637,19 +792,19 @@ public machine test_logical_table_hashcons_and_dag_denote()
     satisfies BoundedDenotationCoreTests::run
     crashes? Trap
 {
-    mutable atom_ids: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable atom_keys: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable key_pool: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable atom_ids: [u32; 16];
+    mutable atom_keys: [u32; 16];
+    mutable key_pool: [u32; 32];
     mutable logical_entries: [|logical_and_boolean_denotation|::LogicalEntry; 16] = zero_value::<[|logical_and_boolean_denotation|::LogicalEntry; 16]>();
-    mutable logical_buckets: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable term_present: [bool8; 16] = zero_value::<[bool8; 16]>();
-    mutable term_handles: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable logical_buckets: [u32; 32];
+    mutable term_present: [bool8; 16];
+    mutable term_handles: [u32; 16];
     mutable counts: |logical_and_boolean_denotation|::LogicalTableCounts = |logical_and_boolean_denotation|::logical_table_counts_new();
-    mutable work_is_close: [bool8; 16] = zero_value::<[bool8; 16]>();
-    mutable work_arg0: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable work_arg1: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable value_keys: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable value_terms: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable work_is_close: [bool8; 16];
+    mutable work_arg0: [u32; 16];
+    mutable work_arg1: [u32; 16];
+    mutable value_keys: [u32; 16];
+    mutable value_terms: [u32; 16];
 
     // Hash distinguishes Conjunction vs Disjunction vs Implication on identical child keys.
     let pair_keys: [u32; 2] = [1u32, 2u32];
@@ -678,36 +833,11 @@ public machine test_logical_table_hashcons_and_dag_denote()
     // 3: Conjunction(0, 1)  (structurally identical to 2 -> hash-cons cache hit!)
     // 4: Implication(2, 3)
     let nodes: [|logical_and_boolean_denotation|::LogicalPropNode; 5] = [
-        |logical_and_boolean_denotation|::LogicalPropNode {
-            node_kind: 0u8,
-            atom_id: 10u32,
-            child_start: 0u32,
-            child_count: 0u32
-        },
-        |logical_and_boolean_denotation|::LogicalPropNode {
-            node_kind: 0u8,
-            atom_id: 20u32,
-            child_start: 0u32,
-            child_count: 0u32
-        },
-        |logical_and_boolean_denotation|::LogicalPropNode {
-            node_kind: 1u8,
-            atom_id: 0u32,
-            child_start: 0u32,
-            child_count: 2u32
-        },
-        |logical_and_boolean_denotation|::LogicalPropNode {
-            node_kind: 1u8,
-            atom_id: 0u32,
-            child_start: 0u32,
-            child_count: 2u32
-        },
-        |logical_and_boolean_denotation|::LogicalPropNode {
-            node_kind: 3u8,
-            atom_id: 0u32,
-            child_start: 2u32,
-            child_count: 2u32
-        }
+        make_prop_node(0u8, 10u32, 0u32, 0u32),
+        make_prop_node(0u8, 20u32, 0u32, 0u32),
+        make_prop_node(1u8, 0u32, 0u32, 2u32),
+        make_prop_node(1u8, 0u32, 0u32, 2u32),
+        make_prop_node(3u8, 0u32, 2u32, 2u32)
     ];
     let edges: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
 
@@ -731,9 +861,9 @@ public machine test_logical_table_hashcons_and_dag_denote()
         @mutable value_keys[..],
         @mutable value_terms[..]
     );
-    require_true(outcome.status == |logical_and_boolean_denotation|::LOGICAL_OK);
     // Synthesized: Atom(10)=100, Atom(20)=101, Conj(0,1)=102, Impl(2,2)=103 -> 4 synthesized, 3 cache hits (Atom10, Atom20, Conj)!
-    require_true(outcome.synthesized_count == 4u64 && outcome.cache_hits == 3u64 && outcome.root_term == 103u32);
+    require_true(outcome.status == |logical_and_boolean_denotation|::LOGICAL_OK && outcome.synthesized_count == 4u64 && outcome.cache_hits == 3u64
+        && outcome.root_term == 103u32);
 
     // Publish idempotence: re-publishing same term succeeds, conflicting term fails.
     require_true(|logical_and_boolean_denotation|::logical_table_publish_term_into(
@@ -773,226 +903,42 @@ public machine test_boolean_eval_first_atom_and_complement_match()
     // 15: Pi(13, 14)    [Id Two a 1 -> Falsehood]
     // 16: Id(Two, 4, 1) [Id Two a 0 = goal]
     let nodes: [|logical_and_boolean_denotation|::BoolTermNode; 17] = [
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_TWO,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_TWO_ZERO,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_TWO_ONE,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_CONSTANT,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_CONSTANT,
-            payload: 1u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_CONSTANT,
-            payload: 2u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_PI,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_PI,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 6u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_APPLY,
-            payload: 0u32,
-            c0: 3u32,
-            c1: 1u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_APPLY,
-            payload: 0u32,
-            c0: 8u32,
-            c1: 1u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_CASE_TWO,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 2u32,
-            c2: 1u32,
-            c3: 9u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_APPLY,
-            payload: 0u32,
-            c0: 5u32,
-            c1: 1u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_APPLY,
-            payload: 0u32,
-            c0: 11u32,
-            c1: 2u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_ID,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 4u32,
-            c2: 2u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_ID,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 1u32,
-            c2: 2u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_PI,
-            payload: 0u32,
-            c0: 13u32,
-            c1: 14u32,
-            c2: 0u32,
-            c3: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolTermNode {
-            tag: |logical_and_boolean_denotation|::BTERM_ID,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 4u32,
-            c2: 1u32,
-            c3: 0u32
-        }
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO, 0u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO_ZERO, 0u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO_ONE, 0u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_CONSTANT, 0u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_CONSTANT, 1u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_CONSTANT, 2u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_PI, 0u32, 0u32, 0u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_PI, 0u32, 0u32, 6u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_APPLY, 0u32, 3u32, 1u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_APPLY, 0u32, 8u32, 1u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_CASE_TWO, 0u32, 0u32, 2u32, 1u32, 9u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_APPLY, 0u32, 5u32, 1u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_APPLY, 0u32, 11u32, 2u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_ID, 0u32, 0u32, 4u32, 2u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_ID, 0u32, 0u32, 1u32, 2u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_PI, 0u32, 13u32, 14u32, 0u32, 0u32),
+        make_bool_node(|logical_and_boolean_denotation|::BTERM_ID, 0u32, 0u32, 4u32, 1u32, 0u32)
     ];
     let declarations: [|logical_and_boolean_denotation|::BoolDeclSpec; 3] = [
-        |logical_and_boolean_denotation|::BoolDeclSpec {
-            is_assumption: false,
-            is_int_cmp: false,
-            is_ieee_cmp: false,
-            is_bool_eq_def: true,
-            type_handle: 7u32,
-            body_handle: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolDeclSpec {
-            is_assumption: true,
-            is_int_cmp: false,
-            is_ieee_cmp: false,
-            is_bool_eq_def: false,
-            type_handle: 0u32,
-            body_handle: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolDeclSpec {
-            is_assumption: false,
-            is_int_cmp: true,
-            is_ieee_cmp: false,
-            is_bool_eq_def: false,
-            type_handle: 7u32,
-            body_handle: 0u32
-        }
+        |logical_and_boolean_denotation|::BoolDeclSpec { is_bool_eq_def: true, type_handle: 7u32, .. },
+        |logical_and_boolean_denotation|::BoolDeclSpec { is_assumption: true, .. },
+        |logical_and_boolean_denotation|::BoolDeclSpec { is_int_cmp: true, type_handle: 7u32, .. }
     ];
-    mutable cont_k: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable cont_a: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable cont_b: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable search_stk: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable cont_scratch: BoolContScratch64;
+    mutable search_stk: [u32; 32];
 
-    let e_eq: |logical_and_boolean_denotation|::BooleanEvalResult = |logical_and_boolean_denotation|::boolean_eval_into(
-        @nodes[..],
-        @declarations[..],
-        0u32,
-        9u32,
-        32u64,
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(
-        match e_eq.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::LiteralTrue -> true,
-            _ -> false
-        }
-    );
-    let e_not: |logical_and_boolean_denotation|::BooleanEvalResult = |logical_and_boolean_denotation|::boolean_eval_into(
-        @nodes[..],
-        @declarations[..],
-        0u32,
-        10u32,
-        32u64,
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(
-        match e_not.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::LiteralFalse -> true,
-            _ -> false
-        }
-    );
+    let e_eq: |logical_and_boolean_denotation|::BooleanEvalResult = run_boolean_eval(@nodes[..], @declarations[..], 9u32, 32u64, 32u64, @mutable cont_scratch);
+    require_true(e_eq.kind == |logical_and_boolean_denotation|::BooleanEvalKind::LiteralTrue);
+    let e_not: |logical_and_boolean_denotation|::BooleanEvalResult = run_boolean_eval(@nodes[..], @declarations[..], 10u32, 32u64, 32u64, @mutable cont_scratch);
+    require_true(e_not.kind == |logical_and_boolean_denotation|::BooleanEvalKind::LiteralFalse);
 
     // Neutral atom check: `int_lt_bool 0 1` (handle 12) has type Two; partial `int_lt_bool 0` (handle 11) has type Pi(Two, Two).
     require_true(|logical_and_boolean_denotation|::neutral_atom_is_two(@nodes[..], @declarations[..], 0u32, 12u32));
     require_true(!|logical_and_boolean_denotation|::neutral_atom_is_two(@nodes[..], @declarations[..], 0u32, 11u32));
-    let e_cmp: |logical_and_boolean_denotation|::BooleanEvalResult = |logical_and_boolean_denotation|::boolean_eval_into(
-        @nodes[..],
-        @declarations[..],
-        0u32,
-        12u32,
-        32u64,
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(
-        match e_cmp.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::Blocked -> e_cmp.blocked_handle == 12u32,
-            _ -> false
-        }
-    );
+    let e_cmp: |logical_and_boolean_denotation|::BooleanEvalResult = run_boolean_eval(@nodes[..], @declarations[..], 12u32, 32u64, 32u64, @mutable cont_scratch);
+    require_true(e_cmp.kind == |logical_and_boolean_denotation|::BooleanEvalKind::Blocked && e_cmp.blocked_handle == 12u32);
 
     // first_boolean_atom_into finds `a` (handle 4) inside `Id Two a 1` (handle 13).
     let fa: |logical_and_boolean_denotation|::FirstAtomResult = |logical_and_boolean_denotation|::first_boolean_atom_into(
@@ -1002,9 +948,9 @@ public machine test_boolean_eval_first_atom_and_complement_match()
         13u32,
         64u64,
         @mutable search_stk[..],
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
+        @mutable cont_scratch.cont_kind[0u64..32u64],
+        @mutable cont_scratch.cont_a[0u64..32u64],
+        @mutable cont_scratch.cont_b[0u64..32u64]
     );
     require_true(fa.found && fa.atom_handle == 4u32);
 
@@ -1027,26 +973,10 @@ public machine test_cross_signed_naf_and_quot_bound_routes()
     crashes? Trap
 {
     // Cross-signedness equality & ordering: -1 < 0 == 0u < 42 == 42u < u64::MAX.
-    let s_neg1: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: true,
-        signed_val: -1i64,
-        unsigned_val: 0u64
-    };
-    let s_42: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: true,
-        signed_val: 42i64,
-        unsigned_val: 0u64
-    };
-    let u_42: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: false,
-        signed_val: 0i64,
-        unsigned_val: 42u64
-    };
-    let u_max: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: false,
-        signed_val: 0i64,
-        unsigned_val: 18446744073709551615u64
-    };
+    let s_neg1: |bounds_and_multiple_remainder|::SignedOrUnsigned = make_signed_val(-1i64);
+    let s_42: |bounds_and_multiple_remainder|::SignedOrUnsigned = make_signed_val(42i64);
+    let u_42: |bounds_and_multiple_remainder|::SignedOrUnsigned = make_unsigned_val(42u64);
+    let u_max: |bounds_and_multiple_remainder|::SignedOrUnsigned = make_unsigned_val(18446744073709551615u64);
     require_true(|bounds_and_multiple_remainder|::integer_values_equal(s_42, u_42));
     require_true(!|bounds_and_multiple_remainder|::integer_values_equal(s_neg1, u_max));
     require_true(|bounds_and_multiple_remainder|::cmp_integer_values(s_neg1, u_42) == -1i8);
@@ -1065,64 +995,16 @@ public machine test_cross_signed_naf_and_quot_bound_routes()
     require_true(|bounds_and_multiple_remainder|::u128_naf_weight(18446744073709551615u64, 18446744073709551615u64) == 2u64);
 
     // All 8 quotient-constant bound routes + divisor=0 & MIN/-1 fail-closed:
-    let quotient_const_bound_route_result: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        -7i64,
-        false,
-        3i64
-    );
-    require_true(quotient_const_bound_route_result.ok && quotient_const_bound_route_result.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_UPPER_NEG_Q
-        && quotient_const_bound_route_result.quotient == -2i64 && quotient_const_bound_route_result.witness_multiplier == -2i64 && !quotient_const_bound_route_result.next_lower);
-    let quotient_const_bound_plan: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        7i64,
-        false,
-        3i64
-    );
-    require_true(quotient_const_bound_plan.ok && quotient_const_bound_plan.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_UPPER_STRICT
-        && quotient_const_bound_plan.quotient == 2i64 && quotient_const_bound_plan.witness_multiplier == 3i64 && !quotient_const_bound_plan.next_lower);
-    let quotient_const_bound_plan_2: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        7i64,
-        true,
-        3i64
-    );
-    require_true(quotient_const_bound_plan_2.ok && quotient_const_bound_plan_2.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_LOWER_POS_Q
-        && quotient_const_bound_plan_2.quotient == 2i64 && quotient_const_bound_plan_2.witness_multiplier == 2i64 && quotient_const_bound_plan_2.next_lower);
-    let quotient_const_bound_plan_3: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        -2i64,
-        true,
-        3i64
-    );
-    require_true(quotient_const_bound_plan_3.ok && quotient_const_bound_plan_3.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_LOWER_STRICT
-        && quotient_const_bound_plan_3.quotient == 0i64 && quotient_const_bound_plan_3.witness_multiplier == -1i64 && quotient_const_bound_plan_3.next_lower);
+    check_quot_const_bound(-7i64, false, 3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_UPPER_NEG_Q, -2i64, -2i64, false);
+    check_quot_const_bound(7i64, false, 3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_UPPER_STRICT, 2i64, 3i64, false);
+    check_quot_const_bound(7i64, true, 3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_LOWER_POS_Q, 2i64, 2i64, true);
+    check_quot_const_bound(-2i64, true, 3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_POS_LOWER_STRICT, 0i64, -1i64, true);
 
     // Negative divisor flips `next_lower = !cur_lower`:
-    let quotient_const_bound_plan_4: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        7i64,
-        true,
-        -3i64
-    );
-    require_true(quotient_const_bound_plan_4.ok && quotient_const_bound_plan_4.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_UPPER_NEG_Q
-        && quotient_const_bound_plan_4.quotient == -2i64 && quotient_const_bound_plan_4.witness_multiplier == -2i64 && !quotient_const_bound_plan_4.next_lower);
-    let quotient_const_bound_plan_5: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        -7i64,
-        true,
-        -3i64
-    );
-    require_true(quotient_const_bound_plan_5.ok && quotient_const_bound_plan_5.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_UPPER_STRICT
-        && quotient_const_bound_plan_5.quotient == 2i64 && quotient_const_bound_plan_5.witness_multiplier == 3i64 && !quotient_const_bound_plan_5.next_lower);
-    let quotient_const_bound_plan_6: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        -7i64,
-        false,
-        -3i64
-    );
-    require_true(quotient_const_bound_plan_6.ok && quotient_const_bound_plan_6.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_LOWER_POS_Q
-        && quotient_const_bound_plan_6.quotient == 2i64 && quotient_const_bound_plan_6.witness_multiplier == 2i64 && quotient_const_bound_plan_6.next_lower);
-    let quotient_const_bound_plan_7: |bounds_and_multiple_remainder|::QuotConstBoundPlan = |bounds_and_multiple_remainder|::quot_const_bound_route(
-        2i64,
-        false,
-        -3i64
-    );
-    require_true(quotient_const_bound_plan_7.ok && quotient_const_bound_plan_7.route == |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_LOWER_STRICT
-        && quotient_const_bound_plan_7.quotient == 0i64 && quotient_const_bound_plan_7.witness_multiplier == -1i64 && quotient_const_bound_plan_7.next_lower);
+    check_quot_const_bound(7i64, true, -3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_UPPER_NEG_Q, -2i64, -2i64, false);
+    check_quot_const_bound(-7i64, true, -3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_UPPER_STRICT, 2i64, 3i64, false);
+    check_quot_const_bound(-7i64, false, -3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_LOWER_POS_Q, 2i64, 2i64, true);
+    check_quot_const_bound(2i64, false, -3i64, |bounds_and_multiple_remainder|::QUOT_ROUTE_NEG_LOWER_STRICT, 0i64, -1i64, true);
 
     require_true(!|bounds_and_multiple_remainder|::quot_const_bound_route(10i64, true, 0i64).ok);
     require_true(!|bounds_and_multiple_remainder|::quot_const_bound_route(-9223372036854775807i64 - 1i64, true, -1i64).ok);
@@ -1139,13 +1021,10 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     require_true(!|bounds_and_multiple_remainder|::validate_chain_witness_arity(false, 3u64, @lits[..], 5u64));
 
     // Forward bound propagation: Mul by -2 flips lower->upper; SaturatingSubUnsigned clamps at 0; ShiftRight floors negatives (-5 >> 1 == -3).
-    let mul_neg: |bounds_and_multiple_remainder|::ChainBoundResult = |bounds_and_multiple_remainder|::chain_step_propagate_bound(
-        |bounds_and_multiple_remainder|::ChainOpSpec {
-            kind: |bounds_and_multiple_remainder|::ChainOpKind::Mul,
-            div_policy: |bounds_and_multiple_remainder|::DivPolicy::Exact,
-            operand: -2i64,
-            shift_amount: 0u32
-        },
+    let mul_neg: |bounds_and_multiple_remainder|::ChainBoundResult = run_chain_step(
+        |bounds_and_multiple_remainder|::ChainOpKind::Mul,
+        -2i64,
+        0u32,
         5i64,
         true,
         -128i64,
@@ -1153,13 +1032,10 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     );
     require_true(mul_neg.ok && mul_neg.next_val == -10i64 && !mul_neg.next_lower);
 
-    let sat_sub: |bounds_and_multiple_remainder|::ChainBoundResult = |bounds_and_multiple_remainder|::chain_step_propagate_bound(
-        |bounds_and_multiple_remainder|::ChainOpSpec {
-            kind: |bounds_and_multiple_remainder|::ChainOpKind::SaturatingSubUnsigned,
-            div_policy: |bounds_and_multiple_remainder|::DivPolicy::Exact,
-            operand: 10i64,
-            shift_amount: 0u32
-        },
+    let sat_sub: |bounds_and_multiple_remainder|::ChainBoundResult = run_chain_step(
+        |bounds_and_multiple_remainder|::ChainOpKind::SaturatingSubUnsigned,
+        10i64,
+        0u32,
         3i64,
         true,
         0i64,
@@ -1167,13 +1043,10 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     );
     require_true(sat_sub.ok && sat_sub.next_val == 0i64 && sat_sub.next_lower);
 
-    let shr_neg: |bounds_and_multiple_remainder|::ChainBoundResult = |bounds_and_multiple_remainder|::chain_step_propagate_bound(
-        |bounds_and_multiple_remainder|::ChainOpSpec {
-            kind: |bounds_and_multiple_remainder|::ChainOpKind::ShiftRight,
-            div_policy: |bounds_and_multiple_remainder|::DivPolicy::Exact,
-            operand: 0i64,
-            shift_amount: 1u32
-        },
+    let shr_neg: |bounds_and_multiple_remainder|::ChainBoundResult = run_chain_step(
+        |bounds_and_multiple_remainder|::ChainOpKind::ShiftRight,
+        0i64,
+        1u32,
         -5i64,
         true,
         -128i64,
@@ -1189,12 +1062,12 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     require_true(|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 10u32, 20u32));
     // insert_if_absent does NOT overwrite existing entry.
     require_true(|bounds_and_multiple_remainder|::known_divisible_insert_if_absent(@mutable kd, 1u32, 7u32, 99u32, 99u32));
-    let known_divisible_lookup: |bounds_and_multiple_remainder|::KnownDivisibleLookup = |bounds_and_multiple_remainder|::known_divisible_get(@kd, 1u32, 7u32);
-    require_true(known_divisible_lookup.found && known_divisible_lookup.ty_handle == 10u32 && known_divisible_lookup.ev_handle == 20u32);
+    let k1: |bounds_and_multiple_remainder|::KnownDivisibleLookup = |bounds_and_multiple_remainder|::known_divisible_get(@kd, 1u32, 7u32);
+    require_true(k1.found && k1.ty_handle == 10u32 && k1.ev_handle == 20u32);
     // insert_or_replace DOES overwrite existing entry.
     require_true(|bounds_and_multiple_remainder|::known_divisible_insert_or_replace(@mutable kd, 1u32, 7u32, 30u32, 40u32));
-    let known_divisible_lookup_2: |bounds_and_multiple_remainder|::KnownDivisibleLookup = |bounds_and_multiple_remainder|::known_divisible_get(@kd, 1u32, 7u32);
-    require_true(known_divisible_lookup_2.found && known_divisible_lookup_2.ty_handle == 30u32 && known_divisible_lookup_2.ev_handle == 40u32 && kd.len == 1u64);
+    let k2: |bounds_and_multiple_remainder|::KnownDivisibleLookup = |bounds_and_multiple_remainder|::known_divisible_get(@kd, 1u32, 7u32);
+    require_true(k2.found && k2.ty_handle == 30u32 && k2.ev_handle == 40u32 && kd.len == 1u64);
 
     let coeffs: [i64; 3] = [8i64, 3i64, -12i64];
     let v_starts: [u32; 3] = [0u32, 1u32, 3u32];
@@ -1213,23 +1086,8 @@ public machine test_wired_all_bounded_denotation_core_entrypoints()
     crashes? Trap
 {
     // 1. bounds_and_multiple_remainder
-    let signed_five: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: true,
-        signed_val: 5i64,
-        unsigned_val: 0u64
-    };
-    let unsigned_five: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: false,
-        signed_val: 0i64,
-        unsigned_val: 5u64
-    };
-    let unsigned_six: |bounds_and_multiple_remainder|::SignedOrUnsigned = |bounds_and_multiple_remainder|::SignedOrUnsigned {
-        is_signed: false,
-        signed_val: 0i64,
-        unsigned_val: 6u64
-    };
-    require_true(|bounded_denotation_core|::bdc_integer_values_equal(signed_five, unsigned_five));
-    require_true(!|bounded_denotation_core|::bdc_integer_values_equal(signed_five, unsigned_six));
+    require_true(|bounded_denotation_core|::bdc_integer_values_equal(make_signed_val(5i64), make_unsigned_val(5u64)));
+    require_true(!|bounded_denotation_core|::bdc_integer_values_equal(make_signed_val(5i64), make_unsigned_val(6u64)));
 
     // 2. flat_set_and_tier_scan
     let packed: u64 = |bounded_denotation_core|::bdc_flat_u64_pack_pair(3u32, 9u32);
@@ -1241,9 +1099,9 @@ public machine test_wired_all_bounded_denotation_core_entrypoints()
 
     // 4. logical_and_boolean_denotation
     let ch: [u32; 2] = [1u32, 2u32];
-    let bdc_hash_logical_result: u64 = |bounded_denotation_core|::bdc_hash_logical(|logical_and_boolean_denotation|::LogicalKind::Conjunction, @ch[..]);
-    let bdc_hash_logical_result_2: u64 = |bounded_denotation_core|::bdc_hash_logical(|logical_and_boolean_denotation|::LogicalKind::Disjunction, @ch[..]);
-    require_true(bdc_hash_logical_result != bdc_hash_logical_result_2);
+    let h1: u64 = |bounded_denotation_core|::bdc_hash_logical(|logical_and_boolean_denotation|::LogicalKind::Conjunction, @ch[..]);
+    let h2: u64 = |bounded_denotation_core|::bdc_hash_logical(|logical_and_boolean_denotation|::LogicalKind::Disjunction, @ch[..]);
+    require_true(h1 != h2);
 
     // 5. transport_rewrite + vocabulary_and_data_subjects
     let empty_context: [|transport_rewrite|::CtxBoolEq; 0] = [];
@@ -1260,218 +1118,75 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     // Node 70: Conjunction(0..70)
     // Node 71: Conjunction(0..70)  (structural duplicate -> table hit)
     // Node 72: Implication(70, 71)
-    mutable prop_nodes: [|logical_and_boolean_denotation|::LogicalPropNode; 73] = zero_value::<[|logical_and_boolean_denotation|::LogicalPropNode; 73]>();
-    mutable prop_edges: [u32; 72] = zero_value::<[u32; 72]>();
+    mutable prop_nodes: [|logical_and_boolean_denotation|::LogicalPropNode; 73];
+    mutable prop_edges: [u32; 72];
     init_wide_prop_dag(@mutable prop_nodes[..], @mutable prop_edges[..], 0u64);
-    prop_nodes[70u64] = |logical_and_boolean_denotation|::LogicalPropNode {
-        node_kind: 1u8,
-        atom_id: 0u32,
-        child_start: 0u32,
-        child_count: 70u32
-    };
-    prop_nodes[71u64] = |logical_and_boolean_denotation|::LogicalPropNode {
-        node_kind: 1u8,
-        atom_id: 0u32,
-        child_start: 0u32,
-        child_count: 70u32
-    };
-    prop_nodes[72u64] = |logical_and_boolean_denotation|::LogicalPropNode {
-        node_kind: 3u8,
-        atom_id: 0u32,
-        child_start: 70u32,
-        child_count: 2u32
-    };
+    prop_nodes[70u64] = make_prop_node(1u8, 0u32, 0u32, 70u32);
+    prop_nodes[71u64] = make_prop_node(1u8, 0u32, 0u32, 70u32);
+    prop_nodes[72u64] = make_prop_node(3u8, 0u32, 70u32, 2u32);
     prop_edges[70u64] = 70u32;
     prop_edges[71u64] = 71u32;
 
-    mutable atom_ids: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable atom_keys: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable key_pool: [u32; 160] = zero_value::<[u32; 160]>();
-    mutable logical_entries: [|logical_and_boolean_denotation|::LogicalEntry; 16] = zero_value::<[|logical_and_boolean_denotation|::LogicalEntry; 16]>();
-    mutable logical_buckets: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable term_present: [bool8; 80] = zero_value::<[bool8; 80]>();
-    mutable term_handles: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable counts: |logical_and_boolean_denotation|::LogicalTableCounts = |logical_and_boolean_denotation|::logical_table_counts_new();
-    mutable work_is_close: [bool8; 80] = zero_value::<[bool8; 80]>();
-    mutable work_arg0: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable work_arg1: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable value_keys: [u32; 80] = zero_value::<[u32; 80]>();
-    mutable value_terms: [u32; 80] = zero_value::<[u32; 80]>();
-
-    let wide_result: |logical_and_boolean_denotation|::LogicalDenoteResult = |bounded_denotation_core|::bdc_denote_logical_dag_into(
-        @mutable atom_ids[..],
-        @mutable atom_keys[..],
-        @mutable key_pool[..],
-        @mutable logical_entries[..],
-        @mutable logical_buckets[..],
-        @mutable term_present[..],
-        @mutable term_handles[..],
-        @mutable counts,
+    mutable scratch80: LogicalDenoteScratch80 = zero_value::<LogicalDenoteScratch80>();
+    scratch80.counts = |logical_and_boolean_denotation|::logical_table_counts_new();
+    let wide_result: |logical_and_boolean_denotation|::LogicalDenoteResult = run_bdc_denote_logical_80(
         @prop_nodes[..],
         @prop_edges[..],
-        72u32,
-        1000u32,
-        512u64,
-        @mutable work_is_close[..],
-        @mutable work_arg0[..],
-        @mutable work_arg1[..],
-        @mutable value_keys[..],
-        @mutable value_terms[..]
+        80u64,
+        @mutable scratch80
     );
     // 70 unique atoms + 1 unique 70-ary Conj + 1 Impl = 72 synthesized; 70 atom hits + 1 Conj hit = 71 hits.
-    require_true(wide_result.status == |logical_and_boolean_denotation|::LOGICAL_OK);
-    require_true(wide_result.synthesized_count == 72u64 && wide_result.root_term == 1071u32);
-    require_true(counts.atom_len == 70u64 && counts.logical_len == 2u64 && counts.next_key == 72u32);
+    require_true(wide_result.status == |logical_and_boolean_denotation|::LOGICAL_OK && wide_result.synthesized_count == 72u64 && wide_result.root_term == 1071u32);
+    require_true(scratch80.counts.atom_len == 70u64 && scratch80.counts.logical_len == 2u64 && scratch80.counts.next_key == 72u32);
 
     // Undersized work stack fails closed with LOGICAL_ERR_TABLE_FULL.
-    mutable small_counts: |logical_and_boolean_denotation|::LogicalTableCounts = |logical_and_boolean_denotation|::logical_table_counts_new();
-    mutable small_work_close: [bool8; 16] = zero_value::<[bool8; 16]>();
-    mutable small_work_arg0: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable small_work_arg1: [u32; 16] = zero_value::<[u32; 16]>();
-    let fail_result: |logical_and_boolean_denotation|::LogicalDenoteResult = |bounded_denotation_core|::bdc_denote_logical_dag_into(
-        @mutable atom_ids[..],
-        @mutable atom_keys[..],
-        @mutable key_pool[..],
-        @mutable logical_entries[..],
-        @mutable logical_buckets[..],
-        @mutable term_present[..],
-        @mutable term_handles[..],
-        @mutable small_counts,
-        @prop_nodes[..],
-        @prop_edges[..],
-        72u32,
-        1000u32,
-        512u64,
-        @mutable small_work_close[..],
-        @mutable small_work_arg0[..],
-        @mutable small_work_arg1[..],
-        @mutable value_keys[..],
-        @mutable value_terms[..]
-    );
-    require_true(fail_result.status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
+    scratch80.counts = |logical_and_boolean_denotation|::logical_table_counts_new();
+    require_true(run_bdc_denote_logical_80(@prop_nodes[..], @prop_edges[..], 16u64, @mutable scratch80).status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
 
     // Direct facade tests for logical_table_{intern_atom,intern_logical,get_term,publish_term} slices.
-    mutable dir_atom_ids: [u32; 2] = zero_value::<[u32; 2]>();
-    mutable dir_atom_keys: [u32; 2] = zero_value::<[u32; 2]>();
-    mutable dir_key_pool: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable dir_entries: [|logical_and_boolean_denotation|::LogicalEntry; 2] = zero_value::<[|logical_and_boolean_denotation|::LogicalEntry; 2]>();
-    mutable dir_buckets: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable dir_present: [bool8; 4] = zero_value::<[bool8; 4]>();
-    mutable dir_handles: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable dir_counts: |logical_and_boolean_denotation|::LogicalTableCounts = |logical_and_boolean_denotation|::logical_table_counts_new();
+    mutable dir: LogicalDirScratch = zero_value::<LogicalDirScratch>();
+    dir.counts = |logical_and_boolean_denotation|::logical_table_counts_new();
 
-    let logical_intern_result: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_atom_into(
-        @mutable dir_atom_ids[..],
-        @mutable dir_atom_keys[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        50u32
-    );
-    require_true(logical_intern_result.status == |logical_and_boolean_denotation|::LOGICAL_OK && !logical_intern_result.existed && logical_intern_result.key == 0u32);
-    let ia0_dup: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_atom_into(
-        @mutable dir_atom_ids[..],
-        @mutable dir_atom_keys[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        50u32
-    );
+    let ia0: |logical_and_boolean_denotation|::LogicalInternResult = run_bdc_intern_atom_dir(@mutable dir, 50u32);
+    require_true(ia0.status == |logical_and_boolean_denotation|::LOGICAL_OK && !ia0.existed && ia0.key == 0u32);
+    let ia0_dup: |logical_and_boolean_denotation|::LogicalInternResult = run_bdc_intern_atom_dir(@mutable dir, 50u32);
     require_true(ia0_dup.status == |logical_and_boolean_denotation|::LOGICAL_OK && ia0_dup.existed && ia0_dup.key == 0u32);
-    let logical_intern_result_2: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_atom_into(
-        @mutable dir_atom_ids[..],
-        @mutable dir_atom_keys[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        51u32
-    );
-    require_true(logical_intern_result_2.status == |logical_and_boolean_denotation|::LOGICAL_OK && !logical_intern_result_2.existed && logical_intern_result_2.key == 1u32);
+    let ia1: |logical_and_boolean_denotation|::LogicalInternResult = run_bdc_intern_atom_dir(@mutable dir, 51u32);
+    require_true(ia1.status == |logical_and_boolean_denotation|::LOGICAL_OK && !ia1.existed && ia1.key == 1u32);
     // Negative twin: 3rd atom exceeds 2-slot atom capacity -> LOGICAL_ERR_TABLE_FULL.
-    let ia_full: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_atom_into(
-        @mutable dir_atom_ids[..],
-        @mutable dir_atom_keys[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        52u32
-    );
-    require_true(ia_full.status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
+    require_true(run_bdc_intern_atom_dir(@mutable dir, 52u32).status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
 
-    let pair_ch: [u32; 2] = [logical_intern_result.key, logical_intern_result_2.key];
-    let logical_intern_result_3: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_logical_into(
-        @mutable dir_key_pool[..],
-        @mutable dir_entries[..],
-        @mutable dir_buckets[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
+    let pair_ch: [u32; 2] = [ia0.key, ia1.key];
+    let il0: |logical_and_boolean_denotation|::LogicalInternResult = run_bdc_intern_logical_dir(
+        @mutable dir,
+        4u64,
         |logical_and_boolean_denotation|::LogicalKind::Conjunction,
         @pair_ch[..]
     );
-    require_true(logical_intern_result_3.status == |logical_and_boolean_denotation|::LOGICAL_OK && !logical_intern_result_3.existed && logical_intern_result_3.key == 2u32);
-    let il0_dup: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_logical_into(
-        @mutable dir_key_pool[..],
-        @mutable dir_entries[..],
-        @mutable dir_buckets[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
+    require_true(il0.status == |logical_and_boolean_denotation|::LOGICAL_OK && !il0.existed && il0.key == 2u32);
+    let il0_dup: |logical_and_boolean_denotation|::LogicalInternResult = run_bdc_intern_logical_dir(
+        @mutable dir,
+        4u64,
         |logical_and_boolean_denotation|::LogicalKind::Conjunction,
         @pair_ch[..]
     );
     require_true(il0_dup.status == |logical_and_boolean_denotation|::LOGICAL_OK && il0_dup.existed && il0_dup.key == 2u32);
     // Negative twins: arity error (1 child) and full pool error fail closed.
-    let one_ch: [u32; 1] = [logical_intern_result.key];
-    let il_arity: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_logical_into(
-        @mutable dir_key_pool[..],
-        @mutable dir_entries[..],
-        @mutable dir_buckets[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        |logical_and_boolean_denotation|::LogicalKind::Conjunction,
-        @one_ch[..]
-    );
-    require_true(il_arity.status == |logical_and_boolean_denotation|::LOGICAL_ERR_ARITY);
-    let il_full: |logical_and_boolean_denotation|::LogicalInternResult = |bounded_denotation_core|::bdc_logical_table_intern_logical_into(
-        @mutable dir_key_pool[0u64..2u64],
-        @mutable dir_entries[..],
-        @mutable dir_buckets[..],
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        @mutable dir_counts,
-        |logical_and_boolean_denotation|::LogicalKind::Disjunction,
-        @pair_ch[..]
-    );
-    require_true(il_full.status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
+    let one_ch: [u32; 1] = [ia0.key];
+    require_true(run_bdc_intern_logical_dir(@mutable dir, 4u64, |logical_and_boolean_denotation|::LogicalKind::Conjunction, @one_ch[..]).status == |logical_and_boolean_denotation|::LOGICAL_ERR_ARITY);
+    require_true(run_bdc_intern_logical_dir(@mutable dir, 2u64, |logical_and_boolean_denotation|::LogicalKind::Disjunction, @pair_ch[..]).status == |logical_and_boolean_denotation|::LOGICAL_ERR_TABLE_FULL);
 
     // Term lookup & publication: miss -> publish -> hit -> idempotent republish -> conflicting/OOB fail closed.
-    require_true(!|bounded_denotation_core|::bdc_logical_table_get_term_slice(@dir_present[..], @dir_handles[..], logical_intern_result_3.key).found);
-    require_true(!|bounded_denotation_core|::bdc_logical_table_get_term_slice(@dir_present[..], @dir_handles[..], 99u32).found);
-    require_true(|bounded_denotation_core|::bdc_logical_table_publish_term_into(
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        logical_intern_result_3.key,
-        555u32
-    ));
-    require_true(|bounded_denotation_core|::bdc_logical_table_publish_term_into(
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        logical_intern_result_3.key,
-        555u32
-    ));
-    require_true(!|bounded_denotation_core|::bdc_logical_table_publish_term_into(
-        @mutable dir_present[..],
-        @mutable dir_handles[..],
-        logical_intern_result_3.key,
-        556u32
-    ));
-    require_true(!|bounded_denotation_core|::bdc_logical_table_publish_term_into(@mutable dir_present[..], @mutable dir_handles[..], 99u32, 555u32));
+    require_true(!|bounded_denotation_core|::bdc_logical_table_get_term_slice(@dir.present[..], @dir.handles[..], il0.key).found);
+    require_true(!|bounded_denotation_core|::bdc_logical_table_get_term_slice(@dir.present[..], @dir.handles[..], 99u32).found);
+    require_true(|bounded_denotation_core|::bdc_logical_table_publish_term_into(@mutable dir.present[..], @mutable dir.handles[..], il0.key, 555u32));
+    require_true(|bounded_denotation_core|::bdc_logical_table_publish_term_into(@mutable dir.present[..], @mutable dir.handles[..], il0.key, 555u32));
+    require_true(!|bounded_denotation_core|::bdc_logical_table_publish_term_into(@mutable dir.present[..], @mutable dir.handles[..], il0.key, 556u32));
+    require_true(!|bounded_denotation_core|::bdc_logical_table_publish_term_into(@mutable dir.present[..], @mutable dir.handles[..], 99u32, 555u32));
     let got_term: |logical_and_boolean_denotation|::LogicalTermLookup = |bounded_denotation_core|::bdc_logical_table_get_term_slice(
-        @dir_present[..],
-        @dir_handles[..],
-        logical_intern_result_3.key
+        @dir.present[..],
+        @dir.handles[..],
+        il0.key
     );
     require_true(got_term.found && got_term.term == 555u32);
 
@@ -1487,135 +1202,36 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     // 114: Const(decl 1 = 70-arg int_cmp : Two -> ... -> Two)
     // 115..185: 70 nested Pi(Two, prev) starting at 0 (Two); node 184 is the 70-arg Pi type
     // 185..255: 70 nested Apply(prev, TwoZero) starting at 114; node 254 is the saturated 70-arg neutral atom
-    mutable bnodes: [|logical_and_boolean_denotation|::BoolTermNode; 255] = zero_value::<[|logical_and_boolean_denotation|::BoolTermNode; 255]>();
-    bnodes[0u64] = |logical_and_boolean_denotation|::BoolTermNode {
-        tag: |logical_and_boolean_denotation|::BTERM_TWO,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    bnodes[1u64] = |logical_and_boolean_denotation|::BoolTermNode {
-        tag: |logical_and_boolean_denotation|::BTERM_TWO_ZERO,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    bnodes[2u64] = |logical_and_boolean_denotation|::BoolTermNode {
-        tag: |logical_and_boolean_denotation|::BTERM_TWO_ONE,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
-    bnodes[3u64] = |logical_and_boolean_denotation|::BoolTermNode {
-        tag: |logical_and_boolean_denotation|::BTERM_CONSTANT,
-        payload: 0u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
+    mutable bnodes: [|logical_and_boolean_denotation|::BoolTermNode; 255];
+    bnodes[0u64] = make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO, 0u32, 0u32, 0u32, 0u32, 0u32);
+    bnodes[1u64] = make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO_ZERO, 0u32, 0u32, 0u32, 0u32, 0u32);
+    bnodes[2u64] = make_bool_node(|logical_and_boolean_denotation|::BTERM_TWO_ONE, 0u32, 0u32, 0u32, 0u32, 0u32);
+    bnodes[3u64] = make_bool_node(|logical_and_boolean_denotation|::BTERM_CONSTANT, 0u32, 0u32, 0u32, 0u32, 0u32);
     init_not_chain(@mutable bnodes[..], 0u64);
     init_pi_wrap_atom(@mutable bnodes[..], 0u64);
-    bnodes[114u64] = |logical_and_boolean_denotation|::BoolTermNode {
-        tag: |logical_and_boolean_denotation|::BTERM_CONSTANT,
-        payload: 1u32,
-        c0: 0u32,
-        c1: 0u32,
-        c2: 0u32,
-        c3: 0u32
-    };
+    bnodes[114u64] = make_bool_node(|logical_and_boolean_denotation|::BTERM_CONSTANT, 1u32, 0u32, 0u32, 0u32, 0u32);
     init_pi_type_70(@mutable bnodes[..], 0u64);
     init_apply_spine_70(@mutable bnodes[..], 0u64);
 
     let bdecls: [|logical_and_boolean_denotation|::BoolDeclSpec; 2] = [
-        |logical_and_boolean_denotation|::BoolDeclSpec {
-            is_assumption: true,
-            is_int_cmp: false,
-            is_ieee_cmp: false,
-            is_bool_eq_def: false,
-            type_handle: 0u32,
-            body_handle: 0u32
-        },
-        |logical_and_boolean_denotation|::BoolDeclSpec {
-            is_assumption: false,
-            is_int_cmp: true,
-            is_ieee_cmp: false,
-            is_bool_eq_def: false,
-            type_handle: 184u32,
-            body_handle: 0u32
-        }
+        |logical_and_boolean_denotation|::BoolDeclSpec { is_assumption: true, .. },
+        |logical_and_boolean_denotation|::BoolDeclSpec { is_int_cmp: true, type_handle: 184u32, .. }
     ];
 
-    mutable cont_k: [u8; 64] = zero_value::<[u8; 64]>();
-    mutable cont_a: [u32; 64] = zero_value::<[u32; 64]>();
-    mutable cont_b: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable cont_scratch: BoolContScratch64;
     // 40-deep negation of TwoZero (node 43) succeeds with 64-entry continuation slice -> LiteralFalse.
-    let boolean_evaluation_result: |logical_and_boolean_denotation|::BooleanEvalResult = |bounded_denotation_core|::bdc_boolean_eval_into(
-        @bnodes[..],
-        @bdecls[..],
-        0u32,
-        43u32,
-        256u64,
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(
-        match boolean_evaluation_result.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::LiteralFalse -> true,
-            _ -> false
-        }
-    );
+    require_true(run_boolean_eval(@bnodes[..], @bdecls[..], 43u32, 256u64, 64u64, @mutable cont_scratch).kind == |logical_and_boolean_denotation|::BooleanEvalKind::LiteralFalse);
     // 39-deep negation of TwoZero (node 42) -> LiteralTrue.
-    let boolean_evaluation_result_2: |logical_and_boolean_denotation|::BooleanEvalResult = |bounded_denotation_core|::bdc_boolean_eval_into(
-        @bnodes[..],
-        @bdecls[..],
-        0u32,
-        42u32,
-        256u64,
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(
-        match boolean_evaluation_result_2.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::LiteralTrue -> true,
-            _ -> false
-        }
-    );
+    require_true(run_boolean_eval(@bnodes[..], @bdecls[..], 42u32, 256u64, 64u64, @mutable cont_scratch).kind == |logical_and_boolean_denotation|::BooleanEvalKind::LiteralTrue);
     // Undersized 16-entry continuation slice fails closed with Unsupported.
-    mutable short_k: [u8; 16] = zero_value::<[u8; 16]>();
-    mutable short_a: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable short_b: [u32; 16] = zero_value::<[u32; 16]>();
-    let ev_short: |logical_and_boolean_denotation|::BooleanEvalResult = |bounded_denotation_core|::bdc_boolean_eval_into(
-        @bnodes[..],
-        @bdecls[..],
-        0u32,
-        43u32,
-        256u64,
-        @mutable short_k[..],
-        @mutable short_a[..],
-        @mutable short_b[..]
-    );
-    require_true(
-        match ev_short.kind {
-            |logical_and_boolean_denotation|::BooleanEvalKind::Unsupported -> true,
-            _ -> false
-        }
-    );
+    require_true(run_boolean_eval(@bnodes[..], @bdecls[..], 43u32, 256u64, 16u64, @mutable cont_scratch).kind == |logical_and_boolean_denotation|::BooleanEvalKind::Unsupported);
 
     // 70-arg neutral atom (node 254) succeeds beyond the old 64-step unwind cap; partial 69-arg (node 253) fails closed.
     require_true(|logical_and_boolean_denotation|::neutral_atom_is_two(@bnodes[..], @bdecls[..], 0u32, 254u32));
     require_true(!|logical_and_boolean_denotation|::neutral_atom_is_two(@bnodes[..], @bdecls[..], 0u32, 253u32));
 
     // 70-deep Pi chain wrapping `a` (node 113) finds `a` (handle 3) with 80-entry search stack.
-    mutable search_stk: [u32; 80] = zero_value::<[u32; 80]>();
+    mutable search_stk: [u32; 80];
     let first_atom_result: |logical_and_boolean_denotation|::FirstAtomResult = |bounded_denotation_core|::bdc_first_boolean_atom_into(
         @bnodes[..],
         @bdecls[..],
@@ -1623,26 +1239,24 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         113u32,
         512u64,
         @mutable search_stk[..],
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
+        @mutable cont_scratch.cont_kind[..],
+        @mutable cont_scratch.cont_a[..],
+        @mutable cont_scratch.cont_b[..]
     );
     require_true(first_atom_result.found && first_atom_result.atom_handle == 3u32);
 
     // Empty search stack fails closed (`found == false`).
-    mutable empty_stk: [u32; 0] = [];
-    let fa_empty: |logical_and_boolean_denotation|::FirstAtomResult = |bounded_denotation_core|::bdc_first_boolean_atom_into(
+    require_true(!|bounded_denotation_core|::bdc_first_boolean_atom_into(
         @bnodes[..],
         @bdecls[..],
         0u32,
         113u32,
         512u64,
-        @mutable empty_stk[..],
-        @mutable cont_k[..],
-        @mutable cont_a[..],
-        @mutable cont_b[..]
-    );
-    require_true(!fa_empty.found);
+        @mutable search_stk[0u64..0u64],
+        @mutable cont_scratch.cont_kind[..],
+        @mutable cont_scratch.cont_a[..],
+        @mutable cont_scratch.cont_b[..]
+    ).found);
 
     machine init_wide_prop_dag(
         nodes: @mutable [|logical_and_boolean_denotation|::LogicalPropNode],
@@ -1654,16 +1268,11 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     {
         match index < 70u64 {
             true -> {
-                nodes[index] = |logical_and_boolean_denotation|::LogicalPropNode {
-                    node_kind: 0u8,
-                    atom_id: (100u64 + index) as u32,
-                    child_start: 0u32,
-                    child_count: 0u32
-                };
+                nodes[index] = make_prop_node(0u8, (100u64 + index) as u32, 0u32, 0u32);
                 edges[index] = index as u32;
                 init_wide_prop_dag(nodes, edges, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -1680,17 +1289,10 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     true -> 1u32,
                     false -> (3u64 + index) as u32
                 };
-                bnodes[4u64 + index] = |logical_and_boolean_denotation|::BoolTermNode {
-                    tag: |logical_and_boolean_denotation|::BTERM_CASE_TWO,
-                    payload: 0u32,
-                    c0: 0u32,
-                    c1: 2u32,
-                    c2: 1u32,
-                    c3: prev
-                };
+                bnodes[4u64 + index] = make_bool_node(|logical_and_boolean_denotation|::BTERM_CASE_TWO, 0u32, 0u32, 2u32, 1u32, prev);
                 init_not_chain(bnodes, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -1707,17 +1309,10 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     true -> 3u32,
                     false -> (43u64 + index) as u32
                 };
-                bnodes[44u64 + index] = |logical_and_boolean_denotation|::BoolTermNode {
-                    tag: |logical_and_boolean_denotation|::BTERM_PI,
-                    payload: 0u32,
-                    c0: 1u32,
-                    c1: prev,
-                    c2: 0u32,
-                    c3: 0u32
-                };
+                bnodes[44u64 + index] = make_bool_node(|logical_and_boolean_denotation|::BTERM_PI, 0u32, 1u32, prev, 0u32, 0u32);
                 init_pi_wrap_atom(bnodes, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -1734,17 +1329,10 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     true -> 0u32,
                     false -> (114u64 + index) as u32
                 };
-                bnodes[115u64 + index] = |logical_and_boolean_denotation|::BoolTermNode {
-                    tag: |logical_and_boolean_denotation|::BTERM_PI,
-                    payload: 0u32,
-                    c0: 0u32,
-                    c1: prev,
-                    c2: 0u32,
-                    c3: 0u32
-                };
+                bnodes[115u64 + index] = make_bool_node(|logical_and_boolean_denotation|::BTERM_PI, 0u32, 0u32, prev, 0u32, 0u32);
                 init_pi_type_70(bnodes, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
@@ -1761,17 +1349,10 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
                     true -> 114u32,
                     false -> (184u64 + index) as u32
                 };
-                bnodes[185u64 + index] = |logical_and_boolean_denotation|::BoolTermNode {
-                    tag: |logical_and_boolean_denotation|::BTERM_APPLY,
-                    payload: 0u32,
-                    c0: head,
-                    c1: 1u32,
-                    c2: 0u32,
-                    c3: 0u32
-                };
+                bnodes[185u64 + index] = make_bool_node(|logical_and_boolean_denotation|::BTERM_APPLY, 0u32, head, 1u32, 0u32, 0u32);
                 init_apply_spine_70(bnodes, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
@@ -1783,34 +1364,34 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
     // 1. FlatU64Set slices past FLAT_U64_TABLE_CAP=128 (150 distinct keys into non-power-of-two 300 buckets).
     mutable keys150: [u64; 150];
     mutable buckets300: [u64; 300];
-    let flat_u64_set_header: |fsts|::FlatU64SetHeader = fill_set_keys(
+    let hdr1: |flat_set_and_tier_scan|::FlatU64SetHeader = fill_set_keys(
         @mutable keys150[..],
         @mutable buckets300[..],
         |bounded_denotation_core|::bdc_flat_u64_set_header_empty(),
         0u64,
         16u64
     );
-    require_true(!flat_u64_set_header.spilled && flat_u64_set_header.len == 16u64);
+    require_true(!hdr1.spilled && hdr1.len == 16u64);
     // Negative twin: spilling on 17th key into undersized 8-slot buckets fails closed without mutating len/spilled.
     mutable tiny_b: [u64; 8];
-    let bad_spill: |fsts|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(
+    let bad_spill: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(
         @mutable keys150[..],
         @mutable tiny_b[..],
-        flat_u64_set_header,
+        hdr1,
         999999u64
     );
     require_true(!bad_spill.ok && !bad_spill.spilled && bad_spill.len == 16u64);
 
-    let flat_u64_set_header_2: |fsts|::FlatU64SetHeader = fill_set_keys(@mutable keys150[..], @mutable buckets300[..], flat_u64_set_header, 16u64, 150u64);
-    require_true(flat_u64_set_header_2.spilled && flat_u64_set_header_2.len == 150u64);
-    require_true(|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], flat_u64_set_header_2, 0u64));
-    require_true(|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], flat_u64_set_header_2, 14900u64));
-    require_true(!|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], flat_u64_set_header_2, 888888u64));
+    let hdr2: |flat_set_and_tier_scan|::FlatU64SetHeader = fill_set_keys(@mutable keys150[..], @mutable buckets300[..], hdr1, 16u64, 150u64);
+    require_true(hdr2.spilled && hdr2.len == 150u64);
+    require_true(|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], hdr2, 0u64));
+    require_true(|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], hdr2, 14900u64));
+    require_true(!|bounded_denotation_core|::bdc_flat_u64_set_contains_slices(@keys150[..], @buckets300[..], hdr2, 888888u64));
     // Negative twin: 151st distinct key fails closed at slice capacity.
-    let ovf_set: |fsts|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(
+    let ovf_set: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(
         @mutable keys150[..],
         @mutable buckets300[..],
-        flat_u64_set_header_2,
+        hdr2,
         777777u64
     );
     require_true(!ovf_set.ok && !ovf_set.inserted && ovf_set.len == 150u64);
@@ -1819,145 +1400,72 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
     // 140-node binary spine where each node i (0..138) has child_a = i + 1 and child_b = 139 (shared Div leaf),
     // and node 138 has Bitwise -> pushing both children at every step accumulates 140 stack frames (> 64!)
     // and visits all 140 distinct nodes (> 128!), resolving to DivBitwise.
-    mutable dag: [|fsts|::ProofDagNode; 140];
+    mutable dag: [|flat_set_and_tier_scan|::ProofDagNode; 140];
     init_dag_140(@mutable dag[..], 0u64);
-    mutable vis_keys: [u64; 140];
-    mutable vis_buckets: [u64; 280];
-    mutable stack160: [u64; 160];
+    mutable dag_scratch: DagScanScratch140;
 
     // Negative twin A: undersized 64-frame stack fails closed (`!res.ok`) instead of silently dropping children.
-    mutable header_fail_stack: |fsts|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
-    let dag_bad_stack: |fsts|::DagScanSliceResult = |bounded_denotation_core|::bdc_scan_proof_dag_tier_with_scratch(
-        @dag[..],
-        0u64,
-        @mutable vis_keys[..],
-        @mutable vis_buckets[..],
-        @mutable header_fail_stack,
-        @mutable stack160[0u64..64u64]
-    );
-    require_true(!dag_bad_stack.ok);
+    require_true(!run_bdc_dag_scan_140(@dag[..], 140u64, 64u64, @mutable dag_scratch).ok);
 
     // Negative twin B: undersized 128-entry visited set fails closed (`!res.ok`).
-    mutable header_fail_vis: |fsts|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
-    let dag_bad_vis: |fsts|::DagScanSliceResult = |bounded_denotation_core|::bdc_scan_proof_dag_tier_with_scratch(
-        @dag[..],
-        0u64,
-        @mutable vis_keys[0u64..128u64],
-        @mutable vis_buckets[..],
-        @mutable header_fail_vis,
-        @mutable stack160[..]
-    );
-    require_true(!dag_bad_vis.ok);
+    require_true(!run_bdc_dag_scan_140(@dag[..], 128u64, 160u64, @mutable dag_scratch).ok);
 
     // Positive: 140-node DAG succeeds cleanly past both legacy caps and resolves to DivBitwise.
-    mutable header_ok_dag: |fsts|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
-    let dag_ok: |fsts|::DagScanSliceResult = |bounded_denotation_core|::bdc_scan_proof_dag_tier_with_scratch(
-        @dag[..],
-        0u64,
-        @mutable vis_keys[..],
-        @mutable vis_buckets[..],
-        @mutable header_ok_dag,
-        @mutable stack160[..]
-    );
-    require_true(dag_ok.ok && dag_ok.visited_count == 140u64 && |fsts|::tier_eq(dag_ok.tier, |fsts|::IntegerTheoryTier::DivBitwise));
+    let dag_ok: |flat_set_and_tier_scan|::DagScanSliceResult = run_bdc_dag_scan_140(@dag[..], 140u64, 160u64, @mutable dag_scratch);
+    require_true(dag_ok.ok && dag_ok.visited_count == 140u64 && |flat_set_and_tier_scan|::tier_eq(
+        dag_ok.tier,
+        |flat_set_and_tier_scan|::IntegerTheoryTier::DivBitwise
+    ));
 
     // 3. IdentityGraph BFS past legacy 64-entry queue cap: 70-hop chain 0 <-> 1 <-> ... <-> 70.
-    mutable edges70: [|fsts|::IdentityEdge; 70];
+    mutable edges70: [|flat_set_and_tier_scan|::IdentityEdge; 70];
     init_edges_70(@mutable edges70[..], 0u64);
-    mutable q_node: [u32; 80];
-    mutable q_hops: [u64; 80];
-    mutable seen_k: [u64; 80];
-    mutable seen_b: [u64; 160];
-    mutable fail_k: [u64; 32];
-    mutable fail_b: [u64; 64];
-    mutable fail_header: |fsts|::FlatU64SetHeader = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
+    mutable bfs_scratch: IdentityBfsScratch80;
+    bfs_scratch.failed_header = |bounded_denotation_core|::bdc_flat_u64_set_header_empty();
 
     // Negative twin: legacy 64-entry queue truncates (`!res.ok`) and MUST NOT poison `failed_pairs`!
-    let bfs_trunc: |fsts|::PathSearchSliceResult = |bounded_denotation_core|::bdc_identity_graph_find_path_with_scratch(
-        @edges70[..],
-        1u32,
-        0u32,
-        70u32,
-        @mutable q_node[0u64..64u64],
-        @mutable q_hops[0u64..64u64],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
-    require_true(!bfs_trunc.ok && !bfs_trunc.found && fail_header.len == 0u64);
+    let bfs_trunc: |flat_set_and_tier_scan|::PathSearchSliceResult = run_bdc_identity_bfs_80(@edges70[..], 70u32, 64u64, @mutable bfs_scratch);
+    require_true(!bfs_trunc.ok && !bfs_trunc.found && bfs_scratch.failed_header.len == 0u64);
 
     // Positive: retrying the exact same pair (0 -> 70) with 80-entry queue succeeds in 70 hops (proving failed_pairs wasn't poisoned!).
-    let bfs_ok: |fsts|::PathSearchSliceResult = |bounded_denotation_core|::bdc_identity_graph_find_path_with_scratch(
-        @edges70[..],
-        1u32,
-        0u32,
-        70u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
+    let bfs_ok: |flat_set_and_tier_scan|::PathSearchSliceResult = run_bdc_identity_bfs_80(@edges70[..], 70u32, 80u64, @mutable bfs_scratch);
     require_true(bfs_ok.ok && bfs_ok.found && bfs_ok.hops == 70u64 && !bfs_ok.cached_failure);
 
     // True unreachable pair (0 -> 999) completes (`ok: true, found: false`) and caches the failure for second query.
-    let bfs_miss1: |fsts|::PathSearchSliceResult = |bounded_denotation_core|::bdc_identity_graph_find_path_with_scratch(
-        @edges70[..],
-        1u32,
-        0u32,
-        999u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
-    require_true(bfs_miss1.ok && !bfs_miss1.found && !bfs_miss1.cached_failure && fail_header.len == 1u64);
-    let bfs_miss2: |fsts|::PathSearchSliceResult = |bounded_denotation_core|::bdc_identity_graph_find_path_with_scratch(
-        @edges70[..],
-        1u32,
-        0u32,
-        999u32,
-        @mutable q_node[..],
-        @mutable q_hops[..],
-        @mutable seen_k[..],
-        @mutable seen_b[..],
-        @mutable fail_k[..],
-        @mutable fail_b[..],
-        @mutable fail_header
-    );
+    let bfs_miss1: |flat_set_and_tier_scan|::PathSearchSliceResult = run_bdc_identity_bfs_80(@edges70[..], 999u32, 80u64, @mutable bfs_scratch);
+    require_true(bfs_miss1.ok && !bfs_miss1.found && !bfs_miss1.cached_failure && bfs_scratch.failed_header.len == 1u64);
+    let bfs_miss2: |flat_set_and_tier_scan|::PathSearchSliceResult = run_bdc_identity_bfs_80(@edges70[..], 999u32, 80u64, @mutable bfs_scratch);
     require_true(bfs_miss2.ok && !bfs_miss2.found && bfs_miss2.cached_failure);
 
     machine fill_set_keys(
         keys: @mutable [u64],
         buckets: @mutable [u64],
-        hdr: |fsts|::FlatU64SetHeader,
+        hdr: |flat_set_and_tier_scan|::FlatU64SetHeader,
         step: u64,
         limit: u64
-    ) -> |fsts|::FlatU64SetHeader
+    ) -> |flat_set_and_tier_scan|::FlatU64SetHeader
         requires step <= limit && limit <= 150u64
         terminates by limit - step
         crashes? Trap
     {
-        let selected_outcome: |fsts|::FlatU64SetHeader = match step == limit {
+        let selected_outcome: |flat_set_and_tier_scan|::FlatU64SetHeader = match step == limit {
             true -> hdr,
             false -> {
-                let outcome: |fsts|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(keys, buckets, hdr, step * 100u64);
+                let outcome: |flat_set_and_tier_scan|::FlatU64InsertSliceResult = |bounded_denotation_core|::bdc_flat_u64_set_insert_slices(
+                    keys,
+                    buckets,
+                    hdr,
+                    step * 100u64
+                );
                 require_true(outcome.ok && outcome.inserted && outcome.len == step + 1u64);
-                fill_set_keys(keys, buckets, |fsts|::FlatU64SetHeader { len: outcome.len, spilled: outcome.spilled }, step + 1u64, limit)
+                fill_set_keys(keys, buckets, |flat_set_and_tier_scan|::FlatU64SetHeader { len: outcome.len, spilled: outcome.spilled }, step + 1u64, limit)
             }
         };
         selected_outcome
     }
 
     machine init_dag_140(
-        nodes: @mutable [|fsts|::ProofDagNode],
+        nodes: @mutable [|flat_set_and_tier_scan|::ProofDagNode],
         index: u64
     )
         requires nodes.length == 140u64 && index <= 140u64
@@ -1966,15 +1474,15 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         match index == 140u64 {
             true -> {},
             false -> {
-                let tier: |fsts|::IntegerTheoryTier = match index == 139u64 {
-                    true -> |fsts|::IntegerTheoryTier::Div,
+                let tier: |flat_set_and_tier_scan|::IntegerTheoryTier = match index == 139u64 {
+                    true -> |flat_set_and_tier_scan|::IntegerTheoryTier::Div,
                     false ->
                         match index == 138u64 {
-                            true -> |fsts|::IntegerTheoryTier::Bitwise,
-                            false -> |fsts|::IntegerTheoryTier::Core
+                            true -> |flat_set_and_tier_scan|::IntegerTheoryTier::Bitwise,
+                            false -> |flat_set_and_tier_scan|::IntegerTheoryTier::Core
                         }
                 };
-                nodes[index] = |fsts|::ProofDagNode {
+                nodes[index] = |flat_set_and_tier_scan|::ProofDagNode {
                     node_id: 1000u64 + index,
                     tier: tier,
                     child_a: 139u64,
@@ -1991,7 +1499,7 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
     }
 
     machine init_edges_70(
-        edges: @mutable [|fsts|::IdentityEdge],
+        edges: @mutable [|flat_set_and_tier_scan|::IdentityEdge],
         index: u64
     )
         requires edges.length == 70u64 && index <= 70u64
@@ -2000,7 +1508,7 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         match index == 70u64 {
             true -> {},
             false -> {
-                edges[index] = |fsts|::IdentityEdge { carrier: 1u32, from: index as u32, to: (index + 1u64) as u32 };
+                edges[index] = |flat_set_and_tier_scan|::IdentityEdge { carrier: 1u32, from: index as u32, to: (index + 1u64) as u32 };
                 init_edges_70(edges, index + 1u64)
             }
         };
@@ -2012,14 +1520,14 @@ public machine test_math_remainder_zero_denotation_and_tier()
     crashes? Trap
 {
     // Required theory tier for IntegerMathRemainderZero is Standard.
-    require_true(|fsts|::tier_eq(|bounded_denotation_core|::bdc_math_remainder_zero_required_tier(), |fsts|::IntegerTheoryTier::Standard));
+    require_true(|flat_set_and_tier_scan|::tier_eq(
+        |bounded_denotation_core|::bdc_math_remainder_zero_required_tier(),
+        |flat_set_and_tier_scan|::IntegerTheoryTier::Standard
+    ));
 
     // Polynomial: base + idx * 16 (carrier 1 = address, carrier 2 = u64).
     let coeffs_aligned: [i64; 2] = [1i64, 16i64];
-    let var_starts: [u32; 2] = [0u32, 1u32];
     let var_counts: [u32; 2] = [1u32, 1u32];
-    let var_types: [u32; 2] = [1u32, 2u32];
-    let var_ids: [u32; 2] = [1u32, 2u32];
 
     // 1. Positive: `base % 8 == 0` -> `(base + idx * 16) % 8 == 0` (exact divisor, left-zero orientation).
     mutable known_8_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 8];
@@ -2034,17 +1542,7 @@ public machine test_math_remainder_zero_denotation_and_tier()
         20u32
     );
     require_true(rec_exact.ok && !rec_exact.needs_refinement && rec_exact.divisor_quotient == 1i64 && rec_exact.rem_zero_lemma == |bounds_and_multiple_remainder|::REM_ZERO_LEMMA_POS);
-    let plan_8: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = |bounded_denotation_core|::bdc_plan_math_remainder_zero_evidence(
-        8i64,
-        false,
-        true,
-        @coeffs_aligned[..],
-        @var_starts[..],
-        @var_counts[..],
-        @var_types[..],
-        @var_ids[..],
-        @known_8
-    );
+    let plan_8: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = plan_aligned_rem(8i64, false, true, @coeffs_aligned[..], @var_counts[..], @known_8);
     require_true(plan_8.ok && plan_8.rem_zero_lemma == |bounds_and_multiple_remainder|::REM_ZERO_LEMMA_POS && !plan_8.needs_divisor_cong_right
         && plan_8.needs_symmetry);
 
@@ -2061,15 +1559,12 @@ public machine test_math_remainder_zero_denotation_and_tier()
         20u32
     );
     require_true(rec_ref.ok && rec_ref.needs_refinement && rec_ref.divisor_quotient == -2i64 && rec_ref.rem_zero_lemma == |bounds_and_multiple_remainder|::REM_ZERO_LEMMA_NEG);
-    let plan_neg4: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = |bounded_denotation_core|::bdc_plan_math_remainder_zero_evidence(
+    let plan_neg4: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = plan_aligned_rem(
         -4i64,
         true,
         false,
         @coeffs_aligned[..],
-        @var_starts[..],
         @var_counts[..],
-        @var_types[..],
-        @var_ids[..],
         @known_neg4
     );
     require_true(plan_neg4.ok && plan_neg4.rem_zero_lemma == |bounds_and_multiple_remainder|::REM_ZERO_LEMMA_NEG && plan_neg4.needs_divisor_cong_right
@@ -2078,15 +1573,12 @@ public machine test_math_remainder_zero_denotation_and_tier()
     // 3. Negative twin: non-multiple `(base + 3) % 8 == 0` rejects.
     let coeffs_unaligned: [i64; 2] = [1i64, 3i64];
     let counts_unaligned: [u32; 2] = [1u32, 0u32];
-    let plan_bad: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = |bounded_denotation_core|::bdc_plan_math_remainder_zero_evidence(
+    let plan_bad: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = plan_aligned_rem(
         8i64,
         false,
         false,
         @coeffs_unaligned[..],
-        @var_starts[..],
         @counts_unaligned[..],
-        @var_types[..],
-        @var_ids[..],
         @known_8
     );
     require_true(!plan_bad.ok && plan_bad.rem_zero_lemma == |bounds_and_multiple_remainder|::REM_ZERO_LEMMA_INVALID);
@@ -2096,18 +1588,31 @@ public machine test_math_remainder_zero_denotation_and_tier()
     require_true(!|bounded_denotation_core|::bdc_plan_divisor_refinement(8i64, 0i64).ok);
     require_true(!|bounded_denotation_core|::bdc_plan_divisor_refinement(0i64, 8i64).ok);
     require_true(!|bounded_denotation_core|::bdc_plan_divisor_refinement(-9223372036854775807i64 - 1i64, -1i64).ok);
-    let plan_zero_mod: |bounds_and_multiple_remainder|::MathRemainderEvidencePlan = |bounded_denotation_core|::bdc_plan_math_remainder_zero_evidence(
-        0i64,
-        false,
-        false,
-        @coeffs_aligned[..],
-        @var_starts[..],
-        @var_counts[..],
-        @var_types[..],
-        @var_ids[..],
-        @known_8
-    );
-    require_true(!plan_zero_mod.ok);
+    require_true(!plan_aligned_rem(0i64, false, false, @coeffs_aligned[..], @var_counts[..], @known_8).ok);
+
+    machine plan_aligned_rem(
+        goal_divisor: i64,
+        has_divisor_eq_slot: bool8,
+        zero_on_left: bool8,
+        coeffs: @[i64],
+        counts: @[u32],
+        known: @|bounds_and_multiple_remainder|::KnownDivisible
+    ) -> |bounds_and_multiple_remainder|::MathRemainderEvidencePlan {
+        let var_starts: [u32; 2] = [0u32, 1u32];
+        let var_types: [u32; 2] = [1u32, 2u32];
+        let var_ids: [u32; 2] = [1u32, 2u32];
+        |bounded_denotation_core|::bdc_plan_math_remainder_zero_evidence(
+            goal_divisor,
+            has_divisor_eq_slot,
+            zero_on_left,
+            coeffs,
+            @var_starts[..],
+            counts,
+            @var_types[..],
+            @var_ids[..],
+            known
+        )
+    }
 }
 
 machine register_many_subjects_loop(
@@ -2191,15 +1696,7 @@ public machine test_unbounded_data_subjects_and_known_divisible_past_legacy_caps
         @mutable tiny_subj[..]
     );
     require_true(register_many_subjects_loop(@mutable tiny_tables, 0u64, 2u64, 10u32));
-    let overflow_subj: |vocabulary_and_data_subjects|::RegisterDataSubjectResult = |vocabulary_and_data_subjects|::data_tables_register_subject(
-        @mutable tiny_tables,
-        3u32,
-        1000u32,
-        7000u64,
-        2u32,
-        50u32
-    );
-    require_true(overflow_subj.status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_TABLE_FULL);
+    require_true(|vocabulary_and_data_subjects|::data_tables_register_subject(@mutable tiny_tables, 3u32, 1000u32, 7000u64, 2u32, 50u32).status == |vocabulary_and_data_subjects|::DATA_SUBJECT_ERR_TABLE_FULL);
 
     // Positive twin: 40 KnownDivisible entries (> legacy 32).
     mutable kd_entries: [|bounds_and_multiple_remainder|::KnownDivisibleEntry; 48];
