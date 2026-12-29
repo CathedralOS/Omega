@@ -10,9 +10,9 @@ use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as seal
 use tables/owner_rows.omg;
 use tables/source_tables.omg;
 use tables/indices.omg;
-use tables/module_path_and_scope_index.omg as mpsi;
-use source_selection.omg as ssel;
-use storage.omg as stor;
+use tables/module_path_and_scope_index.omg as module_path_index;
+use source_selection.omg;
+use storage.omg;
 use symbol_table.omg;
 
 public data SymbolTableBufs {
@@ -59,7 +59,7 @@ machine require_true(
 {
     transition ok {
         true -> pass(),
-        _ -> fail()
+        false -> fail()
     }
 
     machine pass() {
@@ -72,6 +72,78 @@ machine require_true(
     }
 }
 
+machine create_resolved_table_raw(
+) -> |side|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |side|::ResolvedSyntaxSideTableCreateOutcome = |side|::resolved_syntax_side_table_create();
+    transition outcome {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved
+    }
+}
+
+machine create_resolved_table(
+) -> |side|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable table: |side|::ResolvedSyntaxSideTable = create_resolved_table_raw();
+    |side|::init_side_table(@mutable table);
+    move table
+}
+
+machine create_name_pool(
+) -> |side|::NamePool
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |side|::NamePoolCreateOutcome = |side|::name_pool_create();
+    transition outcome {
+        |side|::NamePoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::NamePoolCreateOutcome::Ok { pool } -> move pool
+    }
+}
+
+machine require_toolchain_owner_first_byte(
+    owner: |side|::FileOwner
+) -> u8
+    crashes? Trap
+{
+    transition owner {
+        |side|::FileOwner::Toolchain { revision } -> revision[0],
+        |side|::FileOwner::Package { .. } -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_owned_entry(
+    rows: @mutable [|owner_rows|::OwnedEntry],
+    count: u64,
+    arena_index: u32,
+    generation: u32,
+    label: u32
+) -> u64
+    crashes? Trap
+{
+    let result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
+        rows,
+        count,
+        |owner_rows|::OwnedEntry {
+            owner: |owner_rows|::OwnerKey { arena_index: arena_index, generation: generation },
+            label: label
+        }
+    );
+    require_true(result.ok);
+    result.next_len
+}
+
 public machine test_owner_sorted_rows_push_and_queries(
     bufs: @mutable SymbolTableBufs
 )
@@ -80,66 +152,19 @@ public machine test_owner_sorted_rows_push_and_queries(
     crashes? Trap
 {
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
-    let first_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        0u64,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 3u32, generation: 1u32 },
-            label: 0u32
-        }
-    );
-    require_true(first_osr_push_slice_result.ok);
-    let second_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        first_osr_push_slice_result.next_len,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 1u32, generation: 1u32 },
-            label: 1u32
-        }
-    );
-    require_true(second_osr_push_slice_result.ok);
-    let third_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        second_osr_push_slice_result.next_len,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 3u32, generation: 1u32 },
-            label: 2u32
-        }
-    );
-    require_true(third_osr_push_slice_result.ok);
-    let fourth_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        third_osr_push_slice_result.next_len,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 2u32, generation: 1u32 },
-            label: 3u32
-        }
-    );
-    require_true(fourth_osr_push_slice_result.ok);
-    let fifth_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        fourth_osr_push_slice_result.next_len,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 1u32, generation: 1u32 },
-            label: 4u32
-        }
-    );
-    require_true(fifth_osr_push_slice_result.ok);
-    let sixth_osr_push_slice_result: |owner_rows|::OsrPushSliceResult = |owner_rows|::osr_push_slice(
-        @mutable bufs.osr_rows[..],
-        fifth_osr_push_slice_result.next_len,
-        |owner_rows|::OwnedEntry {
-            owner: |owner_rows|::OwnerKey { arena_index: 5u32, generation: 1u32 },
-            label: 5u32
-        }
-    );
-    require_true(sixth_osr_push_slice_result.ok && sixth_osr_push_slice_result.next_len == 6u64);
-    require_true(|owner_rows|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], sixth_osr_push_slice_result.next_len));
+    let count_1: u64 = push_owned_entry(@mutable bufs.osr_rows[..], 0u64, 3u32, 1u32, 0u32);
+    let count_2: u64 = push_owned_entry(@mutable bufs.osr_rows[..], count_1, 1u32, 1u32, 1u32);
+    let count_3: u64 = push_owned_entry(@mutable bufs.osr_rows[..], count_2, 3u32, 1u32, 2u32);
+    let count_4: u64 = push_owned_entry(@mutable bufs.osr_rows[..], count_3, 2u32, 1u32, 3u32);
+    let count_5: u64 = push_owned_entry(@mutable bufs.osr_rows[..], count_4, 1u32, 1u32, 4u32);
+    let count_6: u64 = push_owned_entry(@mutable bufs.osr_rows[..], count_5, 5u32, 1u32, 5u32);
+    require_true(count_6 == 6u64);
+    require_true(|owner_rows|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], count_6));
 
     // Owner 1 has 2 rows in exact insertion order [1, 4].
     let second_value: |owner_rows|::OwnerRange = |owner_rows|::osr_positions_owned_by_slice(
         @bufs.osr_rows[..],
-        sixth_osr_push_slice_result.next_len,
+        count_6,
         |owner_rows|::OwnerKey { arena_index: 1u32, generation: 1u32 }
     );
     require_true(second_value.start == 0u64 && second_value.end == 2u64);
@@ -148,7 +173,7 @@ public machine test_owner_sorted_rows_push_and_queries(
     // Owner 2 has 1 row [3] (hits single-row fast path).
     let r2: |owner_rows|::OwnerRange = |owner_rows|::osr_positions_owned_by_slice(
         @bufs.osr_rows[..],
-        sixth_osr_push_slice_result.next_len,
+        count_6,
         |owner_rows|::OwnerKey { arena_index: 2u32, generation: 1u32 }
     );
     require_true(r2.start == 2u64 && r2.end == 3u64);
@@ -157,7 +182,7 @@ public machine test_owner_sorted_rows_push_and_queries(
     // Owner 3 has 2 rows [0, 2].
     let third_owner_range: |owner_rows|::OwnerRange = |owner_rows|::osr_positions_owned_by_slice(
         @bufs.osr_rows[..],
-        sixth_osr_push_slice_result.next_len,
+        count_6,
         |owner_rows|::OwnerKey { arena_index: 3u32, generation: 1u32 }
     );
     require_true(third_owner_range.start == 3u64 && third_owner_range.end == 5u64);
@@ -166,12 +191,12 @@ public machine test_owner_sorted_rows_push_and_queries(
     // Negative twin: absent owner returns empty range; corrupted order fails validation.
     let fourth_owner_range: |owner_rows|::OwnerRange = |owner_rows|::osr_positions_owned_by_slice(
         @bufs.osr_rows[..],
-        sixth_osr_push_slice_result.next_len,
+        count_6,
         |owner_rows|::OwnerKey { arena_index: 4u32, generation: 1u32 }
     );
     require_true(fourth_owner_range.start == fourth_owner_range.end);
     bufs.osr_rows[0u64].owner.arena_index = 99u32;
-    require_true(!|owner_rows|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], sixth_osr_push_slice_result.next_len));
+    require_true(!|owner_rows|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], count_6));
 }
 
 public machine test_semantic_domains_and_service_reach_rows(
@@ -322,60 +347,53 @@ public machine test_name_slots_and_bytes_grow_independently(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::name_pool_create() {
-        |side|::NamePoolCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::NamePoolCreateOutcome::Ok { pool as names_init } -> {
-            mutable names: |side|::NamePool = move names_init;
-            // A pool with the builtin function roster must still admit the last
-            // source name in the original 1,536-name, 20 KiB budget.
-            names.count = 126 + 1535;
-            names.byte_len = 2336 + 20476;
-            names.indexed_count = names.count;
-            names.indexed_byte_len = names.byte_len;
-            names.epoch = 1;
-            let source_id: u32 = |side|::intern_name(@mutable names, "tail");
-            require_true(source_id == 126 + 1536 && names.byte_len == 2336 + 20480);
-            require_true(|side|::name_equals(@names, source_id, "tail"));
+    mutable names: |side|::NamePool = create_name_pool();
+    // A pool with the builtin function roster must still admit the last
+    // source name in the original 1,536-name, 20 KiB budget.
+    names.count = 126 + 1535;
+    names.byte_len = 2336 + 20476;
+    names.indexed_count = names.count;
+    names.indexed_byte_len = names.byte_len;
+    names.epoch = 1;
+    let source_id: u32 = |side|::intern_name(@mutable names, "tail");
+    require_true(source_id == 126 + 1536 && names.byte_len == 2336 + 20480);
+    require_true(|side|::name_equals(@names, source_id, "tail"));
 
-            // ProcessExit is indexed after the Build vocabulary and its imports.
-            // A long spelling in the entry file pushed return_code across 24 KiB.
-            |side|::name_pool_clear(@mutable names);
-            names.byte_len = 24570;
-            let parameter: u32 = |side|::intern_name(@mutable names, "return_code");
-            let following: u32 = |side|::intern_name(@mutable names, "entry_start");
-            require_true(parameter == 1 && following == 2);
-            require_true(|side|::name_equals(@names, parameter, "return_code"));
-            require_true(|side|::lookup_name_id(@names, "entry_start") == following);
-            require_true(|side|::intern_name(@mutable names, "return_code") == parameter);
+    // ProcessExit is indexed after the Build vocabulary and its imports.
+    // A long spelling in the entry file pushed return_code across 24 KiB.
+    |side|::name_pool_clear(@mutable names);
+    names.byte_len = 24570;
+    let parameter: u32 = |side|::intern_name(@mutable names, "return_code");
+    let following: u32 = |side|::intern_name(@mutable names, "entry_start");
+    require_true(parameter == 1 && following == 2);
+    require_true(|side|::name_equals(@names, parameter, "return_code"));
+    require_true(|side|::lookup_name_id(@names, "entry_start") == following);
+    require_true(|side|::intern_name(@mutable names, "return_code") == parameter);
 
-            // The system Build exhausted 1,792 slots at the imported firmware
-            // table domain. Also cross the old byte ceiling with its leaf name.
-            |side|::name_pool_clear(@mutable names);
-            names.count = 1792;
-            names.byte_len = 31743;
-            names.indexed_count = names.count;
-            names.indexed_byte_len = names.byte_len;
-            names.epoch = 1;
-            let domain_name: @[u8] = "EfiBootServicesFirmwareTable";
-            let firmware: u32 = |side|::intern_name(@mutable names, domain_name);
-            require_true(firmware == 1793 && |side|::name_equals(@names, firmware, domain_name));
-            require_true(|side|::intern_name(@mutable names, domain_name) == firmware);
-            require_true(names.count == firmware && names.byte_len as u64 == 31743 + domain_name.length);
+    // The system Build exhausted 1,792 slots at the imported firmware
+    // table domain. Also cross the old byte ceiling with its leaf name.
+    |side|::name_pool_clear(@mutable names);
+    names.count = 1792;
+    names.byte_len = 31743;
+    names.indexed_count = names.count;
+    names.indexed_byte_len = names.byte_len;
+    names.epoch = 1;
+    let domain_name: @[u8] = "EfiBootServicesFirmwareTable";
+    let firmware: u32 = |side|::intern_name(@mutable names, domain_name);
+    require_true(firmware == 1793 && |side|::name_equals(@names, firmware, domain_name));
+    require_true(|side|::intern_name(@mutable names, domain_name) == firmware);
+    require_true(names.count == firmware && names.byte_len as u64 == 31743 + domain_name.length);
 
-            |side|::name_pool_clear(@mutable names);
-            names.byte_len = 4194302;
-            require_true(|side|::intern_name(@mutable names, "abcd") == 1);
-            require_true(names.byte_len == 4194306 && names.count == 1);
-            require_true(|side|::intern_name(@mutable names, "abcd") == 1);
-            names.byte_len = 4294967295;
-            names.indexed_byte_len = names.byte_len;
-            require_true(|side|::intern_name(@mutable names, "c") == 0);
-            require_true(names.failure.table in |side|::CapacityTable::NameBytes && names.failure.requested == 4294967296u64);
-            |side|::name_pool_release(move names);
-        }
-    };
+    |side|::name_pool_clear(@mutable names);
+    names.byte_len = 4194302;
+    require_true(|side|::intern_name(@mutable names, "abcd") == 1);
+    require_true(names.byte_len == 4194306 && names.count == 1);
+    require_true(|side|::intern_name(@mutable names, "abcd") == 1);
+    names.byte_len = 4294967295;
+    names.indexed_byte_len = names.byte_len;
+    require_true(|side|::intern_name(@mutable names, "c") == 0);
+    require_true(names.failure.table in |side|::CapacityTable::NameBytes && names.failure.requested == 4294967296u64);
+    |side|::name_pool_release(move names);
 }
 
 // A wrapped epoch reuses stamp values, so every old row must be gone.
@@ -386,46 +404,38 @@ public machine test_symbol_index_epochs_wrap_to_empty_columns(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            |side|::init_side_table(@mutable symbols);
-            let name_buckets: u64 = symbols.names.buckets.length;
-            let symbol_buckets: u64 = symbols.parent_name_first.length;
-            let child_length: u64 = symbols.parent_child_first.length;
-            let stale: u64 = 18446744073709551615u64;
-            |side|::name_buckets_set(@mutable symbols.names, 0, stale);
-            |side|::name_buckets_set(@mutable symbols.names, name_buckets -| 1, stale);
-            |side|::parent_name_first_set(@mutable symbols, 0, stale);
-            |side|::parent_name_first_set(@mutable symbols, symbol_buckets -| 1, stale);
-            |side|::parent_decl_kind_first_set(@mutable symbols, 0, stale);
-            |side|::parent_decl_kind_first_set(@mutable symbols, symbol_buckets -| 1, stale);
-            |side|::parent_child_first_set(@mutable symbols, 0, stale);
-            |side|::parent_child_first_set(@mutable symbols, child_length -| 1, stale);
-            symbols.names.epoch = 65535;
-            symbols.symbol_epoch = 65535;
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    let name_buckets: u64 = symbols.names.buckets.length;
+    let symbol_buckets: u64 = symbols.parent_name_first.length;
+    let child_length: u64 = symbols.parent_child_first.length;
+    let stale: u64 = 18446744073709551615u64;
+    |side|::name_buckets_set(@mutable symbols.names, 0, stale);
+    |side|::name_buckets_set(@mutable symbols.names, name_buckets -| 1, stale);
+    |side|::parent_name_first_set(@mutable symbols, 0, stale);
+    |side|::parent_name_first_set(@mutable symbols, symbol_buckets -| 1, stale);
+    |side|::parent_decl_kind_first_set(@mutable symbols, 0, stale);
+    |side|::parent_decl_kind_first_set(@mutable symbols, symbol_buckets -| 1, stale);
+    |side|::parent_child_first_set(@mutable symbols, 0, stale);
+    |side|::parent_child_first_set(@mutable symbols, child_length -| 1, stale);
+    symbols.names.epoch = 65535;
+    symbols.symbol_epoch = 65535;
 
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::is_ok(@symbols));
-            require_true(symbols.names.epoch == 1 && symbols.symbol_epoch == 1);
-            require_true(symbols.parent_name_first.length == symbol_buckets);
-            require_true(symbols.parent_decl_kind_first.length == symbol_buckets);
-            require_true(symbols.parent_child_first.length == child_length);
-            require_true(|side|::name_buckets_get(@symbols.names, 0) != stale && |side|::name_buckets_get(@symbols.names, name_buckets -| 1) != stale);
-            require_true(|side|::parent_name_first_get(@symbols, 0) != stale && |side|::parent_name_first_get(@symbols, symbol_buckets -| 1) != stale);
-            require_true(|side|::parent_decl_kind_first_get(@symbols, 0) != stale && |side|::parent_decl_kind_first_get(@symbols, symbol_buckets -| 1) != stale);
-            require_true(|side|::parent_child_first_get(@symbols, 0) != stale && |side|::parent_child_first_get(@symbols, child_length -| 1) == 0);
-            let bool_name: u32 = |side|::lookup_name_id(@symbols.names, "bool");
-            require_true(bool_name != 0);
-            require_true(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, bool_name, |side|::KIND_BUILTIN_TYPE) != |side|::SYMBOL_NONE);
-            let name_id: u32 = |side|::intern_name(@mutable symbols.names, "after_wrap");
-            require_true(name_id != 0 && |side|::lookup_name_id(@symbols.names, "after_wrap") == name_id);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::is_ok(@symbols));
+    require_true(symbols.names.epoch == 1 && symbols.symbol_epoch == 1);
+    require_true(symbols.parent_name_first.length == symbol_buckets);
+    require_true(symbols.parent_decl_kind_first.length == symbol_buckets);
+    require_true(symbols.parent_child_first.length == child_length);
+    require_true(|side|::name_buckets_get(@symbols.names, 0) != stale && |side|::name_buckets_get(@symbols.names, name_buckets -| 1) != stale);
+    require_true(|side|::parent_name_first_get(@symbols, 0) != stale && |side|::parent_name_first_get(@symbols, symbol_buckets -| 1) != stale);
+    require_true(|side|::parent_decl_kind_first_get(@symbols, 0) != stale && |side|::parent_decl_kind_first_get(@symbols, symbol_buckets -| 1) != stale);
+    require_true(|side|::parent_child_first_get(@symbols, 0) != stale && |side|::parent_child_first_get(@symbols, child_length -| 1) == 0);
+    let bool_name: u32 = |side|::lookup_name_id(@symbols.names, "bool");
+    require_true(bool_name != 0);
+    require_true(|side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, bool_name, |side|::KIND_BUILTIN_TYPE) != |side|::SYMBOL_NONE);
+    let name_id: u32 = |side|::intern_name(@mutable symbols.names, "after_wrap");
+    require_true(name_id != 0 && |side|::lookup_name_id(@symbols.names, "after_wrap") == name_id);
+    |side|::resolved_syntax_side_table_release(move symbols);
 }
 
 // Re-indexing file aliases must clear `first_file_alias` in place without
@@ -438,39 +448,31 @@ public machine test_sync_symbol_index_preserves_and_reindexes_file_aliases(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::ensure_file_alias_len(@mutable symbols, 3u64));
-            |side|::file_aliases_set(@mutable symbols, 0u64, |side|::FileAlias { importer: 0u64, name: 11u32, scope: 101u32,.. });
-            |side|::file_aliases_set(@mutable symbols, 1u64, |side|::FileAlias { importer: 3u64, name: 12u32, scope: 102u32,.. });
-            |side|::file_aliases_set(@mutable symbols, 2u64, |side|::FileAlias { importer: 0u64, name: 13u32, scope: 103u32,.. });
-            symbols.file_alias_count = 3u64;
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    require_true(|side|::ensure_file_alias_len(@mutable symbols, 3u64));
+    |side|::file_aliases_set(@mutable symbols, 0u64, |side|::FileAlias { importer: 0u64, name: 11u32, scope: 101u32,.. });
+    |side|::file_aliases_set(@mutable symbols, 1u64, |side|::FileAlias { importer: 3u64, name: 12u32, scope: 102u32,.. });
+    |side|::file_aliases_set(@mutable symbols, 2u64, |side|::FileAlias { importer: 0u64, name: 13u32, scope: 103u32,.. });
+    symbols.file_alias_count = 3u64;
 
-            |side|::sync_symbol_index(@mutable symbols);
-            require_true(symbols.first_file_alias.length >= 4u64);
-            require_true(symbols.indexed_file_alias_count == 3u64);
-            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
-            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 3u32);
-            require_true(|side|::next_file_alias_get(@symbols, 2u64) == 0u32);
-            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 2u32);
-            require_true(|side|::first_file_alias_get(@symbols, 1u64) == 0u32);
+    |side|::sync_symbol_index(@mutable symbols);
+    require_true(symbols.first_file_alias.length >= 4u64);
+    require_true(symbols.indexed_file_alias_count == 3u64);
+    require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
+    require_true(|side|::next_file_alias_get(@symbols, 0u64) == 3u32);
+    require_true(|side|::next_file_alias_get(@symbols, 2u64) == 0u32);
+    require_true(|side|::first_file_alias_get(@symbols, 3u64) == 2u32);
+    require_true(|side|::first_file_alias_get(@symbols, 1u64) == 0u32);
 
-            // Negative twin: shrinking `file_alias_count` clears stale bucket 3.
-            symbols.file_alias_count = 1u64;
-            |side|::sync_symbol_index(@mutable symbols);
-            require_true(symbols.first_file_alias.length >= 4u64);
-            require_true(symbols.indexed_file_alias_count == 1u64);
-            require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
-            require_true(|side|::next_file_alias_get(@symbols, 0u64) == 0u32);
-            require_true(|side|::first_file_alias_get(@symbols, 3u64) == 0u32);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+    // Negative twin: shrinking `file_alias_count` clears stale bucket 3.
+    symbols.file_alias_count = 1u64;
+    |side|::sync_symbol_index(@mutable symbols);
+    require_true(symbols.first_file_alias.length >= 4u64);
+    require_true(symbols.indexed_file_alias_count == 1u64);
+    require_true(|side|::first_file_alias_get(@symbols, 0u64) == 1u32);
+    require_true(|side|::next_file_alias_get(@symbols, 0u64) == 0u32);
+    require_true(|side|::first_file_alias_get(@symbols, 3u64) == 0u32);
+    |side|::resolved_syntax_side_table_release(move symbols);
 }
 
 // A page's extents bound only the next reset. The planted rows past them show
@@ -482,99 +484,92 @@ public machine test_resolved_reset_clears_the_active_page(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            let last: u64 = 131072u64 - 1;
-            let rows: |side|::SyntaxRows = |side|::SyntaxRows {
-                static_arguments: 2,
-                type_references: 3,
-                statements: 4,
-                facts: 5
-            };
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
-            require_true(|side|::ensure_static_sym_len(@mutable symbols, 3u64));
-            require_true(|side|::ensure_type_sym_len(@mutable symbols, 4u64));
-            require_true(|side|::ensure_local_sym_len(@mutable symbols, 5u64));
-            require_true(|side|::ensure_fact_len(@mutable symbols, 6u64));
-            |side|::begin_page(@mutable symbols, 3, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::expr_syms_set(@mutable symbols, 2, 7);
-            |side|::expr_syms_set(@mutable symbols, 3, 7);
-            |side|::static_syms_set(@mutable symbols, 1, 7);
-            |side|::static_syms_set(@mutable symbols, 2, 7);
-            |side|::fact_syms_set(@mutable symbols, 4, 7);
-            |side|::fact_syms_set(@mutable symbols, 5, 7);
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::expr_syms_get(@symbols, 2) == 0 && |side|::static_syms_get(@symbols, 1) == 0 && |side|::fact_syms_get(@symbols, 4) == 0);
-            require_true(|side|::expr_syms_get(@symbols, 3) == 7 && |side|::static_syms_get(@symbols, 2) == 7 && |side|::fact_syms_get(@symbols, 5) == 7);
-
-            // No page was started, so this reset clears every row.
-            |side|::expr_syms_set(@mutable symbols, last, 7);
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::expr_syms_get(@symbols, 3) == 0 && |side|::expr_syms_get(@symbols, last) == 0 && |side|::static_syms_get(@symbols, 2) == 0
-                && |side|::fact_syms_get(@symbols, 5) == 0);
-
-            // A bulk restore can write past the last setter. Both kinds of
-            // write must disappear even if a page ends before resolution.
-            |side|::begin_page(@mutable symbols, 0, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::type_syms_set(@mutable symbols, 0, 7);
-            let restored: [u32; 3] = [7, 0, 11];
-            require_true(|slice|::copy_range::<u32>(@restored[..], |side|::type_syms_mut_slice(@mutable symbols), 0, 0, 3));
-            require_true(|side|::type_syms_get(@symbols, 2) == 11);
-            |side|::scalar_guarantee_owner_set(@mutable symbols, 4, 9);
-            |side|::clear_syntax(@mutable symbols);
-            require_true(|side|::type_syms_get(@symbols, 0) == 0 && |side|::type_syms_get(@symbols, 2) == 0);
-            require_true(|side|::scalar_guarantee_owner_get(@symbols, 4) == 0);
-
-            // A restored slice can extend past the last individual write.
-            // Check each column and the untouched row just outside the page.
-            require_true(|side|::ensure_expr_len(@mutable symbols, 14u64));
-            |side|::begin_page(@mutable symbols, 13, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::expr_syms_set(@mutable symbols, 0, 7);
-            require_true(|slice|::copy_range::<u32>(@restored[..], |side|::expr_syms_mut_slice(@mutable symbols), 0, 10, 3));
-            |side|::result_owner_set(@mutable symbols, 7, 9);
-            |side|::result_owner_set(@mutable symbols, 13, 11);
-            |side|::call_routes_set(@mutable symbols, 4, |side|::CallRoute { kind: |side|::CALL_PRODUCT, operation: 1 });
-            require_true(|side|::expr_syms_get(@symbols, 12) == 11 && |side|::call_routes_get(@symbols, 4).operation == 1);
-            |side|::clear_expressions(@mutable symbols);
-            require_true(|side|::expr_syms_get(@symbols, 0) == 0 && |side|::expr_syms_get(@symbols, 12) == 0);
-            require_true(|side|::result_owner_get(@symbols, 7) == 0 && |side|::result_owner_get(@symbols, 13) == 11);
-            let route: |side|::CallRoute = |side|::call_routes_get(@symbols, 4);
-            require_true(route.kind == |side|::CALL_ORDINARY && route.operation == 0);
-            |side|::clear_expressions(@mutable symbols);
-            |side|::begin_page(@mutable symbols, 1, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::cover_expressions(@mutable symbols, 14);
-            require_true(|side|::result_owner_get(@symbols, 13) == 0);
-            // Occurrence restoration writes directly after cover_expressions.
-            require_true(|slice|::copy_range::<u32>(@restored[..], |dynamic_buffer|::as_mut_slice::<u32>(@mutable symbols.result_owner), 0, 11, 3));
-            require_true(|side|::result_owner_get(@symbols, 13) == 11);
-            |side|::clear_expressions(@mutable symbols);
-            require_true(|side|::result_owner_get(@symbols, 13) == 0);
-
-            // A grown page retains dense routes and symbols beyond the initial allocation.
-            let grown: u64 = 131072u64;
-            |side|::begin_page(@mutable symbols, grown + 1, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::expr_syms_set(@mutable symbols, grown, 7);
-            |side|::call_routes_set(@mutable symbols, grown, |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY,.. });
-            require_true(|side|::expr_syms_get(@symbols, grown) == 7);
-            require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_PUBLIC_ONLY);
-            |side|::clear_expressions(@mutable symbols);
-            require_true(|side|::expr_syms_get(@symbols, grown) == 0);
-            require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_ORDINARY);
-
-            // An oversized expression extent must still clear every row.
-            require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
-            |side|::begin_page(@mutable symbols, |side|::EXPRESSION_SLOT_LIMIT + 1, |side|::SyntaxExtent::Rows { rows: rows });
-            |side|::expr_syms_set(@mutable symbols, last, 7);
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::expr_syms_get(@symbols, last) == 0);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table_raw();
+    let last: u64 = 131072u64 - 1;
+    let rows: |side|::SyntaxRows = |side|::SyntaxRows {
+        static_arguments: 2,
+        type_references: 3,
+        statements: 4,
+        facts: 5
     };
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
+    require_true(|side|::ensure_static_sym_len(@mutable symbols, 3u64));
+    require_true(|side|::ensure_type_sym_len(@mutable symbols, 4u64));
+    require_true(|side|::ensure_local_sym_len(@mutable symbols, 5u64));
+    require_true(|side|::ensure_fact_len(@mutable symbols, 6u64));
+    |side|::begin_page(@mutable symbols, 3, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::expr_syms_set(@mutable symbols, 2, 7);
+    |side|::expr_syms_set(@mutable symbols, 3, 7);
+    |side|::static_syms_set(@mutable symbols, 1, 7);
+    |side|::static_syms_set(@mutable symbols, 2, 7);
+    |side|::fact_syms_set(@mutable symbols, 4, 7);
+    |side|::fact_syms_set(@mutable symbols, 5, 7);
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::expr_syms_get(@symbols, 2) == 0 && |side|::static_syms_get(@symbols, 1) == 0 && |side|::fact_syms_get(@symbols, 4) == 0);
+    require_true(|side|::expr_syms_get(@symbols, 3) == 7 && |side|::static_syms_get(@symbols, 2) == 7 && |side|::fact_syms_get(@symbols, 5) == 7);
+
+    // No page was started, so this reset clears every row.
+    |side|::expr_syms_set(@mutable symbols, last, 7);
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::expr_syms_get(@symbols, 3) == 0 && |side|::expr_syms_get(@symbols, last) == 0 && |side|::static_syms_get(@symbols, 2) == 0
+        && |side|::fact_syms_get(@symbols, 5) == 0);
+
+    // A bulk restore can write past the last setter. Both kinds of
+    // write must disappear even if a page ends before resolution.
+    |side|::begin_page(@mutable symbols, 0, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::type_syms_set(@mutable symbols, 0, 7);
+    let restored: [u32; 3] = [7, 0, 11];
+    require_true(|slice|::copy_range::<u32>(@restored[..], |side|::type_syms_mut_slice(@mutable symbols), 0, 0, 3));
+    require_true(|side|::type_syms_get(@symbols, 2) == 11);
+    |side|::scalar_guarantee_owner_set(@mutable symbols, 4, 9);
+    |side|::clear_syntax(@mutable symbols);
+    require_true(|side|::type_syms_get(@symbols, 0) == 0 && |side|::type_syms_get(@symbols, 2) == 0);
+    require_true(|side|::scalar_guarantee_owner_get(@symbols, 4) == 0);
+
+    // A restored slice can extend past the last individual write.
+    // Check each column and the untouched row just outside the page.
+    require_true(|side|::ensure_expr_len(@mutable symbols, 14u64));
+    |side|::begin_page(@mutable symbols, 13, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::expr_syms_set(@mutable symbols, 0, 7);
+    require_true(|slice|::copy_range::<u32>(@restored[..], |side|::expr_syms_mut_slice(@mutable symbols), 0, 10, 3));
+    |side|::result_owner_set(@mutable symbols, 7, 9);
+    |side|::result_owner_set(@mutable symbols, 13, 11);
+    |side|::call_routes_set(@mutable symbols, 4, |side|::CallRoute { kind: |side|::CALL_PRODUCT, operation: 1 });
+    require_true(|side|::expr_syms_get(@symbols, 12) == 11 && |side|::call_routes_get(@symbols, 4).operation == 1);
+    |side|::clear_expressions(@mutable symbols);
+    require_true(|side|::expr_syms_get(@symbols, 0) == 0 && |side|::expr_syms_get(@symbols, 12) == 0);
+    require_true(|side|::result_owner_get(@symbols, 7) == 0 && |side|::result_owner_get(@symbols, 13) == 11);
+    let route: |side|::CallRoute = |side|::call_routes_get(@symbols, 4);
+    require_true(route.kind == |side|::CALL_ORDINARY && route.operation == 0);
+    |side|::clear_expressions(@mutable symbols);
+    |side|::begin_page(@mutable symbols, 1, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::cover_expressions(@mutable symbols, 14);
+    require_true(|side|::result_owner_get(@symbols, 13) == 0);
+    // Occurrence restoration writes directly after cover_expressions.
+    require_true(|slice|::copy_range::<u32>(@restored[..], |dynamic_buffer|::as_mut_slice::<u32>(@mutable symbols.result_owner), 0, 11, 3));
+    require_true(|side|::result_owner_get(@symbols, 13) == 11);
+    |side|::clear_expressions(@mutable symbols);
+    require_true(|side|::result_owner_get(@symbols, 13) == 0);
+
+    // A grown page retains dense routes and symbols beyond the initial allocation.
+    let grown: u64 = 131072u64;
+    |side|::begin_page(@mutable symbols, grown + 1, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::expr_syms_set(@mutable symbols, grown, 7);
+    |side|::call_routes_set(@mutable symbols, grown, |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY,.. });
+    require_true(|side|::expr_syms_get(@symbols, grown) == 7);
+    require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_PUBLIC_ONLY);
+    |side|::clear_expressions(@mutable symbols);
+    require_true(|side|::expr_syms_get(@symbols, grown) == 0);
+    require_true(|side|::call_routes_get(@symbols, grown).kind == |side|::CALL_ORDINARY);
+
+    // An oversized expression extent must still clear every row.
+    require_true(|side|::ensure_expr_len(@mutable symbols, last + 1u64));
+    |side|::begin_page(@mutable symbols, |side|::EXPRESSION_SLOT_LIMIT + 1, |side|::SyntaxExtent::Rows { rows: rows });
+    |side|::expr_syms_set(@mutable symbols, last, 7);
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::expr_syms_get(@symbols, last) == 0);
+    |side|::resolved_syntax_side_table_release(move symbols);
 }
 
 // Third column of Rust BuiltinTypeAtom::SPELLINGS. The table's first
@@ -586,48 +581,40 @@ public machine test_builtin_type_sequence(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::is_ok(@symbols));
-            installed(@symbols, 0, "bool");
-            installed(@symbols, 1, "i8");
-            installed(@symbols, 2, "i16");
-            installed(@symbols, 3, "i32");
-            installed(@symbols, 4, "i64");
-            installed(@symbols, 5, "u8");
-            installed(@symbols, 6, "u16");
-            installed(@symbols, 7, "u32");
-            installed(@symbols, 8, "u64");
-            installed(@symbols, 9, "address");
-            installed(@symbols, 10, "f32");
-            installed(@symbols, 11, "f64");
-            installed(@symbols, 12, "Slice");
-            installed(@symbols, 13, "SyscallResult");
-            installed(@symbols, 14, "Terminal");
-            installed(@symbols, 15, "UInt");
-            installed(@symbols, 16, "Int");
-            installed(@symbols, 17, "AtomicBool");
-            installed(@symbols, 18, "AtomicI8");
-            installed(@symbols, 19, "AtomicI16");
-            installed(@symbols, 20, "AtomicI32");
-            installed(@symbols, 21, "AtomicI64");
-            installed(@symbols, 22, "AtomicU8");
-            installed(@symbols, 23, "AtomicU16");
-            installed(@symbols, 24, "AtomicU32");
-            installed(@symbols, 25, "AtomicU64");
-            installed(@symbols, 26, "Atomic");
-            installed(@symbols, 27, "AtomicU128");
-            require_true(|side|::symbol_kind_get(@symbols, 29) == |side|::KIND_DOMAIN);
-            require_true(|side|::lookup_name_id(@symbols.names, "int") == 0 && |side|::lookup_name_id(@symbols.names, "uint") == 0);
-            require_true(|side|::lookup_name_id(@symbols.names, "str") == 0 && |side|::lookup_name_id(@symbols.names, "Never") == 0);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    require_true(|side|::is_ok(@symbols));
+    installed(@symbols, 0, "bool");
+    installed(@symbols, 1, "i8");
+    installed(@symbols, 2, "i16");
+    installed(@symbols, 3, "i32");
+    installed(@symbols, 4, "i64");
+    installed(@symbols, 5, "u8");
+    installed(@symbols, 6, "u16");
+    installed(@symbols, 7, "u32");
+    installed(@symbols, 8, "u64");
+    installed(@symbols, 9, "address");
+    installed(@symbols, 10, "f32");
+    installed(@symbols, 11, "f64");
+    installed(@symbols, 12, "Slice");
+    installed(@symbols, 13, "SyscallResult");
+    installed(@symbols, 14, "Terminal");
+    installed(@symbols, 15, "UInt");
+    installed(@symbols, 16, "Int");
+    installed(@symbols, 17, "AtomicBool");
+    installed(@symbols, 18, "AtomicI8");
+    installed(@symbols, 19, "AtomicI16");
+    installed(@symbols, 20, "AtomicI32");
+    installed(@symbols, 21, "AtomicI64");
+    installed(@symbols, 22, "AtomicU8");
+    installed(@symbols, 23, "AtomicU16");
+    installed(@symbols, 24, "AtomicU32");
+    installed(@symbols, 25, "AtomicU64");
+    installed(@symbols, 26, "Atomic");
+    installed(@symbols, 27, "AtomicU128");
+    require_true(|side|::symbol_kind_get(@symbols, 29) == |side|::KIND_DOMAIN);
+    require_true(|side|::lookup_name_id(@symbols.names, "int") == 0 && |side|::lookup_name_id(@symbols.names, "uint") == 0);
+    require_true(|side|::lookup_name_id(@symbols.names, "str") == 0 && |side|::lookup_name_id(@symbols.names, "Never") == 0);
+    |side|::resolved_syntax_side_table_release(move symbols);
 
     machine installed(
         table: @|side|::ResolvedSyntaxSideTable,
@@ -653,173 +640,156 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
+    mutable table: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    require_true(|side|::is_ok(@table));
+
+    let function_name: u32 = |side|::intern_name(@mutable table.names, "work");
+    let x_name: u32 = |side|::intern_name(@mutable table.names, "x");
+    let y_name: u32 = |side|::intern_name(@mutable table.names, "y");
+    let item_name: u32 = |side|::intern_name(@mutable table.names, "Item");
+    require_true(|side|::lookup_name_id(@table.names, "work") == function_name);
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == y_name);
+    require_true(|side|::lookup_name_id(@table.names, "missing_name") == 0u32);
+
+    // Same (parent, name_id) with mixed kinds: forward lookup returns oldest match,
+    // reverse lexical lookup returns newest shadowing match.
+    let item_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, item_name, true, 1u32, 0u64, 0u64);
+    let item_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_CONSTANT, |side|::ROOT_SYMBOL, item_name, true, 2u32, 0u64, 0u64);
+    let item_domain: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DOMAIN, |side|::ROOT_SYMBOL, item_name, true, 3u32, 0u64, 0u64);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_DOMAIN) == item_domain);
+    require_true(|side|::find_child_by_name_and_kind(@table, |side|::ROOT_SYMBOL, item_name, |side|::KIND_CONSTANT) == item_const);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_TYPE) == item_data);
+
+    // Nested block scopes and runtime shadowing for `live_binding` and `lookup_lexical`.
+    let function_scope: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 4u32, 0u64, 0u64);
+    let x_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, function_scope, x_name, false, 0u32, 0u64, 0u64);
+    let blk_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, function_scope, 0u32, false, 0u32, 0u64, 0u64);
+    let x_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, x_name, false, 1u32, 0u64, 0u64);
+    let y_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, y_name, false, 2u32, 0u64, 0u64);
+    let blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, function_scope, 0u32, false, 0u32, 0u64, 0u64);
+    let x_after_blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, function_scope, x_name, false, 3u32, 0u64, 0u64);
+
+    // Inside blk_a: sees x_local_a and y_local_a.
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == y_local_a);
+    // Inside blk_b: skips sibling blk_a and ignores x_after_blk_b declared after blk_b started.
+    require_true(|side|::live_binding(@table, blk_b, x_name) == x_param);
+    require_true(|side|::live_binding(@table, blk_b, y_name) == |side|::SYMBOL_NONE);
+    // At fn_scope: sees newest local x_after_blk_b.
+    require_true(|side|::live_binding(@table, function_scope, x_name) == x_after_blk_b);
+
+    // `LANG-15`: const generic value binders participate in live_binding conflict
+    // checks across ancestor block scopes, while type generic binders do not.
+    let n_name: u32 = |side|::intern_name(@mutable table.names, "N");
+    let t_name: u32 = |side|::intern_name(@mutable table.names, "T");
+    let g_fn: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 5u32, 0u64, 0u64);
+    let n_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, n_name, false, 0u32, 0u64, 0u64);
+    let t_type: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, t_name, false, 1u32, 0u64, 0u64);
+    match n_const > 0u32 && (n_const as u64) <= table.parameter_role.length && t_type > 0u32 && (t_type as u64) <= table.parameter_role.length {
+        true -> {
+            |side|::parameter_role_set(@mutable table, (n_const - 1u32) as u64, |side|::PARAMETER_VALUE);
+            |side|::parameter_role_set(@mutable table, (t_type - 1u32) as u64, |side|::PARAMETER_TYPE);
         },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table_init } -> {
-            mutable table: |side|::ResolvedSyntaxSideTable = move table_init;
-            |side|::init_side_table(@mutable table);
-            require_true(|side|::is_ok(@table));
-
-            let function_name: u32 = |side|::intern_name(@mutable table.names, "work");
-            let x_name: u32 = |side|::intern_name(@mutable table.names, "x");
-            let y_name: u32 = |side|::intern_name(@mutable table.names, "y");
-            let item_name: u32 = |side|::intern_name(@mutable table.names, "Item");
-            require_true(|side|::lookup_name_id(@table.names, "work") == function_name);
-            require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
-            require_true(|side|::lookup_name_id(@table.names, "y") == y_name);
-            require_true(|side|::lookup_name_id(@table.names, "missing_name") == 0u32);
-
-            // Same (parent, name_id) with mixed kinds: forward lookup returns oldest match,
-            // reverse lexical lookup returns newest shadowing match.
-            let item_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, item_name, true, 1u32, 0u64, 0u64);
-            let item_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_CONSTANT, |side|::ROOT_SYMBOL, item_name, true, 2u32, 0u64, 0u64);
-            let item_domain: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DOMAIN, |side|::ROOT_SYMBOL, item_name, true, 3u32, 0u64, 0u64);
-            require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
-            require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_DOMAIN) == item_domain);
-            require_true(|side|::find_child_by_name_and_kind(@table, |side|::ROOT_SYMBOL, item_name, |side|::KIND_CONSTANT) == item_const);
-            require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
-            require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_TYPE) == item_data);
-
-            // Nested block scopes and runtime shadowing for `live_binding` and `lookup_lexical`.
-            let function_scope: u32 = |side|::insert_symbol_raw(
-                @mutable table,
-                |side|::KIND_MACHINE,
-                |side|::ROOT_SYMBOL,
-                function_name,
-                true,
-                4u32,
-                0u64,
-                0u64
-            );
-            let x_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, function_scope, x_name, false, 0u32, 0u64, 0u64);
-            let blk_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, function_scope, 0u32, false, 0u32, 0u64, 0u64);
-            let x_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, x_name, false, 1u32, 0u64, 0u64);
-            let y_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, y_name, false, 2u32, 0u64, 0u64);
-            let blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, function_scope, 0u32, false, 0u32, 0u64, 0u64);
-            let x_after_blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, function_scope, x_name, false, 3u32, 0u64, 0u64);
-
-            // Inside blk_a: sees x_local_a and y_local_a.
-            require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
-            require_true(|side|::live_binding(@table, blk_a, y_name) == y_local_a);
-            // Inside blk_b: skips sibling blk_a and ignores x_after_blk_b declared after blk_b started.
-            require_true(|side|::live_binding(@table, blk_b, x_name) == x_param);
-            require_true(|side|::live_binding(@table, blk_b, y_name) == |side|::SYMBOL_NONE);
-            // At fn_scope: sees newest local x_after_blk_b.
-            require_true(|side|::live_binding(@table, function_scope, x_name) == x_after_blk_b);
-
-            // `LANG-15`: const generic value binders participate in live_binding conflict
-            // checks across ancestor block scopes, while type generic binders do not.
-            let n_name: u32 = |side|::intern_name(@mutable table.names, "N");
-            let t_name: u32 = |side|::intern_name(@mutable table.names, "T");
-            let g_fn: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 5u32, 0u64, 0u64);
-            let n_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, n_name, false, 0u32, 0u64, 0u64);
-            let t_type: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, g_fn, t_name, false, 1u32, 0u64, 0u64);
-            match n_const > 0u32 && (n_const as u64) <= table.parameter_role.length && t_type > 0u32 && (t_type as u64) <= table.parameter_role.length {
-                true -> {
-                    |side|::parameter_role_set(@mutable table, (n_const - 1u32) as u64, |side|::PARAMETER_VALUE);
-                    |side|::parameter_role_set(@mutable table, (t_type - 1u32) as u64, |side|::PARAMETER_TYPE);
-                },
-                false -> {
-                    crash Trap;
-                }
-            };
-            let g_blk: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, g_fn, 0u32, false, 0u32, 0u64, 0u64);
-            require_true(|side|::live_binding(@table, g_fn, n_name) == n_const);
-            require_true(|side|::live_binding(@table, g_blk, n_name) == n_const);
-            require_true(|side|::live_binding(@table, g_fn, t_name) == |side|::SYMBOL_NONE);
-            require_true(|side|::live_binding(@table, g_blk, t_name) == |side|::SYMBOL_NONE);
-
-            // Machine declarations 39 and 566 collide in the small root
-            // index. A duplicate of the second key must keep its first ID.
-            let first: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 39u32, 0u64, 0u64);
-            let second: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 566u32, 0u64, 0u64);
-            let newest: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 566u32, 0u64, 0u64);
-            require_true(first != 0 && second > first && newest > second && |side|::is_ok(@table));
-            require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 39u32, |side|::KIND_MACHINE) == first);
-            require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 566u32, |side|::KIND_MACHINE) == second);
-            require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, function_name, |side|::NS_VALUE) == newest);
-
-            // Negative twin: truncating symbol_count and names.count invalidates the
-            // hash index; fallback scan and post-sync indexed lookups must agree exactly.
-            let saved_symbols: u32 = x_local_a;
-            let saved_names: u32 = x_name;
-            table.symbol_count = saved_symbols;
-            table.names.count = saved_names;
-            require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
-            require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
-            require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
-            require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
-            require_true(|side|::live_binding(@table, function_scope, x_name) == x_param);
-
-            |side|::sync_symbol_index(@mutable table);
-            |side|::sync_name_index(@mutable table.names);
-            require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
-            require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
-            require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
-            require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
-            require_true(|side|::live_binding(@table, function_scope, x_name) == x_param);
-            require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
-            require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
-            require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 1u32, |side|::KIND_DATA) == item_data);
-            require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 2u32, |side|::KIND_CONSTANT) == item_const);
-            require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 3u32, |side|::KIND_DOMAIN) == item_domain);
-            require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
-            require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 1u32, |side|::KIND_LOCAL) == x_local_a);
-            require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 2u32, |side|::KIND_LOCAL) == |side|::SYMBOL_NONE);
-
-            // Nested data scope boundary (#23942): enclosing `data` runtime value-index parameters
-            // (`Frame<Limit: u32>`) are visible in the enclosing data scope itself, but blocked across
-            // a `KIND_DATA` boundary in nested data declarations, while `const` parameters stay visible.
-            let outer_name: u32 = |side|::intern_name(@mutable table.names, "OuterFrame");
-            let inner_name: u32 = |side|::intern_name(@mutable table.names, "InnerData");
-            let limit_name: u32 = |side|::intern_name(@mutable table.names, "Limit");
-            let const_name: u32 = |side|::intern_name(@mutable table.names, "Cap");
-            let outer_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, outer_name, true, 10u32, 0u64, 0u64);
-            let limit_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, limit_name, false, 0u32, 0u64, 0u64);
-            let constant_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, const_name, false, 1u32, 0u64, 0u64);
-            require_true(|side|::record_non_inheritable_data_value_param(@mutable table, limit_parameter));
-            let inner_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, outer_data, inner_name, false, 11u32, 0u64, 0u64);
-            // Indexed lookup: Limit is visible inside OuterFrame, blocked in InnerData; Cap is visible in both.
-            require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_parameter);
-            require_true(|side|::lookup_lexical(@table, outer_data, const_name, |side|::NS_VALUE) == constant_parameter);
-            require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
-            require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
-            // Fallback scan lookup (force stale indexed_symbol_count) agrees 1:1.
-            table.indexed_symbol_count = 0u32;
-            require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_parameter);
-            require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
-            require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
-            |side|::sync_symbol_index(@mutable table);
-
-            // Duplicate (parent, decl_index, kind) preserves first-match semantics, and
-            // mutation helpers reindex cleanly.
-            let duplicate_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, function_scope, x_name, false, 0u32, 0u64, 0u64);
-            require_true(duplicate_parameter > x_param);
-            require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
-            |side|::set_symbol_decl_index(@mutable table, duplicate_parameter, 7u32);
-            require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 7u32, |side|::KIND_PARAMETER) == duplicate_parameter);
-            |side|::set_symbol_parent(@mutable table, duplicate_parameter, item_data);
-            require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
-            require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == duplicate_parameter);
-            |side|::rebind_symbol_kind_and_decl(@mutable table, (duplicate_parameter as u64) -| 1u64, |side|::KIND_FIELD, true, 9u32);
-            require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
-            require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 9u32, |side|::KIND_FIELD) == duplicate_parameter);
-
-            // Intrusive per-parent child chain and per-(parent, name) chain traverse in ascending order.
-            require_true(|side|::child_list_ready(@table));
-            let second_field: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_FIELD, item_data, y_name, true, 10u32, 0u64, 0u64);
-            require_true(|side|::first_child_symbol(@table, item_data) == duplicate_parameter);
-            require_true(|side|::next_sibling_symbol(@table, duplicate_parameter) == second_field);
-            require_true(|side|::next_sibling_symbol(@table, second_field) == |side|::SYMBOL_NONE);
-            require_true(|side|::first_parent_name_symbol(@table, |side|::ROOT_SYMBOL, item_name) == item_data);
-            require_true(|side|::next_parent_name_symbol(@table, item_data) == item_const);
-            require_true(|side|::next_parent_name_symbol(@table, item_const) == item_domain);
-            require_true(|side|::next_parent_name_symbol(@table, item_domain) == |side|::SYMBOL_NONE);
-            |side|::resolved_syntax_side_table_release(move table);
+        false -> {
+            crash Trap;
         }
     };
+    let g_blk: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, g_fn, 0u32, false, 0u32, 0u64, 0u64);
+    require_true(|side|::live_binding(@table, g_fn, n_name) == n_const);
+    require_true(|side|::live_binding(@table, g_blk, n_name) == n_const);
+    require_true(|side|::live_binding(@table, g_fn, t_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, g_blk, t_name) == |side|::SYMBOL_NONE);
+
+    // Machine declarations 39 and 566 collide in the small root
+    // index. A duplicate of the second key must keep its first ID.
+    let first: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 39u32, 0u64, 0u64);
+    let second: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 566u32, 0u64, 0u64);
+    let newest: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, function_name, true, 566u32, 0u64, 0u64);
+    require_true(first != 0 && second > first && newest > second && |side|::is_ok(@table));
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 39u32, |side|::KIND_MACHINE) == first);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 566u32, |side|::KIND_MACHINE) == second);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, function_name, |side|::NS_VALUE) == newest);
+
+    // Negative twin: truncating symbol_count and names.count invalidates the
+    // hash index; fallback scan and post-sync indexed lookups must agree exactly.
+    let saved_symbols: u32 = x_local_a;
+    let saved_names: u32 = x_name;
+    table.symbol_count = saved_symbols;
+    table.names.count = saved_names;
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, function_scope, x_name) == x_param);
+
+    |side|::sync_symbol_index(@mutable table);
+    |side|::sync_name_index(@mutable table.names);
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, function_scope, x_name) == x_param);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 1u32, |side|::KIND_DATA) == item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 2u32, |side|::KIND_CONSTANT) == item_const);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 3u32, |side|::KIND_DOMAIN) == item_domain);
+    require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
+    require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 1u32, |side|::KIND_LOCAL) == x_local_a);
+    require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 2u32, |side|::KIND_LOCAL) == |side|::SYMBOL_NONE);
+
+    // Nested data scope boundary (#23942): enclosing `data` runtime value-index parameters
+    // (`Frame<Limit: u32>`) are visible in the enclosing data scope itself, but blocked across
+    // a `KIND_DATA` boundary in nested data declarations, while `const` parameters stay visible.
+    let outer_name: u32 = |side|::intern_name(@mutable table.names, "OuterFrame");
+    let inner_name: u32 = |side|::intern_name(@mutable table.names, "InnerData");
+    let limit_name: u32 = |side|::intern_name(@mutable table.names, "Limit");
+    let const_name: u32 = |side|::intern_name(@mutable table.names, "Cap");
+    let outer_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, outer_name, true, 10u32, 0u64, 0u64);
+    let limit_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, limit_name, false, 0u32, 0u64, 0u64);
+    let constant_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, const_name, false, 1u32, 0u64, 0u64);
+    require_true(|side|::record_non_inheritable_data_value_param(@mutable table, limit_parameter));
+    let inner_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, outer_data, inner_name, false, 11u32, 0u64, 0u64);
+    // Indexed lookup: Limit is visible inside OuterFrame, blocked in InnerData; Cap is visible in both.
+    require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_parameter);
+    require_true(|side|::lookup_lexical(@table, outer_data, const_name, |side|::NS_VALUE) == constant_parameter);
+    require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
+    require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    // Fallback scan lookup (force stale indexed_symbol_count) agrees 1:1.
+    table.indexed_symbol_count = 0u32;
+    require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_parameter);
+    require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == constant_parameter);
+    require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    |side|::sync_symbol_index(@mutable table);
+
+    // Duplicate (parent, decl_index, kind) preserves first-match semantics, and
+    // mutation helpers reindex cleanly.
+    let duplicate_parameter: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, function_scope, x_name, false, 0u32, 0u64, 0u64);
+    require_true(duplicate_parameter > x_param);
+    require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
+    |side|::set_symbol_decl_index(@mutable table, duplicate_parameter, 7u32);
+    require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 7u32, |side|::KIND_PARAMETER) == duplicate_parameter);
+    |side|::set_symbol_parent(@mutable table, duplicate_parameter, item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, function_scope, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == duplicate_parameter);
+    |side|::rebind_symbol_kind_and_decl(@mutable table, (duplicate_parameter as u64) -| 1u64, |side|::KIND_FIELD, true, 9u32);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 9u32, |side|::KIND_FIELD) == duplicate_parameter);
+
+    // Intrusive per-parent child chain and per-(parent, name) chain traverse in ascending order.
+    require_true(|side|::child_list_ready(@table));
+    let second_field: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_FIELD, item_data, y_name, true, 10u32, 0u64, 0u64);
+    require_true(|side|::first_child_symbol(@table, item_data) == duplicate_parameter);
+    require_true(|side|::next_sibling_symbol(@table, duplicate_parameter) == second_field);
+    require_true(|side|::next_sibling_symbol(@table, second_field) == |side|::SYMBOL_NONE);
+    require_true(|side|::first_parent_name_symbol(@table, |side|::ROOT_SYMBOL, item_name) == item_data);
+    require_true(|side|::next_parent_name_symbol(@table, item_data) == item_const);
+    require_true(|side|::next_parent_name_symbol(@table, item_const) == item_domain);
+    require_true(|side|::next_parent_name_symbol(@table, item_domain) == |side|::SYMBOL_NONE);
+    |side|::resolved_syntax_side_table_release(move table);
 }
 
 public machine test_reused_symbol_does_not_inherit_data_lifetimes(
@@ -829,44 +799,35 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
+    mutable table: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    let view: u32 = |side|::intern_name(@mutable table.names, "View");
+    let owner: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, view, true, 1u32, 0u64, 0u64);
+    require_true(owner != |side|::SYMBOL_NONE);
+    let slot: u64 = (owner as u64) -| 1u64;
+    match slot < table.data_lifetime_count.length {
+        false -> {
+            require_true(false);
         },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table_init } -> {
-            mutable table: |side|::ResolvedSyntaxSideTable = move table_init;
-            |side|::init_side_table(@mutable table);
-            let view: u32 = |side|::intern_name(@mutable table.names, "View");
-            let owner: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, view, true, 1u32, 0u64, 0u64);
-            require_true(owner != |side|::SYMBOL_NONE);
-            let slot: u64 = (owner as u64) -| 1u64;
-            match slot < table.data_lifetime_count.length {
-                false -> {
-                    |side|::resolved_syntax_side_table_release(move table);
-                    require_true(false);
-                },
-                true -> {
-                    |side|::data_lifetime_count_set(@mutable table, slot, 1);
+        true -> {
+            |side|::data_lifetime_count_set(@mutable table, slot, 1);
 
-                    |side|::init_side_table(@mutable table);
-                    let predicate: u32 = |side|::intern_name(@mutable table.names, "valid");
-                    let definition: u32 = |side|::insert_symbol_raw(
-                        @mutable table,
-                        |side|::KIND_MATHEMATICAL_DEFINITION,
-                        |side|::ROOT_SYMBOL,
-                        predicate,
-                        true,
-                        1u32,
-                        0u64,
-                        0u64
-                    );
-                    require_true(definition == owner);
-                    require_true(|side|::data_lifetime_count_get(@table, slot) == 0);
-                    |side|::resolved_syntax_side_table_release(move table);
-                }
-            }
+            |side|::init_side_table(@mutable table);
+            let predicate: u32 = |side|::intern_name(@mutable table.names, "valid");
+            let definition: u32 = |side|::insert_symbol_raw(
+                @mutable table,
+                |side|::KIND_MATHEMATICAL_DEFINITION,
+                |side|::ROOT_SYMBOL,
+                predicate,
+                true,
+                1u32,
+                0u64,
+                0u64
+            );
+            require_true(definition == owner);
+            require_true(|side|::data_lifetime_count_get(@table, slot) == 0);
         }
     };
+    |side|::resolved_syntax_side_table_release(move table);
 }
 
 public machine test_wired_all_symbol_table_entrypoints(
@@ -891,8 +852,8 @@ public machine test_wired_all_symbol_table_entrypoints(
     require_true(mcr_empty.ok && mcr_empty.module_len == 0u64 && mcr_empty.child_len == 0u64);
 
     // 2. module_path_and_scope_index.omg
-    let first_symbol_handle: |mpsi|::SymbolHandle = |mpsi|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
-    let second_symbol_handle: |mpsi|::SymbolHandle = |mpsi|::SymbolHandle { arena_index: 2u32, generation: 1u32 };
+    let first_symbol_handle: |module_path_index|::SymbolHandle = |module_path_index|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    let second_symbol_handle: |module_path_index|::SymbolHandle = |module_path_index|::SymbolHandle { arena_index: 2u32, generation: 1u32 };
     require_true(|symbol_table|::symt_symbol_handles_equal(first_symbol_handle, first_symbol_handle));
     require_true(!|symbol_table|::symt_symbol_handles_equal(first_symbol_handle, second_symbol_handle));
 
@@ -901,7 +862,7 @@ public machine test_wired_all_symbol_table_entrypoints(
     require_true(|symbol_table|::symt_owner_key_eq(owner_key, owner_key));
 
     // 4. source_selection.omg
-    let selection: |ssel|::SourceSelection = zero_value::<|ssel|::SourceSelection>();
+    let selection: |source_selection|::SourceSelection = zero_value::<|source_selection|::SourceSelection>();
     let inc: bool8 = |symbol_table|::symt_source_selection_includes(@selection, 0u32);
     require_true(inc == inc);
 
@@ -910,7 +871,7 @@ public machine test_wired_all_symbol_table_entrypoints(
     require_true(dom_init.ok && dom_init.domain_count == 3u64);
 
     // 6. storage.omg
-    let inv_h: |stor|::SymbolHandle = |symbol_table|::symt_sym_handle_invalid();
+    let inv_h: |storage|::SymbolHandle = |symbol_table|::symt_sym_handle_invalid();
     require_true(!|symbol_table|::symt_sym_handle_is_valid_shape(inv_h));
 
     // 7. resolved_syntax_side_table.omg
@@ -1234,70 +1195,56 @@ public machine test_installed_contract_keeps_each_declaring_revision(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            |side|::init_side_table(@mutable symbols);
-            let scope: u32 = |side|::insert_symbol_raw(@mutable symbols, |side|::KIND_MODULE, |side|::SYMBOL_NONE, 0, false, 0, 0, 0);
-            let entry: u32 = |side|::intern_name(@mutable symbols.names, "entry/platforms/linux/x86_64/entry.omg");
-            let helper: u32 = |side|::intern_name(@mutable symbols.names, "entry_shapes.omg");
-            mutable revision: [u8; 32];
-            revision[0] = 7;
-            let root: |side|::ModuleFile = |side|::ModuleFile {
-                scope: |side|::ROOT_SYMBOL,
-                filename: entry,
-                owner: |side|::FileOwner::Toolchain { revision: revision }
-            };
-            require_true(|side|::retain_file(@mutable symbols, root));
-            revision[0] = 11;
-            mutable other: |side|::ModuleFile = |side|::ModuleFile {
-                scope: scope,
-                filename: entry,
-                owner: |side|::FileOwner::Toolchain { revision: revision }
-            };
-            require_true(!|side|::retain_file(@mutable symbols, other));
-            other.filename = helper;
-            require_true(|side|::retain_file(@mutable symbols, other));
-            require_true(!|side|::retain_file(@mutable symbols, root));
-            let page: |side|::ModuleFile = |side|::declaration_file(@symbols, scope);
-            require_true(page.filename == helper);
-            match page.owner {
-                |side|::FileOwner::Toolchain { revision as digest } -> require_true(digest[0] == 11),
-                _ -> require_true(false)
-            };
-            match |side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).owner {
-                |side|::FileOwner::Toolchain { revision as digest } -> require_true(digest[0] == 7),
-                _ -> require_true(false)
-            };
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).filename == 0);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    let scope: u32 = |side|::insert_symbol_raw(@mutable symbols, |side|::KIND_MODULE, |side|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let entry: u32 = |side|::intern_name(@mutable symbols.names, "entry/platforms/linux/x86_64/entry.omg");
+    let helper: u32 = |side|::intern_name(@mutable symbols.names, "entry_shapes.omg");
+    mutable revision: [u8; 32];
+    revision[0] = 7;
+    let root: |side|::ModuleFile = |side|::ModuleFile {
+        scope: |side|::ROOT_SYMBOL,
+        filename: entry,
+        owner: |side|::FileOwner::Toolchain { revision: revision }
     };
+    require_true(|side|::retain_file(@mutable symbols, root));
+    revision[0] = 11;
+    mutable other: |side|::ModuleFile = |side|::ModuleFile {
+        scope: scope,
+        filename: entry,
+        owner: |side|::FileOwner::Toolchain { revision: revision }
+    };
+    require_true(!|side|::retain_file(@mutable symbols, other));
+    other.filename = helper;
+    require_true(|side|::retain_file(@mutable symbols, other));
+    require_true(!|side|::retain_file(@mutable symbols, root));
+    let page: |side|::ModuleFile = |side|::declaration_file(@symbols, scope);
+    require_true(page.filename == helper);
+    require_true(require_toolchain_owner_first_byte(page.owner) == 11);
+    require_true(require_toolchain_owner_first_byte(|side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).owner) == 7);
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).filename == 0);
+    |side|::resolved_syntax_side_table_release(move symbols);
 }
 
 machine insert_600_symbol_rows(
-    rows: @mutable [|stor|::SymbolNode],
-    meta: |stor|::SymRowsMeta,
-    prev: |stor|::SymbolHandle,
+    rows: @mutable [|storage|::SymbolNode],
+    meta: |storage|::SymRowsMeta,
+    prev: |storage|::SymbolHandle,
     index: u64
-) -> |stor|::SymRowsInsertResult
+) -> |storage|::SymRowsInsertResult
     requires index <= 600u64
     terminates by 600u64 - index
 {
-    let selected_outcome: |stor|::SymRowsInsertResult = match index < 600u64 {
-        false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
+    let selected_outcome: |storage|::SymRowsInsertResult = match index < 600u64 {
+        false -> |storage|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
         true -> {
-            let node: |stor|::SymbolNode = |stor|::SymbolNode {
+            let node: |storage|::SymbolNode = |storage|::SymbolNode {
                 kind: ((index % 7u64) + 1u64) as u8,
                 parent: prev,
-                children: |stor|::sym_span_empty(),
+                children: |storage|::sym_span_empty(),
                 name_id: (index + 100u64) as u32
             };
-            let outcome: |stor|::SymRowsInsertResult = |symbol_table|::symt_sym_rows_insert_slice(rows, meta, node);
+            let outcome: |storage|::SymRowsInsertResult = |symbol_table|::symt_sym_rows_insert_slice(rows, meta, node);
             match outcome.ok {
                 true -> insert_600_symbol_rows(rows, outcome.meta, outcome.handle, index + 1u64),
                 false -> outcome
@@ -1315,57 +1262,57 @@ public machine test_unbounded_symbol_rows_storage_slices(
     crashes? Trap
 {
     // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
-    mutable rows: [|stor|::SymbolNode; 600];
-    let init_meta: |stor|::SymRowsMeta = |symbol_table|::symt_sym_rows_meta_init();
-    let outcome: |stor|::SymRowsInsertResult = insert_600_symbol_rows(@mutable rows[..], init_meta, |symbol_table|::symt_sym_handle_invalid(), 0u64);
+    mutable rows: [|storage|::SymbolNode; 600];
+    let init_meta: |storage|::SymRowsMeta = |symbol_table|::symt_sym_rows_meta_init();
+    let outcome: |storage|::SymRowsInsertResult = insert_600_symbol_rows(@mutable rows[..], init_meta, |symbol_table|::symt_sym_handle_invalid(), 0u64);
     require_true(outcome.ok && outcome.meta.len == 600u64 && outcome.meta.page_count == 38u64 && outcome.meta.pending == 8u64);
     require_true(outcome.handle.arena_index == 600u32 && outcome.handle.generation == 1u32);
 
     // Endpoint-only span validation across the 512-row boundary and out to row 600.
-    let first_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
-    let mid_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 513u32, generation: 1u32 };
-    let last_h: |stor|::SymbolHandle = outcome.handle;
+    let first_h: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    let mid_h: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 513u32, generation: 1u32 };
+    let last_h: |storage|::SymbolHandle = outcome.handle;
     require_true(|symbol_table|::symt_sym_rows_is_valid_slice(@rows[..], outcome.meta.len, outcome.meta.generation, mid_h));
     require_true(|symbol_table|::symt_sym_rows_is_valid_slice(@rows[..], outcome.meta.len, outcome.meta.generation, last_h));
     require_true(|symbol_table|::symt_sym_rows_contains_span_slice(
         @rows[..],
         outcome.meta.len,
         outcome.meta.generation,
-        |stor|::HandleSpan { start: first_h, count: 600u32 }
+        |storage|::HandleSpan { start: first_h, count: 600u32 }
     ));
     require_true(|symbol_table|::symt_sym_rows_contains_span_slice(
         @rows[..],
         outcome.meta.len,
         outcome.meta.generation,
-        |stor|::HandleSpan { start: mid_h, count: 88u32 }
+        |storage|::HandleSpan { start: mid_h, count: 88u32 }
     ));
 
     // Reading rows beyond 512 returns exact stored payloads and lexical chain reaches root.
-    mutable got: |stor|::SymbolNode = zero_value::<|stor|::SymbolNode>();
+    mutable got: |storage|::SymbolNode = zero_value::<|storage|::SymbolNode>();
     require_true(|symbol_table|::symt_sym_rows_get_slice(@rows[..], outcome.meta.len, outcome.meta.generation, last_h, @mutable got));
     require_true(got.name_id == 699u32 && got.parent.arena_index == 599u32);
     require_true(|symbol_table|::symt_has_lexical_inheritance_path(@rows[..], 1u32, last_h, first_h));
     require_true(!|symbol_table|::symt_has_lexical_inheritance_path(@rows[..], 1u32, first_h, last_h));
 
     // Negative twins: overflow at capacity, past-end span, wrong generation, zero generation.
-    let overflow: |stor|::SymRowsInsertResult = |symbol_table|::symt_sym_rows_insert_slice(@mutable rows[..], outcome.meta, got);
+    let overflow: |storage|::SymRowsInsertResult = |symbol_table|::symt_sym_rows_insert_slice(@mutable rows[..], outcome.meta, got);
     require_true(!overflow.ok && overflow.handle.arena_index == 0u32 && overflow.meta.len == 600u64);
     require_true(!|symbol_table|::symt_sym_rows_contains_span_slice(
         @rows[..],
         outcome.meta.len,
         outcome.meta.generation,
-        |stor|::HandleSpan { start: mid_h, count: 89u32 }
+        |storage|::HandleSpan { start: mid_h, count: 89u32 }
     ));
     require_true(!|symbol_table|::symt_sym_rows_contains_span_slice(
         @rows[..],
         outcome.meta.len,
         outcome.meta.generation,
-        |stor|::HandleSpan {
-            start: |stor|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
+        |storage|::HandleSpan {
+            start: |storage|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
             count: 1u32
         }
     ));
-    let zero_gen_meta: |stor|::SymRowsMeta = |stor|::SymRowsMeta { len: 0u64, page_count: 0u64, pending: 0u64, generation: 0u32 };
+    let zero_gen_meta: |storage|::SymRowsMeta = |storage|::SymRowsMeta { len: 0u64, page_count: 0u64, pending: 0u64, generation: 0u32 };
     require_true(!|symbol_table|::symt_sym_rows_insert_slice(@mutable rows[..], zero_gen_meta, got).ok);
     require_true(!|symbol_table|::symt_sym_rows_get_slice(@rows[..], outcome.meta.len, 2u32, last_h, @mutable got));
 }
@@ -1669,38 +1616,30 @@ public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move created;
-            |side|::init_side_table(@mutable symbols);
-            require_true(|side|::ensure_file_alias_len(@mutable symbols, 65537));
-            |side|::file_aliases_set(@mutable symbols, 0, |side|::FileAlias { importer: 9001, name: 7, scope: 5,.. });
-            |side|::file_aliases_set(@mutable symbols, 65536, |side|::FileAlias { importer: 9001, name: 9, scope: 6,.. });
-            |side|::file_aliases_set(@mutable symbols, 65535, |side|::FileAlias { importer: 9002, name: 8, scope: 6,.. });
-            symbols.file_alias_count = 65537;
-            |side|::sync_symbol_index(@mutable symbols);
-            require_true(|side|::first_file_alias_get(@symbols, 9002) == 65536);
-            require_true(|side|::next_file_alias_get(@symbols, 0) == 65537);
-            let first: u32 = symbols.symbol_count +| 1;
-            grow(@mutable symbols, 0);
-            require_true(symbols.domain_count == 5000 && symbols.domains.length >= 5000);
-            require_true(symbols.names.buckets.length == 16384 && symbols.parent_name_first.length == 16384);
-            require_true(symbols.parent_decl_kind_first.length == 16384 && symbols.parent_name_last.length == 16384);
-            let key: [u8; 3] = [120u8, 0u8, 0u8];
-            let name: u32 = |side|::lookup_name_id(@symbols.names, @key[..]);
-            require_true(name != 0 && |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_DATA) == first);
-            require_true(|side|::find_child_by_decl_and_kind(@symbols, |side|::ROOT_SYMBOL, 4999, |side|::KIND_DATA) == symbols.symbol_count);
-            require_true(|side|::is_ok(@symbols));
-            require_true(!|side|::ensure_file_alias_len(@mutable symbols, 4294967296u64));
-            |side|::record_capacity(@mutable symbols, |side|::CapacityTable::Names, 10, 11, 0, 0, 0, 0);
-            require_true(symbols.refusal.kind == |side|::REFUSAL_CAPACITY && symbols.refusal.capacity.table in |side|::CapacityTable::FileAliases);
-            require_true(symbols.refusal.capacity.live == 65537 && symbols.refusal.capacity.requested == 4294967296u64);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+    mutable symbols: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    require_true(|side|::ensure_file_alias_len(@mutable symbols, 65537));
+    |side|::file_aliases_set(@mutable symbols, 0, |side|::FileAlias { importer: 9001, name: 7, scope: 5,.. });
+    |side|::file_aliases_set(@mutable symbols, 65536, |side|::FileAlias { importer: 9001, name: 9, scope: 6,.. });
+    |side|::file_aliases_set(@mutable symbols, 65535, |side|::FileAlias { importer: 9002, name: 8, scope: 6,.. });
+    symbols.file_alias_count = 65537;
+    |side|::sync_symbol_index(@mutable symbols);
+    require_true(|side|::first_file_alias_get(@symbols, 9002) == 65536);
+    require_true(|side|::next_file_alias_get(@symbols, 0) == 65537);
+    let first: u32 = symbols.symbol_count +| 1;
+    grow(@mutable symbols, 0);
+    require_true(symbols.domain_count == 5000 && symbols.domains.length >= 5000);
+    require_true(symbols.names.buckets.length == 16384 && symbols.parent_name_first.length == 16384);
+    require_true(symbols.parent_decl_kind_first.length == 16384 && symbols.parent_name_last.length == 16384);
+    let key: [u8; 3] = [120u8, 0u8, 0u8];
+    let name: u32 = |side|::lookup_name_id(@symbols.names, @key[..]);
+    require_true(name != 0 && |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, name, |side|::KIND_DATA) == first);
+    require_true(|side|::find_child_by_decl_and_kind(@symbols, |side|::ROOT_SYMBOL, 4999, |side|::KIND_DATA) == symbols.symbol_count);
+    require_true(|side|::is_ok(@symbols));
+    require_true(!|side|::ensure_file_alias_len(@mutable symbols, 4294967296u64));
+    |side|::record_capacity(@mutable symbols, |side|::CapacityTable::Names, 10, 11, 0, 0, 0, 0);
+    require_true(symbols.refusal.kind == |side|::REFUSAL_CAPACITY && symbols.refusal.capacity.table in |side|::CapacityTable::FileAliases);
+    require_true(symbols.refusal.capacity.live == 65537 && symbols.refusal.capacity.requested == 4294967296u64);
+    |side|::resolved_syntax_side_table_release(move symbols);
 
     machine grow(
         symbols: @mutable |side|::ResolvedSyntaxSideTable,
@@ -1731,43 +1670,43 @@ public machine test_selection_rows_grow_past_4096_files(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |ssel|::create_selection() {
-        |ssel|::SelectionCreateOutcome::Failed -> {
+    match |source_selection|::create_selection() {
+        |source_selection|::SelectionCreateOutcome::Failed -> {
             crash Trap;
         },
-        |ssel|::SelectionCreateOutcome::Ok { rows as created } -> {
-            mutable rows: |ssel|::SelectionRows = move created;
-            require_true(|ssel|::ensure_selection(@mutable rows, 2, 1));
+        |source_selection|::SelectionCreateOutcome::Ok { rows as created } -> {
+            mutable rows: |source_selection|::SelectionRows = move created;
+            require_true(|source_selection|::ensure_selection(@mutable rows, 2, 1));
             set_rows(@mutable rows, 0);
-            require_true(|ssel|::ensure_selection(@mutable rows, 8193, 8193));
+            require_true(|source_selection|::ensure_selection(@mutable rows, 8193, 8193));
             set_rows(@mutable rows, 8192);
             verify_rows(@rows);
-            |ssel|::release_selection(move rows);
+            |source_selection|::release_selection(move rows);
         }
     };
 
     machine verify_rows(
-        rows: @|ssel|::SelectionRows
+        rows: @|source_selection|::SelectionRows
     )
         crashes? Trap
     {
-        let view: |ssel|::RootView = |ssel|::selected_roots(rows, |ssel|::DeferredBodies::Installed, 0, 0);
+        let view: |source_selection|::RootView = |source_selection|::selected_roots(rows, |source_selection|::DeferredBodies::Installed, 0, 0);
         require_true(view.namespace_count == 8193 && view.namespaces.length > 8192 && view.namespaces[8192].source_id == 8192);
         require_true(view.implementations.length > 8192 && view.implementations[0] && !view.implementations[4096] && view.implementations[8192]);
         let flags: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@rows.flags);
-        require_true(|ssel|::source_selection_includes_slice(|ssel|::SEL_EXPLICIT, flags, flags.length, 8192));
-        require_true(!|ssel|::source_selection_includes_slice(|ssel|::SEL_EXPLICIT, flags, flags.length, 8193));
+        require_true(|source_selection|::source_selection_includes_slice(|source_selection|::SEL_EXPLICIT, flags, flags.length, 8192));
+        require_true(!|source_selection|::source_selection_includes_slice(|source_selection|::SEL_EXPLICIT, flags, flags.length, 8193));
     }
 
     machine set_rows(
-        rows: @mutable |ssel|::SelectionRows,
+        rows: @mutable |source_selection|::SelectionRows,
         index: u64
     )
         crashes? Trap
     {
         let flags: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable rows.flags);
         let implementations: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable rows.implementations);
-        let namespaces: @mutable [|ssel|::SourceNamespace] = |dynamic_buffer|::as_mut_slice::<|ssel|::SourceNamespace>(@mutable rows.namespaces);
+        let namespaces: @mutable [|source_selection|::SourceNamespace] = |dynamic_buffer|::as_mut_slice::<|source_selection|::SourceNamespace>(@mutable rows.namespaces);
         match index < flags.length && index < namespaces.length && index < implementations.length {
             false -> {
                 crash Trap;
@@ -1775,7 +1714,7 @@ public machine test_selection_rows_grow_past_4096_files(
             true -> {
                 flags[index] = true;
                 implementations[index] = true;
-                namespaces[index] = |ssel|::SourceNamespace { source_id: index, .. };
+                namespaces[index] = |source_selection|::SourceNamespace { source_id: index, .. };
             }
         };
     }
@@ -1795,35 +1734,18 @@ public machine test_syntax_extent_and_local_slot_past_legacy_caps_twins(
     require_true(|side|::syntax_extent(0u64, 0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64, 0u64) in |side|::SyntaxExtent::Unknown);
     require_true(|side|::syntax_extent(0u64, 0u64, 0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64) in |side|::SyntaxExtent::Unknown);
 
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
-            |side|::init_side_table(@mutable resolved);
-            let name_ok: u32 = |side|::intern_name(@mutable resolved.names, "local_past_legacy");
-            let grown_slot: u32 = 5120u64 as u32;
-            let sym_ok: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_LOCAL, |side|::ROOT_SYMBOL, name_ok, false, grown_slot, 0u64, 1u64);
-            require_true(|side|::is_ok(@resolved) && sym_ok != |side|::SYMBOL_NONE);
-            require_true(|side|::local_syms_get(@resolved, 5120u64) == sym_ok);
+    mutable resolved: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    let name_ok: u32 = |side|::intern_name(@mutable resolved.names, "local_past_legacy");
+    let grown_slot: u32 = 5120u64 as u32;
+    let sym_ok: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_LOCAL, |side|::ROOT_SYMBOL, name_ok, false, grown_slot, 0u64, 1u64);
+    require_true(|side|::is_ok(@resolved) && sym_ok != |side|::SYMBOL_NONE);
+    require_true(|side|::local_syms_get(@resolved, 5120u64) == sym_ok);
 
-            // Negative twin: statement slot at handle-domain limit fails closed with REFUSAL_INVALID_HANDLE.
-            let name_bad: u32 = |side|::intern_name(@mutable resolved.names, "local_at_limit");
-            _ = |side|::insert_symbol_raw(
-                @mutable resolved,
-                |side|::KIND_LOCAL,
-                |side|::ROOT_SYMBOL,
-                name_bad,
-                false,
-                |side|::EXPRESSION_SLOT_LIMIT as u32,
-                0u64,
-                1u64
-            );
-            require_true(!|side|::is_ok(@resolved) && resolved.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
+    // Negative twin: statement slot at handle-domain limit fails closed with REFUSAL_INVALID_HANDLE.
+    let name_bad: u32 = |side|::intern_name(@mutable resolved.names, "local_at_limit");
+    _ = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_LOCAL, |side|::ROOT_SYMBOL, name_bad, false, |side|::EXPRESSION_SLOT_LIMIT as u32, 0u64, 1u64);
+    require_true(!|side|::is_ok(@resolved) && resolved.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    |side|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_seeded_snapshot_grows_past_512_symbols_and_replays_cleanly(
@@ -1833,42 +1755,34 @@ public machine test_seeded_snapshot_grows_past_512_symbols_and_replays_cleanly(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
-            |side|::init_side_table(@mutable resolved);
-            // Seed 40 data owners (past legacy SEEDED_OWNER_SNAP_CAP = 32) each with 15 children (640+ symbols > legacy SEEDED_SNAP_CAP = 512).
-            let last_owner: u32 = seed_owners_and_children(@mutable resolved, 0u64, 40u64, |side|::SYMBOL_NONE);
-            require_true(|side|::is_ok(@resolved) && resolved.symbol_count > 600u32 && last_owner != |side|::SYMBOL_NONE);
-            |side|::record_builtin_seed(@mutable resolved, 0u32);
-            require_true(resolved.seeded_snap_valid && resolved.seeded_bloom_snap_len >= 40u32 && resolved.seeded_child_snap_len >= 40u32);
-            let seeded_count: u32 = resolved.symbol_count;
-            let seeded_names: u32 = resolved.names.count;
+    mutable resolved: |side|::ResolvedSyntaxSideTable = create_resolved_table();
+    // Seed 40 data owners (past legacy SEEDED_OWNER_SNAP_CAP = 32) each with 15 children (640+ symbols > legacy SEEDED_SNAP_CAP = 512).
+    let last_owner: u32 = seed_owners_and_children(@mutable resolved, 0u64, 40u64, |side|::SYMBOL_NONE);
+    require_true(|side|::is_ok(@resolved) && resolved.symbol_count > 600u32 && last_owner != |side|::SYMBOL_NONE);
+    |side|::record_builtin_seed(@mutable resolved, 0u32);
+    require_true(resolved.seeded_snap_valid && resolved.seeded_bloom_snap_len >= 40u32 && resolved.seeded_child_snap_len >= 40u32);
+    let seeded_count: u32 = resolved.symbol_count;
+    let seeded_names: u32 = resolved.names.count;
 
-            // Add an extra post-seed symbol that must disappear on reset_preserving_builtins.
-            let extra_name: u32 = |side|::intern_name(@mutable resolved.names, "transient_post_seed_sym");
-            let extra_sym: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, extra_name, false, 0u32, 0u64, 1u64);
-            require_true(|side|::is_ok(@resolved) && extra_sym != |side|::SYMBOL_NONE && (resolved.symbol_count as u64) == (seeded_count as u64) + 1u64);
+    // Add an extra post-seed symbol that must disappear on reset_preserving_builtins.
+    let extra_name: u32 = |side|::intern_name(@mutable resolved.names, "transient_post_seed_sym");
+    let extra_sym: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, extra_name, false, 0u32, 0u64, 1u64);
+    require_true(|side|::is_ok(@resolved) && extra_sym != |side|::SYMBOL_NONE && (resolved.symbol_count as u64) == (seeded_count as u64) + 1u64);
 
-            // Replay snapshot cleanly and verify seeded owners/children survive while transient post-seed symbol is gone.
-            |side|::reset_preserving_builtins(@mutable resolved);
-            require_true(|side|::is_ok(@resolved) && resolved.symbol_count == seeded_count && resolved.names.count == seeded_names);
-            let probe_owner_name: u32 = |side|::lookup_name_id(@resolved.names, "own_39");
-            require_true(probe_owner_name != 0u32);
-            let found_owner: u32 = |side|::find_direct_child_in_namespace(@resolved, |side|::ROOT_SYMBOL, probe_owner_name, |side|::NS_TYPE);
-            require_true(found_owner == last_owner);
-            let probe_child_name: u32 = |side|::lookup_name_id(@resolved.names, "ch_39_14");
-            require_true(probe_child_name != 0u32);
-            let found_child: u32 = |side|::find_direct_child_in_namespace(@resolved, last_owner, probe_child_name, |side|::NS_VALUE);
-            require_true(found_child != |side|::SYMBOL_NONE);
-            // Negative twin: transient post-seed name and symbol are absent after snapshot replay.
-            require_true(|side|::lookup_name_id(@resolved.names, "transient_post_seed_sym") == 0u32);
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
+    // Replay snapshot cleanly and verify seeded owners/children survive while transient post-seed symbol is gone.
+    |side|::reset_preserving_builtins(@mutable resolved);
+    require_true(|side|::is_ok(@resolved) && resolved.symbol_count == seeded_count && resolved.names.count == seeded_names);
+    let probe_owner_name: u32 = |side|::lookup_name_id(@resolved.names, "own_39");
+    require_true(probe_owner_name != 0u32);
+    let found_owner: u32 = |side|::find_direct_child_in_namespace(@resolved, |side|::ROOT_SYMBOL, probe_owner_name, |side|::NS_TYPE);
+    require_true(found_owner == last_owner);
+    let probe_child_name: u32 = |side|::lookup_name_id(@resolved.names, "ch_39_14");
+    require_true(probe_child_name != 0u32);
+    let found_child: u32 = |side|::find_direct_child_in_namespace(@resolved, last_owner, probe_child_name, |side|::NS_VALUE);
+    require_true(found_child != |side|::SYMBOL_NONE);
+    // Negative twin: transient post-seed name and symbol are absent after snapshot replay.
+    require_true(|side|::lookup_name_id(@resolved.names, "transient_post_seed_sym") == 0u32);
+    |side|::resolved_syntax_side_table_release(move resolved);
 
     machine seed_owners_and_children(
         resolved: @mutable |side|::ResolvedSyntaxSideTable,
@@ -1943,78 +1857,71 @@ public machine test_trait_parent_member_lookup_and_unique_boundary_owner_twins(
 {
     let _bufs_len: u64 = bufs.osr_rows.length;
     require_true(_bufs_len == 16u64);
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
-            mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
-            |side|::reset_preserving_builtins(@mutable resolved);
-            let root: u32 = |side|::ROOT_SYMBOL;
-            let base: u32 = declare_trait(@mutable resolved, root, "Base", true, 0u32);
-            let left: u32 = declare_trait(@mutable resolved, root, "Left", true, 1u32);
-            let right: u32 = declare_trait(@mutable resolved, root, "Right", true, 2u32);
-            let diamond: u32 = declare_trait(@mutable resolved, root, "Diamond", true, 3u32);
-            let alt_left: u32 = declare_trait(@mutable resolved, root, "AltLeft", false, 4u32);
-            let alt_right: u32 = declare_trait(@mutable resolved, root, "AltRight", false, 5u32);
-            let ambig: u32 = declare_trait(@mutable resolved, root, "Ambig", true, 6u32);
-            let cyc_a: u32 = declare_trait(@mutable resolved, root, "CycA", false, 7u32);
-            let cyc_b: u32 = declare_trait(@mutable resolved, root, "CycB", false, 8u32);
-            let ord_root: u32 = declare_trait(@mutable resolved, root, "OrdRoot", false, 9u32);
-            let ord_mid: u32 = declare_trait(@mutable resolved, root, "OrdMid", false, 10u32);
-            let bnd_owner: u32 = declare_trait(@mutable resolved, root, "BndOwner", true, 11u32);
-            let bnd_outer: u32 = declare_trait(@mutable resolved, root, "BndOuter", true, 12u32);
-            let shared_ord: u32 = declare_trait(@mutable resolved, root, "SharedOrd", false, 13u32);
-            let bnd_one: u32 = declare_trait(@mutable resolved, root, "BndOne", true, 14u32);
-            let bnd_two: u32 = declare_trait(@mutable resolved, root, "BndTwo", true, 15u32);
-            let lone_ord: u32 = declare_trait(@mutable resolved, root, "LoneOrd", false, 16u32);
+    mutable resolved: |side|::ResolvedSyntaxSideTable = create_resolved_table_raw();
+    |side|::reset_preserving_builtins(@mutable resolved);
+    let root: u32 = |side|::ROOT_SYMBOL;
+    let base: u32 = declare_trait(@mutable resolved, root, "Base", true, 0u32);
+    let left: u32 = declare_trait(@mutable resolved, root, "Left", true, 1u32);
+    let right: u32 = declare_trait(@mutable resolved, root, "Right", true, 2u32);
+    let diamond: u32 = declare_trait(@mutable resolved, root, "Diamond", true, 3u32);
+    let alt_left: u32 = declare_trait(@mutable resolved, root, "AltLeft", false, 4u32);
+    let alt_right: u32 = declare_trait(@mutable resolved, root, "AltRight", false, 5u32);
+    let ambig: u32 = declare_trait(@mutable resolved, root, "Ambig", true, 6u32);
+    let cyc_a: u32 = declare_trait(@mutable resolved, root, "CycA", false, 7u32);
+    let cyc_b: u32 = declare_trait(@mutable resolved, root, "CycB", false, 8u32);
+    let ord_root: u32 = declare_trait(@mutable resolved, root, "OrdRoot", false, 9u32);
+    let ord_mid: u32 = declare_trait(@mutable resolved, root, "OrdMid", false, 10u32);
+    let bnd_owner: u32 = declare_trait(@mutable resolved, root, "BndOwner", true, 11u32);
+    let bnd_outer: u32 = declare_trait(@mutable resolved, root, "BndOuter", true, 12u32);
+    let shared_ord: u32 = declare_trait(@mutable resolved, root, "SharedOrd", false, 13u32);
+    let bnd_one: u32 = declare_trait(@mutable resolved, root, "BndOne", true, 14u32);
+    let bnd_two: u32 = declare_trait(@mutable resolved, root, "BndTwo", true, 15u32);
+    let lone_ord: u32 = declare_trait(@mutable resolved, root, "LoneOrd", false, 16u32);
 
-            let plan_name: u32 = |side|::intern_name(@mutable resolved.names, "plan");
-            let dup_name: u32 = |side|::intern_name(@mutable resolved.names, "dup");
-            let missing_name: u32 = |side|::intern_name(@mutable resolved.names, "missing");
-            let base_plan: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, base, plan_name, true, 0u32, 0u64, 1u64);
-            let left_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_left, dup_name, true, 1u32, 0u64, 1u64);
-            let right_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_right, dup_name, true, 2u32, 0u64, 1u64);
-            require_true(base_plan != |side|::SYMBOL_NONE && left_dup != |side|::SYMBOL_NONE && right_dup != |side|::SYMBOL_NONE);
+    let plan_name: u32 = |side|::intern_name(@mutable resolved.names, "plan");
+    let dup_name: u32 = |side|::intern_name(@mutable resolved.names, "dup");
+    let missing_name: u32 = |side|::intern_name(@mutable resolved.names, "missing");
+    let base_plan: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, base, plan_name, true, 0u32, 0u64, 1u64);
+    let left_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_left, dup_name, true, 1u32, 0u64, 1u64);
+    let right_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_right, dup_name, true, 2u32, 0u64, 1u64);
+    require_true(base_plan != |side|::SYMBOL_NONE && left_dup != |side|::SYMBOL_NONE && right_dup != |side|::SYMBOL_NONE);
 
-            // Diamond converging on Base::plan: Diamond -> Left -> Base and Diamond -> Right -> Base.
-            add_trait_parent(@mutable resolved, left, base);
-            add_trait_parent(@mutable resolved, right, base);
-            add_trait_parent(@mutable resolved, diamond, left);
-            add_trait_parent(@mutable resolved, diamond, right);
-            // Ambiguous diamond with two distinct declarations named `dup`.
-            add_trait_parent(@mutable resolved, ambig, alt_left);
-            add_trait_parent(@mutable resolved, ambig, alt_right);
-            // Cycle: CycA -> CycB -> CycA.
-            add_trait_parent(@mutable resolved, cyc_a, cyc_b);
-            add_trait_parent(@mutable resolved, cyc_b, cyc_a);
-            // Ordinary hierarchy uniquely inherited by BndOwner (with BndOuter above BndOwner).
-            add_trait_parent(@mutable resolved, ord_mid, ord_root);
-            add_trait_parent(@mutable resolved, bnd_owner, ord_mid);
-            add_trait_parent(@mutable resolved, bnd_outer, bnd_owner);
-            // Ordinary trait inherited by two distinct boundary traits (must fail closed).
-            add_trait_parent(@mutable resolved, bnd_one, shared_ord);
-            add_trait_parent(@mutable resolved, bnd_two, shared_ord);
+    // Diamond converging on Base::plan: Diamond -> Left -> Base and Diamond -> Right -> Base.
+    add_trait_parent(@mutable resolved, left, base);
+    add_trait_parent(@mutable resolved, right, base);
+    add_trait_parent(@mutable resolved, diamond, left);
+    add_trait_parent(@mutable resolved, diamond, right);
+    // Ambiguous diamond with two distinct declarations named `dup`.
+    add_trait_parent(@mutable resolved, ambig, alt_left);
+    add_trait_parent(@mutable resolved, ambig, alt_right);
+    // Cycle: CycA -> CycB -> CycA.
+    add_trait_parent(@mutable resolved, cyc_a, cyc_b);
+    add_trait_parent(@mutable resolved, cyc_b, cyc_a);
+    // Ordinary hierarchy uniquely inherited by BndOwner (with BndOuter above BndOwner).
+    add_trait_parent(@mutable resolved, ord_mid, ord_root);
+    add_trait_parent(@mutable resolved, bnd_owner, ord_mid);
+    add_trait_parent(@mutable resolved, bnd_outer, bnd_owner);
+    // Ordinary trait inherited by two distinct boundary traits (must fail closed).
+    add_trait_parent(@mutable resolved, bnd_one, shared_ord);
+    add_trait_parent(@mutable resolved, bnd_two, shared_ord);
 
-            // Positive twins: direct, 1-hop, 2-hop diamond to identical ancestor symbol.
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, base, plan_name, |side|::KIND_STATE) == base_plan);
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, left, plan_name, |side|::KIND_STATE) == base_plan);
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, plan_name, |side|::KIND_STATE) == base_plan);
-            // Positive twins: unique inheriting boundary trait stops at BndOwner.
-            require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_root) == bnd_owner);
-            require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_mid) == bnd_owner);
+    // Positive twins: direct, 1-hop, 2-hop diamond to identical ancestor symbol.
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, base, plan_name, |side|::KIND_STATE) == base_plan);
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, left, plan_name, |side|::KIND_STATE) == base_plan);
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, plan_name, |side|::KIND_STATE) == base_plan);
+    // Positive twins: unique inheriting boundary trait stops at BndOwner.
+    require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_root) == bnd_owner);
+    require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_mid) == bnd_owner);
 
-            // Fail-closed negative twins: missing member, ambiguous parents, cyclic hierarchy, shared/lone ordinary traits.
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, missing_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, ambig, dup_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
-            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, cyc_a, plan_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
-            require_true(|side|::unique_inheriting_boundary_trait(@resolved, shared_ord) == |side|::SYMBOL_NONE);
-            require_true(|side|::unique_inheriting_boundary_trait(@resolved, lone_ord) == |side|::SYMBOL_NONE);
-            require_true(|side|::unique_inheriting_boundary_trait(@resolved, cyc_a) == |side|::SYMBOL_NONE);
+    // Fail-closed negative twins: missing member, ambiguous parents, cyclic hierarchy, shared/lone ordinary traits.
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, missing_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, ambig, dup_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_trait_member_by_name_and_kind(@resolved, cyc_a, plan_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+    require_true(|side|::unique_inheriting_boundary_trait(@resolved, shared_ord) == |side|::SYMBOL_NONE);
+    require_true(|side|::unique_inheriting_boundary_trait(@resolved, lone_ord) == |side|::SYMBOL_NONE);
+    require_true(|side|::unique_inheriting_boundary_trait(@resolved, cyc_a) == |side|::SYMBOL_NONE);
 
-            |side|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
+    |side|::resolved_syntax_side_table_release(move resolved);
 
     machine declare_trait(
         resolved: @mutable |side|::ResolvedSyntaxSideTable,

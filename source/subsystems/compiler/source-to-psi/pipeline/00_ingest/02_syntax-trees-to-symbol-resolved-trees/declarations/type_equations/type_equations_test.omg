@@ -76,6 +76,116 @@ machine blank_type_node(
     }
 }
 
+machine named_type_node(
+    name_hash: u64,
+    closed_identity: u32
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = |type_structure_matching|::TYPE_KIND_NAMED;
+    node.name_hash = name_hash;
+    node.closed_identity = closed_identity;
+    node
+}
+
+machine fixed_array_param_node(
+    element: u32,
+    length_param_hash: u64
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = |type_structure_matching|::TYPE_KIND_FIXED_ARRAY;
+    node.element_or_carrier = element;
+    node.length_is_param = true;
+    node.length_param_hash = length_param_hash;
+    node
+}
+
+machine fixed_array_const_node(
+    element: u32,
+    length_value: i64,
+    closed_identity: u32
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = |type_structure_matching|::TYPE_KIND_FIXED_ARRAY;
+    node.element_or_carrier = element;
+    node.length_value = length_value;
+    node.closed_identity = closed_identity;
+    node
+}
+
+machine carrier_type_node(
+    kind: u32,
+    element: u32,
+    access: u32,
+    has_lifetime: bool8,
+    lifetime_hash: u64
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = kind;
+    node.element_or_carrier = element;
+    node.access = access;
+    node.has_lifetime = has_lifetime;
+    node.lifetime_hash = lifetime_hash;
+    node
+}
+
+machine int_literal_type_node(
+    value: i64
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = |type_structure_matching|::TYPE_KIND_NAMED;
+    node.length_value = value;
+    node.is_int_literal = true;
+    node
+}
+
+machine applied_type_node(
+    kind: u32,
+    decl_id: u32,
+    element: u32,
+    arg_start: u32,
+    arg_count: u32,
+    param_spec_count: u32
+) -> |type_structure_matching|::TypeNode {
+    mutable node: |type_structure_matching|::TypeNode = blank_type_node();
+    node.kind = kind;
+    node.decl_id = decl_id;
+    node.element_or_carrier = element;
+    node.arg_start = arg_start;
+    node.arg_count = arg_count;
+    node.param_spec_count = param_spec_count;
+    node
+}
+
+machine template_param(
+    name_hash: u64,
+    kind: u32,
+    min_value: i64,
+    max_value: i64
+) -> |type_structure_matching|::TemplateParam {
+    |type_structure_matching|::TemplateParam {
+        name_hash: name_hash,
+        kind: kind,
+        min_value: min_value,
+        max_value: max_value
+    }
+}
+
+machine type_equation_row(
+    kind: u32,
+    binder_index: u32,
+    structure_type: u32,
+    left_eq: u32,
+    right_eq: u32
+) -> |solver_and_classification|::TypeEquationRow {
+    |solver_and_classification|::TypeEquationRow {
+        kind: kind,
+        binder_index: binder_index,
+        structure_type: structure_type,
+        left_eq: left_eq,
+        right_eq: right_eq
+    }
+}
+
 // 1. Short-circuiting binder-mention detection and constructor head disjointness.
 public machine test_binder_mentions_and_constructor_heads()
     satisfies TypeEquationsTests::run
@@ -90,151 +200,15 @@ public machine test_binder_mentions_and_constructor_heads()
     // 4: Slice @[u8]
     // 5: FixedArray [u8; 4] (completely closed)
     mutable types: [|type_structure_matching|::TypeNode; 6] = [base, base, base, base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 1u64,
-        decl_id: absent,
-        closed_identity: 10u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 100u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: true,
-        length_param_hash: 200u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[3u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_REFERENCE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_MUTABLE,
-        has_lifetime: true,
-        lifetime_hash: 300u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[4u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_SLICE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[5u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: 11u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 4i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(1u64, 10u32);
+    types[1u64] = named_type_node(100u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = fixed_array_param_node(0u32, 200u64);
+    types[3u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_REFERENCE, 0u32, |type_structure_matching|::ACCESS_MUTABLE, true, 300u64);
+    types[4u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_SLICE, 0u32, |type_structure_matching|::ACCESS_SHARED, false, 0u64);
+    types[5u64] = fixed_array_const_node(0u32, 4i64, 11u32);
     let parameters: [|type_structure_matching|::TemplateParam; 2] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 100u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 200u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 1024i64
-        }
+        template_param(100u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(200u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 1024i64)
     ];
     let lifetimes: [u64; 1] = [300u64];
     let arguments: [u32; 1] = [absent];
@@ -274,174 +248,17 @@ public machine test_match_fixed_array_and_reference_structure()
     // 5: Actual Reference @mutable [u32; 16] (elided region, matching access)
     // 6: Actual Reference @[u32; 16] (shared access -> conflicts with mutable!)
     mutable types: [|type_structure_matching|::TypeNode; 7] = [base, base, base, base, base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 32u64,
-        decl_id: absent,
-        closed_identity: 32u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 100u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 1u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: true,
-        length_param_hash: 200u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[3u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: 33u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 16i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[4u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_REFERENCE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 2u32,
-        access: |type_structure_matching|::ACCESS_MUTABLE,
-        has_lifetime: true,
-        lifetime_hash: 300u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[5u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_REFERENCE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 3u32,
-        access: |type_structure_matching|::ACCESS_MUTABLE,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[6u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_REFERENCE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 3u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(32u64, 32u32);
+    types[1u64] = named_type_node(100u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = fixed_array_param_node(1u32, 200u64);
+    types[3u64] = fixed_array_const_node(0u32, 16i64, 33u32);
+    types[4u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_REFERENCE, 2u32, |type_structure_matching|::ACCESS_MUTABLE, true, 300u64);
+    types[5u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_REFERENCE, 3u32, |type_structure_matching|::ACCESS_MUTABLE, false, 0u64);
+    types[6u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_REFERENCE, 3u32, |type_structure_matching|::ACCESS_SHARED, false, 0u64);
 
     let parameters: [|type_structure_matching|::TemplateParam; 2] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 100u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 200u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 64i64
-        }
+        template_param(100u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(200u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 64i64)
     ];
     let lifetimes: [u64; 1] = [300u64];
     let arguments: [u32; 1] = [absent];
@@ -500,94 +317,10 @@ public machine test_match_domain_and_generic_applications()
     // 7: Actual int literal 999 (out of [0..255] envelope!)
     // 8: Actual DomainConstrained decl=77, carrier=0, args=[7, 4]
     mutable types: [|type_structure_matching|::TypeNode; 9] = [base, base, base, base, base, base, base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 64u64,
-        decl_id: absent,
-        closed_identity: 64u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 100u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 200u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[3u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 42i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: true,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(64u64, 64u32);
+    types[1u64] = named_type_node(100u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = named_type_node(200u64, |type_structure_matching|::TE_ABSENT);
+    types[3u64] = int_literal_type_node(42i64);
     types[4u64] = |type_structure_matching|::TypeNode {
         kind: |type_structure_matching|::TYPE_KIND_NAMED,
         name_hash: 0u64,
@@ -610,94 +343,10 @@ public machine test_match_domain_and_generic_applications()
         param_spec_start: 0u32,
         param_spec_count: 0u32
     };
-    types[5u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_GENERIC,
-        name_hash: 0u64,
-        decl_id: 77u32,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 2u32,
-        param_spec_start: 0u32,
-        param_spec_count: 2u32
-    };
-    types[6u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_DOMAIN_CONSTRAINED,
-        name_hash: 0u64,
-        decl_id: 77u32,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 2u32,
-        arg_count: 2u32,
-        param_spec_start: 0u32,
-        param_spec_count: 2u32
-    };
-    types[7u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 999i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: true,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[8u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_DOMAIN_CONSTRAINED,
-        name_hash: 0u64,
-        decl_id: 77u32,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 4u32,
-        arg_count: 2u32,
-        param_spec_start: 0u32,
-        param_spec_count: 2u32
-    };
+    types[5u64] = applied_type_node(|type_structure_matching|::TYPE_KIND_GENERIC, 77u32, 0u32, 0u32, 2u32, 2u32);
+    types[6u64] = applied_type_node(|type_structure_matching|::TYPE_KIND_DOMAIN_CONSTRAINED, 77u32, 0u32, 2u32, 2u32, 2u32);
+    types[7u64] = int_literal_type_node(999i64);
+    types[8u64] = applied_type_node(|type_structure_matching|::TYPE_KIND_DOMAIN_CONSTRAINED, 77u32, 0u32, 4u32, 2u32, 2u32);
     let arguments: [u32; 6] = [1u32, 2u32, 3u32, 4u32, 7u32, 4u32];
     let specs: [|type_structure_matching|::ConstructorParamSpec; 2] = [
         |type_structure_matching|::ConstructorParamSpec {
@@ -712,18 +361,8 @@ public machine test_match_domain_and_generic_applications()
         }
     ];
     let parameters: [|type_structure_matching|::TemplateParam; 2] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 100u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 255i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 200u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_BOOL,
-            min_value: 0i64,
-            max_value: 1i64
-        }
+        template_param(100u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 255i64),
+        template_param(200u64, |type_structure_matching|::PARAM_KIND_CONST_BOOL, 0i64, 1i64)
     ];
     let lifetimes: [u64; 1] = [0u64];
     mutable bindings: [|type_structure_matching|::BindingSlot; 2];
@@ -771,85 +410,12 @@ public machine test_construct_type_structure_pending_and_solved()
     // 1: Binder T (hash 100)
     // 2: Pattern FixedArray [T; N] (N = hash 200)
     mutable types: [|type_structure_matching|::TypeNode; 3] = [base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 8u64,
-        decl_id: absent,
-        closed_identity: 8u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 100u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 1u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: true,
-        length_param_hash: 200u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(8u64, 8u32);
+    types[1u64] = named_type_node(100u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = fixed_array_param_node(1u32, 200u64);
     let parameters: [|type_structure_matching|::TemplateParam; 2] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 100u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 200u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 1024i64
-        }
+        template_param(100u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(200u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 1024i64)
     ];
     let lifetimes: [u64; 1] = [0u64];
     mutable bindings: [|type_structure_matching|::BindingSlot; 2];
@@ -1046,137 +612,21 @@ public machine test_fixed_point_multi_round_equation_solve()
     //   2: Pattern FixedArray [Element; Count] (Count = hash 102)
     //   3: Actual FixedArray [u8; 8]
     mutable types: [|type_structure_matching|::TypeNode; 4] = [base, base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 8u64,
-        decl_id: absent,
-        closed_identity: 8u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 101u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 1u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: true,
-        length_param_hash: 102u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[3u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: 80u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 8i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(8u64, 8u32);
+    types[1u64] = named_type_node(101u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = fixed_array_param_node(1u32, 102u64);
+    types[3u64] = fixed_array_const_node(0u32, 8i64, 80u32);
     let parameters: [|type_structure_matching|::TemplateParam; 4] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 100u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 101u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 102u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 256i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 103u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        }
+        template_param(100u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(101u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(102u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 256i64),
+        template_param(103u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64)
     ];
     // Eq 0 (placed FIRST to force multi-round deferral): Out (3) == [Element; Count] (type 2)
     // Eq 1: Backing (0) == [Element; Count] (type 2)
     let equations: [|solver_and_classification|::TypeEquationRow; 2] = [
-        |solver_and_classification|::TypeEquationRow {
-            kind: |solver_and_classification|::EQ_KIND_STRUCTURAL,
-            binder_index: 3u32,
-            structure_type: 2u32,
-            left_eq: absent,
-            right_eq: absent
-        },
-        |solver_and_classification|::TypeEquationRow {
-            kind: |solver_and_classification|::EQ_KIND_STRUCTURAL,
-            binder_index: 0u32,
-            structure_type: 2u32,
-            left_eq: absent,
-            right_eq: absent
-        }
+        type_equation_row(|solver_and_classification|::EQ_KIND_STRUCTURAL, 3u32, 2u32, absent, absent),
+        type_equation_row(|solver_and_classification|::EQ_KIND_STRUCTURAL, 0u32, 2u32, absent, absent)
     ];
     let dep_edges: [|solver_and_classification|::DepEdge; 1] = [|solver_and_classification|::DepEdge { from_binder: 3u32, to_binder: 1u32 }];
     let argument_handles: [u32; 1] = [absent];
@@ -1239,159 +689,21 @@ public machine test_disjunctive_constructor_refutation_solve()
     // 3: Pattern FixedArray [Element; Count] (Count = hash 202)
     // 4: Actual FixedArray [u16; 12]
     mutable types: [|type_structure_matching|::TypeNode; 5] = [base, base, base, base, base];
-    types[0u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 16u64,
-        decl_id: absent,
-        closed_identity: 16u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[1u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_NAMED,
-        name_hash: 201u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: absent,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[2u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_SLICE,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 1u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[3u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: absent,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 1u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: true,
-        length_param_hash: 202u64,
-        length_value: 0i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
-    types[4u64] = |type_structure_matching|::TypeNode {
-        kind: |type_structure_matching|::TYPE_KIND_FIXED_ARRAY,
-        name_hash: 0u64,
-        decl_id: absent,
-        closed_identity: 160u32,
-        is_integer_family: false,
-        integer_sign: 0u32,
-        element_or_carrier: 0u32,
-        access: |type_structure_matching|::ACCESS_SHARED,
-        has_lifetime: false,
-        lifetime_hash: 0u64,
-        length_is_param: false,
-        length_param_hash: 0u64,
-        length_value: 12i64,
-        bool_value: false,
-        is_bool_literal: false,
-        is_int_literal: false,
-        arg_start: 0u32,
-        arg_count: 0u32,
-        param_spec_start: 0u32,
-        param_spec_count: 0u32
-    };
+    types[0u64] = named_type_node(16u64, 16u32);
+    types[1u64] = named_type_node(201u64, |type_structure_matching|::TE_ABSENT);
+    types[2u64] = carrier_type_node(|type_structure_matching|::TYPE_KIND_SLICE, 1u32, |type_structure_matching|::ACCESS_SHARED, false, 0u64);
+    types[3u64] = fixed_array_param_node(1u32, 202u64);
+    types[4u64] = fixed_array_const_node(0u32, 12i64, 160u32);
     let parameters: [|type_structure_matching|::TemplateParam; 3] = [
-        |type_structure_matching|::TemplateParam {
-            name_hash: 200u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 201u64,
-            kind: |type_structure_matching|::PARAM_KIND_TYPE,
-            min_value: 0i64,
-            max_value: 0i64
-        },
-        |type_structure_matching|::TemplateParam {
-            name_hash: 202u64,
-            kind: |type_structure_matching|::PARAM_KIND_CONST_INT,
-            min_value: 0i64,
-            max_value: 256i64
-        }
+        template_param(200u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(201u64, |type_structure_matching|::PARAM_KIND_TYPE, 0i64, 0i64),
+        template_param(202u64, |type_structure_matching|::PARAM_KIND_CONST_INT, 0i64, 256i64)
     ];
     // Top Eq 0: OR(left = Eq 1 [Slice], right = Eq 2 [FixedArray])
     let equations: [|solver_and_classification|::TypeEquationRow; 3] = [
-        |solver_and_classification|::TypeEquationRow {
-            kind: |solver_and_classification|::EQ_KIND_BOOL_OR,
-            binder_index: absent,
-            structure_type: absent,
-            left_eq: 1u32,
-            right_eq: 2u32
-        },
-        |solver_and_classification|::TypeEquationRow {
-            kind: |solver_and_classification|::EQ_KIND_STRUCTURAL,
-            binder_index: 0u32,
-            structure_type: 2u32,
-            left_eq: absent,
-            right_eq: absent
-        },
-        |solver_and_classification|::TypeEquationRow {
-            kind: |solver_and_classification|::EQ_KIND_STRUCTURAL,
-            binder_index: 0u32,
-            structure_type: 3u32,
-            left_eq: absent,
-            right_eq: absent
-        }
+        type_equation_row(|solver_and_classification|::EQ_KIND_BOOL_OR, absent, absent, 1u32, 2u32),
+        type_equation_row(|solver_and_classification|::EQ_KIND_STRUCTURAL, 0u32, 2u32, absent, absent),
+        type_equation_row(|solver_and_classification|::EQ_KIND_STRUCTURAL, 0u32, 3u32, absent, absent)
     ];
     let dep_edges: [|solver_and_classification|::DepEdge; 1] = [|solver_and_classification|::DepEdge { from_binder: 0u32, to_binder: 1u32 }];
     let argument_handles: [u32; 1] = [absent];

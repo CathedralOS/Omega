@@ -82,80 +82,19 @@ machine make_span(
     }
 }
 
-machine demand_refusal_is_stale(
-    refusal: |demand_types|::DemandRefusal
-) -> bool8
+machine type_ref_row(
+    kind: |demand_types|::TypeReferenceKind,
+    symbol: |demand_types|::SymbolKey,
+    lifetime_argument_count: u64,
+    inner_reference: u64
+) -> |demand_types|::TypeReferenceIndexRow
     reaches none
 {
-    transition refusal {
-        |demand_types|::DemandRefusal::StaleSourceDeclaration -> true,
-        _ -> false
-    }
-}
-
-machine demand_refusal_is_lost_owner(
-    refusal: |demand_types|::DemandRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |demand_types|::DemandRefusal::LostOwningDeclaration -> true,
-        _ -> false
-    }
-}
-
-machine demand_refusal_is_invalid_subject(
-    refusal: |demand_types|::DemandRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |demand_types|::DemandRefusal::InvalidSubjectDeclaration -> true,
-        _ -> false
-    }
-}
-
-machine demand_refusal_is_missing_source_file(
-    refusal: |demand_types|::DemandRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
-        _ -> false
-    }
-}
-
-machine typed_refusal_is_invalid_requester(
-    refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin -> true,
-        _ -> false
-    }
-}
-
-machine typed_refusal_is_missing_caller(
-    refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller -> true,
-        _ -> false
-    }
-}
-
-machine typed_refusal_is_duplicate_caller(
-    refusal: |invocation_lifecycle|::TypedInvocationRefusal
-) -> bool8
-    reaches none
-{
-    transition refusal {
-        |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller -> true,
-        _ -> false
+    |demand_types|::TypeReferenceIndexRow {
+        kind: kind,
+        symbol: symbol,
+        lifetime_argument_count: lifetime_argument_count,
+        inner_reference: inner_reference
     }
 }
 
@@ -235,54 +174,14 @@ public machine test_layout_storage_candidates_positive_and_negative()
     // 6: FixedArray
     // 7: Unit
     let type_references: [|demand_types|::TypeReferenceIndexRow; 8] = [
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Generic,
-            symbol: layout_storage_symbol,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Constrained,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Generic,
-            symbol: layout_storage_symbol,
-            lifetime_argument_count: 1u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Named,
-            symbol: closed_instance_symbol,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Constrained,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 3u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Named,
-            symbol: unrelated_named_symbol,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::FixedArray,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Unit,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        }
+        type_ref_row(|demand_types|::TypeReferenceKind::Generic, layout_storage_symbol, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Constrained, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Generic, layout_storage_symbol, 1u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Named, closed_instance_symbol, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Constrained, |demand_types|::NO_SYMBOL_KEY, 0u64, 3u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Named, unrelated_named_symbol, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::FixedArray, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::Unit, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64)
     ];
 
     let positive_definitions: [|demand_types|::DataDefinitionIndexRow; 3] = [
@@ -806,7 +705,7 @@ public machine test_demands_conformance_isolation_and_supplies()
         @mutable closure_scratch.visited_specializations[..],
         @mutable closure_scratch.selected_output[..]
     );
-    assert_true(demand_refusal_is_stale(stale_outcome.refusal));
+    assert_true((stale_outcome.refusal in |demand_types|::DemandRefusal::StaleSourceDeclaration));
 }
 
 public machine test_demands_generic_specializations_only_described_and_subjects()
@@ -938,7 +837,7 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
         @mutable closure_scratch.visited_specializations[..],
         @mutable closure_scratch.selected_output[..]
     );
-    assert_true(demand_refusal_is_lost_owner(lost_owner_closure.refusal));
+    assert_true((lost_owner_closure.refusal in |demand_types|::DemandRefusal::LostOwningDeclaration));
 
     // Subject membership positive + negative twins (`source_subjects::contains`).
     let subject_packages: [u64; 1] = [500u64];
@@ -999,14 +898,14 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
         has_package_identity: true,
         package_identity: 500u64
     };
-    assert_true(demand_refusal_is_invalid_subject(|demand_types|::source_subject_contains(
+    assert_true(|demand_types|::source_subject_contains(
         invalid_subject,
         false,
         @subject_packages[..],
         |demand_types|::DependencyScopeKind::Product,
         false,
         0u64
-    ).refusal));
+    ).refusal in |demand_types|::DemandRefusal::InvalidSubjectDeclaration);
 
     let missing_file_subject: |demand_types|::SubjectDeclarationMetadata = |demand_types|::SubjectDeclarationMetadata {
         role: |demand_types|::SubjectRole::Ordinary,
@@ -1020,14 +919,14 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
         has_package_identity: true,
         package_identity: 500u64
     };
-    assert_true(demand_refusal_is_missing_source_file(|demand_types|::source_subject_contains(
+    assert_true(|demand_types|::source_subject_contains(
         missing_file_subject,
         false,
         @subject_packages[..],
         |demand_types|::DependencyScopeKind::Product,
         false,
         0u64
-    ).refusal));
+    ).refusal in |demand_types|::DemandRefusal::MissingDeclarationSourceFile);
 }
 
 public machine test_typed_invocation_lifecycle_and_refusals()
@@ -1066,7 +965,7 @@ public machine test_typed_invocation_lifecycle_and_refusals()
         unknown_requester,
         200u64
     );
-    assert_true(typed_refusal_is_invalid_requester(bad_requester_outcome.refusal));
+    assert_true((bad_requester_outcome.refusal in |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin));
 
     // Positive Phase 1: begin_typed_invocation mints Machine + contiguous child State.
     let phase_one: |invocation_lifecycle|::TypedInvocationDeclarationOutcome = |invocation_lifecycle|::begin_typed_invocation(
@@ -1136,7 +1035,7 @@ public machine test_typed_invocation_lifecycle_and_refusals()
         true,
         expression_span
     );
-    assert_true(typed_refusal_is_missing_caller(missing_caller.refusal));
+    assert_true((missing_caller.refusal in |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller));
 
     // Negative twin 3: duplicate caller (2 matches) -> DuplicateGeneratedCaller.
     scratch.machines[1u64] = scratch.machines[0u64];
@@ -1154,7 +1053,7 @@ public machine test_typed_invocation_lifecycle_and_refusals()
         true,
         expression_span
     );
-    assert_true(typed_refusal_is_duplicate_caller(duplicate_caller.refusal));
+    assert_true((duplicate_caller.refusal in |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller));
 }
 
 public machine test_frontier_recorded_work_and_declared_jobs()
@@ -1293,55 +1192,30 @@ public machine test_frontier_recorded_work_and_declared_jobs()
     let empty_array_expressions: [|frontier_engine|::ExpressionCandidateRow; 4] = [
         // 0: empty array literal []
         |frontier_engine|::ExpressionCandidateRow {
-            expression_id: 0u32,
-            has_materialization_source: false,
-            is_integer_or_boolean_literal: false,
-            is_call: false,
             call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
             is_array_literal: true,
-            element_start: 0u64,
-            element_count: 0u64,
-            owner_start: 0u64,
-            owner_count: 0u64
+            ..
         },
         // 1: ordinary closed const expression (not literal, not callable)
         |frontier_engine|::ExpressionCandidateRow {
             expression_id: 1u32,
-            has_materialization_source: false,
-            is_integer_or_boolean_literal: false,
-            is_call: false,
             call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
-            is_array_literal: false,
-            element_start: 0u64,
-            element_count: 0u64,
-            owner_start: 0u64,
-            owner_count: 0u64
+            ..
         },
         // 2: materialized expression with valid owner
         |frontier_engine|::ExpressionCandidateRow {
             expression_id: 2u32,
             has_materialization_source: true,
-            is_integer_or_boolean_literal: false,
-            is_call: false,
             call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
-            is_array_literal: false,
-            element_start: 0u64,
-            element_count: 0u64,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         // 3: orphan materialized expression (0 owner slots -> silently dropped)
         |frontier_engine|::ExpressionCandidateRow {
             expression_id: 3u32,
             has_materialization_source: true,
-            is_integer_or_boolean_literal: false,
-            is_call: false,
             call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
-            is_array_literal: false,
-            element_start: 0u64,
-            element_count: 0u64,
-            owner_start: 0u64,
-            owner_count: 0u64
+            ..
         }
     ];
     let empty_indices: [u64; 0] = [];
@@ -1356,116 +1230,50 @@ public machine test_frontier_recorded_work_and_declared_jobs()
     let owner_beta: |demand_types|::SymbolKey = make_symbol(81u32, 1u32);
     let type_references: [|demand_types|::TypeReferenceIndexRow; 5] = [
         // 0: Generic layout storage (unplanned) -> LayoutPolicyStorage
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Generic,
-            symbol: layout_symbol,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
+        type_ref_row(|demand_types|::TypeReferenceKind::Generic, layout_symbol, 0u64, 0u64),
         // 1: ConstExpression(expr 1) closed -> TypeExpressionEvaluation
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::ConstExpression,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
+        type_ref_row(|demand_types|::TypeReferenceKind::ConstExpression, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
         // 2: ConstExpression(expr 0 = empty array []) -> skipped!
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::ConstExpression,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
+        type_ref_row(|demand_types|::TypeReferenceKind::ConstExpression, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
         // 3: Open FixedArray in binder scope -> skipped!
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::FixedArray,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
+        type_ref_row(|demand_types|::TypeReferenceKind::FixedArray, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
         // 4: Open FixedArray NOT in binder scope -> ArrayExtentEvaluation!
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::FixedArray,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        }
+        type_ref_row(|demand_types|::TypeReferenceKind::FixedArray, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64)
     ];
     let type_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 5] = [
         |frontier_engine|::TypeReferenceCandidateRow {
-            type_reference_index: 0u64,
             has_layout_storage_arguments: true,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 1u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
             const_expression_index: 1u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 2u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 3u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
-            index_argument_closed: false,
-            has_declared_array_extent: false,
             array_length_is_expression: true,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
             open_extent_in_binder_scope: true,
             owner_start: 1u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 4u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
-            index_argument_closed: false,
-            has_declared_array_extent: false,
             array_length_is_expression: true,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
             owner_start: 1u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         }
     ];
     let layout_data_symbols: [|demand_types|::SymbolKey; 1] = [layout_symbol];
@@ -1536,72 +1344,33 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
         |frontier_engine|::SymbolSpanRow { symbol: owner_alpha, span: make_span(1u64, 10u64, 20u64) },
         |frontier_engine|::SymbolSpanRow { symbol: owner_beta, span: make_span(1u64, 30u64, 40u64) }
     ];
-    let expressions: [|frontier_engine|::ExpressionCandidateRow; 1] = [|frontier_engine|::ExpressionCandidateRow { expression_id: 0u32, has_materialization_source: false, is_integer_or_boolean_literal: false, is_call: false, call_target_symbol: |demand_types|::NO_SYMBOL_KEY, is_array_literal: false, element_start: 0u64, element_count: 0u64, owner_start: 0u64, owner_count: 0u64 }];
+    let expressions: [|frontier_engine|::ExpressionCandidateRow; 1] = [|frontier_engine|::ExpressionCandidateRow { call_target_symbol: |demand_types|::NO_SYMBOL_KEY,.. }];
     let type_references: [|demand_types|::TypeReferenceIndexRow; 3] = [
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::Generic,
-            symbol: layout_symbol,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::ConstExpression,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        },
-        |demand_types|::TypeReferenceIndexRow {
-            kind: |demand_types|::TypeReferenceKind::FixedArray,
-            symbol: |demand_types|::NO_SYMBOL_KEY,
-            lifetime_argument_count: 0u64,
-            inner_reference: 0u64
-        }
+        type_ref_row(|demand_types|::TypeReferenceKind::Generic, layout_symbol, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::ConstExpression, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64),
+        type_ref_row(|demand_types|::TypeReferenceKind::FixedArray, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64)
     ];
     let initial_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 3] = [
         |frontier_engine|::TypeReferenceCandidateRow {
-            type_reference_index: 0u64,
             has_layout_storage_arguments: true,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 1u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 2u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
             array_length_is_expression: true,
-            array_length_is_const_call: false,
             array_length_argument_closed: true,
-            open_extent_in_binder_scope: false,
             owner_start: 1u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         }
     ];
     let layout_data_symbols: [|demand_types|::SymbolKey; 1] = [layout_symbol];
@@ -1709,49 +1478,27 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
     // keep unresolved TypeExpressionEvaluation, AND preserve unrelated UndeclaredCallName!
     let refreshed_candidates: [|frontier_engine|::TypeReferenceCandidateRow; 3] = [
         |frontier_engine|::TypeReferenceCandidateRow {
-            type_reference_index: 0u64,
             has_layout_storage_arguments: true,
             has_installed_layout_plan: true,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 1u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
-            has_declared_array_extent: false,
-            array_length_is_expression: false,
-            array_length_is_const_call: false,
-            array_length_argument_closed: false,
-            open_extent_in_binder_scope: false,
-            owner_start: 0u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         },
         |frontier_engine|::TypeReferenceCandidateRow {
             type_reference_index: 2u64,
-            has_layout_storage_arguments: false,
-            has_installed_layout_plan: false,
-            const_expression_index: 0u64,
-            has_constant_recipe: false,
             index_argument_closed: true,
             has_declared_array_extent: true,
             array_length_is_expression: true,
-            array_length_is_const_call: false,
             array_length_argument_closed: true,
-            open_extent_in_binder_scope: false,
             owner_start: 1u64,
-            owner_count: 1u64
+            owner_count: 1u64,
+            ..
         }
     ];
     assert_true(|frontier_engine|::refresh_evaluated_requests_slices(
@@ -2264,14 +2011,10 @@ machine fill_200_materialized_expressions(
             expressions[index] = |frontier_engine|::ExpressionCandidateRow {
                 expression_id: index as u32,
                 has_materialization_source: true,
-                is_integer_or_boolean_literal: false,
-                is_call: false,
                 call_target_symbol: |demand_types|::NO_SYMBOL_KEY,
-                is_array_literal: false,
-                element_start: 0u64,
-                element_count: 0u64,
                 owner_start: index,
-                owner_count: 1u64
+                owner_count: 1u64,
+                ..
             };
             fill_200_materialized_expressions(expressions, owners, spans, index + 1u64)
         }
