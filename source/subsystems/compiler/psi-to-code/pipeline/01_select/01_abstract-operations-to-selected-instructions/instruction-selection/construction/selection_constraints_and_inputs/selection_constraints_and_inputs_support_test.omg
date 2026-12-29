@@ -1,0 +1,766 @@
+// Shared workspaces, fixture builders, and assertion helpers for `selection_constraints_and_inputs_test.omg`.
+
+use {backend_target}/target_profile.omg;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg;
+use constraints/constraints_model.omg;
+use ranges/caller_ranges.omg;
+use ranges/caller_ranges_forwarding.omg;
+use constraints/scalar_graph_builder.omg;
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine unsigned_range(
+    lower_bound: u64,
+    upper_bound: u64
+) -> |caller_ranges|::CallerRange {
+    |caller_ranges|::CallerRange {
+        min_v: |caller_ranges|::s128_from_u64(lower_bound),
+        max_v: |caller_ranges|::s128_from_u64(upper_bound)
+    }
+}
+
+machine join_site_input(
+    machine_identifier: u64,
+    operation_identifier: u64,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges|::JoinSiteInput {
+    |caller_ranges|::JoinSiteInput {
+        has: true,
+        site: |caller_ranges|::CallSite {
+            machine_id: machine_identifier,
+            operation_id: operation_identifier
+        },
+        range: range_value
+    }
+}
+
+machine missing_join_site_input(
+) -> |caller_ranges|::JoinSiteInput {
+    |caller_ranges|::JoinSiteInput {
+        has: false,
+        site: |caller_ranges|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        range: |caller_ranges|::caller_range_zero()
+    }
+}
+
+machine entry_parameter_virtual_register(
+    machine_identifier: u64,
+    source_value: u64
+) -> |caller_ranges|::VirtualRegisterRow {
+    |caller_ranges|::VirtualRegisterRow {
+        machine_id: machine_identifier,
+        vreg_id: 0u64,
+        origin_kind: |caller_ranges|::VREG_ORIGIN_ENTRY_PARAM,
+        parameter_index: 0u64,
+        source_value: source_value,
+        scalar_type: 1u64,
+        class_id: 0u64,
+        has_entry_fixed_view: true,
+        entry_fixed_view: 10u64
+    }
+}
+
+machine local_virtual_register(
+    machine_identifier: u64,
+    virtual_register_identifier: u64,
+    origin_kind: u8,
+    source_value: u64
+) -> |caller_ranges|::VirtualRegisterRow {
+    |caller_ranges|::VirtualRegisterRow {
+        machine_id: machine_identifier,
+        vreg_id: virtual_register_identifier,
+        origin_kind: origin_kind,
+        parameter_index: 0u64,
+        source_value: source_value,
+        scalar_type: 1u64,
+        class_id: 0u64,
+        has_entry_fixed_view: false,
+        entry_fixed_view: 0u64
+    }
+}
+
+machine register_scalar_argument(
+    source_value: u64
+) -> |caller_ranges|::LegalizedScalarArgRow {
+    |caller_ranges|::LegalizedScalarArgRow {
+        is_scalar: true,
+        source_value: source_value,
+        source_scalar_type: 1u64,
+        location_count: 1u64,
+        is_register_location: true,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        register_id: 1u64
+    }
+}
+
+machine fixed_use_operand(
+    virtual_register_identifier: u64
+) -> |caller_ranges|::SelectedOperandRow {
+    |caller_ranges|::SelectedOperandRow {
+        access: |caller_ranges|::OP_ACCESS_USE,
+        vreg_id: virtual_register_identifier,
+        class_id: 0u64,
+        has_fixed_view: true,
+        fixed_view: 10u64
+    }
+}
+
+machine call_instruction_row(
+    caller_machine: u64,
+    instruction_identifier: u64,
+    callee_machine: u64,
+    operands_start: u64
+) -> |caller_ranges|::SelectedCallInstRow {
+    |caller_ranges|::SelectedCallInstRow {
+        caller_machine: caller_machine,
+        instruction_id: instruction_identifier,
+        callee_machine: callee_machine,
+        operands_start: operands_start,
+        operands_len: 1u64
+    }
+}
+
+machine authored_call_contract_row(
+    caller_machine: u64,
+    instruction_identifier: u64,
+    operation_identifier: u64,
+    callee_machine: u64,
+    arguments_start: u64
+) -> |caller_ranges|::SelectedCallContractRow {
+    |caller_ranges|::SelectedCallContractRow {
+        caller_machine: caller_machine,
+        instruction_id: instruction_identifier,
+        owner_is_operation: true,
+        operation_id: operation_identifier,
+        call_target_is_machine: true,
+        call_target_machine: callee_machine,
+        call_origin_is_authored: true,
+        inline_path_len: 0u64,
+        args_start: arguments_start,
+        args_len: 1u64
+    }
+}
+
+machine direct_reached_invocation_row(
+    caller_machine: u64,
+    operation_identifier: u64,
+    target_machine: u64,
+    scalar_arguments_start: u64
+) -> |caller_ranges|::ReachedInvocationRow {
+    |caller_ranges|::ReachedInvocationRow {
+        caller_machine: caller_machine,
+        operation_id: operation_identifier,
+        targets_resolved: true,
+        target_is_declaration: true,
+        target_machine: target_machine,
+        selected_machine_count: 1u64,
+        selected_machine_0: target_machine,
+        invocation_target_is_machine: true,
+        invocation_target_machine: target_machine,
+        scalar_args_start: scalar_arguments_start,
+        scalar_args_len: 1u64
+    }
+}
+
+machine callee_contract_row(
+    machine_identifier: u64,
+    requires_entry_integer_normalization: bool8
+) -> |caller_ranges|::CalleeContractRow {
+    |caller_ranges|::CalleeContractRow {
+        machine_id: machine_identifier,
+        requires_entry_integer_normalization: requires_entry_integer_normalization
+    }
+}
+
+machine register_range_entry(
+    machine_identifier: u64,
+    virtual_register_identifier: u64,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges|::RegisterRangeEntry {
+    |caller_ranges|::RegisterRangeEntry {
+        machine_id: machine_identifier,
+        vreg_id: virtual_register_identifier,
+        has_range: true,
+        range: range_value
+    }
+}
+
+machine forwarding_literal_input(
+    site_operation: u64,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
+        valid: true,
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: site_operation },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
+            range: range_value,
+            has_parameter: false,
+            parameter: |caller_ranges_forwarding|::empty_parameter()
+        }
+    }
+}
+
+machine forwarding_parameter_input(
+    site_operation: u64,
+    parameter_entry: |caller_ranges_forwarding|::ForwardingParameter,
+    range_value: |caller_ranges|::CallerRange
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
+        valid: true,
+        site: |caller_ranges|::CallSite { machine_id: 1u64, operation_id: site_operation },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
+            range: range_value,
+            has_parameter: true,
+            parameter: parameter_entry
+        }
+    }
+}
+
+machine forwarding_missing_input(
+) -> |caller_ranges_forwarding|::ForwardingInput {
+    |caller_ranges_forwarding|::ForwardingInput {
+        valid: false,
+        site: |caller_ranges|::CallSite { machine_id: 0u64, operation_id: 0u64 },
+        arg: |caller_ranges_forwarding|::ForwardingArgument {
+            range: |caller_ranges|::caller_range_zero(),
+            has_parameter: false,
+            parameter: |caller_ranges_forwarding|::empty_parameter()
+        }
+    }
+}
+
+data ForwardingTestWorkspace {
+    state: |caller_ranges_forwarding|::ForwardingState;
+    entries: [|caller_ranges_forwarding|::ForwardingEntry; 48];
+    edges: [|caller_ranges_forwarding|::ForwardingEdge; 64];
+    join_scratch: [|caller_ranges|::JoinSiteInput; 48];
+    input_scratch: [|caller_ranges_forwarding|::ForwardingInput; 8];
+    ready: [u64; 48];
+    seen: [bool8; 48];
+    order: [u64; 48];
+    depth_first_stack: [|caller_ranges_forwarding|::DfsFrame; 96];
+    owner: [u64; 48];
+    group: [u64; 48];
+    incoming_parent: [u64; 64];
+    incoming_child: [u64; 64];
+    changes: [|caller_ranges_forwarding|::ForwardingChange; 48];
+}
+
+machine reset_forwarding_workspace(
+    workspace: @mutable ForwardingTestWorkspace
+) {
+    workspace.state = |caller_ranges_forwarding|::forwarding_state_empty();
+}
+
+machine record_forwarding_ok(
+    workspace: @mutable ForwardingTestWorkspace,
+    parameter: |caller_ranges_forwarding|::ForwardingParameter,
+    declared_range: |caller_ranges|::CallerRange,
+    expected_input_count: u64,
+    inputs: @[|caller_ranges_forwarding|::ForwardingInput]
+)
+    crashes? Trap
+{
+    assert_true(|caller_ranges_forwarding|::forwarding_record(
+        parameter,
+        declared_range,
+        expected_input_count,
+        inputs,
+        @mutable workspace.entries[..],
+        @mutable workspace.edges[..],
+        @mutable workspace.join_scratch[..],
+        @mutable workspace.state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+}
+
+machine resolve_forwarding(
+    workspace: @mutable ForwardingTestWorkspace
+) -> u64 {
+    |caller_ranges_forwarding|::forwarding_resolve(
+        @mutable workspace.entries[..],
+        @mutable workspace.edges[..],
+        @mutable workspace.state,
+        @mutable workspace.ready[..],
+        @mutable workspace.seen[..],
+        @mutable workspace.order[..],
+        @mutable workspace.depth_first_stack[..],
+        @mutable workspace.owner[..],
+        @mutable workspace.group[..],
+        @mutable workspace.incoming_parent[..],
+        @mutable workspace.incoming_child[..],
+        @mutable workspace.changes[..]
+    )
+}
+
+machine record_block_inputs_ok(
+    workspace: @mutable ForwardingTestWorkspace,
+    machine_identifier: u64,
+    entry_block_identifier: u64,
+    blocks: @[|caller_ranges_forwarding|::BlockDescriptor],
+    virtual_registers: @[|caller_ranges_forwarding|::BlockRegisterInfo],
+    incoming_edges: @[|caller_ranges_forwarding|::BlockIncomingEdge],
+    edge_bindings: @[|caller_ranges_forwarding|::EdgeTransferBinding]
+)
+    crashes? Trap
+{
+    assert_true(|caller_ranges_forwarding|::record_block_inputs(
+        machine_identifier,
+        entry_block_identifier,
+        blocks,
+        virtual_registers,
+        incoming_edges,
+        edge_bindings,
+        @mutable workspace.entries[..],
+        @mutable workspace.edges[..],
+        @mutable workspace.input_scratch[..],
+        @mutable workspace.join_scratch[..],
+        @mutable workspace.state
+    ) == |caller_ranges_forwarding|::FWD_OK);
+}
+
+machine constraint_operand_spec(
+    operand_index: u64,
+    access: u64,
+    class_identifier: u64,
+    fixed_view: u64,
+    early_clobber: bool8
+) -> |constraints_model|::ConstraintOperandSpec {
+    |constraints_model|::ConstraintOperandSpec {
+        operand: operand_index,
+        access: access,
+        class_id: class_identifier,
+        fixed_view: fixed_view,
+        has_tied: false,
+        early_clobber: early_clobber
+    }
+}
+
+machine constraint_row_one(
+    key: u64,
+    first_operand: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
+    row.key = key;
+    row.op_count = 1u64;
+    row.ops[0u64] = first_operand;
+    row
+}
+
+machine constraint_row_two(
+    key: u64,
+    first_operand: |constraints_model|::ConstraintOperandSpec,
+    second_operand: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
+    row.key = key;
+    row.op_count = 2u64;
+    row.ops[0u64] = first_operand;
+    row.ops[1u64] = second_operand;
+    row
+}
+
+machine constraint_row_three(
+    key: u64,
+    first_operand: |constraints_model|::ConstraintOperandSpec,
+    second_operand: |constraints_model|::ConstraintOperandSpec,
+    third_operand: |constraints_model|::ConstraintOperandSpec
+) -> |scalar_graph_builder|::SgConstraintRow {
+    mutable row: |scalar_graph_builder|::SgConstraintRow;
+    row.key = key;
+    row.op_count = 3u64;
+    row.ops[0u64] = first_operand;
+    row.ops[1u64] = second_operand;
+    row.ops[2u64] = third_operand;
+    row
+}
+
+machine default_scalar_graph_config(
+    target: |target_profile|::NativeTarget
+) -> |scalar_graph_builder|::SgBuilderConfig {
+    |scalar_graph_builder|::SgBuilderConfig {
+        target: target,
+        entry: |scalar_graph_builder|::InstalledEntry::None,
+        gpr_class: 0u64,
+        float64_class: 1u64,
+        vec128_class: 2u64,
+        has_exec_owner: true,
+        exec_owner_view: 77u64,
+        exec_owner_class: 0u64,
+        exec_owner_callee_saved: true,
+        allow_vector128_copy: true,
+        aarch64_neon_baseline: target.architecture == |target_profile|::ARCH_AARCH64,
+        normalize_entry_integers: true,
+        keys: |scalar_graph_builder|::SgKeys {
+            copy_i64: 1u64,
+            copy_float64: 2u64,
+            has_copy_float64: true,
+            float64_to_vec128: 3u64,
+            incoming_float: 4u64,
+            integer_carrier: 5u64,
+            extend_integer_word: 6u64,
+            materialize_i64: 7u64,
+            compare_i64: 8u64,
+            materialize_boolean: 9u64,
+            add_i64: 10u64,
+            subtract_i64: 11u64,
+            multiply_i64: 12u64,
+            shift_i64: 13u64,
+            frame_address: 14u64,
+            address_offset: 15u64,
+            load64: 16u64,
+            store64: 17u64,
+            add_shifted_left_i64: 18u64,
+            crash: 19u64,
+            has_privileged_crash: true,
+            privileged_crash: 20u64
+        }
+    }
+}
+
+machine populate_default_constraint_catalog(
+    catalog: @mutable [|scalar_graph_builder|::SgConstraintRow]
+)
+    requires catalog.length >= 22u64
+{
+    let use_access: u64 = |constraints_model|::ACCESS_USE;
+    let def_access: u64 = |constraints_model|::ACCESS_DEF;
+    let no_view: u64 = |constraints_model|::NO_VIEW;
+    let gpr_use_0: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(0u64, use_access, 0u64, no_view, false);
+    let gpr_use_1: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(1u64, use_access, 0u64, no_view, false);
+    let gpr_def_0: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(0u64, def_access, 0u64, no_view, false);
+    let gpr_def_1: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(1u64, def_access, 0u64, no_view, false);
+    let gpr_def_2: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(2u64, def_access, 0u64, no_view, false);
+    let f64_use_0: |constraints_model|::ConstraintOperandSpec = constraint_operand_spec(0u64, use_access, 1u64, no_view, false);
+
+    catalog[0u64] = constraint_row_two(1u64, gpr_use_0, gpr_def_1);
+    catalog[1u64] = constraint_row_two(2u64, f64_use_0, constraint_operand_spec(1u64, def_access, 1u64, no_view, false));
+    catalog[2u64] = constraint_row_two(3u64, f64_use_0, constraint_operand_spec(1u64, def_access, 2u64, no_view, false));
+    catalog[3u64] = constraint_row_two(4u64, f64_use_0, gpr_def_1);
+    catalog[4u64] = constraint_row_two(5u64, gpr_use_0, gpr_def_1);
+    catalog[5u64] = constraint_row_two(6u64, gpr_use_0, gpr_def_1);
+    catalog[6u64] = constraint_row_one(7u64, gpr_def_0);
+    catalog[7u64] = constraint_row_two(8u64, gpr_use_0, gpr_use_1);
+    catalog[8u64] = constraint_row_one(9u64, gpr_def_0);
+    catalog[9u64] = constraint_row_three(10u64, gpr_use_0, gpr_use_1, gpr_def_2);
+    catalog[10u64] = constraint_row_three(11u64, gpr_use_0, gpr_use_1, gpr_def_2);
+    catalog[11u64] = constraint_row_three(12u64, gpr_use_0, gpr_use_1, gpr_def_2);
+    // shift_i64 has pinned shift count in operand 1 (like x86 RCX = fixed_view 55).
+    catalog[12u64] = constraint_row_three(13u64, gpr_use_0, constraint_operand_spec(1u64, use_access, 0u64, 55u64, false), gpr_def_2);
+    catalog[13u64] = constraint_row_one(14u64, gpr_def_0);
+    catalog[14u64] = constraint_row_two(15u64, gpr_use_0, gpr_def_1);
+    catalog[15u64] = constraint_row_two(16u64, gpr_use_0, gpr_def_1);
+    // store64 with early-clobber scratch.
+    catalog[16u64] = constraint_row_two(17u64, gpr_use_0, constraint_operand_spec(1u64, def_access, 0u64, no_view, true));
+    catalog[17u64] = constraint_row_three(18u64, gpr_use_0, gpr_use_1, gpr_def_2);
+    catalog[18u64] = constraint_row_two(21u64, gpr_use_0, gpr_def_1);
+    // AtomicFence (0 operands).
+    mutable fence_row: |scalar_graph_builder|::SgConstraintRow;
+    fence_row.key = 22u64;
+    fence_row.op_count = 0u64;
+    catalog[19u64] = fence_row;
+    catalog[20u64] = constraint_row_one(19u64, gpr_use_0);
+    catalog[21u64] = constraint_row_one(20u64, gpr_use_0);
+}
+
+data ScalarGraphTestWorkspace {
+    state: |scalar_graph_builder|::SgBuilderState;
+    catalog: [|scalar_graph_builder|::SgConstraintRow; 24];
+    registers: [|scalar_graph_builder|::SgReg; 64];
+    instructions: [|scalar_graph_builder|::SgInst; 64];
+    calls: [|scalar_graph_builder|::SgCallRecord; 8];
+    foreigns: [|scalar_graph_builder|::SgForeignRecord; 4];
+    gpr_definitions: [|scalar_graph_builder|::SgScalarDef; 16];
+    float64_definitions: [|scalar_graph_builder|::SgScalarDef; 16];
+    wide_definitions: [|scalar_graph_builder|::SgWideDef; 16];
+    edge_works: [|scalar_graph_builder|::SgEdgeWork; 8];
+    live_floats: [|scalar_graph_builder|::SgLiveFloatEntry; 8];
+}
+
+machine reset_scalar_graph_workspace(
+    workspace: @mutable ScalarGraphTestWorkspace,
+    target: |target_profile|::NativeTarget
+) {
+    workspace.state = |scalar_graph_builder|::init_builder_state(default_scalar_graph_config(target));
+    populate_default_constraint_catalog(@mutable workspace.catalog[..]);
+}
+
+machine emit_instruction(
+    workspace: @mutable ScalarGraphTestWorkspace,
+    call_count: u64,
+    instruction_kind: |scalar_graph_builder|::SgInstKind,
+    key: u64,
+    operands: @[u64],
+    immediate_value: u64,
+    provenance: |scalar_graph_builder|::SgProvenance
+) -> bool8 {
+    |scalar_graph_builder|::builder_emit(
+        @mutable workspace.state,
+        @mutable workspace.registers[..],
+        @mutable workspace.instructions[..],
+        @workspace.catalog[..],
+        @workspace.calls[..],
+        call_count,
+        @workspace.foreigns[0u64..0u64],
+        instruction_kind,
+        key,
+        operands,
+        immediate_value,
+        0u64,
+        provenance
+    )
+}
+
+machine select_entry_parameters_in_workspace(
+    workspace: @mutable ScalarGraphTestWorkspace,
+    hardware_entry_kind: u64,
+    parameters: @[|scalar_graph_builder|::SgEntryParamSpec],
+    register_views: @[|constraints_model|::RegViewBinding]
+) -> bool8 {
+    |scalar_graph_builder|::select_entry_parameters(
+        @mutable workspace.state,
+        hardware_entry_kind,
+        parameters,
+        register_views,
+        @mutable workspace.registers[..],
+        @mutable workspace.instructions[..],
+        @workspace.catalog[..],
+        @workspace.calls[..],
+        0u64,
+        @workspace.foreigns[0u64..0u64],
+        @mutable workspace.gpr_definitions[..],
+        @mutable workspace.float64_definitions[..],
+        @mutable workspace.live_floats[..]
+    )
+}
+
+machine entry_parameter_spec(
+    value_identifier: u64,
+    definition_site: u64,
+    scalar_type: u64,
+    register_identifier: u64,
+    is_entry_vector_only: bool8,
+    is_plan_float64: bool8,
+    needs_carrier_normalization: bool8
+) -> |scalar_graph_builder|::SgEntryParamSpec {
+    |scalar_graph_builder|::SgEntryParamSpec {
+        value_id: value_identifier,
+        def_site: definition_site,
+        scalar_type: scalar_type,
+        is_required: true,
+        is_wide: false,
+        is_stack: false,
+        is_single_reg_zero: true,
+        shape_matches: true,
+        register_id: register_identifier,
+        is_entry_vec_only: is_entry_vector_only,
+        is_plan_float64: is_plan_float64,
+        needs_carrier_norm: needs_carrier_normalization
+    }
+}
+
+machine block_parameter_spec(
+    block_identifier: u64,
+    parameter_index: u64,
+    value_identifier: u64,
+    definition_site: u64,
+    scalar_type: u64,
+    wide_bit_width: u64,
+    wide_slot_identifier: u64,
+    is_plan_float64: bool8
+) -> |scalar_graph_builder|::SgBlockParamSpec {
+    |scalar_graph_builder|::SgBlockParamSpec {
+        block_id: block_identifier,
+        param_index: parameter_index,
+        value_id: value_identifier,
+        def_site: definition_site,
+        scalar_type: scalar_type,
+        wide_bit_width: wide_bit_width,
+        wide_slot_id: wide_slot_identifier,
+        is_required: true,
+        is_plan_float64: is_plan_float64
+    }
+}
+
+machine register_at(
+    registers: @[|scalar_graph_builder|::SgReg],
+    register_index: u64
+) -> |scalar_graph_builder|::SgReg
+    crashes? Trap
+{
+    transition register_index < registers.length {
+        true -> registers[register_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine instruction_at(
+    instructions: @[|scalar_graph_builder|::SgInst],
+    instruction_index: u64
+) -> |scalar_graph_builder|::SgInst
+    crashes? Trap
+{
+    transition instruction_index < instructions.length {
+        true -> instructions[instruction_index],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_frame_address_slot(
+    instruction_kind: |scalar_graph_builder|::SgInstKind
+) -> |instruction_introspection|::FrameStorageSlotId
+    crashes? Trap
+{
+    transition instruction_kind {
+        |scalar_graph_builder|::SgInstKind::FrameAddress { slot } -> slot,
+        |scalar_graph_builder|::SgInstKind::CopyI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::CopyFloat64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::Float64ToVec128 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::IncomingFloatTransfer -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::IntegerCarrierTransfer -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::MaterializeI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::MaterializeBoolean -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::CompareI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::ExtendIntegerWord -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::TrailingZerosU64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::TrailingZerosU32 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::LeadingZerosU64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::LeadingZerosU32 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::ShiftLeftI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::ShiftRightU64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::ShiftRightI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::RotateRightI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::RotateRightI32Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseAndI64Mask -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::ExtractBitsU64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseAndI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseOrI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseXorI64Immediate -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingAddI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingSubtractI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingMultiplyI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseAndI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseOrI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::BitwiseXorI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingShiftLeftI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingShiftRightI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::WrappingShiftRightU64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::AddressOffset -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::Load64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::Store64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::StoreBytes -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::AddShiftedLeftI64 -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::Crash -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::PrivilegedCrash -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::DirectCall -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::IndirectCall -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::TailCall -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::NormalizedForeignCall -> {
+            crash Trap;
+        },
+        |scalar_graph_builder|::SgInstKind::AtomicFence -> {
+            crash Trap;
+        }
+    }
+}

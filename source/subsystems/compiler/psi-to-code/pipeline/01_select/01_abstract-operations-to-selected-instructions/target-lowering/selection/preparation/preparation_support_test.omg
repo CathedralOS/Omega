@@ -1,0 +1,857 @@
+// Package-private fixture builders, workspaces, and assertion helpers for `preparation_test.omg`.
+
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {operation_operands}/integer_arithmetic.omg as integer;
+use native_geometry_and_bindings.omg as geometry_bindings;
+use legalization_and_projection.omg as legalization_projection;
+use invariant_block_params.omg as invariant_parameters;
+use source_publication.omg;
+use preparation.omg;
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Keep the leading 24 bytes identical so truncating the key cannot
+// preserve the distinctions exercised by projection.
+machine obligation_fact_identity(
+    suffix: u64
+) -> [u8; 32] {
+    mutable identity_bytes: [u8; 32];
+    identity_bytes[0u64] = 17u8;
+    identity_bytes[30u64] = ((suffix >> 8u64) & 255u64) as u8;
+    identity_bytes[31u64] = (suffix & 255u64) as u8;
+    identity_bytes
+}
+
+machine integer_scalar_entry(
+    sign: u8,
+    bits: u16
+) -> |geometry_bindings|::ClosedScalarEntry {
+    |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: sign,
+        bits: bits
+    }
+}
+
+machine obligation_fact_record(
+    machine_identifier: u64,
+    owner_kind: u8,
+    owner_identifier: u64,
+    obligation: u64,
+    identity_suffix: u64
+) -> |proof|::AcceptedObligationFactRecord {
+    |
+    proof|::AcceptedObligationFactRecord {
+        machine: machine_identifier, owner_kind: owner_kind, owner_id: owner_identifier, obligation: obligation, identity: obligation_fact_identity(
+            identity_suffix
+        )
+            ,..
+    }
+}
+
+machine plan_header_identity(
+    psi_hash: u64,
+    unit_hash: u64,
+    schedule_hash: u64,
+    entry_machine: u32,
+    function_count: u64
+) -> |geometry_bindings|::PlanHeaderIdentity {
+    |geometry_bindings|::PlanHeaderIdentity {
+        psi_hash: psi_hash,
+        unit_hash: unit_hash,
+        schedule_hash: schedule_hash,
+        entry_machine: entry_machine,
+        function_count: function_count
+    }
+}
+
+machine boundary_call_row(
+    psi_operation: u32,
+    origin_kind: u8,
+    boundary_identifier: u32,
+    callee_machine: u32,
+    source_signature_hash: u64,
+    claim_sources_hash: u64,
+    receipts_hash: u64,
+    is_external_completion: bool8
+) -> |geometry_bindings|::BoundaryCallRow {
+    |geometry_bindings|::BoundaryCallRow {
+        caller_machine: 1u32,
+        psi_operation: psi_operation,
+        origin_kind: origin_kind,
+        boundary_identifier: boundary_identifier,
+        origin_boundary_identifier: boundary_identifier,
+        expected_callee: callee_machine,
+        actual_callee: callee_machine,
+        callee_is_machine: true,
+        source_signature_hash: source_signature_hash,
+        claim_sources_hash: claim_sources_hash,
+        receipts_hash: receipts_hash,
+        is_external_completion: is_external_completion
+    }
+}
+
+machine validate_default_boundary_origins(
+    has_installation: bool8,
+    installation_psi_hash: u64,
+    program_entry: |geometry_bindings|::ProgramEntryBinding,
+    installed_providers: @[|geometry_bindings|::InstalledProviderRow],
+    calls: @[|geometry_bindings|::BoundaryCallRow],
+    call_count: u64
+) -> u8
+    requires call_count <= calls.length
+{
+    |geometry_bindings|::validate_boundary_origins(
+        777u64,
+        true,
+        777u64,
+        true,
+        true,
+        has_installation,
+        installation_psi_hash,
+        program_entry,
+        installed_providers,
+        installed_providers.length,
+        calls,
+        call_count
+    )
+}
+
+machine collect_default_checked_boundary_bodies(
+    calls: @[|geometry_bindings|::BoundaryCallRow],
+    module_machines: @[u32],
+    binding_sources: @[|geometry_bindings|::SourceBoundaryCallRow],
+    output_bodies: @mutable [|geometry_bindings|::CheckedBoundaryBodyRow]
+) -> |geometry_bindings|::CheckedBoundaryBodiesResult
+    ensures result.body_count <= output_bodies.length
+{
+    |geometry_bindings|::collect_checked_boundary_bodies(
+        777u64,
+        1u32,
+        777u64,
+        1u32,
+        calls,
+        calls.length,
+        module_machines,
+        module_machines.length,
+        binding_sources,
+        binding_sources.length,
+        output_bodies
+    )
+}
+
+machine authorize_default_interrupts(
+    operations: @[|geometry_bindings|::InterruptOperationRow],
+    operation_count: u64,
+    scopes: @[|geometry_bindings|::AdmittedInterruptScopeRow],
+    source_calls: @[|geometry_bindings|::SourceBoundaryCallRow]
+) -> u8
+    requires operation_count <= operations.length
+{
+    |geometry_bindings|::authorize_installed_interrupts(
+        777u64,
+        777u64,
+        operations,
+        operation_count,
+        scopes,
+        scopes.length,
+        source_calls,
+        source_calls.length,
+        true
+    )
+}
+
+machine callback_roster_row(
+    placement_index: u32,
+    shape_bytes: u32,
+    destination_is_field: bool8,
+    has_field_placements: bool8,
+    parameter_index: u32,
+    destination_identifier: u32
+) -> |geometry_bindings|::CallbackRosterRow {
+    |geometry_bindings|::CallbackRosterRow {
+        registrar_machine: 3u32,
+        terminal_operation: 70u32,
+        placement_index: placement_index,
+        thunk_placement_index: placement_index,
+        plan_hash: 5555u64,
+        callback_valid: true,
+        shape_bytes: shape_bytes,
+        shape_alignment: 8u16,
+        placement_bytes: shape_bytes,
+        placement_alignment: 8u16,
+        destination_is_field: destination_is_field,
+        has_field_placements: has_field_placements,
+        destination_parameter: parameter_index,
+        application_parameter: parameter_index,
+        access_root_matches: true,
+        destination_identifier: destination_identifier
+    }
+}
+
+machine validate_default_foreign_callbacks(
+    callbacks: @[|geometry_bindings|::CallbackRosterRow],
+    foreign_calls: @[|geometry_bindings|::ForeignCallSiteRow],
+    materializations: @[u32],
+    materialization_count: u64,
+    pointer_bytes: u32
+) -> u8
+    requires materialization_count <= materializations.length
+{
+    |geometry_bindings|::validate_normalized_foreign_callbacks(
+        callbacks,
+        callbacks.length,
+        foreign_calls,
+        foreign_calls.length,
+        3u32,
+        70u32,
+        5555u64,
+        materializations,
+        materialization_count,
+        pointer_bytes,
+        8u16
+    )
+}
+
+machine project_integer_arithmetic(
+    policy: u8,
+    operator: u8,
+    obligation: u64,
+    sign: u8,
+    bits: u16,
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    operation_identifier: u64
+) -> |legalization_projection|::ProjectionStatus {
+    let arithmetic_spec: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic { policy: policy, operator: operator, obligation: obligation };
+    let scalar_type: |geometry_bindings|::ClosedScalarEntry = integer_scalar_entry(sign, bits);
+    |legalization_projection|::project_arithmetic_operation(arithmetic_spec, scalar_type, facts, 4u64, operation_identifier)
+}
+
+machine base_retained_operation(
+    operation_kind: u8,
+    psi_operation: u64
+) -> |legalization_projection|::TargetOperationRow {
+    |legalization_projection|::TargetOperationRow {
+        operation_kind: operation_kind,
+        psi_operation: psi_operation,
+        has_source_metadata: true,
+        source_operation: psi_operation,
+        home_defining_operation: psi_operation,
+        has_static_path_only: true,
+        pointer_slot_bounds_valid: true,
+        ..
+    }
+}
+
+machine scalar_read_operation(
+    operation_kind: u8,
+    psi_operation: u64,
+    result_value: u32,
+    scalar_bits: u16,
+    obligation_identifier: u64,
+    has_static_path_only: bool8
+) -> |legalization_projection|::TargetOperationRow {
+    mutable operation_row: |legalization_projection|::TargetOperationRow = base_retained_operation(operation_kind, psi_operation);
+    operation_row.source_has_result = true;
+    operation_row.source_result_value = result_value;
+    operation_row.source_result_scalar_kind = |geometry_bindings|::SCALAR_KIND_INTEGER;
+    operation_row.scalar_kind = |geometry_bindings|::SCALAR_KIND_INTEGER;
+    operation_row.scalar_sign = |geometry_bindings|::INTEGER_SIGN_UNSIGNED;
+    operation_row.scalar_bits = scalar_bits;
+    operation_row.has_static_path_only = has_static_path_only;
+    operation_row.obligation_identifier = obligation_identifier;
+    operation_row
+}
+
+machine project_instruction_without_indices(
+    operation_row: |legalization_projection|::TargetOperationRow,
+    machine_identifier: u64,
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    legalized_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
+) -> |legalization_projection|::ProjectionStatus
+    requires fact_count <= facts.length
+{
+    let empty_indices: [|geometry_bindings|::RuntimeIndexRow; 0] = [];
+    |legalization_projection|::project_retained_instruction(operation_row, machine_identifier, facts, fact_count, @empty_indices[..], 0u64, legalized_indices)
+}
+
+machine structural_case_terminator(
+    byte_offset: u32,
+    has_scalar_descriptor_slot: bool8
+) -> |legalization_projection|::TargetTerminatorRow {
+    |legalization_projection|::TargetTerminatorRow {
+        terminator_kind: |legalization_projection|::TERMINATOR_KIND_STRUCTURAL_CASE,
+        psi_block: 2u32,
+        has_scalar_descriptor_slot: has_scalar_descriptor_slot,
+        byte_offset: byte_offset,
+        layout_byte_size: 16u32,
+        region_byte_size: 32u32,
+        case_count: 2u32,
+        layout_case_count: 2u32,
+        ..
+    }
+}
+
+machine cfg_edge(
+    edge_identifier: u32,
+    from_block: u64,
+    to_block: u64,
+    is_case_edge: bool8
+) -> |invariant_parameters|::CfgEdge {
+    |invariant_parameters|::CfgEdge {
+        edge_identifier: edge_identifier,
+        from_block: from_block,
+        to_block: to_block,
+        is_case_edge: is_case_edge
+    }
+}
+
+machine immutable_block_parameter(
+    parameter_identifier: u32,
+    block_index: u64,
+    position: u32,
+    contract_hash: u64,
+    type_hash: u64
+) -> |invariant_parameters|::BlockParameterDeclaration {
+    |invariant_parameters|::BlockParameterDeclaration {
+        parameter_identifier: parameter_identifier,
+        block_index: block_index,
+        position: position,
+        contract_hash: contract_hash,
+        type_hash: type_hash,
+        is_immutable_candidate: true,
+        ..
+    }
+}
+
+machine simple_edge_binding(
+    edge_identifier: u32,
+    predecessor_block: u64,
+    target_block: u64,
+    parameter_identifier: u32,
+    argument_identifier: u32
+) -> |invariant_parameters|::EdgeBindingRow {
+    |invariant_parameters|::EdgeBindingRow {
+        edge_identifier: edge_identifier,
+        predecessor_block: predecessor_block,
+        target_block: target_block,
+        parameter_identifier: parameter_identifier,
+        argument_identifier: argument_identifier,
+        path_empty: true,
+        indices_empty: true,
+        access_matches: true
+    }
+}
+
+machine compatible_definition_site(
+    identifier: u32,
+    block_index: u64,
+    contract_hash: u64
+) -> |invariant_parameters|::DefinitionSiteRow {
+    |invariant_parameters|::DefinitionSiteRow {
+        identifier: identifier,
+        block_index: block_index,
+        contract_hash: contract_hash,
+        root_compatible: true
+    }
+}
+
+machine unsigned_scalar_constant(
+    bits: u16,
+    unsigned_low: u64,
+    unsigned_high: u64
+) -> |source_publication|::ScalarConstantSpecification {
+    |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: bits,
+        is_fixed_carrier: true,
+        unsigned_low: unsigned_low,
+        unsigned_high: unsigned_high,
+        ..
+    }
+}
+
+machine signed_scalar_constant(
+    bits: u16,
+    signed_low: u64,
+    signed_high: i64
+) -> |source_publication|::ScalarConstantSpecification {
+    |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED,
+        bits: bits,
+        is_fixed_carrier: true,
+        signed_low: signed_low,
+        signed_high: signed_high,
+        ..
+    }
+}
+
+machine signed_i64_scalar_constant(
+    bits: u16,
+    value: i64
+) -> |source_publication|::ScalarConstantSpecification {
+    signed_scalar_constant(bits, |source_publication|::signed_i64_low_word(value), |source_publication|::signed_i64_high_word(value))
+}
+
+machine bool_scalar_constant(
+    bool_value: bool8
+) -> |source_publication|::ScalarConstantSpecification {
+    |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        bits: 1u16,
+        is_fixed_carrier: true,
+        bool_value: bool_value,
+        ..
+    }
+}
+
+machine float32_scalar_constant(
+    float_bits: u64
+) -> |source_publication|::ScalarConstantSpecification {
+    |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_FLOAT32,
+        bits: 32u16,
+        is_fixed_carrier: true,
+        float_bits: float_bits,
+        ..
+    }
+}
+
+machine record_field_constant(
+    field_kind: u8,
+    field_offset: u32,
+    field_size: u32,
+    specification: |source_publication|::ScalarConstantSpecification
+) -> |source_publication|::RecordFieldConstantInput {
+    |source_publication|::RecordFieldConstantInput {
+        field_kind: field_kind,
+        field_offset: field_offset,
+        field_size: field_size,
+        specification: specification
+    }
+}
+
+machine derive_shared_alias_event(
+    operation_index: u64,
+    place_identifier: u32,
+    target_place: u32,
+    has_target_place: bool8
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: |source_publication|::PLACE_EVENT_DERIVE_VIEW_OR_REFERENCE,
+        place_identifier: place_identifier,
+        target_place: target_place,
+        has_target_place: has_target_place,
+        access_is_shared: true,
+        target_is_shared_borrow: true,
+        ..
+    }
+}
+
+machine bind_arrival_alias_event(
+    operation_index: u64,
+    place_identifier: u32,
+    target_place: u32
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: |source_publication|::PLACE_EVENT_BIND_ARRIVAL_PARAMETER,
+        place_identifier: place_identifier,
+        target_place: target_place,
+        has_target_place: true,
+        access_is_shared: true,
+        target_is_shared_borrow: true,
+        target_is_arrival_parameter: true,
+        ..
+    }
+}
+
+machine vacant_store_transfer_event(
+    operation_index: u64,
+    place_identifier: u32,
+    target_place: u32
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: |source_publication|::PLACE_EVENT_STORE_STRUCTURAL_FIELD,
+        place_identifier: place_identifier,
+        target_place: target_place,
+        has_target_place: true,
+        store_is_vacant_whole_owned_transfer: true,
+        ..
+    }
+}
+
+machine call_machine_event(
+    operation_index: u64,
+    place_identifier: u32,
+    callee_index: u64
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: |source_publication|::PLACE_EVENT_CALL_MACHINE,
+        place_identifier: place_identifier,
+        access_is_shared: true,
+        callee_is_known_machine: true,
+        callee_index: callee_index,
+        ..
+    }
+}
+
+machine shared_place_event(
+    operation_index: u64,
+    event_kind: u8,
+    place_identifier: u32
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: event_kind,
+        place_identifier: place_identifier,
+        access_is_shared: true,
+        ..
+    }
+}
+
+machine upgrade_mutability_event(
+    operation_index: u64,
+    place_identifier: u32,
+    target_place: u32
+) -> |source_publication|::PlaceUseEvent {
+    |source_publication|::PlaceUseEvent {
+        operation_index: operation_index,
+        event_kind: |source_publication|::PLACE_EVENT_UPGRADE_MUTABILITY,
+        place_identifier: place_identifier,
+        target_place: target_place,
+        has_target_place: true,
+        access_is_shared: true,
+        ..
+    }
+}
+
+data ReadOnlyAliasWorkspace64 {
+    place_event_offsets: [u32; 65];
+    place_event_indices: [u32; 16];
+    alias_edge_offsets: [u32; 65];
+    alias_edge_targets: [u32; 8];
+    is_alias: [bool8; 64];
+    event_touched: [bool8; 8];
+    touched_events: [u32; 8];
+    bfs_queue: [u32; 64];
+}
+
+machine verify_read_only_alias_in_workspace64(
+    workspace: @mutable ReadOnlyAliasWorkspace64,
+    root_place: u32,
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool8,
+    place_count: u64,
+    events: @[|source_publication|::PlaceUseEvent],
+    machine_count: u64,
+    escaping_machines: @[bool8],
+    returned_borrow_machines: @[bool8]
+) -> bool8 {
+    |source_publication|::verify_read_only_alias_closure_csr(
+        root_place,
+        false,
+        owner_operation_index,
+        current_machine_index,
+        returns_shared_borrow,
+        place_count,
+        events,
+        events.length,
+        machine_count,
+        escaping_machines,
+        returned_borrow_machines,
+        @mutable workspace.place_event_offsets[..],
+        @mutable workspace.place_event_indices[..],
+        @mutable workspace.alias_edge_offsets[..],
+        @mutable workspace.alias_edge_targets[..],
+        @mutable workspace.is_alias[..],
+        @mutable workspace.event_touched[..],
+        @mutable workspace.touched_events[..],
+        @mutable workspace.bfs_queue[..]
+    )
+}
+
+machine prep_verify_read_only_alias_in_workspace64(
+    workspace: @mutable ReadOnlyAliasWorkspace64,
+    root_place: u32,
+    owner_operation_index: u64,
+    current_machine_index: u64,
+    returns_shared_borrow: bool8,
+    place_count: u64,
+    events: @[|source_publication|::PlaceUseEvent],
+    machine_count: u64,
+    escaping_machines: @[bool8],
+    returned_borrow_machines: @[bool8]
+) -> bool8 {
+    |preparation|::prep_verify_read_only_alias_closure_csr(
+        root_place,
+        false,
+        owner_operation_index,
+        current_machine_index,
+        returns_shared_borrow,
+        place_count,
+        events,
+        events.length,
+        machine_count,
+        escaping_machines,
+        returned_borrow_machines,
+        @mutable workspace.place_event_offsets[..],
+        @mutable workspace.place_event_indices[..],
+        @mutable workspace.alias_edge_offsets[..],
+        @mutable workspace.alias_edge_targets[..],
+        @mutable workspace.is_alias[..],
+        @mutable workspace.event_touched[..],
+        @mutable workspace.touched_events[..],
+        @mutable workspace.bfs_queue[..]
+    )
+}
+
+data ReadOnlyAliasWorkspace280 {
+    place_event_offsets: [u32; 281];
+    place_event_indices: [u32; 560];
+    alias_edge_offsets: [u32; 281];
+    alias_edge_targets: [u32; 280];
+    is_alias: [bool8; 280];
+    event_touched: [bool8; 280];
+    touched_events: [u32; 280];
+    bfs_queue: [u32; 280];
+}
+
+machine prep_verify_read_only_alias_in_workspace280(
+    workspace: @mutable ReadOnlyAliasWorkspace280,
+    returns_shared_borrow: bool8,
+    events: @[|source_publication|::PlaceUseEvent],
+    escaping_machines: @[bool8],
+    returned_borrow_machines: @[bool8]
+) -> bool8 {
+    |preparation|::prep_verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        1u64,
+        70u64,
+        returns_shared_borrow,
+        280u64,
+        events,
+        events.length,
+        80u64,
+        escaping_machines,
+        returned_borrow_machines,
+        @mutable workspace.place_event_offsets[..],
+        @mutable workspace.place_event_indices[..],
+        @mutable workspace.alias_edge_offsets[..],
+        @mutable workspace.alias_edge_targets[..],
+        @mutable workspace.is_alias[..],
+        @mutable workspace.event_touched[..],
+        @mutable workspace.touched_events[..],
+        @mutable workspace.bfs_queue[..]
+    )
+}
+
+data EscapeAnalysisWorkspace80 {
+    escaping_machines: [bool8; 80];
+    returned_borrow_machines: [bool8; 80];
+    degree_counts: [u32; 80];
+    offsets: [u32; 81];
+    targets: [u32; 73];
+    worklist: [u32; 80];
+}
+
+machine analyze_escapes_in_workspace80(
+    workspace: @mutable EscapeAnalysisWorkspace80,
+    machine_count: u64,
+    direct_escaping: @[bool8],
+    call_edges: @[|source_publication|::MachineCallEdge]
+) -> bool8 {
+    |source_publication|::analyze_shared_borrow_escapes_csr(
+        machine_count,
+        direct_escaping,
+        call_edges,
+        call_edges.length,
+        @mutable workspace.escaping_machines[..],
+        @mutable workspace.returned_borrow_machines[..],
+        @mutable workspace.degree_counts[..],
+        @mutable workspace.offsets[..],
+        @mutable workspace.targets[..],
+        @mutable workspace.worklist[..]
+    )
+}
+
+machine prep_analyze_escapes_in_workspace80(
+    workspace: @mutable EscapeAnalysisWorkspace80,
+    machine_count: u64,
+    direct_escaping: @[bool8],
+    call_edges: @[|source_publication|::MachineCallEdge]
+) -> bool8 {
+    |preparation|::prep_analyze_shared_borrow_escapes_csr(
+        machine_count,
+        direct_escaping,
+        call_edges,
+        call_edges.length,
+        @mutable workspace.escaping_machines[..],
+        @mutable workspace.returned_borrow_machines[..],
+        @mutable workspace.degree_counts[..],
+        @mutable workspace.offsets[..],
+        @mutable workspace.targets[..],
+        @mutable workspace.worklist[..]
+    )
+}
+
+data KahnWorklistWorkspace300 {
+    waiter_offsets: [u32; 301];
+    waiter_candidates: [u32; 299];
+    remaining_dependencies: [u32; 300];
+    ready_queue: [u32; 300];
+    resolved_flags: [bool8; 300];
+}
+
+machine resolve_kahn_in_workspace300(
+    workspace: @mutable KahnWorklistWorkspace300,
+    candidate_count: u64,
+    dependency_edges: @[|source_publication|::AggregateDependencyEdge],
+    eligible_flags: @[bool8]
+) -> u64 {
+    |source_publication|::resolve_constant_aggregate_kahn_worklist_csr(
+        candidate_count,
+        dependency_edges,
+        dependency_edges.length,
+        eligible_flags,
+        @mutable workspace.waiter_offsets[..],
+        @mutable workspace.waiter_candidates[..],
+        @mutable workspace.remaining_dependencies[..],
+        @mutable workspace.ready_queue[..],
+        @mutable workspace.resolved_flags[..]
+    )
+}
+
+machine prep_resolve_kahn_in_workspace300(
+    workspace: @mutable KahnWorklistWorkspace300,
+    candidate_count: u64,
+    dependency_edges: @[|source_publication|::AggregateDependencyEdge],
+    eligible_flags: @[bool8]
+) -> u64 {
+    |preparation|::prep_resolve_constant_aggregate_kahn_worklist_csr(
+        candidate_count,
+        dependency_edges,
+        dependency_edges.length,
+        eligible_flags,
+        @mutable workspace.waiter_offsets[..],
+        @mutable workspace.waiter_candidates[..],
+        @mutable workspace.remaining_dependencies[..],
+        @mutable workspace.ready_queue[..],
+        @mutable workspace.resolved_flags[..]
+    )
+}
+
+data DominatorEulerWorkspace24 {
+    reachable: [bool8; 24];
+    entry_time: [u64; 24];
+    exit_time: [u64; 24];
+    child_offsets: [u64; 25];
+    child_cursors: [u64; 24];
+    child_targets: [u64; 24];
+    stack_nodes: [u64; 24];
+    stack_cursors: [u64; 24];
+}
+
+machine build_dominator_euler_in_workspace24(
+    workspace: @mutable DominatorEulerWorkspace24,
+    block_count: u64,
+    immediate_dominators: @[u64]
+) -> bool8 {
+    |invariant_parameters|::build_dominator_euler_from_idom_into(
+        block_count,
+        0u64,
+        immediate_dominators,
+        @mutable workspace.reachable[..],
+        @mutable workspace.entry_time[..],
+        @mutable workspace.exit_time[..],
+        @mutable workspace.child_offsets[..],
+        @mutable workspace.child_cursors[..],
+        @mutable workspace.child_targets[..],
+        @mutable workspace.stack_nodes[..],
+        @mutable workspace.stack_cursors[..]
+    )
+}
+
+machine prep_build_dominator_euler_in_workspace24(
+    workspace: @mutable DominatorEulerWorkspace24,
+    block_count: u64,
+    immediate_dominators: @[u64]
+) -> bool8 {
+    |preparation|::prep_build_dominator_euler_from_idom_into(
+        block_count,
+        0u64,
+        immediate_dominators,
+        @mutable workspace.reachable[..],
+        @mutable workspace.entry_time[..],
+        @mutable workspace.exit_time[..],
+        @mutable workspace.child_offsets[..],
+        @mutable workspace.child_cursors[..],
+        @mutable workspace.child_targets[..],
+        @mutable workspace.stack_nodes[..],
+        @mutable workspace.stack_cursors[..]
+    )
+}
+
+machine verify_publication_tables_slices(
+    source_sites: @[|source_publication|::PublicationSiteRow],
+    published_sites: @[|source_publication|::PublicationSiteRow],
+    source_literals: @[|source_publication|::ByteLiteralRow],
+    published_literals: @[|source_publication|::ByteLiteralRow],
+    source_calls: @[|source_publication|::PublicationCallRow],
+    published_calls: @[|source_publication|::PublicationCallRow]
+) -> u8 {
+    |source_publication|::verify_publication_tables(
+        source_sites,
+        source_sites.length,
+        published_sites,
+        published_sites.length,
+        source_literals,
+        source_literals.length,
+        published_literals,
+        published_literals.length,
+        source_calls,
+        source_calls.length,
+        published_calls,
+        published_calls.length
+    )
+}
+
+machine check_bool_range(
+    values: @[bool8],
+    index: u64,
+    end_index: u64,
+    expected: bool8
+) -> bool8
+    requires index <= end_index && end_index <= values.length
+    terminates by end_index - index
+{
+    let outcome: bool8 = match index < end_index {
+        false -> true,
+        true ->
+            match values[index] == expected {
+                false -> false,
+                true -> check_bool_range(values, index + 1u64, end_index, expected)
+            }
+    };
+    outcome
+}

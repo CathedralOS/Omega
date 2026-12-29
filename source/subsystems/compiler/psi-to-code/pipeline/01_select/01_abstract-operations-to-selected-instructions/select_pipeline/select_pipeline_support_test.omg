@@ -1,0 +1,537 @@
+// Package-private IR fixture builders, counters, and assertion helpers for `select_pipeline_test.omg`.
+
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_optimization_unit}/graph/proof_and_graph.omg;
+use {native_machine_forms}/entry.omg as entry_publication;
+use {operation_operands}/integer_arithmetic.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_program;
+use {native_abstract_operations}/operations/control_flow.omg as abstract_control_flow;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_program;
+
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+machine require_true(
+    condition: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine declared_entry(
+    declaration_hash: u64
+) -> |entry_publication|::AdmittedEntry {
+    |entry_publication|::AdmittedEntry::Declared {
+        entry: |entry_publication|::DeclaredEntry { declaration_hash: declaration_hash, application: 77u64, .. }
+    }
+}
+
+machine published_entry(
+    target_profile: u8
+) -> |entry_publication|::AdmittedEntry {
+    |entry_publication|::AdmittedEntry::Published {
+        entry: |entry_publication|::PublishedEntry { target_profile: target_profile, .. }
+    }
+}
+
+machine operation_fact(
+    operation: u64,
+    obligation: u64
+) -> |proof_and_graph|::AcceptedObligationFactRecord {
+    |proof_and_graph|::AcceptedObligationFactRecord {
+        machine: 1u64,
+        owner_kind: |proof_and_graph|::OWNER_OPERATION,
+        owner_id: operation,
+        obligation: obligation,
+        ..
+    }
+}
+
+machine return_value_terminator(
+    value_identifier: u32,
+    return_kind: u8
+) -> |abstract_program|::AbstractTerminatorEntry {
+    |abstract_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_program|::ADMIT_TERM_RETURN_VALUE,
+        value_id: value_identifier,
+        return_kind: return_kind,
+        ..
+    }
+}
+
+machine return_scalar(
+    value_identifier: u32
+) -> |abstract_program|::AbstractTerminatorEntry {
+    return_value_terminator(value_identifier, 1u8)
+}
+
+machine return_unit_terminator(
+) -> |abstract_program|::AbstractTerminatorEntry {
+    |abstract_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_program|::ADMIT_TERM_RETURN_UNIT,
+        ..
+    }
+}
+
+machine return_fields(
+    start_index: u32,
+    field_count: u32
+) -> |abstract_program|::AbstractTerminatorEntry {
+    |abstract_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_program|::ADMIT_TERM_RETURN_VALUE,
+        returned_fields: |abstract_program|::CallArgumentSpan { start: start_index, count: field_count },
+        return_kind: 1u8,
+        ..
+    }
+}
+
+machine branch_terminator(
+    condition_value_identifier: u32,
+    true_target_block: u64,
+    false_target_block: u64
+) -> |abstract_program|::AbstractTerminatorEntry {
+    |abstract_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_program|::ADMIT_TERM_BRANCH,
+        value_id: condition_value_identifier,
+        true_target_block: true_target_block,
+        false_target_block: false_target_block,
+        ..
+    }
+}
+
+machine jump_terminator(
+    target_block: u64
+) -> |abstract_program|::AbstractTerminatorEntry {
+    |abstract_program|::AbstractTerminatorEntry {
+        terminator_kind: |abstract_program|::ADMIT_TERM_JUMP,
+        true_target_block: target_block,
+        ..
+    }
+}
+
+machine abstract_function_entry(
+    machine_identifier: u64,
+    entry_block_identifier: u32,
+    blocks_start: u32,
+    blocks_length: u32,
+    scalar_type_start: u32,
+    scalar_parameter_count: u32,
+    result_kind: u8,
+    result_scalar_type: u8
+) -> |abstract_program|::AbstractFunctionEntry {
+    mutable entry: |abstract_program|::AbstractFunctionEntry = |abstract_program|::AbstractFunctionEntry {
+        row: |abstract_control_flow|::AbstractFunctionRow {
+            machine_id: machine_identifier,
+            entry_block_id: entry_block_identifier,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: blocks_start,
+            blocks_len: blocks_length
+        },
+        ..
+    };
+    entry.signature.scalar_params = |abstract_program|::scalar_type_span(scalar_type_start, scalar_parameter_count);
+    entry.signature.result_kind = result_kind;
+    entry.signature.result_scalar_type = result_scalar_type;
+    entry
+}
+
+machine abstract_block_entry(
+    block_identifier: u32,
+    operations_start: u32,
+    operations_length: u32,
+    scalar_parameter_count: u64
+) -> |abstract_program|::AbstractBlockEntry {
+    |abstract_program|::AbstractBlockEntry {
+        row: |abstract_control_flow|::AbstractBlockRow {
+            block_id: block_identifier,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            op_count: operations_length
+        },
+        operations_start: operations_start,
+        operations_len: operations_length,
+        scalar_param_count: scalar_parameter_count,
+        structural_param_count: 0u64
+    }
+}
+
+machine arithmetic_operation(
+    psi_operation: u64,
+    policy: u8,
+    operator: u8,
+    obligation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    left_value_identifier: u64,
+    right_value_identifier: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        psi_operation: psi_operation,
+        arithmetic: |integer_arithmetic|::IntegerArithmetic { policy: policy, operator: operator, obligation: obligation },
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: left_value_identifier,
+        right_value_id: right_value_identifier,
+        ..
+    }
+}
+
+machine wrapping_add_immediate_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    left_value_identifier: u64,
+    immediate_magnitude: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    mutable operation: |abstract_program|::AbstractOperationEntry = arithmetic_operation(
+        psi_operation,
+        |integer_arithmetic|::OVERFLOW_WRAPPING,
+        |integer_arithmetic|::OP_ADD,
+        0u64,
+        result_value_identifier,
+        |abstract_program|::SCALAR_TYPE_U64,
+        left_value_identifier,
+        0u64
+    );
+    operation.has_immediate = true;
+    operation.immediate_magnitude = immediate_magnitude;
+    operation
+}
+
+machine binary_gpr_operation(
+    operation_kind: u8,
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    left_value_identifier: u64,
+    right_value_identifier: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: left_value_identifier,
+        right_value_id: right_value_identifier,
+        ..
+    }
+}
+
+machine unary_gpr_operation(
+    operation_kind: u8,
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    left_value_identifier: u64,
+    immediate_magnitude: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: operation_kind,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: left_value_identifier,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine const_int_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    has_immediate: bool8,
+    immediate_magnitude: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CONST_INT,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        has_immediate: has_immediate,
+        immediate_magnitude: immediate_magnitude,
+        ..
+    }
+}
+
+machine compare_operation(
+    psi_operation: u64,
+    predicate: u8,
+    left_type: u8,
+    right_type: u8,
+    result_value_identifier: u64,
+    left_value_identifier: u64,
+    right_value_identifier: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_COMPARE,
+        psi_operation: psi_operation,
+        comparison: |abstract_program|::ScalarComparison {
+            predicate: predicate,
+            left_type: left_type,
+            right_type: right_type
+        },
+        result_value_id: result_value_identifier,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: left_value_identifier,
+        right_value_id: right_value_identifier,
+        ..
+    }
+}
+
+machine call_machine_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_field_count: u32,
+    result_scalar_type: u8,
+    call_target_identifier: u64,
+    arguments_start: u32,
+    arguments_count: u32
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        result_field_count: result_field_count,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        call_target_id: call_target_identifier,
+        arguments: |abstract_program|::CallArgumentSpan { start: arguments_start, count: arguments_count },
+        ..
+    }
+}
+
+machine frame_address_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    local_storage_bytes: u32
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_FRAME_ADDRESS,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        local_storage_bytes: local_storage_bytes,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine load_field_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    base_value_identifier: u64,
+    storage_byte_offset: u32,
+    storage_access_bytes: u8,
+    direct_offset_required: bool8
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_LOAD_FIELD,
+        psi_operation: psi_operation,
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: base_value_identifier,
+        storage_byte_offset: storage_byte_offset,
+        storage_access_bytes: storage_access_bytes,
+        storage_direct_offset_required: direct_offset_required,
+        ..
+    }
+}
+
+machine store_field_operation(
+    psi_operation: u64,
+    base_value_identifier: u64,
+    stored_value_identifier: u64,
+    storage_byte_offset: u32,
+    storage_access_bytes: u8
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_STORE_FIELD,
+        psi_operation: psi_operation,
+        left_value_id: base_value_identifier,
+        right_value_id: stored_value_identifier,
+        storage_byte_offset: storage_byte_offset,
+        storage_access_bytes: storage_access_bytes,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        ..
+    }
+}
+
+machine wrapping_shift_immediate_operation(
+    psi_operation: u64,
+    result_value_identifier: u64,
+    result_scalar_type: u8,
+    count_type: u8,
+    is_right: bool8,
+    left_value_identifier: u64,
+    shift_amount: u64
+) -> |abstract_program|::AbstractOperationEntry {
+    |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_SHIFT,
+        psi_operation: psi_operation,
+        shift: |integer_arithmetic|::IntegerShiftPolicy { kind: |integer_arithmetic|::SHIFT_POLICY_WRAPPING, .. },
+        shift_site: |abstract_program|::IntegerShiftSite { count_type: count_type, right: is_right },
+        result_value_id: result_value_identifier,
+        result_scalar_type: result_scalar_type,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: left_value_identifier,
+        has_immediate: true,
+        immediate_magnitude: shift_amount,
+        ..
+    }
+}
+
+machine seed_shifted_add_abstract(
+    program: @mutable |abstract_program|::AbstractOperationProgram,
+    abstract_functions: @mutable [|abstract_program|::AbstractFunctionEntry],
+    abstract_blocks: @mutable [|abstract_program|::AbstractBlockEntry],
+    abstract_terminators: @mutable [|abstract_program|::AbstractTerminatorEntry],
+    abstract_operations: @mutable [|abstract_program|::AbstractOperationEntry],
+    abstract_types: @mutable [u8],
+    target_architecture: u8
+)
+    requires abstract_functions.length == |abstract_program|::MAX_ABSTRACT_FUNCTIONS
+    requires abstract_blocks.length == |abstract_program|::MAX_ABSTRACT_BLOCKS
+    requires abstract_terminators.length == |abstract_program|::MAX_ABSTRACT_BLOCKS
+    requires abstract_operations.length == |abstract_program|::MAX_ABSTRACT_OPERATIONS
+    requires abstract_types.length == 65536u64
+{
+    program.admitted = true;
+    program.refusal_code = |abstract_program|::ADMIT_OK;
+    program.target_arch = target_architecture;
+    program.entry_machine_id = 1u64;
+    program.entry = declared_entry(900u64);
+    program.function_count = 1u64;
+    program.block_count = 1u64;
+    program.operation_count = 2u64;
+    program.facts.count = 0u64;
+    program.scalar_types.count = 2u64;
+    abstract_types[0u64] = |abstract_program|::SCALAR_TYPE_U64;
+    abstract_types[1u64] = |abstract_program|::SCALAR_TYPE_U64;
+    abstract_functions[0u64] = abstract_function_entry(1u64, 1u32, 0u32, 1u32, 0u32, 2u32, 1u8, |abstract_program|::SCALAR_TYPE_U64);
+    abstract_blocks[0u64] = abstract_block_entry(1u32, 0u32, 2u32, 2u64);
+    abstract_operations[0u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_SHIFT,
+        psi_operation: 1u64,
+        shift_site: |abstract_program|::IntegerShiftSite {
+            count_type: |abstract_program|::SCALAR_TYPE_I16,
+            right: false
+        },
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_U64,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        left_value_id: 0u64,
+        has_immediate: true,
+        immediate_magnitude: 3u64,
+        ..
+    };
+    abstract_operations[1u64] = arithmetic_operation(
+        2u64,
+        |integer_arithmetic|::OVERFLOW_WRAPPING,
+        |integer_arithmetic|::OP_ADD,
+        0u64,
+        3u64,
+        |abstract_program|::SCALAR_TYPE_U64,
+        1u64,
+        2u64
+    );
+    abstract_terminators[0u64] = return_scalar(3u32);
+}
+
+machine verify_fused_add(
+    program: @|selected_program|::SelectedInstructionProgram,
+    selected_instructions: @[|selected_program|::SelectedInstructionEntry],
+    encoding: u8
+)
+    requires selected_instructions.length == |selected_program|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_true(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
+    let instruction: |selected_program|::SelectedInstructionEntry = selected_instructions[0u64];
+    require_true(instruction.opcode == |selected_program|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
+    require_true((instruction.source_left_vreg as u64) == 1u64 && (instruction.source_right_vreg as u64) == 0u64 && (instruction.destination_vreg as u64) == 3u64);
+    require_true(instruction.shift_amount == encoding);
+}
+
+machine count_selected_opcode(
+    selected: @|selected_program|::SelectedInstructionProgram,
+    instructions: @[|selected_program|::SelectedInstructionEntry],
+    opcode: u8
+) -> u64 {
+    count_loop(selected, instructions, opcode, 0u64, 0u64)
+
+    machine count_loop(
+        selected_inner: @|selected_program|::SelectedInstructionProgram,
+        instructions_inner: @[|selected_program|::SelectedInstructionEntry],
+        target_opcode: u8,
+        instruction_index: u64,
+        total: u64
+    ) -> u64
+        requires instruction_index <= instructions_inner.length
+        terminates by instructions_inner.length - instruction_index
+    {
+        let outcome: u64 = match instruction_index < selected_inner.instruction_count && instruction_index < instructions_inner.length {
+            false -> total,
+            true -> {
+                let next_total: u64 = match instructions_inner[instruction_index].opcode == target_opcode {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_loop(selected_inner, instructions_inner, target_opcode, instruction_index + 1u64, next_total)
+            }
+        };
+        outcome
+    }
+}
+
+machine count_selected_terminator(
+    selected: @|selected_program|::SelectedInstructionProgram,
+    terminators: @[|selected_program|::SelectedTerminatorEntry],
+    terminator_kind: u8
+) -> u64 {
+    count_loop(selected, terminators, terminator_kind, 0u64, 0u64)
+
+    machine count_loop(
+        selected_inner: @|selected_program|::SelectedInstructionProgram,
+        terminators_inner: @[|selected_program|::SelectedTerminatorEntry],
+        target_kind: u8,
+        block_index: u64,
+        total: u64
+    ) -> u64
+        requires block_index <= terminators_inner.length
+        terminates by terminators_inner.length - block_index
+    {
+        let outcome: u64 = match block_index < selected_inner.block_count && block_index < terminators_inner.length {
+            false -> total,
+            true -> {
+                let next_total: u64 = match terminators_inner[block_index].terminator_kind == target_kind {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_loop(selected_inner, terminators_inner, target_kind, block_index + 1u64, next_total)
+            }
+        };
+        outcome
+    }
+}
