@@ -1,0 +1,790 @@
+// Populate retained ABI 4 `LayoutStorage<T, Policy>` record plans for the
+// toolchain-owned `CAbiPolicy` and `OmegaPolicy` policies at the end of Stage 04.
+// All schema fields and types are read directly from `resolved` and `typed.pool`
+// without re-opening released syntax pages.
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+
+const FIELD_KIND_SCALAR: u8 = 0u8;
+const FIELD_KIND_NESTED: u8 = 1u8;
+const FIELD_KIND_REPEATED: u8 = 2u8;
+
+const LAYOUT_SOURCE_SCALAR: u8 = 1u8;
+const LAYOUT_SOURCE_EXPLICIT: u8 = 2u8;
+
+const HOSTED_TARGET_COUNT: u64 = 6u64;
+
+data FieldGeometry [copy] {
+    valid: bool8;
+    byte_size: u64;
+    byte_alignment: u64;
+    kind: u8;
+    layout_source: u8;
+}
+
+data PolicyMatch [copy] {
+    matched: bool8;
+    c_abi: bool8;
+}
+
+data ArrayPeel [copy] {
+    valid: bool8;
+    leaf_type: u32;
+    rank: u64;
+}
+
+public machine populate_record_plans(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) {
+    let type_count: u64 = typed.pool.count as u64;
+    match type_count == 0u64 || !|prepared_table|::is_ok(prepared) {
+        true -> {},
+        false -> {
+            _ = settle_passes(resolved, typed, prepared, type_count, type_count);
+        }
+    };
+}
+
+machine settle_passes(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    type_count: u64,
+    remaining_passes: u64
+) -> bool8
+    terminates by remaining_passes
+{
+    let done: bool8 = match remaining_passes == 0u64 || !|prepared_table|::is_ok(prepared) {
+        true -> true,
+        false -> {
+            let before_count: u64 = prepared.record_plans.count;
+            _ = scan_types(resolved, typed, prepared, 1u64, type_count);
+            match prepared.record_plans.count > before_count {
+                true -> settle_passes(resolved, typed, prepared, type_count, remaining_passes - 1u64),
+                false -> true
+            }
+        }
+    };
+    done
+}
+
+machine scan_types(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    type_index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let done: bool8 = match remaining == 0u64 || type_index > 0xffff_ffffu64 || !|prepared_table|::is_ok(prepared) {
+        true -> true,
+        false -> {
+            let type_id: u32 = type_index as u32;
+            _ = settle_record_type(resolved, typed, prepared, type_id);
+            scan_types(resolved, typed, prepared, type_index +| 1u64, remaining - 1u64)
+        }
+    };
+    done
+}
+
+machine has_plan_for(
+    plans: @|layouts|::Plans,
+    record_type: u32,
+    index: u64
+) -> bool8
+    requires index <= plans.count
+    terminates by plans.count - index
+{
+    transition {
+        index == plans.count -> false,
+        index >= plans.entries.length -> false,
+        plans.entries[index].application.record_type == record_type -> true,
+        _ -> has_plan_for(plans, record_type, index + 1u64)
+    }
+}
+
+machine find_plan_for_target(
+    plans: @|layouts|::Plans,
+    record_type: u32,
+    target_name: u32,
+    index: u64
+) -> u64
+    requires index <= plans.count
+    terminates by plans.count - index
+{
+    transition {
+        index == plans.count -> plans.entries.length,
+        index >= plans.entries.length -> plans.entries.length,
+        plans.entries[index].application.record_type == record_type && plans.entries[index].target.name == target_name -> index,
+        _ -> find_plan_for_target(plans, record_type, target_name, index + 1u64)
+    }
+}
+
+machine match_toolchain_policy(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    record_type: u32,
+    policy_name: u32
+) -> PolicyMatch {
+    let policy_slot: u64 = (|types|::type_data_b(pool, record_type) as u64) +| 1u64;
+    let outcome: PolicyMatch = match policy_slot >= pool.args.length || policy_slot >= (pool.args_count as u64) {
+        true -> PolicyMatch { .. },
+        false -> {
+            let policy_ty: u32 = |types|::pool_args_get(pool, policy_slot);
+            let provider: u64 = |types|::type_data_a(pool, policy_ty) as u64;
+            match provider == 0u64 || provider >(resolved.symbol_count as u64) || provider > |symbols|::MAX_SYMBOLS {
+                true -> PolicyMatch { .. },
+                false -> {
+                    let parent: u32 = |symbols|::symbol_parent_get(resolved, provider - 1u64);
+                    let owner_file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, parent);
+                    match owner_file.owner in |symbols|::FileOwner::Toolchain {
+                        false -> PolicyMatch { .. },
+                        true ->
+                            match {
+                                |symbols|::name_equals(@resolved.names, policy_name, "CAbiPolicy") -> PolicyMatch { matched: true, c_abi: true },
+                                |symbols|::name_equals(@resolved.names, policy_name, "OmegaPolicy") -> PolicyMatch { matched: true, c_abi: false },
+                                _ -> PolicyMatch { .. }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine unwrap_array_leaf(
+    pool: @|types|::TypePool,
+    subject: u32,
+    depth: u64
+) -> u32
+    terminates by depth
+{
+    let outcome: u32 = match {
+        depth == 0u64 -> subject,
+        |types|::type_kind(pool, subject) == |types|::TY_KIND_ARRAY -> unwrap_array_leaf(pool, |types|::type_data_a(pool, subject), depth - 1u64),
+        _ -> subject
+    };
+    outcome
+}
+
+machine schema_owner_valid(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    schema_type: u32
+) -> u32 {
+    let outcome: u32 = match |types|::type_kind(pool, schema_type) != |types|::TY_KIND_DATA {
+        true -> 0u32,
+        false -> {
+            let owner: u32 = |types|::type_data_a(pool, schema_type);
+            let owner_u64: u64 = owner as u64;
+            match {
+                owner_u64 == 0u64 || owner_u64 >(resolved.symbol_count as u64) || owner_u64 > resolved.symbol_kind.length -> 0u32,
+                |symbols|::symbol_kind_get(resolved, owner_u64 - 1u64) != |symbols|::KIND_DATA -> 0u32,
+                |symbols|::type_parameters_get(resolved, owner_u64 - 1u64).count != 0u32 -> 0u32,
+                |symbols|::data_lifetime_count_get(resolved, owner_u64 - 1u64) != 0u32 -> 0u32,
+                _ -> owner
+            }
+        }
+    };
+    outcome
+}
+
+machine inspect_schema_fields(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    plans: @|layouts|::Plans,
+    owner: u32,
+    child: u32,
+    count: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let child_id: u64 = child as u64;
+    let outcome: u64 = match {
+        child_id == 0u64 -> count,
+        remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || child_id > typed.sym_types.length ->
+            0xffff_ffffu64,
+        |symbols|::symbol_parent_get(resolved, child_id - 1u64) != owner -> 0xffff_ffffu64,
+        |symbols|::symbol_kind_get(resolved, child_id - 1u64) == |symbols|::KIND_VARIANT -> 0xffff_ffffu64,
+        _ -> {
+            let next: u32 = |symbols|::next_sibling_symbol(resolved, child);
+            match {
+                |symbols|::symbol_kind_get(resolved, child_id - 1u64) != |symbols|::KIND_FIELD ->
+                    inspect_schema_fields(resolved, typed, plans, owner, next, count, remaining - 1u64),
+                |symbols|::erased_field_get(resolved, child_id - 1u64) -> 0xffff_ffffu64,
+                _ -> {
+                    let field_type: u32 = |types|::sym_types_get(typed, child_id - 1u64);
+                    let leaf: u32 = unwrap_array_leaf(@typed.pool, field_type, typed.pool.count as u64);
+                    let sel: |types|::RecordLayoutSelection = |types|::select_record_layout(resolved, @typed.pool, leaf);
+                    let ready: bool8 = match sel.plan_symbol != |symbols|::SYMBOL_NONE {
+                        false -> true,
+                        true -> has_plan_for(plans, leaf, 0u64)
+                    };
+                    match ready && count < 0xffff_fffeu64 {
+                        true -> inspect_schema_fields(resolved, typed, plans, owner, next, count + 1u64, remaining - 1u64),
+                        false -> 0xffff_ffffu64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine align_up_checked(
+    offset: u64,
+    alignment: u64
+) -> u64 {
+    let valid_align: bool8 = alignment == 1u64 || alignment == 2u64 || alignment == 4u64 || alignment == 8u64 || alignment == 16u64;
+    let outcome: u64 = match !valid_align {
+        true -> 0xffff_ffff_ffff_ffffu64,
+        false -> {
+            let mask: u64 = alignment - 1u64;
+            match offset > 0xffff_ffff_ffff_fffeu64 - mask {
+                true -> 0xffff_ffff_ffff_ffffu64,
+                false -> (offset + mask) & (~mask)
+            }
+        }
+    };
+    outcome
+}
+
+machine peel_array_dims(
+    pool: @|types|::TypePool,
+    subject: u32,
+    dims: @mutable [u64],
+    rank: u64
+) -> ArrayPeel
+    requires rank <= dims.length
+    terminates by dims.length - rank
+{
+    let outcome: ArrayPeel = match |types|::type_kind(pool, subject) != |types|::TY_KIND_ARRAY {
+        true -> ArrayPeel { valid: true, leaf_type: subject, rank: rank },
+        false ->
+            match rank == dims.length {
+                true -> ArrayPeel { .. },
+                false ->
+                    match |types|::array_length(pool, subject) {
+                        |types|::FixedArrayLength::Literal { value as count } -> {
+                            dims[rank] = count;
+                            peel_array_dims(pool, |types|::type_data_a(pool, subject), dims, rank + 1u64)
+                        },
+                        _ -> ArrayPeel { .. }
+                    }
+            }
+    };
+    outcome
+}
+
+machine fold_array_dims(
+    dims: @[u64],
+    remaining: u64,
+    current: FieldGeometry
+) -> FieldGeometry
+    requires remaining <= dims.length
+    terminates by remaining
+{
+    let outcome: FieldGeometry = match {
+        !current.valid -> FieldGeometry { .. },
+        remaining == 0u64 -> current,
+        _ -> {
+            let count: u64 = dims[remaining - 1u64];
+            let stride: u64 = align_up_checked(current.byte_size, current.byte_alignment);
+            let size_ok: bool8 = stride != 0xffff_ffff_ffff_ffffu64 && (count == 0u64 || stride <= 0xffff_ffff_ffff_fffeu64 / count);
+            match !size_ok {
+                true -> FieldGeometry { .. },
+                false ->
+                    fold_array_dims(
+                        dims,
+                        remaining - 1u64,
+                        FieldGeometry {
+                            valid: true,
+                            byte_size: stride *| count,
+                            byte_alignment: current.byte_alignment,
+                            kind: FIELD_KIND_REPEATED,
+                            layout_source: current.layout_source
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine compute_leaf_geometry(
+    typed: @|types|::TypedSyntaxSideTable,
+    plans: @|layouts|::Plans,
+    target_name: u32,
+    subject: u32,
+    direct_field: bool8
+) -> FieldGeometry {
+    let invalid: FieldGeometry = FieldGeometry { .. };
+    let wrapper: u8 = |types|::type_kind(@typed.pool, subject);
+    let unwrapped: u32 = match wrapper == |types|::TY_KIND_POLICY_INTEGER || wrapper == |types|::TY_KIND_CONST_INTEGER {
+        true -> |types|::type_data_a(@typed.pool, subject),
+        false -> subject
+    };
+    let kind: u8 = |types|::type_kind(@typed.pool, unwrapped);
+    let outcome: FieldGeometry = match {
+        unwrapped == |types|::TYPE_ADDRESS || kind == |types|::TY_KIND_REFERENCE ->
+            FieldGeometry {
+                valid: true,
+                byte_size: 8u64,
+                byte_alignment: 8u64,
+                kind: FIELD_KIND_SCALAR,
+                layout_source: LAYOUT_SOURCE_SCALAR
+            },
+        kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_STR ->
+            FieldGeometry {
+                valid: true,
+                byte_size: 16u64,
+                byte_alignment: 8u64,
+                kind: FIELD_KIND_SCALAR,
+                layout_source: LAYOUT_SOURCE_SCALAR
+            },
+        kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
+            let plan_slot: u64 = find_plan_for_target(plans, unwrapped, target_name, 0u64);
+            match plan_slot < plans.count && plan_slot < plans.entries.length {
+                true -> {
+                    let nested: |layouts|::Plan = plans.entries[plan_slot];
+                    FieldGeometry {
+                        valid: true,
+                        byte_size: nested.byte_size,
+                        byte_alignment: nested.byte_alignment,
+                        kind: FIELD_KIND_NESTED,
+                        layout_source: LAYOUT_SOURCE_EXPLICIT
+                    }
+                },
+                false -> invalid
+            }
+        },
+        kind == |types|::TY_KIND_DATA -> invalid,
+        _ ->
+            match |types|::primitive_geometry(@typed.pool, unwrapped, direct_field) {
+                |types|::PrimitiveGeometry::Known { size, align } ->
+                    FieldGeometry {
+                        valid: true,
+                        byte_size: size,
+                        byte_alignment: align,
+                        kind: FIELD_KIND_SCALAR,
+                        layout_source: LAYOUT_SOURCE_SCALAR
+                    },
+                |types|::PrimitiveGeometry::Unknown -> invalid
+            }
+    };
+    outcome
+}
+
+machine compute_field_geometry(
+    typed: @|types|::TypedSyntaxSideTable,
+    plans: @|layouts|::Plans,
+    target_name: u32,
+    subject: u32
+) -> FieldGeometry {
+    mutable dims: [u64; 8];
+    let peeled: ArrayPeel = peel_array_dims(@typed.pool, subject, @mutable dims[..], 0u64);
+    let outcome: FieldGeometry = match !peeled.valid || peeled.rank > dims.length {
+        true -> FieldGeometry { .. },
+        false -> {
+            let direct: bool8 = peeled.rank == 0u64;
+            let leaf: FieldGeometry = compute_leaf_geometry(typed, plans, target_name, peeled.leaf_type, direct);
+            fold_array_dims(@dims[..peeled.rank], peeled.rank, leaf)
+        }
+    };
+    outcome
+}
+
+machine intern_unique_record_name(
+    names: @mutable |symbols|::NamePool,
+    type_id: u32
+) -> u32 {
+    mutable buf: [u8; 48];
+    let prefix: @[u8] = "layout_storage::";
+    let prefix_len: u64 = prefix.length;
+    _ = copy_prefix(prefix, @mutable buf[..], 0u64);
+    let written: u64 = write_decimal(type_id as u64, @mutable buf[..], prefix_len);
+    let outcome: u32 = match written > prefix_len && written <= buf.length {
+        true -> |symbols|::intern_name(names, @buf[..written]),
+        false -> 0u32
+    };
+    outcome
+
+    machine copy_prefix(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64
+    ) -> bool8
+        requires index <= src.length && src.length <= dst.length
+        terminates by src.length - index
+    {
+        let done: bool8 = match index == src.length {
+            true -> true,
+            false -> {
+                dst[index] = src[index];
+                copy_prefix(src, dst, index + 1u64)
+            }
+        };
+        done
+    }
+
+    machine write_decimal(
+        value: u64,
+        dst: @mutable [u8],
+        start: u64
+    ) -> u64 {
+        mutable digits: [u8; 20];
+        let count: u64 = collect_digits(value, @mutable digits[..], 0u64);
+        let written: u64 = match count > 0u64 && count <= digits.length && start <= dst.length && count <= dst.length - start {
+            false -> start,
+            true -> {
+                _ = reverse_copy(@digits[..count], dst, start, 0u64);
+                start + count
+            }
+        };
+        written
+    }
+
+    machine collect_digits(
+        value: u64,
+        digits: @mutable [u8],
+        count: u64
+    ) -> u64
+        requires count <= digits.length
+        ensures result <= digits.length
+        terminates by digits.length - count
+    {
+        let total: u64 = match count == digits.length {
+            true -> count,
+            false -> {
+                let digit: u8 = ((value % 10u64) as u8) + 48u8;
+                digits[count] = digit;
+                let rest: u64 = value / 10u64;
+                match rest == 0u64 {
+                    true -> count + 1u64,
+                    false -> collect_digits(rest, digits, count + 1u64)
+                }
+            }
+        };
+        total
+    }
+
+    machine reverse_copy(
+        digits: @[u8],
+        dst: @mutable [u8],
+        start: u64,
+        index: u64
+    ) -> bool8
+        requires index <= digits.length && start <= dst.length && digits.length <= dst.length - start
+        terminates by digits.length - index
+    {
+        let done: bool8 = match index == digits.length {
+            true -> true,
+            false -> {
+                dst[start + index] = digits[(digits.length - 1u64) - index];
+                reverse_copy(digits, dst, start, index + 1u64)
+            }
+        };
+        done
+    }
+}
+
+machine target_name_for_index(
+    index: u64
+) -> @[u8] {
+    transition index {
+        0u64 -> "linux_arm64",
+        1u64 -> "linux_x86_64",
+        2u64 -> "macos_arm64",
+        3u64 -> "macos_x86_64",
+        4u64 -> "windows_arm64",
+        _ -> "windows_x86_64"
+    }
+}
+
+machine settle_record_type(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    record_type: u32
+) -> bool8 {
+    let sel: |types|::RecordLayoutSelection = |types|::select_record_layout(resolved, @typed.pool, record_type);
+    let outcome: bool8 = match {
+        sel.plan_symbol == |symbols|::SYMBOL_NONE -> false,
+        has_plan_for(@prepared.record_plans, record_type, 0u64) -> true,
+        _ -> {
+            let policy: PolicyMatch = match_toolchain_policy(resolved, @typed.pool, record_type, sel.policy_name);
+            let owner: u32 = schema_owner_valid(resolved, @typed.pool, sel.schema_type);
+            match !policy.matched || owner == 0u32 {
+                true -> false,
+                false -> {
+                    let first_child: u32 = |symbols|::first_child_symbol(resolved, owner);
+                    let field_count: u64 = inspect_schema_fields(
+                        resolved,
+                        typed,
+                        @prepared.record_plans,
+                        owner,
+                        first_child,
+                        0u64,
+                        resolved.symbol_count as u64
+                    );
+                    match field_count == 0xffff_ffffu64 || (policy.c_abi && field_count == 0u64) {
+                        true -> false,
+                        false -> {
+                            let record_name: u32 = intern_unique_record_name(@mutable resolved.names, record_type);
+                            let plan_name: u32 = match policy.c_abi {
+                                true -> |symbols|::intern_name(@mutable resolved.names, "CAbiPolicy::plan"),
+                                false -> |symbols|::intern_name(@mutable resolved.names, "OmegaPolicy::plan")
+                            };
+                            match record_name == 0u32 || plan_name == 0u32 {
+                                true -> false,
+                                false -> {
+                                    let app: |layouts|::Application = |layouts|::Application {
+                                        record_type: record_type,
+                                        schema_type: sel.schema_type,
+                                        record_name: record_name,
+                                        policy_name: sel.policy_name,
+                                        plan_name: plan_name
+                                    };
+                                    emit_hosted_targets(resolved, typed, owner, first_child, field_count, app, prepared, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_hosted_targets(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        first_child: u32,
+        field_count: u64,
+        app: |layouts|::Application,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        target_index: u64
+    ) -> bool8
+        requires target_index <= HOSTED_TARGET_COUNT
+        terminates by HOSTED_TARGET_COUNT - target_index
+    {
+        let outcome: bool8 = match target_index == HOSTED_TARGET_COUNT {
+            true -> true,
+            false -> {
+                let target_name: u32 = |symbols|::intern_name(@mutable resolved.names, target_name_for_index(target_index));
+                match target_name == 0u32 {
+                    true -> false,
+                    false -> {
+                        let ok: bool8 = emit_single_target_plan(
+                            resolved,
+                            typed,
+                            owner,
+                            first_child,
+                            field_count,
+                            app,
+                            target_name,
+                            @mutable prepared.record_plans
+                        );
+                        match ok {
+                            true -> emit_hosted_targets(resolved, typed, owner, first_child, field_count, app, prepared, target_index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_single_target_plan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        owner: u32,
+        first_child: u32,
+        count: u64,
+        app: |layouts|::Application,
+        target_name: u32,
+        plans: @mutable |layouts|::Plans
+    ) -> bool8 {
+        let plan_slot: u64 = plans.count;
+        let first_field: u64 = plans.field_count;
+        let first_placement: u64 = plans.placement_count;
+        let outcome: bool8 = match {
+            plan_slot >= plans.entries.length -> false,
+            first_field > plans.fields.length || count > plans.fields.length - first_field -> false,
+            first_field > plans.declaration_order.length || count > plans.declaration_order.length - first_field -> false,
+            first_placement > plans.placements.length || count > plans.placements.length - first_placement -> false,
+            _ -> {
+                let packed: FieldGeometry = lay_out_and_write_fields(
+                    resolved,
+                    typed,
+                    plans,
+                    target_name,
+                    owner,
+                    first_child,
+                    first_field,
+                    first_placement,
+                    0u64,
+                    count,
+                    0u64,
+                    1u64,
+                    resolved.symbol_count as u64
+                );
+                match !packed.valid {
+                    true -> false,
+                    false -> {
+                        plans.entries[plan_slot] = |layouts|::Plan {
+                            application: app,
+                            target: |layouts|::Target {
+                                name: target_name,
+                                pointer_size: 8u64,
+                                pointer_alignment: 8u64,
+                                case_tag_size: 4u64,
+                                case_tag_alignment: 4u64,
+                                little_endian: true
+                            },
+                            byte_size: packed.byte_size,
+                            byte_alignment: packed.byte_alignment,
+                            first_field: first_field,
+                            field_count: count,
+                            first_retired: plans.retired_count,
+                            retired_count: 0u64
+                        };
+                        plans.count = plan_slot + 1u64;
+                        plans.field_count = first_field + count;
+                        plans.placement_count = first_placement + count;
+                        true
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lay_out_and_write_fields(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        plans: @mutable |layouts|::Plans,
+        target_name: u32,
+        owner: u32,
+        child: u32,
+        first_field: u64,
+        first_placement: u64,
+        index: u64,
+        count: u64,
+        offset: u64,
+        max_align: u64,
+        remaining: u64
+    ) -> FieldGeometry
+        requires index <= count
+            && first_field <= plans.fields.length
+            && count <= plans.fields.length - first_field
+            && first_field <= plans.declaration_order.length
+            && count <= plans.declaration_order.length - first_field
+            && first_placement <= plans.placements.length
+            && count <= plans.placements.length - first_placement
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: FieldGeometry = match {
+            child_id == 0u64 ->
+                match index != count {
+                    true -> FieldGeometry { .. },
+                    false -> {
+                        let total: u64 = align_up_checked(offset, max_align);
+                        match total == 0xffff_ffff_ffff_ffffu64 {
+                            true -> FieldGeometry { .. },
+                            false ->
+                                FieldGeometry {
+                                    valid: true,
+                                    byte_size: total,
+                                    byte_alignment: max_align,
+                                    kind: FIELD_KIND_NESTED,
+                                    layout_source: LAYOUT_SOURCE_EXPLICIT
+                                }
+                        }
+                    }
+                },
+            remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || child_id > typed.sym_types.length ->
+                FieldGeometry { .. },
+            |symbols|::symbol_parent_get(resolved, child_id - 1u64) != owner -> FieldGeometry { .. },
+            _ -> {
+                let next: u32 = |symbols|::next_sibling_symbol(resolved, child);
+                match |symbols|::symbol_kind_get(resolved, child_id - 1u64) != |symbols|::KIND_FIELD {
+                    true ->
+                        lay_out_and_write_fields(
+                            resolved,
+                            typed,
+                            plans,
+                            target_name,
+                            owner,
+                            next,
+                            first_field,
+                            first_placement,
+                            index,
+                            count,
+                            offset,
+                            max_align,
+                            remaining - 1u64
+                        ),
+                    false ->
+                        match index == count {
+                            true -> FieldGeometry { .. },
+                            false -> {
+                                let field_type: u32 = |types|::sym_types_get(typed, child_id - 1u64);
+                                let fg: FieldGeometry = compute_field_geometry(typed, plans, target_name, field_type);
+                                let field_offset: u64 = align_up_checked(offset, fg.byte_alignment);
+                                let next_align: u64 = match fg.byte_alignment > max_align {
+                                    true -> fg.byte_alignment,
+                                    false -> max_align
+                                };
+                                match !fg.valid || field_offset == 0xffff_ffff_ffff_ffffu64 || fg.byte_size > 0xffff_ffff_ffff_fffeu64 - field_offset {
+                                    true -> FieldGeometry { .. },
+                                    false -> {
+                                        plans.fields[first_field + index] = |layouts|::Field {
+                                            declaration_position: index as u32,
+                                            key: index + 1u64,
+                                            has_identity: false,
+                                            identity: 0u64,
+                                            byte_size: fg.byte_size,
+                                            byte_alignment: fg.byte_alignment,
+                                            kind: fg.kind,
+                                            layout_source: fg.layout_source,
+                                            first_placement: first_placement + index,
+                                            placement_count: 1u64
+                                        };
+                                        plans.declaration_order[first_field + index] = index;
+                                        plans.placements[first_placement + index] = |layouts|::Placement::Direct { byte_offset: field_offset };
+                                        lay_out_and_write_fields(
+                                            resolved,
+                                            typed,
+                                            plans,
+                                            target_name,
+                                            owner,
+                                            next,
+                                            first_field,
+                                            first_placement,
+                                            index + 1u64,
+                                            count,
+                                            field_offset + fg.byte_size,
+                                            next_align,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
