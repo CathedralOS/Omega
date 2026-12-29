@@ -420,6 +420,11 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.state_invocation_count = 0;
     self.layout_depth = 0;
     self.active_mono_id = -1;
+    self.audit_phase = 0;
+    self.audit_cursor = 0;
+    self.audit_unit = 0;
+    self.audit_count = 0;
+    self.audit_overflow = 0;
     self.reset_monomorphization();
     self.tape.initialize();
     self.prepare_construction(source, entry);
@@ -619,6 +624,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition true { true -> reset_data(index + 1) }
     }
     machine data_names(index: i32) {
+        self.audit_phase = 2;
+        self.audit_cursor = index;
         transition index < self.parser.data_count {
             true -> data_demanded(index)
             _ -> data_lifetimes()
@@ -631,6 +638,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine data_lifetimes() {
+        self.audit_phase = 0;
         transition (self.construction.active == 0) && (self.parser.first_scoped_data_type < 0) {
             true -> layouts(0)
             _ -> check_lifetime_fields()
@@ -639,10 +647,22 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_lifetime_fields() {
         transition self.check_data_lifetimes(source) {
             1 -> check_scoped_demanded_data(0)
+            _ -> check_lifetime_fields_failed()
+        }
+    }
+    machine check_lifetime_fields_failed() {
+        transition self.audit_mode {
+            1 -> check_lifetime_fields_continue()
             _ -> {}
         }
     }
+    machine check_lifetime_fields_continue() {
+        self.record_audit_current();
+        transition true { true -> check_scoped_demanded_data(0) }
+    }
     machine check_scoped_demanded_data(index: i32) {
+        self.audit_phase = 3;
+        self.audit_cursor = index;
         transition index < self.parser.data_count {
             true -> scoped_demanded_item(index)
             _ -> layouts(0)
@@ -657,7 +677,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine scoped_demanded_unit(index: i32) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
             1 -> scoped_demanded_row(index, self.parser.data_items[index])
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
@@ -711,7 +731,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine data_name(index: i32, name: OmegaRelativeSpan) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
             1 -> loaded_data_name(index, name)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
@@ -739,16 +759,29 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition true { true -> data_names(index + 1) }
     }
     machine layouts(index: i32) {
+        self.audit_phase = 4;
+        self.audit_cursor = index;
         transition index < self.parser.data_count + self.application_count {
             true -> layout_demanded(index)
             _ -> domain_predicates()
         }
     }
     machine domain_predicates() {
+        self.audit_phase = 0;
         transition self.check_record_domains(source) {
             1 -> qualified_loans(self.parser.data_count)
+            _ -> domain_predicates_failed()
+        }
+    }
+    machine domain_predicates_failed() {
+        transition self.audit_mode {
+            1 -> domain_predicates_continue()
             _ -> {}
         }
+    }
+    machine domain_predicates_continue() {
+        self.record_audit_current();
+        transition true { true -> qualified_loans(self.parser.data_count) }
     }
     machine qualified_loans(slot: i32) {
         transition slot < self.parser.data_count + self.application_count {
@@ -762,8 +795,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.value_transition_done = -1;
         transition self.check_record_consts(source) {
             1 -> reset_machine_layouts(0)
+            _ -> record_consts_failed()
+        }
+    }
+    machine record_consts_failed() {
+        transition self.audit_mode {
+            1 -> record_consts_continue()
             _ -> {}
         }
+    }
+    machine record_consts_continue() {
+        self.record_audit_current();
+        transition true { true -> reset_machine_layouts(0) }
     }
     machine verify_loan(slot: i32, item: OmegaRecordApplication) {
         transition self.verified_application(item) {
@@ -782,7 +825,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine layout(index: i32) {
         transition self.layout_data(source, index) {
             1 -> layouts(index + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -846,6 +889,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // Otherwise an earlier caller could select the first member of a later
     // overload family and falsely reject its arity before coverage is known.
     machine check_declarations(index: i32) {
+        self.audit_phase = 5;
+        self.audit_cursor = index;
         transition index < self.parser.machine_count {
             true -> declaration_demanded(index)
             _ -> check_interfaces()
@@ -861,16 +906,22 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine declaration_unit(index: i32) {
         transition self.select_construction_unit(source, self.construction.machines[index].unit) {
             1 -> machine_shape(index)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     // The staged route validates every file's imports before any signature or
     // body. This pass installs disjoint machine/state/parameter header rows.
     machine unit_imports(unit: i32) {
+        self.audit_phase = 1;
+        self.audit_cursor = unit;
         transition unit < self.parser.sources.unit_count {
             true -> unit_import_demanded(unit)
-            _ -> terminal_suppliers()
+            _ -> unit_imports_done()
         }
+    }
+    machine unit_imports_done() {
+        self.audit_phase = 0;
+        transition true { true -> terminal_suppliers() }
     }
     machine unit_import_demanded(unit: i32) {
         transition self.parser.sources.unit_included(unit) {
@@ -882,13 +933,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.load_construction_unit(source, unit, 0);
         transition self.construction_parse_succeeded() {
             1 -> unit_import_check(unit)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine unit_import_check(unit: i32) {
         transition self.validate_imports(source, -1) {
             1 -> unit_traits(unit, 0)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     // Subject requirements are checked even if no machine satisfies them.
@@ -902,14 +953,25 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine unit_trait(unit: i32, index: i32) {
         transition self.check_ordinary_trait(source, self.parser.ordinary_traits[index]) {
             1 -> unit_traits(unit, index + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine check_interfaces() {
+        self.audit_phase = 0;
         transition self.check_public_interfaces(source) {
             1 -> signatures_ready()
+            _ -> check_interfaces_failed()
+        }
+    }
+    machine check_interfaces_failed() {
+        transition self.audit_mode {
+            1 -> check_interfaces_continue()
             _ -> {}
         }
+    }
+    machine check_interfaces_continue() {
+        self.record_audit_current();
+        transition true { true -> signatures_ready() }
     }
     machine signatures_ready() {
         transition self.construction.active {
@@ -923,9 +985,17 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_machine(index: i32) {
+        self.audit_phase = 7;
+        self.audit_cursor = index;
         transition (self.construction.active == 1) && (index == self.construction.unit_end) {
-            true -> emit_unit_literals(self.construction.unit_first)
+            true -> finish_unit_machines()
             _ -> next_machine(index)
+        }
+    }
+    machine finish_unit_machines() {
+        transition self.audit_mode {
+            1 -> release_unit_cells(self.construction.parameter_cells)
+            _ -> emit_unit_literals(self.construction.unit_first)
         }
     }
     machine next_machine(index: i32) {
@@ -935,7 +1005,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine check_machine_demanded(index: i32) {
-        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) {
+        transition (self.demand.machines[index] == 1) && (self.concrete_machine(index) == 1) &&
+            ((self.audit_mode == 0) || (self.state_owners[self.parser.machine_items[index].first_state] == index)) {
             1 -> begin_states(index)
             _ -> check_machine(index + 1)
         }
@@ -999,7 +1070,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine member_contract(index: i32, item: OmegaMachineSyntax) {
         transition self.check_inline_member(source, index, item) {
             1 -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1026,7 +1097,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine satisfaction(index: i32, cursor: i32, end: i32) {
         transition self.check_ordinary_satisfaction(source, self.parser.machine_items[index], cursor) {
             1 -> machine_clauses(index, cursor + 1, end)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine declared_crash(index: i32, cursor: i32, end: i32) {
@@ -1050,7 +1121,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine machine_types(index: i32) {
         transition self.check_signatures(source, index) {
             1 -> signature_ready(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1245,14 +1316,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_statement_value(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
         transition self.check_value(source, index, state_index, offset, expression, kind) {
             1 -> next_statement(index, state_index, offset + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine arm_result(index: i32, state_index: i32, offset: i32, statement: i32) {
         transition self.check_arm_value(source, index, state_index, offset, self.parser.statements[statement].item_index,
             self.arm_returns_result(statement), self.diagnostic_offset) {
             1 -> next_statement(index, state_index, offset + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine joined_terminal(index: i32, state_index: i32, offset: i32) {
@@ -1268,7 +1339,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_match_test(index: i32, state_index: i32, offset: i32, statement: i32, subject: i32) {
         transition self.check_value(source, index, state_index, offset, subject, 1) {
             1 -> next_statement(index, state_index, offset + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine check_match_otherwise(index: i32, state_index: i32, offset: i32, owner_test: i32) {
@@ -1317,7 +1388,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         slot: i32) {
         transition self.check_declared_local(source, index, state_index, statement_offset, slot) {
             1 -> next_statement(index, state_index, statement_offset + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine check_assignment(index: i32, state_index: i32, statement_offset: i32,
@@ -1327,7 +1398,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_store(index: i32, state_index: i32, offset: i32, target: i32, value: i32, at: i32) {
         transition self.check_store_value(source, index, state_index, offset, target, value, at) {
             1 -> next_statement(index, state_index, offset + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1345,7 +1416,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.check_statement_call(source, index, state_index, statement, next == state.statement_count) {
             OmegaStatementCallFlow::Returns -> next_statement(index, state_index, next)
             OmegaStatementCallFlow::Terminates -> check_states(index, state_index + 1)
-            OmegaStatementCallFlow::Refused -> {}
+            OmegaStatementCallFlow::Refused -> audit_fail()
         }
     }
 
@@ -1365,7 +1436,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1, expression,
             self.state_types[state_index], 1) {
             1 -> retain_value_terminal(index, state_index, expression)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1457,7 +1528,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition covered {
             1 -> next_statement(index, state_index, run_end + 1)
             0 -> incomplete(4, anchor)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1469,7 +1540,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.restore_branch_scope(outer);
         transition ok {
             1 -> next_statement(index, state_index, run_end + 1)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1527,7 +1598,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition covered {
             1 -> retain_dynamic(index, state_index, first, last)
             0 -> incomplete(4, self.transition_anchor)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1568,7 +1639,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_sum_check(index: i32, state_index: i32, first: i32, last: i32, declaration: i32) {
         transition self.check_case_transition(source, index, state_index, first, last, declaration) {
             1 -> retain_dynamic(index, state_index, first, last)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1576,7 +1647,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         run_end: i32, subject: i32, kind: i32) {
         transition self.check_value(source, index, state_index, statement_offset, subject, kind) {
             1 -> dynamic_arm(index, state_index, statement_offset, run_end, statement_offset, 0)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1618,7 +1689,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let row_index: i32 = self.parser.statements[self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm].item_index;
         transition self.check_integer_guard(source, row_index, row, self.cell_types[294912 + row.subject]) {
             1 -> dynamic_target(index, state_index, first, last, arm, covered)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine dynamic_boolean(index: i32, state_index: i32, first: i32, last: i32,
@@ -1637,7 +1708,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
         transition checked {
             1 -> dynamic_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine dynamic_covered(index: i32, state_index: i32, first: i32, last: i32, covered: i32) {
@@ -1665,7 +1736,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.fold_expression(source, subject) {
             0 -> subject_folded(index, state_index, statement_offset, run_end)
             1 -> incomplete(4, self.transition_anchor)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1727,7 +1798,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         arm: i32, selected: i32, row: OmegaTransitionStatementSyntax) {
         transition self.eval_const_expr(source, row.guard.expression, 8) {
             1 -> arm_integer_compare(index, state_index, run_end, arm, selected, row, self.const_eval_low)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
 
@@ -1765,7 +1836,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.check_transition_target(source, index, state_index,
             arm, row_index) {
             1 -> arm_advance(index, state_index, run_end, arm, selected, matched, row_index)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine arm_advance(index: i32, state_index: i32, run_end: i32, arm: i32,
@@ -1810,6 +1881,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_entry() {
+        self.audit_phase = 0;
+        transition self.audit_mode {
+            1 -> drain_mono(0)
+            _ -> check_entry_standard()
+        }
+    }
+    machine check_entry_standard() {
         transition self.selected_machine >= 0 {
             true -> chosen_entry(self.declaration_name(OmegaDeclarationKind::Machine, self.selected_machine))
             _ -> reject(11, 0, 0)
@@ -1898,7 +1976,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine adapter() {
         // A missing entry is diagnosed after all bodies have been checked.
-        transition self.selected_machine < 0 {
+        transition (self.selected_machine < 0) || (self.audit_mode == 1) {
             true -> start_unit(0)
             _ -> emit_adapter()
         }
@@ -1940,6 +2018,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine start_unit(unit: i32) {
+        self.audit_phase = 6;
+        self.audit_cursor = unit;
+        self.audit_unit = unit;
         transition unit < self.parser.sources.unit_count {
             true -> start_unit_demanded(unit)
             _ -> check_entry()
@@ -1955,13 +2036,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.load_construction_unit(source, unit, 1);
         transition self.construction_parse_succeeded() {
             1 -> nested_parameters(unit)
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine nested_parameters(unit: i32) {
         transition self.prepare_nested_parameters(source, unit) {
             1 -> start_unit_check()
-            _ -> {}
+            _ -> audit_fail()
         }
     }
     machine start_unit_check() {
@@ -2052,15 +2133,21 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // Drain every queued concrete generic machine instantiation (including
     // transitive instantiations queued while checking earlier ones).
     machine drain_mono(mono_id: i32) {
+        self.audit_phase = 8;
+        self.audit_cursor = mono_id;
         transition mono_id < self.mono_machine_count {
             true -> load_mono_unit(mono_id, self.mono_machines[mono_id])
             _ -> mono_done()
         }
     }
     machine mono_done() {
+        self.audit_phase = 0;
         self.active_mono_id = -1;
         self.active_mono_count = 0;
-        transition true { true -> finalize() }
+        transition self.audit_mode {
+            1 -> complete()
+            _ -> finalize()
+        }
     }
     machine load_mono_unit(mono_id: i32, mono: OmegaMonoMachine) {
         self.active_mono_id = mono_id;
@@ -2074,11 +2161,17 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.load_construction_unit(source, mono.unit, 1);
         transition self.construction_parse_succeeded() == 1 {
             true -> prepare_mono_staged(mono_id, mono)
-            false -> {}
+            false -> audit_fail()
         }
     }
     machine prepare_mono_staged(mono_id: i32, mono: OmegaMonoMachine) {
         self.clear_unit_checking_tables();
+        transition self.audit_mode {
+            1 -> prepare_mono(mono_id, mono)
+            _ -> prepare_mono_quoted(mono_id, mono)
+        }
+    }
+    machine prepare_mono_quoted(mono_id: i32, mono: OmegaMonoMachine) {
         transition self.emit_quoted_image(source) {
             1 -> prepare_mono(mono_id, mono)
             _ -> emission_failure()
@@ -2096,7 +2189,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine emit_mono_body(mono: OmegaMonoMachine) {
         self.finish_local_transfers(self.terminal_loans.first_invocation);
-        transition true { true -> emit_state(mono.owner, mono.entry_state) }
+        transition self.audit_mode {
+            1 -> finish_mono(self.active_mono_id)
+            _ -> emit_state(mono.owner, mono.entry_state)
+        }
     }
     machine finish_mono(mono_id: i32) {
         self.active_mono_count = 0;
@@ -2424,22 +2520,71 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine complete() { self.status = OmegaScalarCompilationStatus::Complete; }
 
+    machine audit_fail() {
+        transition self.audit_mode {
+            1 -> audit_continue()
+            _ -> {}
+        }
+    }
+
+    machine audit_continue() {
+        self.record_audit_current();
+        transition self.audit_phase {
+            1 -> unit_imports(self.audit_cursor + 1)
+            2 -> data_names(self.audit_cursor + 1)
+            3 -> check_scoped_demanded_data(self.audit_cursor + 1)
+            4 -> layouts(self.audit_cursor + 1)
+            5 -> check_declarations(self.audit_cursor + 1)
+            6 -> start_unit(self.audit_cursor + 1)
+            7 -> audit_restore_unit()
+            8 -> finish_mono(self.audit_cursor)
+            _ -> {}
+        }
+    }
+
+    machine audit_restore_unit() {
+        transition (self.construction.active == 1) && (self.parser.unit_index != self.audit_unit) {
+            true -> audit_reload_unit()
+            _ -> check_machine(self.audit_cursor + 1)
+        }
+    }
+
+    machine audit_reload_unit() {
+        self.load_construction_unit(source, self.audit_unit, 1);
+        transition self.construction_parse_succeeded() {
+            1 -> check_machine(self.audit_cursor + 1)
+            _ -> start_unit(self.audit_unit + 1)
+        }
+    }
+
     // Source-anchored refusals report space 4; space 0 marks a refusal with
     // no single source anchor, such as a missing selected entry. The code is
     // the contract's assigned Reject code, or -1 for a syntax or checking
     // refusal whose inventory is still unassigned.
     machine reject(code: i32, space: i32, coordinate: i32) {
         self.record_reject(code, space, coordinate);
+        transition self.audit_mode {
+            1 -> audit_continue()
+            _ -> {}
+        }
     }
 
     // Unsupported valid Omega is an Incomplete coverage refusal until the
     // request contract assigns its provision codes.
     machine incomplete(space: i32, coordinate: i32) {
         self.record_incomplete(space, coordinate);
+        transition self.audit_mode {
+            1 -> audit_continue()
+            _ -> {}
+        }
     }
 
     machine internal() {
         self.record_internal();
+        transition self.audit_mode {
+            1 -> audit_continue()
+            _ -> {}
+        }
     }
 }
 
