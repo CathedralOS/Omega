@@ -760,7 +760,7 @@ machine expand_expression(
                                 typed
                             );
                         },
-                        |exprs|::ExpressionNode::Match { value } -> push_match_children_narrowed(tables, value, expected, stack, typed),
+                        |exprs|::ExpressionNode::Match { value } -> push_match_children_narrowed(tables, resolved, value, expected, stack, typed),
                         |exprs|::ExpressionNode::RequirementBinding { slot as binding_slot } ->
                             match (binding_slot as u64) < tables.expressions.requirement_bindings.length {
                                 true ->
@@ -965,7 +965,10 @@ machine drain_expr_worklist_loop(
                                 typed
                             );
                             match work.write_target.arena_index != 0 {
-                                true -> |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed),
+                                true -> {
+                                    |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed);
+                                    invalidate_narrowed_place(@tables.expressions, resolved, typed, work.write_target, narrow_state, overflow_entries);
+                                },
                                 false -> {}
                             };
                         },
@@ -1023,7 +1026,10 @@ machine drain_expr_worklist_loop(
                                         typed
                                     );
                                     match work.write_target.arena_index != 0 {
-                                        true -> |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed),
+                                        true -> {
+                                            |input_indices|::invalidate_place(@tables.expressions, resolved, work.write_target, typed);
+                                            invalidate_narrowed_place(@tables.expressions, resolved, typed, work.write_target, narrow_state, overflow_entries);
+                                        },
                                         false -> {}
                                     };
                                 },
@@ -1376,6 +1382,14 @@ machine drain_expr_worklist_loop(
                                                                     );
                                                                     let target_type: u32 = |queries|::get_expr_type(typed, value.target);
                                                                     |input_indices|::invalidate_place(@tables.expressions, resolved, value.target, typed);
+                                                                    invalidate_narrowed_place(
+                                                                        @tables.expressions,
+                                                                        resolved,
+                                                                        typed,
+                                                                        value.target,
+                                                                        narrow_state,
+                                                                        overflow_entries
+                                                                    );
                                                                     let right_operand_type: u32 = |destinations|::destination_type(
                                                                         tables,
                                                                         resolved,
@@ -1892,10 +1906,274 @@ machine push_exit_narrowed(
     };
 }
 
+// Check whether writing `target_handle` invalidates `narrowed_handle`
+// (same place or `target_handle` is a prefix of `narrowed_handle`, e.g.
+// rewriting `a` invalidates narrowed `a.b`, and `$p = ...` invalidates `p`).
+machine narrowed_place_overlaps_target(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    narrowed_handle: |relocation|::PageHandle,
+    target_handle: |relocation|::PageHandle,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || narrowed_handle.arena_index == 0u32 || target_handle.arena_index == 0u32 {
+        true -> false,
+        false ->
+            match |members|::same_narrowed_place(table, resolved, typed, narrowed_handle, target_handle, remaining) {
+                true -> true,
+                false -> {
+                    let peeled: |relocation|::PageHandle = |members|::peel_dereference_expr(table, narrowed_handle, remaining);
+                    match peeled.arena_index == 0u32 {
+                        true -> false,
+                        false -> {
+                            let slot: u64 = (peeled.arena_index - 1u32) as u64;
+                            match slot < table.count && slot < table.nodes.length {
+                                false -> false,
+                                true ->
+                                    match |exprs|::expr_nodes_get(table, slot) {
+                                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                                            match (member_slot as u64) < table.member_expressions.length {
+                                                true ->
+                                                    narrowed_place_overlaps_target(
+                                                        table,
+                                                        resolved,
+                                                        typed,
+                                                        |exprs|::expr_member_expressions_get(table, member_slot as u64).receiver,
+                                                        target_handle,
+                                                        remaining - 1u64
+                                                    ),
+                                                false -> false
+                                            },
+                                        |exprs|::ExpressionNode::Name { .. } -> false,
+                                        |exprs|::ExpressionNode::Integer { .. } -> false,
+                                        |exprs|::ExpressionNode::Float { .. } -> false,
+                                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
+                                        |exprs|::ExpressionNode::String { .. } -> false,
+                                        |exprs|::ExpressionNode::Boolean { .. } -> false,
+                                        |exprs|::ExpressionNode::Unary { .. } -> false,
+                                        |exprs|::ExpressionNode::Binary { .. } -> false,
+                                        |exprs|::ExpressionNode::Borrow { .. } -> false,
+                                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                                        |exprs|::ExpressionNode::Call { .. } -> false,
+                                        |exprs|::ExpressionNode::StructLiteral { .. } -> false,
+                                        |exprs|::ExpressionNode::Indexed { .. } -> false,
+                                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
+                                        |exprs|::ExpressionNode::Range { .. } -> false,
+                                        |exprs|::ExpressionNode::Membership { .. } -> false,
+                                        |exprs|::ExpressionNode::Block { .. } -> false,
+                                        |exprs|::ExpressionNode::Match { .. } -> false,
+                                        |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
+                                        |exprs|::ExpressionNode::ZeroValue { .. } -> false,
+                                        |exprs|::ExpressionNode::TypeExpression { .. } -> false,
+                                        |exprs|::ExpressionNode::SavedSubject { .. } -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Push tombstone entries (`variant_symbol = SYMBOL_NONE`) for any active
+// variant narrowing whose place is overwritten by an assignment or exclusive
+// borrow, so subsequent reads fail closed unless re-narrowed.
+machine invalidate_narrowed_place(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    target_handle: |relocation|::PageHandle,
+    narrow_state: @mutable |members|::VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<|members|::VariantNarrowEntry>
+) {
+    let initial_count: u64 = narrow_state.entry_count;
+    match initial_count == 0u64 || target_handle.arena_index == 0u32 || !|typed_syntax_side_table|::is_ok(typed) {
+        true -> {},
+        false -> scan(table, resolved, typed, target_handle, narrow_state, overflow_entries, 0u64, initial_count)
+    };
+
+    machine scan(
+        table: @|exprs|::ExpressionTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        target_handle: |relocation|::PageHandle,
+        narrow_state: @mutable |members|::VariantNarrowInline,
+        overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<|members|::VariantNarrowEntry>,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+    {
+        match index < limit && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let overflow_view: @[|members|::VariantNarrowEntry] = |dynamic_buffer|::as_slice::<|members|::VariantNarrowEntry>(overflow_entries);
+                let has_entry: bool8 = match index < |members|::INLINE_NARROW_CAPACITY {
+                    true -> true,
+                    false -> (index - |members|::INLINE_NARROW_CAPACITY) < overflow_view.length
+                };
+                match has_entry {
+                    false -> {},
+                    true -> {
+                        let entry: |members|::VariantNarrowEntry = match index < |members|::INLINE_NARROW_CAPACITY {
+                            true -> narrow_state.inline_entries[index],
+                            false -> overflow_view[index - |members|::INLINE_NARROW_CAPACITY]
+                        };
+                        match entry.variant_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && narrowed_place_overlaps_target(
+                                table,
+                                resolved,
+                                typed,
+                                entry.receiver_expr,
+                                target_handle,
+                                table.count
+                            ) {
+                            false -> {},
+                            true -> {
+                                let still_active: bool8 = |members|::lookup_narrowed_variant(
+                                    table,
+                                    resolved,
+                                    typed,
+                                    @narrow_state.inline_entries[..],
+                                    overflow_view,
+                                    narrow_state.entry_count,
+                                    entry.receiver_expr,
+                                    entry.owner_symbol
+                                ) != |resolved_syntax_side_table|::SYMBOL_NONE;
+                                match still_active {
+                                    true ->
+                                        |members|::push_narrow_entry(
+                                            narrow_state,
+                                            overflow_entries,
+                                            |members|::VariantNarrowEntry {
+                                                receiver_expr: entry.receiver_expr,
+                                                owner_symbol: entry.owner_symbol,
+                                                variant_symbol: |resolved_syntax_side_table|::SYMBOL_NONE
+                                            },
+                                            typed
+                                        ),
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                scan(table, resolved, typed, target_handle, narrow_state, overflow_entries, index + 1u64, limit)
+            }
+        };
+    }
+}
+
+// Extract the positive `in Variant` conjunct expression established by matching
+// boolean literal `pattern_value` against `subject`:
+// - `true` pattern establishes positive `&&`-conjuncts in `subject`;
+// - `false` pattern establishes positive `&&`-conjuncts inside builtin `!inner`.
+// Disjunctions (`||`), non-negated `false` arms, wildcards, and overloaded
+// operators return an empty handle (fail-closed).
+machine pattern_value_narrow_expr(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    subject: |relocation|::PageHandle,
+    pattern_value: |relocation|::PageHandle
+) -> |relocation|::PageHandle {
+    let zero: |relocation|::PageHandle = |relocation|::PageHandle { .. };
+    let outcome: |relocation|::PageHandle = match subject.arena_index == 0u32 || pattern_value.arena_index == 0u32 {
+        true -> zero,
+        false -> {
+            let pattern_slot: u64 = (pattern_value.arena_index - 1u32) as u64;
+            match pattern_slot < table.count && pattern_slot < table.nodes.length {
+                false -> zero,
+                true ->
+                    match |exprs|::expr_nodes_get(table, pattern_slot) {
+                        |exprs|::ExpressionNode::Boolean { value } ->
+                            match value {
+                                true ->
+                                    match |members|::has_variant_membership_candidate(table, subject) {
+                                        true -> subject,
+                                        false -> zero
+                                    },
+                                false -> {
+                                    let subject_slot: u64 = (subject.arena_index - 1u32) as u64;
+                                    match subject_slot < table.count && subject_slot < table.nodes.length && subject_slot < resolved.expr_syms.length
+                                            && |resolved_syntax_side_table|::expr_syms_get(resolved, subject_slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                        false -> zero,
+                                        true ->
+                                            match |exprs|::expr_nodes_get(table, subject_slot) {
+                                                |exprs|::ExpressionNode::Unary { expression } ->
+                                                    match expression.operator {
+                                                        |exprs|::UnaryOperator::LogicalNot ->
+                                                            match |members|::has_variant_membership_candidate(table, expression.operand) {
+                                                                true -> expression.operand,
+                                                                false -> zero
+                                                            },
+                                                        |exprs|::UnaryOperator::BitwiseNot -> zero,
+                                                        |exprs|::UnaryOperator::Dereference -> zero
+                                                    },
+                                                |exprs|::ExpressionNode::Name { .. } -> zero,
+                                                |exprs|::ExpressionNode::Integer { .. } -> zero,
+                                                |exprs|::ExpressionNode::Float { .. } -> zero,
+                                                |exprs|::ExpressionNode::UndeterminedNaN { .. } -> zero,
+                                                |exprs|::ExpressionNode::String { .. } -> zero,
+                                                |exprs|::ExpressionNode::Boolean { .. } -> zero,
+                                                |exprs|::ExpressionNode::Binary { .. } -> zero,
+                                                |exprs|::ExpressionNode::Borrow { .. } -> zero,
+                                                |exprs|::ExpressionNode::Cast { .. } -> zero,
+                                                |exprs|::ExpressionNode::Call { .. } -> zero,
+                                                |exprs|::ExpressionNode::Member { .. } -> zero,
+                                                |exprs|::ExpressionNode::StructLiteral { .. } -> zero,
+                                                |exprs|::ExpressionNode::Indexed { .. } -> zero,
+                                                |exprs|::ExpressionNode::ArrayLiteral { .. } -> zero,
+                                                |exprs|::ExpressionNode::Range { .. } -> zero,
+                                                |exprs|::ExpressionNode::Membership { .. } -> zero,
+                                                |exprs|::ExpressionNode::Block { .. } -> zero,
+                                                |exprs|::ExpressionNode::Match { .. } -> zero,
+                                                |exprs|::ExpressionNode::RequirementBinding { .. } -> zero,
+                                                |exprs|::ExpressionNode::ZeroValue { .. } -> zero,
+                                                |exprs|::ExpressionNode::TypeExpression { .. } -> zero,
+                                                |exprs|::ExpressionNode::SavedSubject { .. } -> zero
+                                            }
+                                    }
+                                }
+                            },
+                        |exprs|::ExpressionNode::Name { .. } -> zero,
+                        |exprs|::ExpressionNode::Integer { .. } -> zero,
+                        |exprs|::ExpressionNode::Float { .. } -> zero,
+                        |exprs|::ExpressionNode::UndeterminedNaN { .. } -> zero,
+                        |exprs|::ExpressionNode::String { .. } -> zero,
+                        |exprs|::ExpressionNode::Unary { .. } -> zero,
+                        |exprs|::ExpressionNode::Binary { .. } -> zero,
+                        |exprs|::ExpressionNode::Borrow { .. } -> zero,
+                        |exprs|::ExpressionNode::Cast { .. } -> zero,
+                        |exprs|::ExpressionNode::Call { .. } -> zero,
+                        |exprs|::ExpressionNode::Member { .. } -> zero,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> zero,
+                        |exprs|::ExpressionNode::Indexed { .. } -> zero,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> zero,
+                        |exprs|::ExpressionNode::Range { .. } -> zero,
+                        |exprs|::ExpressionNode::Membership { .. } -> zero,
+                        |exprs|::ExpressionNode::Block { .. } -> zero,
+                        |exprs|::ExpressionNode::Match { .. } -> zero,
+                        |exprs|::ExpressionNode::RequirementBinding { .. } -> zero,
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> zero,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> zero,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> zero
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 // Push matching WORK_NARROW_POP sentinels before an arm body for every
-// destructure pattern head and pattern guard that will open a narrowing frame.
+// destructure pattern head, pattern guard, and boolean-scrutinee value pattern
+// that will open a narrowing frame.
 machine push_pattern_narrowing_pops(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     terminal: bool8,
     subjects: |relocation|::PageHandleSpan,
     patterns: |relocation|::PageHandleSpan,
@@ -1926,20 +2204,29 @@ machine push_pattern_narrowing_pops(
                                 false -> {}
                             };
                         },
-                        |exprs|::MatchPattern::Value { .. } -> {},
+                        |exprs|::MatchPattern::Value { value } -> {
+                            let narrow_expr: |relocation|::PageHandle = pattern_value_narrow_expr(@tables.expressions, resolved, original, value);
+                            match narrow_expr.arena_index != 0u32 {
+                                true -> |work|::push_expr_work(stack, WORK_NARROW_POP, narrow_expr, 0u32, 0u32, typed),
+                                false -> {}
+                            };
+                        },
                         |exprs|::MatchPattern::Wildcard -> {}
                     },
                 false -> {}
             };
-            push_pattern_narrowing_pops(tables, terminal, subjects, patterns, remaining - 1u32, stack, typed)
+            push_pattern_narrowing_pops(tables, resolved, terminal, subjects, patterns, remaining - 1u32, stack, typed)
         }
     };
 }
 
 // Mirror work_stack::push_patterns while opening variant narrowing frames for
-// destructure heads (before pattern.guard) and pattern guards (before arm body).
+// destructure heads (before pattern.guard), pattern guards (before arm body),
+// and boolean literal patterns over `in Variant` scrutinees (before arm guard
+// and arm body).
 machine push_patterns_narrowed(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     terminal: bool8,
     subjects: |relocation|::PageHandleSpan,
     patterns: |relocation|::PageHandleSpan,
@@ -1983,12 +2270,17 @@ machine push_patterns_narrowed(
                             };
                         },
                         |exprs|::MatchPattern::Value { value } -> {
+                            let narrow_expr: |relocation|::PageHandle = pattern_value_narrow_expr(@tables.expressions, resolved, original, value);
+                            match narrow_expr.arena_index != 0u32 {
+                                true -> |work|::push_expr_work(stack, WORK_NARROW_PUSH_GUARD, narrow_expr, 0u32, 0u32, typed),
+                                false -> {}
+                            };
                             |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed);
                             |work|::push_expr_work(stack, |work|::WORK_PATTERN_EXPAND, value, 0u32, 0u32, typed);
                         },
                         |exprs|::MatchPattern::Wildcard -> |work|::push_expr_work(stack, kind, original, 0u32, entry_index as u32, typed)
                     };
-                    push_patterns_narrowed(tables, terminal, subjects, patterns, remaining - 1u32, stack, typed)
+                    push_patterns_narrowed(tables, resolved, terminal, subjects, patterns, remaining - 1u32, stack, typed)
                 }
             }
         }
@@ -1997,18 +2289,22 @@ machine push_patterns_narrowed(
 
 machine match_arm_needs_narrowing(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    subjects: |relocation|::PageHandleSpan,
     arm: |exprs|::TableMatchArm
 ) -> bool8 {
     let guard_needs: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
     transition guard_needs {
         true -> true,
-        false -> patterns_need_narrowing(tables, false, arm.patterns, arm.patterns.count)
+        false -> patterns_need_narrowing(tables, resolved, false, subjects, arm.patterns, arm.patterns.count)
     }
 }
 
 machine patterns_need_narrowing(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     terminal: bool8,
+    subjects: |relocation|::PageHandleSpan,
     patterns: |relocation|::PageHandleSpan,
     remaining: u32
 ) -> bool8
@@ -2018,7 +2314,9 @@ machine patterns_need_narrowing(
         true -> false,
         false -> {
             let entry_index: u64 = |saved_subjects|::slot(patterns.start, remaining - 1u32);
+            let capture: u64 = |saved_subjects|::slot(subjects.start, remaining - 1u32);
             let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, entry_index);
+            let original: |relocation|::PageHandle = |trees|::subject_at(tables, terminal, capture);
             let needs: bool8 = match entry.found {
                 false -> false,
                 true ->
@@ -2028,13 +2326,19 @@ machine patterns_need_narrowing(
                                 @tables.expressions,
                                 pattern.guard
                             )),
-                        |exprs|::MatchPattern::Value { .. } -> false,
+                        |exprs|::MatchPattern::Value { value } ->
+                            patterns.count == subjects.count && original.arena_index != 0u32 && pattern_value_narrow_expr(
+                                @tables.expressions,
+                                resolved,
+                                original,
+                                value
+                            ).arena_index != 0u32,
                         |exprs|::MatchPattern::Wildcard -> false
                     }
             };
             match needs {
                 true -> true,
-                false -> patterns_need_narrowing(tables, terminal, patterns, remaining - 1u32)
+                false -> patterns_need_narrowing(tables, resolved, terminal, subjects, patterns, remaining - 1u32)
             }
         }
     };
@@ -2043,6 +2347,8 @@ machine patterns_need_narrowing(
 
 machine any_match_arm_needs_narrowing(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    subjects: |relocation|::PageHandleSpan,
     base: u64,
     offset: u64,
     count: u64
@@ -2053,9 +2359,9 @@ machine any_match_arm_needs_narrowing(
     let outcome: bool8 = match offset < count {
         false -> false,
         true ->
-            match match_arm_needs_narrowing(tables, |exprs|::expr_arms_get(@tables.expressions, base + offset)) {
+            match match_arm_needs_narrowing(tables, resolved, subjects, |exprs|::expr_arms_get(@tables.expressions, base + offset)) {
                 true -> true,
-                false -> any_match_arm_needs_narrowing(tables, base, offset + 1u64, count)
+                false -> any_match_arm_needs_narrowing(tables, resolved, subjects, base, offset + 1u64, count)
             }
     };
     outcome
@@ -2063,6 +2369,7 @@ machine any_match_arm_needs_narrowing(
 
 machine push_match_children_narrowed(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     match_expression: |exprs|::TableMatchExpression,
     expected: u32,
     stack: @mutable |work|::ExprWorkStack,
@@ -2073,10 +2380,10 @@ machine push_match_children_narrowed(
     let arm_count: u64 = arms.count as u64;
     let valid_arms: bool8 = arm_count > 0u64 && first_arm > 0u64 && first_arm - 1u64 + arm_count <= (tables.expressions.arm_count as u64) && first_arm <= tables.expressions.arms.length
         && arm_count <= tables.expressions.arms.length - (first_arm - 1u64);
-    match valid_arms && any_match_arm_needs_narrowing(tables, first_arm - 1u64, 0u64, arm_count) {
+    match valid_arms && any_match_arm_needs_narrowing(tables, resolved, match_expression.subjects, first_arm - 1u64, 0u64, arm_count) {
         false -> |work|::push_match_children(tables, match_expression, expected, stack, typed),
         true -> {
-            push_arms(tables, match_expression.subjects, first_arm - 1u64, 0u64, arm_count, expected, stack, typed);
+            push_arms(tables, resolved, match_expression.subjects, first_arm - 1u64, 0u64, arm_count, expected, stack, typed);
             let subjects: |relocation|::PageHandleSpan = match_expression.subjects;
             let first_subject: u64 = subjects.start.arena_index as u64;
             let subject_count: u64 = subjects.count as u64;
@@ -2118,6 +2425,7 @@ machine push_match_children_narrowed(
 
     machine push_arms(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         subjects: |relocation|::PageHandleSpan,
         base: u64,
         offset: u64,
@@ -2132,7 +2440,7 @@ machine push_match_children_narrowed(
         match offset < count && |typed_syntax_side_table|::is_ok(typed) {
             true -> {
                 let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, base + offset);
-                push_pattern_narrowing_pops(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
+                push_pattern_narrowing_pops(tables, resolved, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
                 let narrow_guard: bool8 = arm.guard.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, arm.guard);
                 match narrow_guard {
                     true -> {
@@ -2146,8 +2454,8 @@ machine push_match_children_narrowed(
                         |work|::push_condition(arm.guard, stack, typed);
                     }
                 };
-                push_patterns_narrowed(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
-                push_arms(tables, subjects, base, offset + 1u64, count, expected, stack, typed)
+                push_patterns_narrowed(tables, resolved, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
+                push_arms(tables, resolved, subjects, base, offset + 1u64, count, expected, stack, typed)
             },
             false -> {}
         };
@@ -2177,16 +2485,16 @@ machine expand_dispatch_arm_narrowed(
                             condition.arena_index != 0u32 && |members|::has_variant_membership_candidate(@tables.expressions, condition),
                         |flow|::TransitionGuardNode::Always -> false
                     };
-                    match guard_needs || patterns_need_narrowing(tables, true, arm.patterns, arm.patterns.count) {
+                    match guard_needs || patterns_need_narrowing(tables, resolved, true, dispatch.subjects, arm.patterns, arm.patterns.count) {
                         false -> |work|::expand_dispatch_arm(tables, resolved, work, machine_symbol, stack, typed),
                         true -> {
                             match work.index + 1u32 < dispatch.arms.count {
                                 true -> |work|::push_expr_work(stack, |work|::WORK_DISPATCH_ARM, work.handle, work.expected_type, work.index + 1u32, typed),
                                 false -> {}
                             };
-                            push_pattern_narrowing_pops(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
+                            push_pattern_narrowing_pops(tables, resolved, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                             push_exit_narrowed(tables, resolved, arm.guard, arm.target, work.expected_type, machine_symbol, stack, typed);
-                            push_patterns_narrowed(tables, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
+                            push_patterns_narrowed(tables, resolved, true, dispatch.subjects, arm.patterns, arm.patterns.count, stack, typed);
                         }
                     }
                 }
