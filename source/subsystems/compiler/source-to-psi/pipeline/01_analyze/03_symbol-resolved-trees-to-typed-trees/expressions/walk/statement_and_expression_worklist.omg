@@ -15,16 +15,204 @@ use type_syntax.omg as entry;
 use types/values/input_indices.omg;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_typing_queries}/result_types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+
+machine enqueue_authored_assembly(
+    source: @|spelling_pool|::StringPool,
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let graph_index: u64 = handle.arena_index as u64;
+    match graph_index > 0u64 && graph_index <= (tables.statements.assembly.used.graphs as u64) && graph_index <= tables.statements.assembly.graphs.length {
+        false -> {},
+        true -> {
+            let graph: |assembly|::AuthoredAssembly = |assembly|::asm_graphs_get(@tables.statements.assembly, graph_index - 1u64);
+            let generation: u32 = handle.generation;
+            enqueue_registers(tables, graph.registers, 0u32, stack, typed);
+            enqueue_blocks(source, tables, graph.blocks, 0u32, generation, stack, typed);
+        }
+    };
+
+    machine should_skip_asm_operand(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        op_handle: |relocation|::PageHandle,
+        generation: u32
+    ) -> bool8 {
+        let expr_index: u64 = op_handle.arena_index as u64;
+        let outcome: bool8 = match op_handle.generation != generation || expr_index == 0u64 || expr_index > tables.expressions.count || expr_index > tables.expressions.nodes.length {
+            true -> true,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, expr_index - 1u64) {
+                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> true,
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                        let member_index: u64 = members.start.arena_index as u64;
+                        match {
+                            |exprs|::has_application(application) || application.member.arena_index != 0u32 -> false,
+                            members.count != 1u32 || members.start.generation != generation -> false,
+                            member_index == 0u64 || member_index >(tables.expressions.path_count as u64) || member_index > tables.expressions.path_members.length ->
+                                false,
+                            _ -> {
+                                let ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, member_index - 1u64);
+                                let span: |relocation|::SyntaxSpan = ident.source_span.span;
+                                match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
+                                    false -> false,
+                                    true -> {
+                                        let text: @[u8] = |spelling_pool|::spelling(source, span.start as u64, span.end as u64);
+                                        |scratch_regs|::scratch_register(text).found || (text.length == 2u64 && text[0] == 122u8 && text[1] == 102u8)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine enqueue_registers(
+        tables: @|trees|::SyntaxTreeTables,
+        registers: |relocation|::PageHandleSpan,
+        offset: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <=
+        registers.count
+        terminates by
+        registers.count - offset
+    {
+        let reg_index: u64 = (registers.start.arena_index as u64) + (offset as u64);
+        match offset == registers.count || !|typed_syntax_side_table|::is_ok(typed) || reg_index == 0u64 || reg_index >(tables.statements.assembly.used.registers as u64)
+                || reg_index > tables.statements.assembly.registers.length {
+            true -> {},
+            false -> {
+                let binding: |assembly|::RegisterBinding = |assembly|::asm_registers_get(@tables.statements.assembly, reg_index - 1u64);
+                match binding.expression.arena_index != 0u32 {
+                    true -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, binding.expression, 0u32, 0u32, typed),
+                    false -> {}
+                };
+                enqueue_registers(tables, registers, offset + 1u32, stack, typed)
+            }
+        };
+    }
+
+    machine enqueue_blocks(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        blocks: |relocation|::PageHandleSpan,
+        offset: u32,
+        generation: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <=
+        blocks.count
+        terminates by
+        blocks.count - offset
+    {
+        let blk_index: u64 = (blocks.start.arena_index as u64) + (offset as u64);
+        match offset == blocks.count || !|typed_syntax_side_table|::is_ok(typed) || blk_index == 0u64 || blk_index >(tables.statements.assembly.used.blocks as u64)
+                || blk_index > tables.statements.assembly.blocks.length {
+            true -> {},
+            false -> {
+                let blk: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, blk_index - 1u64);
+                enqueue_instructions(source, tables, blk.instructions, 0u32, generation, stack, typed);
+                enqueue_blocks(source, tables, blocks, offset + 1u32, generation, stack, typed)
+            }
+        };
+    }
+
+    machine enqueue_instructions(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        instructions: |relocation|::PageHandleSpan,
+        offset: u32,
+        generation: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= instructions.count
+        terminates by instructions.count - offset
+    {
+        let inst_index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+        match offset == instructions.count || !|typed_syntax_side_table|::is_ok(typed) || instructions.start.generation != generation || inst_index == 0u64
+                || inst_index >(tables.statements.assembly.used.instructions as u64) || inst_index > tables.statements.assembly.instructions.length {
+            true -> {},
+            false -> {
+                let inst: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, inst_index - 1u64);
+                match inst.operands {
+                    |assembly|::AssemblyOperands::Transition { .. } -> {},
+                    |assembly|::AssemblyOperands::Expressions { handles } -> {
+                        let mspan: |relocation|::SyntaxSpan = inst.mnemonic.source_span.span;
+                        let walk_operands: bool8 = match inst.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && inst.mnemonic.source_gen == generation {
+                            false -> false,
+                            true -> {
+                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(|spelling_pool|::spelling(
+                                    source,
+                                    mspan.start as u64,
+                                    mspan.end as u64
+                                ));
+                                let shape: u8 = catalog.contract.shape;
+                                catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && shape != |inline_asm|::ASM_SHAPE_JUMP_STATE && shape != |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG
+                                    && shape != |inline_asm|::ASM_SHAPE_MEMORY_FENCE
+                            }
+                        };
+                        match walk_operands {
+                            true -> enqueue_operands(source, tables, handles, 0u32, generation, stack, typed),
+                            false -> {}
+                        };
+                    }
+                };
+                enqueue_instructions(source, tables, instructions, offset + 1u32, generation, stack, typed)
+            }
+        };
+    }
+
+    machine enqueue_operands(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        operands: |relocation|::PageHandleSpan,
+        offset: u32,
+        generation: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= operands.count
+        terminates by operands.count - offset
+    {
+        let op_index: u64 = (operands.start.arena_index as u64) + (offset as u64);
+        match offset == operands.count || !|typed_syntax_side_table|::is_ok(typed) || operands.start.generation != generation || op_index == 0u64
+                || op_index >(tables.statements.assembly.used.operands as u64) || op_index > tables.statements.assembly.operands.length {
+            true -> {},
+            false -> {
+                let op_handle: |relocation|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, op_index - 1u64);
+                match should_skip_asm_operand(source, tables, op_handle, generation) {
+                    true -> {},
+                    false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, op_handle, 0u32, 0u32, typed)
+                };
+                enqueue_operands(source, tables, operands, offset + 1u32, generation, stack, typed)
+            }
+        };
+    }
+}
 
 machine schedule_dependency(
     tables: @|trees|::SyntaxTreeTables,
@@ -945,7 +1133,8 @@ machine drain_expr_worklist(
                                                                 typed
                                                             );
                                                         },
-                                                        |flow|::StatementNode::AuthoredAssembly { .. } -> {},
+                                                        |flow|::StatementNode::AuthoredAssembly { handle } ->
+                                                            enqueue_authored_assembly(source, tables, handle, stack, typed),
                                                         |flow|::StatementNode::Dispatch { handle } -> {
                                                             match handle.arena_index != 0u32 {
                                                                 true -> {

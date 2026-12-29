@@ -202,7 +202,7 @@ public machine record(
     match {
         op == |lowered_program|::OP_LOAD_LOCAL || op == |lowered_program|::OP_PARAM || op == |lowered_program|::OP_BLOCK_PARAM -> {},
         op == |lowered_program|::OP_CONST_UINT || op == |lowered_program|::OP_CONST_INT || op == |lowered_program|::OP_CONST_INTEGER128 || op == |lowered_program|::OP_CONST_BOOL || op == |lowered_program|::OP_CONST_FLOAT || op == |lowered_program|::OP_CONST_BYTES -> {},
-        op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_CPU_SUPPORTS || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_DECOMPOSE -> {},
+        op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_CPU_SUPPORTS || op == |lowered_program|::OP_CPU_PAUSE || op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_DECOMPOSE || op == |lowered_program|::OP_PACKED_OPERATION -> {},
         op == |lowered_program|::OP_COLLECTION_LENGTH || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS || op == |lowered_program|::OP_BYTE_PREDICATE -> {},
         op == |lowered_program|::OP_FIELD_READ || op == |lowered_program|::OP_INDEX_READ || op == |lowered_program|::OP_BYTE_WORD_READ || op == |lowered_program|::OP_CASE_TEST || op == |lowered_program|::OP_DEREF -> {},
         op == |lowered_program|::OP_EQ || op == |lowered_program|::OP_NE || op == |lowered_program|::OP_LT || op == |lowered_program|::OP_LE || op == |lowered_program|::OP_GT || op == |lowered_program|::OP_GE || op == |lowered_program|::OP_LOG_NOT || op == |lowered_program|::OP_LOG_AND || op == |lowered_program|::OP_LOG_OR -> {},

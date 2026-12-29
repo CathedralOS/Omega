@@ -9429,3 +9429,78 @@ public machine test_b4_imported_domain_proposition_and_generic_overload_twins()
         }
     };
 }
+
+public machine test_static_argument_symbol_type_alias_twins()
+    satisfies NestedGenericStateResolveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "AliasKey ShadowedKey";
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+            _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 64u64);
+            let alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "AliasKey");
+            let shadowed_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "ShadowedKey");
+            let alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                |resolver|::ROOT_SYMBOL,
+                alias_name,
+                true,
+                0u32,
+                0u64,
+                8u64
+            );
+            let shadowed_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                |resolver|::ROOT_SYMBOL,
+                shadowed_name,
+                true,
+                1u32,
+                9u64,
+                20u64
+            );
+            let shadowed_const_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_CONSTANT,
+                |resolver|::ROOT_SYMBOL,
+                shadowed_name,
+                true,
+                2u32,
+                9u64,
+                20u64
+            );
+            require_ok(alias_sym != 0u32 && shadowed_alias_sym != 0u32 && shadowed_const_sym != 0u32);
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Positive twin: concrete KIND_TYPE_ALIAS resolves in static_argument_symbol.
+                    let alias_path: [|identifiers|::Identifier; 1] = [make_ident(0, 8)];
+                    require_ok(|declarations|::static_argument_symbol(source, @tables, @alias_path[..], |resolver|::ROOT_SYMBOL, @mutable resolved) == alias_sym);
+
+                    // Negative twin: KIND_TYPE_ALIAS colliding with a same-named constant fails closed (SYMBOL_NONE).
+                    let shadowed_path: [|identifiers|::Identifier; 1] = [make_ident(9, 20)];
+                    require_ok(|declarations|::static_argument_symbol(source, @tables, @shadowed_path[..], |resolver|::ROOT_SYMBOL, @mutable resolved) == |resolver|::SYMBOL_NONE);
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}
