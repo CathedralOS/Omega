@@ -651,16 +651,16 @@ impl Denotation {
         }
         let invalid = TermHandle::invalid();
         let (children, child_count) =
-            if let Term::Apply { function, argument } = *self.arena.get_ref(term) {
+            if let Term::Apply { function, argument } = self.arena.node(term).owned(&self.arena) {
                 ([function, argument, invalid, invalid], 2)
-            } else if let Term::Id { ty, left, right } = *self.arena.get_ref(term) {
+            } else if let Term::Id { ty, left, right } = self.arena.node(term).owned(&self.arena) {
                 ([left, right, ty, invalid], 3)
             } else if let Term::Pi { domain, codomain }
             | Term::Sigma { domain, codomain }
             | Term::Lambda {
                 domain,
                 body: codomain,
-            } = *self.arena.get_ref(term)
+            } = self.arena.node(term).owned(&self.arena)
             {
                 ([domain, codomain, invalid, invalid], 2)
             } else if let Term::CaseTwo {
@@ -668,7 +668,7 @@ impl Denotation {
                 zero_branch,
                 one_branch,
                 scrutinee,
-            } = *self.arena.get_ref(term)
+            } = self.arena.node(term).owned(&self.arena)
             {
                 ([scrutinee, zero_branch, one_branch, motive], 4)
             } else {
@@ -682,13 +682,15 @@ impl Denotation {
     pub(super) fn neutral_atom_is_two(&self, mut atom: TermHandle) -> bool {
         let mut application_count = 0u32;
         let head = loop {
-            if let Term::Apply { function, .. } = *self.arena.get_ref(atom) {
+            if let Term::Apply { function, .. } = self.arena.node(atom).owned(&self.arena) {
                 let Some(next_count) = application_count.checked_add(1) else {
                     return false;
                 };
                 application_count = next_count;
                 atom = function;
-            } else if let Term::Constant { declaration, .. } = *self.arena.get_ref(atom) {
+            } else if let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                self.arena.node(atom)
+            {
                 break declaration;
             } else {
                 return false;
@@ -703,7 +705,7 @@ impl Denotation {
         };
         let mut value_type = declaration.ty;
         for _ in 0..application_count {
-            let Term::Pi { codomain, .. } = *self.arena.get_ref(value_type) else {
+            let Term::Pi { codomain, .. } = self.arena.node(value_type).owned(&self.arena) else {
                 return false;
             };
             value_type = codomain;
@@ -814,7 +816,7 @@ impl Denotation {
                         .declarations
                         .get(declaration as usize)
                         .and_then(|declaration| declaration.body)
-                    && let Term::Lambda { body, .. } = *self.arena.get_ref(body)
+                    && let Term::Lambda { body, .. } = self.arena.node(body).owned(&self.arena)
                 {
                     return BooleanHead::Lambda(body);
                 }
@@ -998,7 +1000,7 @@ impl Denotation {
                 AtomRewrite::Literal(literal_term) => literal_term,
             });
         }
-        let node = self.arena.get_ref(term);
+        let node = &self.arena.node(term).owned(&self.arena);
         if let &Term::Variable(var_index) = node {
             return Some(match mode {
                 AtomRewrite::Binder if var_index >= depth => self.var(var_index.checked_add(1)?),

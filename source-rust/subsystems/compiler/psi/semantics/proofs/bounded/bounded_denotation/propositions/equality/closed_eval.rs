@@ -92,13 +92,14 @@ impl Denotation {
         // A substituted float literal is a definition whose body is a
         // pair. The kernel reduces its first projection definitionally, so
         // reflexivity suffices. An open value or a meaning alone cannot fold.
-        if let Term::Fst { pair } = *self.arena.get_ref(term)
-            && let Term::Constant { declaration, .. } = *self.arena.get_ref(pair)
+        if let Term::Fst { pair } = self.arena.node(term).owned(&self.arena)
+            && let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                self.arena.node(pair)
             && let Some(body) = self
                 .declarations
                 .get(declaration as usize)
                 .and_then(|declaration| declaration.body)
-            && let Term::Pair { first, .. } = *self.arena.get_ref(body)
+            && let Term::Pair { first, .. } = self.arena.node(body).owned(&self.arena)
             && self.has_closed_math_value(first)
         {
             let carrier = self.integer_constant()?;
@@ -109,7 +110,7 @@ impl Denotation {
                 evidence: self.refl(carrier, first),
             }));
         }
-        let orig_ref = self.arena.get_ref(term);
+        let orig_ref = &self.arena.node(term).owned(&self.arena);
         let children_info = Self::term_children(orig_ref);
         let apply_parts = if let Term::Apply { function, argument } = *orig_ref {
             Some((function, argument))
@@ -144,7 +145,9 @@ impl Denotation {
             }))
         };
         // Unary exact/widening cast identity: `cast(x) = x`, and closed `int_pow2(k) = 2^k`.
-        if let Term::Constant { declaration, .. } = *self.arena.get_ref(function) {
+        if let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+            self.arena.node(function)
+        {
             if let Some(
                 &operation @ IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
             ) = self.tables.integer_operation_by_decl.get(&declaration)
@@ -183,12 +186,13 @@ impl Denotation {
         if let Term::Apply {
             function: f1,
             argument: a1,
-        } = *self.arena.get_ref(function)
+        } = self.arena.node(function).owned(&self.arena)
             && let Term::Apply {
                 function: head3,
                 argument: a0,
-            } = *self.arena.get_ref(f1)
-            && let Term::Constant { declaration, .. } = *self.arena.get_ref(head3)
+            } = self.arena.node(f1).owned(&self.arena)
+            && let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                self.arena.node(head3)
         {
             let is_clamp = self
                 .tables
@@ -241,11 +245,12 @@ impl Denotation {
         let Term::Apply {
             function: head,
             argument: left,
-        } = *self.arena.get_ref(function)
+        } = self.arena.node(function).owned(&self.arena)
         else {
             return Ok(None);
         };
-        let Term::Constant { declaration, .. } = *self.arena.get_ref(head) else {
+        let mathematical_kernel::KernelTerm::Constant { declaration, .. } = self.arena.node(head)
+        else {
             return Ok(None);
         };
         let right = argument;
@@ -323,14 +328,14 @@ impl Denotation {
                 && let Term::Apply {
                     function: inner_application,
                     argument: inner_right,
-                } = *self.arena.get_ref(left)
+                } = self.arena.node(left).owned(&self.arena)
                 && let Term::Apply {
                     function: inner_head,
                     argument: inner_left,
-                } = *self.arena.get_ref(inner_application)
+                } = self.arena.node(inner_application).owned(&self.arena)
                 && matches!(
-                    *self.arena.get_ref(inner_head),
-                    Term::Constant { declaration: inner_declaration, .. } if inner_declaration == declaration
+                    self.arena.node(inner_head),
+                    mathematical_kernel::KernelTerm::Constant { declaration: inner_declaration, .. } if inner_declaration == declaration
                 )
                 && self.has_closed_math_value(inner_right)
             {
@@ -350,9 +355,9 @@ impl Denotation {
                 && left_is_one
                 && self.tables.integer_theory.pow2_laws().is_some_and(|laws| {
                     matches!(
-                        *self.arena.get_ref(right),
+                        self.arena.node(right).owned(&self.arena),
                         Term::Apply { function: lemma_fn, .. }
-                            if matches!(*self.arena.get_ref(lemma_fn), Term::Constant { declaration: inner_declaration, .. } if inner_declaration == laws.int_pow2)
+                            if matches!(self.arena.node(lemma_fn), mathematical_kernel::KernelTerm::Constant { declaration: inner_declaration, .. } if inner_declaration == laws.int_pow2)
                     )
                 })
             {
@@ -613,18 +618,19 @@ impl Denotation {
         let Term::Apply {
             function,
             argument: right,
-        } = *self.arena.get_ref(term)
+        } = self.arena.node(term).owned(&self.arena)
         else {
             return None;
         };
         let Term::Apply {
             function: head,
             argument: left,
-        } = *self.arena.get_ref(function)
+        } = self.arena.node(function).owned(&self.arena)
         else {
             return None;
         };
-        let Term::Constant { declaration, .. } = *self.arena.get_ref(head) else {
+        let mathematical_kernel::KernelTerm::Constant { declaration, .. } = self.arena.node(head)
+        else {
             return None;
         };
         (declaration == bw_ops.int_and).then_some((left, right))

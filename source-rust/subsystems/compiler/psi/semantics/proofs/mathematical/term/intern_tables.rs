@@ -1,5 +1,7 @@
 use super::{BinaryInternTable, TermHandle, TermInternTable};
 
+const RETAINED_INTERN_SLOTS: usize = 131_072;
+
 #[inline]
 pub(super) const fn intern_tag(hash: u64) -> u32 {
     ((hash >> 32) as u32) | 1
@@ -176,7 +178,7 @@ impl TermInternTable {
 
     #[inline]
     pub(super) fn clear_retain_capacity(&mut self) {
-        if self.slots.len() > 2048 {
+        if self.slots.len() > RETAINED_INTERN_SLOTS {
             self.slots = Vec::new();
             self.len = 0;
             self.dirty = Vec::new();
@@ -437,7 +439,7 @@ impl BinaryInternTable {
 
     #[inline]
     pub(super) fn clear_retain_capacity(&mut self) {
-        if self.slots.len() > 2048 {
+        if self.slots.len() > RETAINED_INTERN_SLOTS {
             self.slots = Vec::new();
             self.len = 0;
             self.dirty = Vec::new();

@@ -1,4 +1,6 @@
-use super::{FLAT_SMALL_SET_INLINE, FlatKey, FlatSmallSet, Term, TermArena, TermHandle};
+use super::{
+    FLAT_SMALL_SET_INLINE, FlatKey, FlatSmallSet, KernelTerm, Term, TermArena, TermHandle,
+};
 
 impl TermArena {
     #[inline]
@@ -62,8 +64,8 @@ impl TermArena {
             None
         } {
             let node = self.node(term);
-            if let Term::Variable(position) = node {
-                if *position == index {
+            if let KernelTerm::Variable(position) = node {
+                if position == index {
                     return true;
                 }
                 continue;
@@ -87,105 +89,28 @@ impl TermArena {
     }
 
     pub fn get(&self, handle: TermHandle) -> Term {
-        self.node(handle).clone()
+        self.node(handle).owned(self)
     }
 
     #[inline]
-    pub fn get_ref(&self, handle: TermHandle) -> &Term {
-        self.node(handle)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn stale_prefix_handle(handle: TermHandle) -> ! {
-        panic!(
-            "stale TermHandle in frozen prefix: index={}, generation={}",
-            handle.arena_index(),
-            handle.generation()
-        );
+    pub fn node(&self, handle: TermHandle) -> KernelTerm {
+        self.try_node(handle).unwrap_or(KernelTerm::Dummy)
     }
 
     #[inline]
-    pub(crate) fn node(&self, handle: TermHandle) -> &Term {
-        let entry_index = handle.arena_index();
-        let base_len = self.base_len;
-        let offset = entry_index.wrapping_sub(1);
-        if offset < base_len {
-            if handle.generation() == 1
-                && let Some(base) = &self.base
-            {
-                return &base.terms[offset as usize];
-            }
-            Self::stale_prefix_handle(handle);
-        }
-        if self.all_valid_and_interned && entry_index > base_len && handle.generation() == 1 {
-            let local_index = (entry_index - base_len - 1) as usize;
-            if let Some(term) = self.terms.storage_slice().get(local_index) {
-                return term;
-            }
-        }
-        self.node_slow(handle)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn node_slow(&self, handle: TermHandle) -> &Term {
-        let entry_index = handle.arena_index();
-        let base_len = self.base_len;
-        if base_len > 0 && entry_index > base_len {
-            self.terms.get(TermHandle::from_parts(
-                entry_index - base_len,
-                handle.generation(),
-            ))
-        } else {
-            self.terms.get(handle)
-        }
-    }
-
-    #[inline]
-    pub(crate) fn try_node(&self, handle: TermHandle) -> Option<&Term> {
-        let entry_index = handle.arena_index();
-        if entry_index == 0 {
+    pub fn try_node(&self, handle: TermHandle) -> Option<KernelTerm> {
+        if handle.generation() != 1 {
             return None;
         }
-        let base_len = self.base_len;
-        if entry_index <= base_len {
-            if handle.generation() == 1
-                && let Some(base) = &self.base
-            {
-                return Some(&base.terms[(entry_index - 1) as usize]);
-            }
-            return None;
+        let offset = handle.arena_index().checked_sub(1)? as usize;
+        if offset < self.base_len() {
+            return self.base.as_ref()?.terms.get(offset).copied();
         }
-        if self.all_valid_and_interned {
-            return (handle.generation() == 1)
-                .then(|| {
-                    self.terms
-                        .storage_slice()
-                        .get((entry_index - base_len - 1) as usize)
-                })
-                .flatten();
-        }
-        self.try_node_slow(handle)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn try_node_slow(&self, handle: TermHandle) -> Option<&Term> {
-        let entry_index = handle.arena_index();
-        let base_len = self.base_len;
-        if base_len > 0 {
-            self.terms.try_get(TermHandle::from_parts(
-                entry_index - base_len,
-                handle.generation(),
-            ))
-        } else {
-            self.terms.try_get(handle)
-        }
+        self.local_terms.get(offset - self.base_len()).copied()
     }
 
     pub fn len(&self) -> usize {
-        self.base_len() + self.terms.len()
+        self.base_len() + self.local_terms.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -229,7 +154,7 @@ impl TermArena {
             }
             let left_node = self.node(current_left);
             let right_node = self.node(current_right);
-            if !left_node.payloads_equal(right_node) {
+            if !left_node.payloads_equal(right_node, self) {
                 return false;
             }
             for ((lc, _), (rc, _)) in left_node
@@ -283,10 +208,10 @@ impl TermArena {
             let left = self.node(pair.0);
             let right = self.node(pair.1);
             let payloads_equal = match (left, right) {
-                (Term::Variable(left), Term::Variable(right)) if *left >= pair.2 => {
-                    left.checked_add(inserted_binders) == Some(*right)
+                (KernelTerm::Variable(left), KernelTerm::Variable(right)) if left >= pair.2 => {
+                    left.checked_add(inserted_binders) == Some(right)
                 }
-                _ => left.payloads_equal(right),
+                _ => left.payloads_equal(right, self),
             };
             if !payloads_equal {
                 return false;

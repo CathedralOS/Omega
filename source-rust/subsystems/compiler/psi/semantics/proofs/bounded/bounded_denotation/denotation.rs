@@ -825,7 +825,8 @@ impl Denotation {
 
     #[inline]
     pub(super) fn closed_math_value_ref(&self, term: TermHandle) -> Option<&BigInt> {
-        let Term::Constant { declaration, .. } = *self.arena.get_ref(term) else {
+        let mathematical_kernel::KernelTerm::Constant { declaration, .. } = self.arena.node(term)
+        else {
             return None;
         };
         self.tables.closed_math_values.get(declaration)
@@ -1859,7 +1860,7 @@ impl Denotation {
         &self,
         term: TermHandle,
     ) -> Option<(TermHandle, TermHandle, TermHandle)> {
-        if let Term::Id { ty, left, right } = *self.arena.get_ref(term) {
+        if let Term::Id { ty, left, right } = self.arena.node(term).owned(&self.arena) {
             Some((ty, left, right))
         } else {
             None
@@ -1867,9 +1868,10 @@ impl Denotation {
     }
 
     pub(super) fn integer_relation(&self, term: TermHandle) -> Option<IntegerRelation> {
-        match *self.arena.get_ref(term) {
+        match self.arena.node(term).owned(&self.arena) {
             Term::Id { ty, left, right } => {
-                if let Term::Constant { declaration, .. } = *self.arena.get_ref(ty)
+                if let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                    self.arena.node(ty)
                     && Some(declaration) == self.tables.integer
                 {
                     Some(IntegerRelation::Equality { left, right })
@@ -1884,8 +1886,9 @@ impl Denotation {
                 if let Term::Apply {
                     function: relation,
                     argument: left,
-                } = *self.arena.get_ref(function)
-                    && let Term::Constant { declaration, .. } = *self.arena.get_ref(relation)
+                } = self.arena.node(function).owned(&self.arena)
+                    && let mathematical_kernel::KernelTerm::Constant { declaration, .. } =
+                        self.arena.node(relation)
                 {
                     if Some(declaration) == self.tables.integer_less_than {
                         Some(IntegerRelation::LessThan { left, right })

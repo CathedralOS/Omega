@@ -4,6 +4,7 @@ use super::signature::Signature;
 use super::substitution::{instantiate_levels, substitute};
 use super::term::{Level, Term, TermArena, TermHandle};
 use super::typing::{Context, CoreError};
+use crate::KernelTerm;
 
 const INLINE_LEVELS: usize = 4;
 
@@ -174,7 +175,7 @@ pub fn weak_head_normalize_retaining(
     retained: &(impl Fn(u32) -> bool + ?Sized),
 ) -> Result<TermHandle, CoreError> {
     let first_node = arena.node(term);
-    if !matches!(first_node, Term::Constant { .. }) && weak_head_focus(first_node).is_none() {
+    if !matches!(first_node, KernelTerm::Constant { .. }) && weak_head_focus(first_node).is_none() {
         return Ok(term);
     }
     struct PendingMajor {
@@ -191,11 +192,13 @@ pub fn weak_head_normalize_retaining(
         if focus {
             loop {
                 match arena.node(current) {
-                    Term::Constant {
+                    KernelTerm::Constant {
                         declaration,
-                        levels,
+                        levels_start,
+                        levels_len,
                     } => {
-                        let index = *declaration;
+                        let levels = arena.constant_levels(levels_start, levels_len);
+                        let index = declaration;
                         let Some(declaration) = signature.get(index) else {
                             return Err(CoreError::UnknownDeclaration {
                                 declaration: index,
@@ -223,12 +226,13 @@ pub fn weak_head_normalize_retaining(
                                 && levels.len() == recursor.inductive_level_arity as usize + 1
                                 && (frames.len() - needed..frames.len()).all(|frame_index| {
                                     let (parent, slot) = frames.get(frame_index);
-                                    slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
+                                    slot == 0
+                                        && matches!(arena.node(parent), KernelTerm::Apply { .. })
                                 })
                             {
-                                let Term::Apply {
+                                let KernelTerm::Apply {
                                     argument: major, ..
-                                } = *arena.node(frames.get(frames.len() - needed).0)
+                                } = arena.node(frames.get(frames.len() - needed).0)
                                 else {
                                     unreachable!()
                                 };
@@ -238,7 +242,7 @@ pub fn weak_head_normalize_retaining(
                                     recursor_index: index,
                                     needed,
                                 });
-                                current = major;
+                                current = major.handle();
                                 continue 'normalize;
                             }
                             break;
@@ -246,31 +250,31 @@ pub fn weak_head_normalize_retaining(
                             break;
                         }
                     }
-                    node @ (Term::Dummy
-                    | Term::Variable(_)
-                    | Term::Sort(_)
-                    | Term::Pi { .. }
-                    | Term::Lambda { .. }
-                    | Term::Apply { .. }
-                    | Term::Sigma { .. }
-                    | Term::Pair { .. }
-                    | Term::Fst { .. }
-                    | Term::Snd { .. }
-                    | Term::Two
-                    | Term::TwoZero
-                    | Term::TwoOne
-                    | Term::CaseTwo { .. }
-                    | Term::Id { .. }
-                    | Term::Refl { .. }
-                    | Term::IdElim { .. }
-                    | Term::Empty
-                    | Term::EmptyElim { .. }
-                    | Term::Squash { .. }
-                    | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
-                    | Term::Box { .. }
-                    | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. }) => match weak_head_focus(node) {
+                    node @ (KernelTerm::Dummy
+                    | KernelTerm::Variable(_)
+                    | KernelTerm::Sort(_)
+                    | KernelTerm::Pi { .. }
+                    | KernelTerm::Lambda { .. }
+                    | KernelTerm::Apply { .. }
+                    | KernelTerm::Sigma { .. }
+                    | KernelTerm::Pair { .. }
+                    | KernelTerm::Fst { .. }
+                    | KernelTerm::Snd { .. }
+                    | KernelTerm::Two
+                    | KernelTerm::TwoZero
+                    | KernelTerm::TwoOne
+                    | KernelTerm::CaseTwo { .. }
+                    | KernelTerm::Id { .. }
+                    | KernelTerm::Refl { .. }
+                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::Empty
+                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::Squash { .. }
+                    | KernelTerm::SquashIntro { .. }
+                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::Box { .. }
+                    | KernelTerm::BoxIntro { .. }
+                    | KernelTerm::BoxElim { .. }) => match weak_head_focus(node) {
                         Some((child, slot)) => {
                             frames.push((current, slot));
                             current = child;
@@ -283,52 +287,60 @@ pub fn weak_head_normalize_retaining(
         focus = true;
         while let Some((parent, slot)) = frames.pop() {
             match (arena.node(parent), arena.node(current)) {
-                (Term::Apply { argument, .. }, Term::Lambda { body, .. }) => {
-                    let (body, argument) = (*body, *argument);
+                (KernelTerm::Apply { argument, .. }, KernelTerm::Lambda { body, .. }) => {
                     budget.consume()?;
-                    current = substitute(arena, body, argument);
+                    current = substitute(arena, body.handle(), argument.handle());
                     continue 'normalize;
                 }
-                (Term::Fst { .. }, Term::Pair { first, .. }) => {
-                    let first = *first;
+                (KernelTerm::Fst { .. }, KernelTerm::Pair { first, .. }) => {
                     budget.consume()?;
-                    current = first;
+                    current = first.handle();
                     continue 'normalize;
                 }
-                (Term::Snd { .. }, Term::Pair { second, .. }) => {
-                    let second = *second;
+                (KernelTerm::Snd { .. }, KernelTerm::Pair { second, .. }) => {
                     budget.consume()?;
-                    current = second;
+                    current = second.handle();
                     continue 'normalize;
                 }
-                (Term::CaseTwo { zero_branch, .. }, Term::TwoZero) => {
-                    let zero_branch = *zero_branch;
+                (KernelTerm::CaseTwo { zero_branch, .. }, KernelTerm::TwoZero) => {
                     budget.consume()?;
-                    current = zero_branch;
+                    current = zero_branch.handle();
                     continue 'normalize;
                 }
-                (Term::CaseTwo { one_branch, .. }, Term::TwoOne) => {
-                    let one_branch = *one_branch;
+                (KernelTerm::CaseTwo { one_branch, .. }, KernelTerm::TwoOne) => {
                     budget.consume()?;
-                    current = one_branch;
+                    current = one_branch.handle();
                     continue 'normalize;
                 }
-                (Term::IdElim { base, .. }, Term::Refl { .. }) => {
-                    let base = *base;
+                (
+                    KernelTerm::IdElim {
+                        refl_case: base, ..
+                    },
+                    KernelTerm::Refl { .. },
+                ) => {
                     budget.consume()?;
-                    current = base;
+                    current = base.handle();
                     continue 'normalize;
                 }
-                (Term::SquashElim { function, .. }, Term::SquashIntro { value, .. }) => {
-                    let (function, value) = (*function, *value);
+                (
+                    KernelTerm::SquashElim {
+                        value_case: function,
+                        ..
+                    },
+                    KernelTerm::SquashIntro { value, .. },
+                ) => {
                     budget.consume()?;
-                    current = arena.insert(row!(Apply => function => value));
+                    current = arena.insert(row!(Apply => function.handle() => value.handle()));
                     continue 'normalize;
                 }
-                (Term::BoxElim { body, .. }, Term::BoxIntro { value, .. }) => {
-                    let (body, value) = (*body, *value);
+                (
+                    KernelTerm::BoxElim {
+                        value_case: body, ..
+                    },
+                    KernelTerm::BoxIntro { value, .. },
+                ) => {
                     budget.consume()?;
-                    current = arena.insert(row!(Apply => body => value));
+                    current = arena.insert(row!(Apply => body.handle() => value.handle()));
                     continue 'normalize;
                 }
                 _ => {}
@@ -356,8 +368,9 @@ pub fn weak_head_normalize_retaining(
                     let mut expected_fn = current;
                     let mut chain_ok = true;
                     for frame_index in (start..frames.len()).rev() {
-                        if let Term::Apply { function, .. } = *arena.node(frames.get(frame_index).0)
-                            && function == expected_fn
+                        if let KernelTerm::Apply { function, .. } =
+                            arena.node(frames.get(frame_index).0)
+                            && function == expected_fn.into()
                         {
                             expected_fn = frames.get(frame_index).0;
                         } else {
@@ -367,10 +380,16 @@ pub fn weak_head_normalize_retaining(
                     }
                     chain_ok.then_some(frames.get(start).0)
                 };
-                let Term::Constant { levels, .. } = arena.node(current) else {
+                let KernelTerm::Constant {
+                    levels_start,
+                    levels_len,
+                    ..
+                } = arena.node(current)
+                else {
                     unreachable!("pending recursor term is a constant");
                 };
-                let rec_levels = InlineLevels::from_slice(levels);
+                let rec_levels =
+                    InlineLevels::from_slice(arena.constant_levels(levels_start, levels_len));
                 const INLINE_REC_ARGS: usize = 16;
                 let mut inline_args = [TermHandle::invalid(); INLINE_REC_ARGS];
                 let mut spilled_args = if needed > INLINE_REC_ARGS {
@@ -381,18 +400,18 @@ pub fn weak_head_normalize_retaining(
                 if needed <= INLINE_REC_ARGS {
                     for slot in &mut inline_args[..needed] {
                         let (parent, _) = frames.pop().unwrap();
-                        let Term::Apply { argument, .. } = *arena.node(parent) else {
+                        let KernelTerm::Apply { argument, .. } = arena.node(parent) else {
                             unreachable!()
                         };
-                        *slot = argument;
+                        *slot = argument.handle();
                     }
                 } else {
                     for _ in 0..needed {
                         let (parent, _) = frames.pop().unwrap();
-                        let Term::Apply { argument, .. } = *arena.node(parent) else {
+                        let KernelTerm::Apply { argument, .. } = arena.node(parent) else {
                             unreachable!()
                         };
-                        spilled_args.push(argument);
+                        spilled_args.push(argument.handle());
                     }
                 }
                 let rec_args = if needed <= INLINE_REC_ARGS {
@@ -418,34 +437,39 @@ pub fn weak_head_normalize_retaining(
     }
 }
 
-fn weak_head_focus(node: &Term) -> Option<(TermHandle, usize)> {
+fn weak_head_focus(node: KernelTerm) -> Option<(TermHandle, usize)> {
     match node {
-        Term::Apply { function, .. } => Some((*function, 0)),
-        Term::Fst { pair } | Term::Snd { pair } => Some((*pair, 0)),
-        Term::CaseTwo { scrutinee, .. } => Some((*scrutinee, 3)),
-        Term::IdElim { proof, .. } => Some((*proof, 3)),
-        Term::EmptyElim { scrutinee, .. } => Some((*scrutinee, 1)),
-        Term::SquashElim { scrutinee, .. } | Term::BoxElim { scrutinee, .. } => {
-            Some((*scrutinee, 2))
+        KernelTerm::Apply { function, .. } => Some((function.handle(), 0)),
+        KernelTerm::Fst { pair } | KernelTerm::Snd { pair } => Some((pair.handle(), 0)),
+        KernelTerm::CaseTwo { scrutinee, .. } => Some((scrutinee.handle(), 3)),
+        KernelTerm::IdElim { proof, .. } => Some((proof.handle(), 3)),
+        KernelTerm::EmptyElim {
+            proof: scrutinee, ..
+        } => Some((scrutinee.handle(), 1)),
+        KernelTerm::SquashElim {
+            proof: scrutinee, ..
         }
-        Term::Dummy
-        | Term::Variable(_)
-        | Term::Sort(_)
-        | Term::Pi { .. }
-        | Term::Lambda { .. }
-        | Term::Sigma { .. }
-        | Term::Pair { .. }
-        | Term::Two
-        | Term::TwoZero
-        | Term::TwoOne
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::Empty
-        | Term::Squash { .. }
-        | Term::SquashIntro { .. }
-        | Term::Box { .. }
-        | Term::BoxIntro { .. }
-        | Term::Constant { .. } => None,
+        | KernelTerm::BoxElim {
+            proof: scrutinee, ..
+        } => Some((scrutinee.handle(), 2)),
+        KernelTerm::Dummy
+        | KernelTerm::Variable(_)
+        | KernelTerm::Sort(_)
+        | KernelTerm::Pi { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Two
+        | KernelTerm::TwoZero
+        | KernelTerm::TwoOne
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::Empty
+        | KernelTerm::Squash { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::Constant { .. } => None,
     }
 }
 
@@ -455,115 +479,118 @@ fn replace_head_focus(
     _slot: usize,
     head: TermHandle,
 ) -> TermHandle {
-    let replacement = match *arena.node(parent) {
-        Term::Apply { function, argument } => {
-            if function == head {
+    let replacement = match arena.node(parent) {
+        KernelTerm::Apply { function, argument } => {
+            if function == head.into() {
                 return parent;
             }
             Term::Apply {
                 function: head,
-                argument,
+                argument: argument.handle(),
             }
         }
-        Term::Fst { pair } => {
-            if pair == head {
+        KernelTerm::Fst { pair } => {
+            if pair == head.into() {
                 return parent;
             }
             Term::Fst { pair: head }
         }
-        Term::Snd { pair } => {
-            if pair == head {
+        KernelTerm::Snd { pair } => {
+            if pair == head.into() {
                 return parent;
             }
             Term::Snd { pair: head }
         }
-        Term::CaseTwo {
+        KernelTerm::CaseTwo {
             motive,
             zero_branch,
             one_branch,
             scrutinee,
         } => {
-            if scrutinee == head {
+            if scrutinee == head.into() {
                 return parent;
             }
             Term::CaseTwo {
-                motive,
-                zero_branch,
-                one_branch,
+                motive: motive.handle(),
+                zero_branch: zero_branch.handle(),
+                one_branch: one_branch.handle(),
                 scrutinee: head,
             }
         }
-        Term::IdElim {
+        KernelTerm::IdElim {
             motive,
-            base,
-            endpoint,
+            refl_case: base,
+            target: endpoint,
             proof,
         } => {
-            if proof == head {
+            if proof == head.into() {
                 return parent;
             }
             Term::IdElim {
-                motive,
-                base,
-                endpoint,
+                motive: motive.handle(),
+                base: base.handle(),
+                endpoint: endpoint.handle(),
                 proof: head,
             }
         }
-        Term::EmptyElim { ty, scrutinee } => {
-            if scrutinee == head {
+        KernelTerm::EmptyElim {
+            motive: ty,
+            proof: scrutinee,
+        } => {
+            if scrutinee == head.into() {
                 return parent;
             }
             Term::EmptyElim {
-                ty,
+                ty: ty.handle(),
                 scrutinee: head,
             }
         }
-        Term::SquashElim {
-            proposition,
-            function,
-            scrutinee,
+        KernelTerm::SquashElim {
+            motive: proposition,
+            value_case: function,
+            proof: scrutinee,
         } => {
-            if scrutinee == head {
+            if scrutinee == head.into() {
                 return parent;
             }
             Term::SquashElim {
-                proposition,
-                function,
+                proposition: proposition.handle(),
+                function: function.handle(),
                 scrutinee: head,
             }
         }
-        Term::BoxElim {
+        KernelTerm::BoxElim {
             motive,
-            body,
-            scrutinee,
+            value_case: body,
+            proof: scrutinee,
         } => {
-            if scrutinee == head {
+            if scrutinee == head.into() {
                 return parent;
             }
             Term::BoxElim {
-                motive,
-                body,
+                motive: motive.handle(),
+                body: body.handle(),
                 scrutinee: head,
             }
         }
-        Term::Dummy
-        | Term::Variable(_)
-        | Term::Sort(_)
-        | Term::Pi { .. }
-        | Term::Lambda { .. }
-        | Term::Sigma { .. }
-        | Term::Pair { .. }
-        | Term::Two
-        | Term::TwoZero
-        | Term::TwoOne
-        | Term::Id { .. }
-        | Term::Refl { .. }
-        | Term::Empty
-        | Term::Squash { .. }
-        | Term::SquashIntro { .. }
-        | Term::Box { .. }
-        | Term::BoxIntro { .. }
-        | Term::Constant { .. } => return parent,
+        KernelTerm::Dummy
+        | KernelTerm::Variable(_)
+        | KernelTerm::Sort(_)
+        | KernelTerm::Pi { .. }
+        | KernelTerm::Lambda { .. }
+        | KernelTerm::Sigma { .. }
+        | KernelTerm::Pair { .. }
+        | KernelTerm::Two
+        | KernelTerm::TwoZero
+        | KernelTerm::TwoOne
+        | KernelTerm::Id { .. }
+        | KernelTerm::Refl { .. }
+        | KernelTerm::Empty
+        | KernelTerm::Squash { .. }
+        | KernelTerm::SquashIntro { .. }
+        | KernelTerm::Box { .. }
+        | KernelTerm::BoxIntro { .. }
+        | KernelTerm::Constant { .. } => return parent,
     };
     arena.insert(replacement)
 }

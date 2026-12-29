@@ -407,16 +407,16 @@ impl Denotation {
                 || pow2 == Some(decl_pos)
         };
         if !matches!(
-            *self.arena.get_ref(term),
-            Term::Constant { .. }
-                | Term::Apply { .. }
-                | Term::Fst { .. }
-                | Term::Snd { .. }
-                | Term::CaseTwo { .. }
-                | Term::IdElim { .. }
-                | Term::EmptyElim { .. }
-                | Term::SquashElim { .. }
-                | Term::BoxElim { .. }
+            self.arena.node(term),
+            mathematical_kernel::KernelTerm::Constant { .. }
+                | mathematical_kernel::KernelTerm::Apply { .. }
+                | mathematical_kernel::KernelTerm::Fst { .. }
+                | mathematical_kernel::KernelTerm::Snd { .. }
+                | mathematical_kernel::KernelTerm::CaseTwo { .. }
+                | mathematical_kernel::KernelTerm::IdElim { .. }
+                | mathematical_kernel::KernelTerm::EmptyElim { .. }
+                | mathematical_kernel::KernelTerm::SquashElim { .. }
+                | mathematical_kernel::KernelTerm::BoxElim { .. }
         ) {
             return Ok(term);
         }

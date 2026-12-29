@@ -1,10 +1,11 @@
+use crate::KernelTerm;
 // Checked declaration signatures, inductive/constructor/recursor tables, and assumption-closure walks for the mathematical proof kernel.
 
 use std::sync::Arc;
 
 use super::conversion::Budget;
 use super::inductive::{ConstructorInfo, RecursorInfo, check_inductive_block};
-use super::term::{Term, TermArena, TermHandle};
+use super::term::{TermArena, TermHandle};
 use super::typing::{Context, CoreError, check_type, infer_sort};
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, record_storage::Record)]
@@ -487,39 +488,40 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                         return Ok::<_, CoreError>(());
                     }
                     let trivial_sort = match arena.node(declaration.ty) {
-                        Term::Two | Term::Empty | Term::Sort(_) => true,
-                        Term::Constant {
+                        KernelTerm::Two | KernelTerm::Empty | KernelTerm::Sort(_) => true,
+                        KernelTerm::Constant {
                             declaration: target_decl,
-                            levels,
-                        } if checked_signature && levels.is_empty() => {
-                            context.signature().get(*target_decl).is_some_and(|target| {
+                            levels_len: 0,
+                            ..
+                        } if checked_signature => {
+                            context.signature().get(target_decl).is_some_and(|target| {
                                 target.level_arity == 0
-                                    && matches!(arena.node(target.ty), Term::Sort(_))
+                                    && matches!(arena.node(target.ty), KernelTerm::Sort(_))
                             })
                         }
-                        Term::Dummy
-                        | Term::Variable(_)
-                        | Term::Pi { .. }
-                        | Term::Lambda { .. }
-                        | Term::Apply { .. }
-                        | Term::Sigma { .. }
-                        | Term::Pair { .. }
-                        | Term::Fst { .. }
-                        | Term::Snd { .. }
-                        | Term::TwoZero
-                        | Term::TwoOne
-                        | Term::CaseTwo { .. }
-                        | Term::Id { .. }
-                        | Term::Refl { .. }
-                        | Term::IdElim { .. }
-                        | Term::EmptyElim { .. }
-                        | Term::Squash { .. }
-                        | Term::SquashIntro { .. }
-                        | Term::SquashElim { .. }
-                        | Term::Box { .. }
-                        | Term::BoxIntro { .. }
-                        | Term::BoxElim { .. }
-                        | Term::Constant { .. } => false,
+                        KernelTerm::Dummy
+                        | KernelTerm::Variable(_)
+                        | KernelTerm::Pi { .. }
+                        | KernelTerm::Lambda { .. }
+                        | KernelTerm::Apply { .. }
+                        | KernelTerm::Sigma { .. }
+                        | KernelTerm::Pair { .. }
+                        | KernelTerm::Fst { .. }
+                        | KernelTerm::Snd { .. }
+                        | KernelTerm::TwoZero
+                        | KernelTerm::TwoOne
+                        | KernelTerm::CaseTwo { .. }
+                        | KernelTerm::Id { .. }
+                        | KernelTerm::Refl { .. }
+                        | KernelTerm::IdElim { .. }
+                        | KernelTerm::EmptyElim { .. }
+                        | KernelTerm::Squash { .. }
+                        | KernelTerm::SquashIntro { .. }
+                        | KernelTerm::SquashElim { .. }
+                        | KernelTerm::Box { .. }
+                        | KernelTerm::BoxIntro { .. }
+                        | KernelTerm::BoxElim { .. }
+                        | KernelTerm::Constant { .. } => false,
                     };
                     if trivial_sort {
                         if (ty_index as usize) < scratch.verified_sort_tys.len() {
@@ -758,8 +760,8 @@ fn walk_assumption_closure(
                 continue;
             }
             let node = arena.node(term);
-            if let Term::Constant { declaration, .. } = node {
-                let index = *declaration;
+            if let KernelTerm::Constant { declaration, .. } = node {
+                let index = declaration;
                 if (index as usize) < declarations.len()
                     && mark_bitset(visited_decls, index as usize)
                 {
@@ -901,8 +903,8 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta_with_scra
             }
             seen_terms.mark(local_slot);
             let node = arena.node(term);
-            if let Term::Constant { declaration, .. } = node {
-                let index = *declaration as usize;
+            if let KernelTerm::Constant { declaration, .. } = node {
+                let index = declaration as usize;
                 if let Some(delta_index) = index.checked_sub(prefix_decls)
                     && delta_index < extra_declarations.len()
                     && mark_decl(visited_decls, delta_index)
@@ -998,8 +1000,8 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta(
                 continue;
             }
             let node = arena.node(term);
-            if let Term::Constant { declaration, .. } = node {
-                let index = *declaration as usize;
+            if let KernelTerm::Constant { declaration, .. } = node {
+                let index = declaration as usize;
                 if let Some(delta_index) = index.checked_sub(prefix_decls)
                     && delta_index < extra_declarations.len()
                     && mark_bitset(visited_decls, delta_index)

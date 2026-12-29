@@ -323,16 +323,16 @@ pub(super) fn is_pred_definition(
     }
     let zero_ctor = carrier.shape.constructor_entry(carrier.data, zero);
     let zero_ok = matches!(
-        signature.arena.get_ref(cases.branches[zero]),
+        &signature.arena.node(cases.branches[zero]).owned(&signature.arena),
         Term::Constant { declaration, levels } if *declaration == zero_ctor && levels.is_empty()
     );
     let succ_ok = matches!(
-        signature.arena.get_ref(cases.branches[succ]),
+        &signature.arena.node(cases.branches[succ]).owned(&signature.arena),
         Term::Lambda { body: inner, .. }
             if matches!(
-                signature.arena.get_ref(*inner),
+                &signature.arena.node(*inner).owned(&signature.arena),
                 Term::Lambda { body: ret, .. }
-                    if matches!(signature.arena.get_ref(*ret), Term::Variable(1))
+                    if matches!(&signature.arena.node(*ret).owned(&signature.arena), Term::Variable(1))
             )
     );
     zero_ok && succ_ok
@@ -358,26 +358,34 @@ pub(super) fn is_saturating_sub_definition(
         return false;
     }
     let zero_ok = matches!(
-        signature.arena.get_ref(cases.branches[zero]),
-        Term::Lambda { body, .. } if matches!(signature.arena.get_ref(*body), Term::Variable(0))
+        &signature.arena.node(cases.branches[zero]).owned(&signature.arena),
+        Term::Lambda { body, .. } if matches!(&signature.arena.node(*body).owned(&signature.arena), Term::Variable(0))
     );
-    let succ_ok = if let Term::Lambda { body: b1, .. } =
-        signature.arena.get_ref(cases.branches[succ])
-        && let Term::Lambda { body: b2, .. } = signature.arena.get_ref(*b1)
-        && let Term::Lambda { body: b3, .. } = signature.arena.get_ref(*b2)
-        && let Term::Apply { function, argument } = signature.arena.get_ref(*b3)
+    let succ_ok = if let Term::Lambda { body: b1, .. } = &signature
+        .arena
+        .node(cases.branches[succ])
+        .owned(&signature.arena)
+        && let Term::Lambda { body: b2, .. } = &signature.arena.node(*b1).owned(&signature.arena)
+        && let Term::Lambda { body: b3, .. } = &signature.arena.node(*b2).owned(&signature.arena)
+        && let Term::Apply { function, argument } =
+            &signature.arena.node(*b3).owned(&signature.arena)
         && let Term::Constant {
             declaration: pred_decl,
             levels,
-        } = signature.arena.get_ref(*function)
+        } = &signature.arena.node(*function).owned(&signature.arena)
         && levels.is_empty()
         && let Term::Apply {
             function: hyp_fn,
             argument: a_arg,
-        } = signature.arena.get_ref(*argument)
-        && matches!(signature.arena.get_ref(*hyp_fn), Term::Variable(1))
-        && matches!(signature.arena.get_ref(*a_arg), Term::Variable(0))
-    {
+        } = &signature.arena.node(*argument).owned(&signature.arena)
+        && matches!(
+            &signature.arena.node(*hyp_fn).owned(&signature.arena),
+            Term::Variable(1)
+        )
+        && matches!(
+            &signature.arena.node(*a_arg).owned(&signature.arena),
+            Term::Variable(0)
+        ) {
         is_pred_definition(carrier, signature, *pred_decl, zero, succ)
     } else {
         false

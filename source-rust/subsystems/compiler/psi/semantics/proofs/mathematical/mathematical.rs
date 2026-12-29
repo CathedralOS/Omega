@@ -89,7 +89,10 @@ pub use signature::{
 pub use substitution::{
     instantiate, instantiate_levels, shift, substitute, universe_parameter_arity,
 };
-pub use term::{Level, Sort, Term, TermArena, TermHandle, sorts_equal};
+pub use term::{
+    FrozenTermPrefix, KernelSort, KernelTerm, Level, Sort, Term, TermArena, TermHandle, TermId,
+    sorts_equal,
+};
 pub use typing::{Context, CoreError, check_type, infer_sort, infer_type};
 
 /// Release thread-local kernel verification and substitution scratch on this thread.
