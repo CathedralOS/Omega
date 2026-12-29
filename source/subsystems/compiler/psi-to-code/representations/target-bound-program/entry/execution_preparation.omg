@@ -1,6 +1,8 @@
 // Keep the selected worker and result fields together for native lowering.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/execution_preparation.rs` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public const PREP_OK: u32 = 0u32;
 public const PREP_ERR_NO_OWNER_GEOMETRY: u32 = 1u32;
 public const PREP_ERR_OPEN_LEASE_NEEDS_PREP: u32 = 2u32;
@@ -33,121 +35,6 @@ public data OwnerHomesOutcome [copy] {
     status: u32;
     homes_len: u64;
     steps_len: u64;
-}
-
-machine sift_down_u32(
-    values: @mutable [u32],
-    root_index: u64,
-    heap_size: u64
-)
-    requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                false -> left_child,
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match values[left_child] < values[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                }
-            };
-            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
-                false -> {},
-                true -> {
-                    let saved_root: u32 = values[root_index];
-                    values[root_index] = values[largest_child];
-                    values[largest_child] = saved_root;
-                    sift_down_u32(values, largest_child, heap_size)
-                }
-            }
-        }
-    };
-}
-
-machine build_u32_heap(
-    values: @mutable [u32],
-    remaining_roots: u64,
-    value_count: u64
-)
-    requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
-    match remaining_roots == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u32(values, root_index, value_count);
-            build_u32_heap(values, root_index, value_count)
-        }
-    };
-}
-
-machine drain_u32_heap(
-    values: @mutable [u32],
-    heap_size: u64
-)
-    requires heap_size <= values.length
-    terminates by heap_size
-{
-    match heap_size <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_size - 1u64;
-            let top_value: u32 = values[0u64];
-            values[0u64] = values[last_index];
-            values[last_index] = top_value;
-            sift_down_u32(values, 0u64, last_index);
-            drain_u32_heap(values, last_index)
-        }
-    };
-}
-
-machine sort_u32_heapsort(
-    values: @mutable [u32],
-    value_count: u64
-)
-    requires value_count <= values.length
-{
-    match value_count <= 1u64 {
-        true -> {},
-        false -> {
-            build_u32_heap(values, value_count / 2u64, value_count);
-            drain_u32_heap(values, value_count)
-        }
-    };
-}
-
-machine dedup_u32_iter(
-    buffer: @mutable [u32],
-    byte_length: u64,
-    read_index: u64,
-    write_index: u64
-) -> u64
-    requires byte_length <= buffer.length && read_index <= byte_length && write_index <= read_index && write_index > 0u64
-    terminates by byte_length - read_index
-{
-    let outcome: u64 = match (read_index >= byte_length) {
-        true -> write_index,
-        false -> {
-            let value: u32 = buffer[read_index];
-            match (value == buffer[write_index - 1u64]) {
-                true -> dedup_u32_iter(buffer, byte_length, read_index + 1u64, write_index),
-                false -> {
-                    buffer[write_index] = value;
-                    dedup_u32_iter(buffer, byte_length, read_index + 1u64, write_index + 1u64)
-                }
-            }
-        }
-    };
-    outcome
 }
 
 machine has_worker_with_prep_iter(
@@ -406,22 +293,14 @@ public machine compute_owner_homes(
                 out_step_boundaries,
                 0u64
             );
-            match (outcome.status != PREP_OK || outcome.homes_len > out_homes.length) {
+            match outcome.status != PREP_OK || outcome.homes_len > out_homes.length {
                 true -> outcome,
-                false -> {
-                    match (outcome.homes_len <= 1u64) {
-                        true -> outcome,
-                        false -> {
-                            sort_u32_heapsort(out_homes, outcome.homes_len);
-                            let dedup_length: u64 = dedup_u32_iter(out_homes, outcome.homes_len, 1u64, 1u64);
-                            OwnerHomesOutcome {
-                                status: PREP_OK,
-                                homes_len: dedup_length,
-                                steps_len: outcome.steps_len
-                            }
-                        }
+                false ->
+                    OwnerHomesOutcome {
+                        status: PREP_OK,
+                        homes_len: |slice_ordering|::sort_and_dedup_u32_prefix(out_homes, outcome.homes_len),
+                        steps_len: outcome.steps_len
                     }
-                }
             }
         }
     };

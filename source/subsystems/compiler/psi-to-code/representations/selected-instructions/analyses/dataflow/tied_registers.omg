@@ -1,6 +1,8 @@
 // Union-find over directed tied-register chains for early-clobber validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/tied_registers.rs` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+
 public data TiedEdge [copy] {
     source: u32;
     definition: u32;
@@ -173,150 +175,6 @@ machine dedup_edges_loop(
                 false -> {
                     edges[write_index] = current;
                     dedup_edges_loop(edges, byte_length, read_index + 1u64, write_index + 1u64)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine u32_non_decreasing(
-    registers: @[u32],
-    byte_length: u64,
-    reg_index: u64
-) -> bool8
-    requires byte_length <=
-    registers.length && reg_index >= 1u64 && reg_index <= byte_length
-    terminates by byte_length - reg_index
-{
-    let outcome: bool8 = match reg_index < byte_length {
-        false -> true,
-        true ->
-            match registers[reg_index - 1u64] <= registers[reg_index] {
-                true -> u32_non_decreasing(registers, byte_length, reg_index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine u32_heap_sift_down(
-    registers: @mutable [u32],
-    root_index: u64,
-    heap_len: u64
-)
-    requires heap_len <=
-    registers.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
-    let tail_count: u64 = heap_len - root_index;
-    match tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match registers[left_child] < registers[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && registers[root_index] < registers[best_child] {
-                true -> {
-                    let temporary: u32 = registers[root_index];
-                    registers[root_index] = registers[best_child];
-                    registers[best_child] = temporary;
-                    u32_heap_sift_down(registers, best_child, heap_len)
-                },
-                false -> {}
-            }
-        }
-    };
-}
-
-machine u32_heap_build(
-    registers: @mutable [u32],
-    byte_length: u64,
-    remaining_parents: u64
-)
-    requires byte_length <=
-    registers.length && remaining_parents <= byte_length
-    terminates by remaining_parents
-{
-    match remaining_parents == 0u64 {
-        true -> {},
-        false -> {
-            let parent_index: u64 = remaining_parents - 1u64;
-            u32_heap_sift_down(registers, parent_index, byte_length);
-            u32_heap_build(registers, byte_length, parent_index)
-        }
-    };
-}
-
-machine u32_heap_extract(
-    registers: @mutable [u32],
-    heap_len: u64
-)
-    requires heap_len <=
-    registers.length
-    terminates by heap_len
-{
-    match heap_len <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_len - 1u64;
-            let max_reg: u32 = registers[0u64];
-            registers[0u64] = registers[last_index];
-            registers[last_index] = max_reg;
-            u32_heap_sift_down(registers, 0u64, last_index);
-            u32_heap_extract(registers, last_index)
-        }
-    };
-}
-
-machine sort_u32_heapsort(
-    registers: @mutable [u32],
-    byte_length: u64
-)
-    requires byte_length <=
-    registers.length
-{
-    match byte_length <= 1u64 {
-        true -> {},
-        false ->
-            match u32_non_decreasing(@registers[..], byte_length, 1u64) {
-                true -> {},
-                false -> {
-                    u32_heap_build(registers, byte_length, byte_length / 2u64);
-                    u32_heap_extract(registers, byte_length);
-                }
-            }
-    };
-}
-
-machine dedup_u32_loop(
-    registers: @mutable [u32],
-    byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    requires byte_length <=
-    registers.length && read_idx <= byte_length && write_idx <= read_idx && write_idx >= 1u64
-    terminates by byte_length - read_idx
-{
-    let outcome: u64 = match (read_idx >= byte_length) {
-        true -> write_idx,
-        false -> {
-            let current: u32 = registers[read_idx];
-            match (current == registers[write_idx - 1u64]) {
-                true -> dedup_u32_loop(registers, byte_length, read_idx + 1u64, write_idx),
-                false -> {
-                    registers[write_idx] = current;
-                    dedup_u32_loop(registers, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -709,8 +567,7 @@ public machine build_tied_registers(
                 _ -> {
                     let raw_regs: u64 = unique_edges + unique_edges;
                     collect_edge_regs_loop(edges, unique_edges, 0, registers);
-                    sort_u32_heapsort(registers, raw_regs);
-                    let unique_regs: u64 = dedup_u32_loop(registers, raw_regs, 1, 1);
+                    let unique_regs: u64 = |slice_ordering|::sort_and_dedup_u32_prefix(registers, raw_regs);
                     match unique_regs <= registers.length && unique_regs <= comps.length {
                         false -> TiedTable::ShortScratch,
                         true -> {

@@ -507,28 +507,26 @@ public machine u32_prefix_is_nondecreasing(
 {
     transition count <= 1u64 {
         true -> true,
-        false -> check_step(values, count, 1u64)
+        false -> ordered_u32_from(values, count, 1u64, false)
     }
+}
 
-    machine check_step(
-        values: @[u32],
-        count: u64,
-        index: u64
-    ) -> bool8
-        requires count <= values.length
-        requires index >= 1u64 && index <= count
-        terminates by count - index
-        reaches none
-    {
-        let outcome: bool8 = match index < count {
-            false -> true,
-            true ->
-                match values[index - 1u64] <= values[index] {
-                    false -> false,
-                    true -> check_step(values, count, index + 1u64)
-                }
-        };
-        outcome
+machine ordered_u32_from(
+    values: @[u32],
+    count: u64,
+    index: u64,
+    strict: bool8
+) -> bool8
+    requires count <= values.length
+    requires index >= 1u64 && index <= count
+    terminates by count - index
+    reaches none
+{
+    transition {
+        index == count -> true,
+        values[index - 1u64] > values[index] -> false,
+        strict && values[index - 1u64] == values[index] -> false,
+        _ -> ordered_u32_from(values, count, index + 1u64, strict)
     }
 }
 
@@ -688,10 +686,14 @@ public machine sort_and_dedup_u32_prefix(
     ensures result <= count
     reaches none
 {
-    let outcome: u64 = match count <= 1u64 {
-        true -> count,
-        false -> {
-            heapsort_u32_prefix(values, count);
+    let outcome: u64 = match {
+        count <= 1u64 -> count,
+        ordered_u32_from(values, count, 1u64, true) -> count,
+        _ -> {
+            match u32_prefix_is_nondecreasing(values, count) {
+                true -> {},
+                false -> heapsort_u32_prefix(values, count)
+            };
             dedup_sorted_u32_prefix(values, count)
         }
     };
