@@ -225,7 +225,7 @@ machine regular(
 machine still_held(
     lease: @Lease
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
 {
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
@@ -247,7 +247,7 @@ machine observe(
     name: @[u8],
     target: @mutable [u8]
 ) -> Observation
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -275,7 +275,7 @@ machine inspect(
     intent_buffer: @[u8],
     current_buffer: @mutable [u8]
 ) -> |recovery|::Action
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -386,16 +386,23 @@ machine sync_directory(
     name: @[u8],
     expected: |custody|::HostStatOutcome
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let path: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, name);
-    let outcome: bool8 = match path.status == |custody|::HOST_OK && path.length > 0 && path.length <= path.bytes.length {
-        false -> false,
-        true -> {
-            let exact: @[u8] = @path.bytes[..path.length];
-            blocks? flush_directory(exact, expected)
+    let root_path: @[u8] = |custody|::capability_root_bytes(root);
+    let outcome: bool8 = match |custody|::allocate_join_storage(root_path, name) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage);
+            let path: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, name, bytes);
+            let synced: bool8 = match path.status == |custody|::HOST_OK && path.length > 0 {
+                false -> false,
+                true -> blocks? flush_directory(@bytes[..path.length], expected)
+            };
+            |dynamic_buffer|::release::<u8>(move storage);
+            synced
         }
     };
     outcome
@@ -405,19 +412,37 @@ machine link_new(
     root: @|custody|::CapabilityRoot,
     stage: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
-    let original: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, stage);
-    let destination: |custody|::ResolvedHostPath = |custody|::resolve_confined_path(root, "omega.lock");
-    let outcome: bool8 = match original.status == |custody|::HOST_OK && destination.status == |custody|::HOST_OK && original.length <= original.bytes.length
-            && destination.length <= destination.bytes.length {
-        false -> false,
-        true -> {
-            let from: @[u8] = @original.bytes[..original.length];
-            let to: @[u8] = @destination.bytes[..destination.length];
-            blocks? try_link(from, to)
+    let root_path: @[u8] = |custody|::capability_root_bytes(root);
+    let outcome: bool8 = match |custody|::allocate_join_storage(root_path, stage) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stage_buffer } -> {
+            mutable stage_storage: |dynamic_buffer|::DynamicBuffer<u8> = move stage_buffer;
+            let source: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable stage_storage);
+            let original: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, stage, source);
+            let linked: bool8 = match original.status == |custody|::HOST_OK {
+                false -> false,
+                true ->
+                    match |custody|::allocate_join_storage(root_path, "omega.lock") {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lock_buffer } -> {
+                            mutable lock_storage: |dynamic_buffer|::DynamicBuffer<u8> = move lock_buffer;
+                            let target: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable lock_storage);
+                            let destination: |custody|::ResolvedPathSpan = |custody|::resolve_confined_path_into(root_path, "omega.lock", target);
+                            let created: bool8 = match destination.status == |custody|::HOST_OK {
+                                false -> false,
+                                true -> blocks? try_link(@source[..original.length], @target [..destination.length])
+                            };
+                            |dynamic_buffer|::release::<u8>(move lock_storage);
+                            created
+                        }
+                    }
+            };
+            |dynamic_buffer|::release::<u8>(move stage_storage);
+            linked
         }
     };
     outcome
@@ -429,7 +454,7 @@ machine preserve_mode(
     staged: |filesystem|::File,
     create: bool8
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -477,7 +502,7 @@ machine install(
     offset: u64,
     length: u64
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -524,7 +549,7 @@ machine replace(
     length: u64,
     attempt: u64
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -583,7 +608,7 @@ machine remove_record(
     lease: @Lease,
     name: @[u8]
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -599,7 +624,7 @@ machine advance(
     current_buffer: @mutable [u8],
     remaining: u64
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -675,7 +700,7 @@ machine transaction_directory(
     name: @[u8],
     mode: AccessMode
 ) -> |custody|::HostStatOutcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -708,7 +733,7 @@ machine acquire(
     root: @|custody|::CapabilityRoot,
     mode: AccessMode
 ) -> Access
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -786,7 +811,7 @@ machine discard_proposal(
     lease: @Lease,
     work: @mutable Workspace
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -831,7 +856,7 @@ machine write_state_record(
     payload: @[u8],
     attempt: u64
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -907,7 +932,7 @@ machine write_pending_reviews_loop(
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -987,7 +1012,7 @@ machine read_target_review(
     baseline_digest: @[u8; 32],
     work: @mutable Workspace
 ) -> TargetReview
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1049,7 +1074,7 @@ machine collect_review_docs_loop(
     work: @mutable Workspace,
     reviews: ReviewCollection
 ) -> ReviewCollection
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1130,7 +1155,7 @@ machine execute_resume_transaction(
     proposal_length: u64,
     is_resume_request: bool8
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1278,7 +1303,7 @@ machine execute_fresh_transaction(
     lock_length: u64,
     proposed_build_length: u64
 ) -> Outcome
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1846,7 +1871,7 @@ public data AuditSnapshot [copy] {
 machine unchanged(
     lease: @Lease
 ) -> bool8
-    reaches |filesystem_authority|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     blocks?
 {
     let outcome: bool8 = match missing(lease.state) {
@@ -1865,7 +1890,7 @@ machine audit_pair(
     lease: @Lease,
     buffer: @mutable [u8]
 ) -> AuditSnapshot
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -1901,7 +1926,7 @@ public machine audit_snapshot(
     path: @[u8],
     buffer: @mutable [u8]
 ) -> AuditSnapshot
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {

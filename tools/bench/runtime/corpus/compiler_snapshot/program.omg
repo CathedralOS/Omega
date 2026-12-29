@@ -486,7 +486,6 @@ public const TYK_PTR: u8 = 16; // Inert typed foreign pointer `Ptr<T>` (M18)
 public const TYK_ATOMIC: u8 = 17; // elem_ty identifies the scalar exchanged by the cell.
 
 public const TYF_SIGNED: u8 = 1;
-public const TYF_WRAP: u8 = 2;
 public const TYF_MUT: u8 = 4;
 public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;
@@ -1071,7 +1070,7 @@ public data ProgramArena {
     lifetime_count: u64; // Always <= 127.
     gparams: [GenericParam; 256]; // :ProgramSentinelZero — live entries 1..=gparam_count.
     gparam_count: u64; // Always <= 255.
-    types: [TypeEntry; 256]; // :ProgramSentinelZero — 1..=18 builtin, 19..=type_count interned.
+    types: [TypeEntry; 256]; // :ProgramSentinelZero — 1..=31 reserved for builtins, 32..=type_count interned.
     type_count: u64; // Always <= 255.
     trait_ops: [TraitOp; 256]; // :ProgramSentinelZero — live entries 1..=trait_op_count.
     trait_op_count: u64; // Always <= 255.
@@ -1170,7 +1169,8 @@ public machine fnv1a_span(
     start: u64,
     byte_length: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     let outcome: u64 = match byte_length {
         1 ->
             match start < source.length {
@@ -1206,7 +1206,8 @@ public machine fnv1a_span(
         slice: u64
     ) -> u64
         requires slice < source.length
-        terminates? {
+        terminates?
+    {
         let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let x0: u64 in |numeric_policy|::Wrapping = (14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping;
         (x0 * position) as - |numeric_policy|::Wrapping
@@ -1217,7 +1218,8 @@ public machine fnv1a_span(
         slice: u64
     ) -> u64
         requires slice < 1000000000, slice + 2 <= source.length
-        terminates? {
+        terminates?
+    {
         let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
         (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping
@@ -1228,7 +1230,8 @@ public machine fnv1a_span(
         slice: u64
     ) -> u64
         requires slice < 1000000000, slice + 3 <= source.length
-        terminates? {
+        terminates?
+    {
         let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
         let h1: u64 = (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
@@ -1240,7 +1243,8 @@ public machine fnv1a_span(
         slice: u64
     ) -> u64
         requires slice < 1000000000, slice + 4 <= source.length
-        terminates? {
+        terminates?
+    {
         let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (source[slice] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
         let h1: u64 = (((h0 ^ (source[slice + 1] as u64)) as + |numeric_policy|::Wrapping) * position) as - |numeric_policy|::Wrapping;
@@ -1256,7 +1260,8 @@ public machine fnv1a_span(
         handle: u64
     ) -> u64
         requires start <= source.length, byte_length <= source.length - start, index < byte_length
-        terminates? {
+        terminates?
+    {
         let first_value: u64 in |numeric_policy|::Wrapping = (handle ^ (source[start + index] as u64)) as + |numeric_policy|::Wrapping;
         let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let nh: u64 = (first_value * position) as - |numeric_policy|::Wrapping;
@@ -1271,7 +1276,8 @@ public machine fnv1a_mix_u64(
     handle: u64,
     value: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     let first_value: u64 in |numeric_policy|::Wrapping = (handle ^ value) as + |numeric_policy|::Wrapping;
     let position: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
     (first_value * position) as - |numeric_policy|::Wrapping
@@ -1284,7 +1290,8 @@ machine spans_equal_arena(
     b_s: u64,
     b_l: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition a_l == b_l {
         true -> eq_len(source, a_s, b_s, a_l),
         _ -> false
@@ -1296,7 +1303,8 @@ machine spans_equal_arena(
         b_s: u64,
         byte_length: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         let outcome: bool8 = match byte_length {
             1 ->
                 match a_s < source.length && b_s < source.length {
@@ -1334,7 +1342,8 @@ machine spans_equal_arena(
         right: u64
     ) -> bool8
         requires left < source.length, right < source.length
-        terminates? {
+        terminates?
+    {
         source[left] == source[right]
     }
 
@@ -1344,7 +1353,8 @@ machine spans_equal_arena(
         right: u64
     ) -> bool8
         requires left < 1000000000, right < 1000000000, left + 2 <= source.length, right + 2 <= source.length
-        terminates? {
+        terminates?
+    {
         source[left] == source[right] && source[left + 1] == source[right + 1]
     }
 
@@ -1354,7 +1364,8 @@ machine spans_equal_arena(
         right: u64
     ) -> bool8
         requires left < 1000000000, right < 1000000000, left + 3 <= source.length, right + 3 <= source.length
-        terminates? {
+        terminates?
+    {
         source[left] == source[right] && source[left + 1] == source[right + 1] && source[left + 2] == source[right + 2]
     }
 
@@ -1364,7 +1375,8 @@ machine spans_equal_arena(
         right: u64
     ) -> bool8
         requires left < 1000000000, right < 1000000000, left + 4 <= source.length, right + 4 <= source.length
-        terminates? {
+        terminates?
+    {
         source[left] == source[right] && source[left + 1] == source[right + 1] && source[left + 2] == source[right + 2] && source[left + 3] == source[right + 3]
     }
 
@@ -1376,7 +1388,8 @@ machine spans_equal_arena(
         index: u64
     ) -> bool8
         requires a_s <= source.length, byte_length <= source.length - a_s, b_s <= source.length, byte_length <= source.length - b_s, index < byte_length
-        terminates? {
+        terminates?
+    {
         transition {
             source[a_s + index] != source[b_s + index] -> false,
             index + 1 < byte_length -> step(source, a_s, b_s, byte_length, index + 1),
@@ -1391,7 +1404,8 @@ machine decl_is_dup(
     declaration: Decl,
     current: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition current > 0 && current < 512 {
         true -> do_chk(source, prog, declaration, current),
         _ -> false
@@ -1404,7 +1418,8 @@ machine decl_is_dup(
         current: u64
     ) -> bool8
         requires current < 512
-        terminates? {
+        terminates?
+    {
         let ex: Decl = prog.decls[current];
         let base_eq: bool8 = ex.parent_decl == declaration.parent_decl && ex.file_id == declaration.file_id && ex.kind == declaration.kind && spans_equal_arena(
             source,
@@ -1425,7 +1440,8 @@ machine decl_is_dup(
         b1: u64,
         b2: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition b1 >= 4 && b1 < 64 && b2 >= 4 && b2 < 64 {
             true -> cmp_carriers(source, prog, b1, b2),
             _ -> true
@@ -1439,7 +1455,8 @@ machine decl_is_dup(
         b2: u64
     ) -> bool8
         requires b1 < 64, b2 < 64
-        terminates? {
+        terminates?
+    {
         let d1: DomainEntry = prog.domains[b1];
         let d2: DomainEntry = prog.domains[b2];
         spans_equal_arena(source, d1.carrier_start, d1.carrier_len, d2.carrier_start, d2.carrier_len)
@@ -1457,7 +1474,8 @@ machine decl_matches_query(
     name_s: u64,
     name_l: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition current > 0 && current <= prog.decl_count && current < 512 {
         true -> do_m(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l),
         _ -> false
@@ -1475,7 +1493,8 @@ machine decl_matches_query(
         name_l: u64
     ) -> bool8
         requires current < 512
-        terminates? {
+        terminates?
+    {
         let declaration: Decl = prog.decls[current];
         let pub_ok: bool8 = !require_pub || (declaration.flags & FLAG_PUBLIC) != 0;
         let fid_ok: bool8 = file_id == 0 || declaration.file_id == file_id;
@@ -1495,7 +1514,8 @@ public machine index_decl(
     prog: @mutable ProgramArena,
     did: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition did > 0 && did <= prog.decl_count && did < 512 {
         true -> start_ins(source, prog, did),
         _ -> false
@@ -1507,7 +1527,8 @@ public machine index_decl(
         did: u64
     ) -> bool8
         requires did < 512
-        terminates? {
+        terminates?
+    {
         let declaration: Decl = prog.decls[did];
         let handle: u64 = fnv1a_mix_u64(fnv1a_span(source, declaration.name_start, declaration.name_len), declaration.parent_decl);
         walk(source, prog, did, declaration, handle & 1023, 0)
@@ -1522,7 +1543,8 @@ public machine index_decl(
         steps: u64
     ) -> bool8
         requires did < 512, slot < 1024
-        terminates? {
+        terminates?
+    {
         transition steps < 1024 {
             true -> step(source, prog, did, declaration, slot, steps),
             _ -> fail_program(prog, declaration.name_start)
@@ -1538,13 +1560,14 @@ public machine index_decl(
         steps: u64
     ) -> bool8
         requires did < 512, slot < 1024, steps < 1024
-        terminates? {
+        terminates?
+    {
         let current: u64 = prog.decl_buckets[slot] as u64;
         let chosen_arm: u32 = match {
             current == 0 -> 0u32,
             current < 512 && decl_is_dup(source, prog, declaration, current) -> 1u32,
             current < 512 -> 2u32,
-            _ -> 3u32,
+            _ -> 3u32
         };
         transition chosen_arm {
             0u32 -> write_b(prog, did, slot),
@@ -1560,7 +1583,8 @@ public machine index_decl(
         slot: u64
     ) -> bool8
         requires did < 512, slot < 1024
-        terminates? {
+        terminates?
+    {
         prog.decl_buckets[slot] = did as u32;
         let dc: u64 = prog.dirty_bucket_count;
         match dc < 512 {
@@ -1584,7 +1608,8 @@ public machine lookup_decl_scoped(
     name_s: u64,
     name_l: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     let handle: u64 = fnv1a_mix_u64(fnv1a_span(source, name_s, name_l), parent_decl);
     walk(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, handle & 1023, 0)
 
@@ -1601,7 +1626,8 @@ public machine lookup_decl_scoped(
         steps: u64
     ) -> u64
         requires slot < 1024
-        terminates? {
+        terminates?
+    {
         transition steps < 1024 {
             true -> step(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, slot, steps),
             _ -> 0
@@ -1621,13 +1647,14 @@ public machine lookup_decl_scoped(
         steps: u64
     ) -> u64
         requires slot < 1024, steps < 1024
-        terminates? {
+        terminates?
+    {
         let current: u64 = prog.decl_buckets[slot] as u64;
         let chosen_arm: u32 = match {
             current == 0 -> 0u32,
             decl_matches_query(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> 1u32,
             current < 512 -> 2u32,
-            _ -> 3u32,
+            _ -> 3u32
         };
         transition chosen_arm {
             0u32 -> 0,
@@ -1642,7 +1669,8 @@ public machine align_up(
     offset: u64,
     align: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition align > 1 && align <= 64 && offset <= 1000000000 {
         true -> (((offset + (align - 1)) / align) * align),
         _ -> offset
@@ -1652,10 +1680,11 @@ public machine align_up(
 public machine seed_builtin_types(
     prog: @mutable ProgramArena
 )
-    terminates? {
+    terminates?
+{
     let param_count: u8 = TYF_NO_PADDING;
     let np_all: u8 = TYF_NO_PADDING | TYF_ALL_BITS_VALID;
-    // Pre-seeded builtin TypeIds 1..=26 (matching arena/flat_ir.omg TY_* constants):
+    // Builtin TypeIds 1..=31 match flat_ir.omg. Slots 11 and 12 are unused.
     prog.types[1] = TypeEntry {
         kind: TYK_PRIM,
         flags: TYF_UNIT,
@@ -1786,32 +1815,6 @@ public machine seed_builtin_types(
         byte_size: 16,
         align: 8
     }; // TY_SLICE
-    prog.types[11] = TypeEntry {
-        kind: TYK_PRIM,
-        flags: TYF_WRAP,
-        layout_flags: np_all,
-        copy_kind: COPY_COPY,
-        lifetime_id: 0,
-        elem_ty: 0,
-        decl_id: 0,
-        array_len: 0,
-        bit_width: 32,
-        byte_size: 4,
-        align: 4
-    }; // TY_U32_WRAP
-    prog.types[12] = TypeEntry {
-        kind: TYK_PRIM,
-        flags: TYF_WRAP,
-        layout_flags: np_all,
-        copy_kind: COPY_COPY,
-        lifetime_id: 0,
-        elem_ty: 0,
-        decl_id: 0,
-        array_len: 0,
-        bit_width: 64,
-        byte_size: 8,
-        align: 8
-    }; // TY_U64_WRAP
     prog.types[13] = TypeEntry {
         kind: TYK_PRIM,
         flags: TYF_SIGNED,
@@ -2066,7 +2069,8 @@ machine type_entry_eq(
     left: TypeEntry,
     right: TypeEntry
 ) -> bool8
-    terminates? {
+    terminates?
+{
     left.kind == right.kind && left.flags == right.flags && left.copy_kind == right.copy_kind && left.lifetime_id == right.lifetime_id && left.elem_ty == right.elem_ty
         && left.decl_id == right.decl_id && left.array_len == right.array_len && left.bit_width == right.bit_width
 }
@@ -2076,7 +2080,8 @@ public machine intern_type(
     prog: @mutable ProgramArena,
     entry: TypeEntry
 ) -> u16
-    terminates? {
+    terminates?
+{
     transition prog.type_count < 31 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
@@ -2086,7 +2091,8 @@ public machine intern_type(
         prog: @mutable ProgramArena,
         entry: TypeEntry
     ) -> u16
-        terminates? {
+        terminates?
+    {
         seed_builtin_types(prog);
         walk(prog, entry, 1)
     }
@@ -2096,7 +2102,8 @@ public machine intern_type(
         entry: TypeEntry,
         index: u64
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition index <= prog.type_count && index < 256 {
             true -> step(prog, entry, index),
             _ -> append(prog, entry)
@@ -2109,7 +2116,8 @@ public machine intern_type(
         index: u64
     ) -> u16
         requires index < 256
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = type_entry_eq(prog.types[index], entry);
         transition selected_branch {
             true -> (index as u16),
@@ -2121,7 +2129,8 @@ public machine intern_type(
         prog: @mutable ProgramArena,
         entry: TypeEntry
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition prog.type_count < 255 {
             true -> write_t(prog, entry),
             _ -> 0
@@ -2133,7 +2142,8 @@ public machine intern_type(
         entry: TypeEntry
     ) -> u16
         requires prog.type_count < 255
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.type_count + 1;
         prog.types[next] = entry;
         prog.type_count = next;
@@ -2145,7 +2155,8 @@ public machine reset_effects(
     eff: @mutable EffectTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = eff.dirty;
     eff.next_boundary_bit = 8;
     eff.invoke_name_count = 0;
@@ -2160,7 +2171,8 @@ public machine reset_effects(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_e(eff, index, limit),
             _ -> {}
@@ -2173,7 +2185,8 @@ public machine reset_effects(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         eff.boundary_bit[index] = 0;
         eff.boundary_parent_mask[index] = 0;
         eff.decl_reaches[index] = 0;
@@ -2196,7 +2209,8 @@ public machine copy_decl_effects(
     src_did: u64,
     dst_did: u64
 )
-    terminates? {
+    terminates?
+{
     transition src_did > 0 && src_did < 512 && dst_did > 0 && dst_did < 512 {
         true -> do_copy(prog, src_did, dst_did),
         _ -> {}
@@ -2208,7 +2222,8 @@ public machine copy_decl_effects(
         dst_did: u64
     )
         requires src_did < 512, dst_did < 512
-        terminates? {
+        terminates?
+    {
         prog.effects.reaches_start[dst_did] = prog.effects.reaches_start[src_did];
         prog.effects.reaches_len[dst_did] = prog.effects.reaches_len[src_did];
         prog.effects.invokes_start[dst_did] = prog.effects.invokes_start[src_did];
@@ -2225,7 +2240,8 @@ public machine reset_term(
     term: @mutable TermTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = term.dirty;
     let prev_edges: u64 = term.edge_count as u64;
     let prev_sccs: u64 = term.scc_count as u64;
@@ -2245,7 +2261,8 @@ public machine reset_term(
         prev_edges: u64,
         prev_sccs: u64
     )
-        terminates? {
+        terminates?
+    {
         clear_decls(term, 1, prev_decls);
         clear_edges(term, 1, prev_edges);
         clear_sccs(term, 1, prev_sccs);
@@ -2256,7 +2273,8 @@ public machine reset_term(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_d(term, index, limit),
             _ -> {}
@@ -2269,7 +2287,8 @@ public machine reset_term(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         term.has_terminates[index] = 0;
         term.rank_start[index] = 0;
         term.rank_len[index] = 0;
@@ -2289,7 +2308,8 @@ public machine reset_term(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 2048 {
             true -> step_e(term, index, limit),
             _ -> {}
@@ -2302,7 +2322,8 @@ public machine reset_term(
         limit: u64
     )
         requires index < 2048
-        terminates? {
+        terminates?
+    {
         term.edge_from[index] = 0;
         term.edge_to[index] = 0;
         term.edge_next[index] = 0;
@@ -2317,7 +2338,8 @@ public machine reset_term(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_s(term, index, limit),
             _ -> {}
@@ -2330,7 +2352,8 @@ public machine reset_term(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         term.scc_size[index] = 0;
         transition {
             _ -> clear_sccs(term, index + 1, limit)
@@ -2343,7 +2366,8 @@ public machine copy_decl_term(
     src_did: u64,
     dst_did: u64
 )
-    terminates? {
+    terminates?
+{
     transition src_did > 0 && src_did < 512 && dst_did > 0 && dst_did < 512 {
         true -> do_copy(prog, src_did, dst_did),
         _ -> {}
@@ -2355,7 +2379,8 @@ public machine copy_decl_term(
         dst_did: u64
     )
         requires src_did < 512, dst_did < 512
-        terminates? {
+        terminates?
+    {
         let ht: u8 = prog.term.has_terminates[src_did];
         match ht != 0 {
             true -> {
@@ -2377,7 +2402,8 @@ public machine push_rank_comp(
     comp: RankCompSpan,
     err_pos: u64
 ) -> u16
-    terminates? {
+    terminates?
+{
     let current: u64 = prog.term.rank_comp_count as u64;
     transition current < 1023 {
         true -> write_rc(prog, comp, current),
@@ -2390,7 +2416,8 @@ public machine push_rank_comp(
         current: u64
     ) -> u16
         requires current < 1023
-        terminates? {
+        terminates?
+    {
         let next: u64 = current + 1;
         prog.term.dirty = 1;
         prog.term.rank_comps[next] = comp;
@@ -2402,7 +2429,8 @@ public machine push_rank_comp(
         prog: @mutable ProgramArena,
         position: u64
     ) -> u16
-        terminates? {
+        terminates?
+    {
         _ = fail_program(prog, position);
         0
     }
@@ -2413,7 +2441,8 @@ public machine lookup_call_edge(
     from_d: u64,
     to_d: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition from_d > 0 && from_d < 512 && to_d > 0 && to_d < 512 {
         true -> walk(term, term.cg_head[from_d] as u64, to_d, 0),
         _ -> 0
@@ -2425,7 +2454,8 @@ public machine lookup_call_edge(
         to_d: u64,
         steps: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition entry > 0 && entry < 2048 && steps < 2048 {
             true -> step(term, entry, to_d, steps),
             _ -> 0
@@ -2439,7 +2469,8 @@ public machine lookup_call_edge(
         steps: u64
     ) -> u64
         requires entry < 2048, steps < 2048
-        terminates? {
+        terminates?
+    {
         transition (term.edge_to[entry] as u64) == to_d {
             true -> entry,
             _ -> walk(term, term.edge_next[entry] as u64, to_d, steps + 1)
@@ -2453,7 +2484,8 @@ public machine push_call_edge(
     to_d: u64,
     err_pos: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     let existing: u64 = lookup_call_edge(@prog.term, from_d, to_d);
     let ec: u64 = prog.term.edge_count as u64;
     transition {
@@ -2469,7 +2501,8 @@ public machine push_call_edge(
         ec: u64
     ) -> u64
         requires from_d < 512, to_d < 512, ec < 2047
-        terminates? {
+        terminates?
+    {
         let next: u64 = ec + 1;
         let prev_head: u16 = prog.term.cg_head[from_d];
         prog.term.dirty = 1;
@@ -2486,7 +2519,8 @@ public machine push_call_edge(
         prog: @mutable ProgramArena,
         position: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         _ = fail_program(prog, position);
         0
     }
@@ -2498,7 +2532,8 @@ public machine intern_invoke_bit(
     ns: u64,
     nl: u64
 ) -> u8
-    terminates? {
+    terminates?
+{
     transition nl > 0 {
         true -> walk(source, eff, ns, nl, 0),
         _ -> 0
@@ -2511,7 +2546,8 @@ public machine intern_invoke_bit(
         nl: u64,
         index: u64
     ) -> u8
-        terminates? {
+        terminates?
+    {
         let count: u64 = eff.invoke_name_count as u64;
         transition index < count && index < 63 {
             true -> step(source, eff, ns, nl, index),
@@ -2527,7 +2563,8 @@ public machine intern_invoke_bit(
         index: u64
     ) -> u8
         requires index < 63
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl);
         transition selected_branch {
             true -> ((index + 1) as u8),
@@ -2541,7 +2578,8 @@ public machine intern_invoke_bit(
         nl: u64,
         count: u64
     ) -> u8
-        terminates? {
+        terminates?
+    {
         transition count < 63 {
             true -> write_n(eff, ns, nl, count),
             _ -> 0
@@ -2555,7 +2593,8 @@ public machine intern_invoke_bit(
         count: u64
     ) -> u8
         requires count < 63
-        terminates? {
+        terminates?
+    {
         eff.invoke_name_start[count] = ns;
         eff.invoke_name_len[count] = nl;
         eff.invoke_name_count = (count + 1) as u8;
@@ -2569,7 +2608,8 @@ public machine lookup_invoke_bit(
     ns: u64,
     nl: u64
 ) -> u8
-    terminates? {
+    terminates?
+{
     transition nl > 0 {
         true -> walk(source, eff, ns, nl, 0),
         _ -> 0
@@ -2582,7 +2622,8 @@ public machine lookup_invoke_bit(
         nl: u64,
         index: u64
     ) -> u8
-        terminates? {
+        terminates?
+    {
         let count: u64 = eff.invoke_name_count as u64;
         transition index < count && index < 63 {
             true -> step(source, eff, ns, nl, index),
@@ -2598,7 +2639,8 @@ public machine lookup_invoke_bit(
         index: u64
     ) -> u8
         requires index < 63
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl);
         transition selected_branch {
             true -> ((index + 1) as u8),
@@ -2610,7 +2652,8 @@ public machine lookup_invoke_bit(
 public machine bit_u64(
     bit_1based: u8
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition bit_1based >= 1 && bit_1based <= 63 {
         true -> (1u64 << ((bit_1based - 1) as u64)),
         _ -> 0
@@ -2620,7 +2663,8 @@ public machine bit_u64(
 public machine has_policy_conflict(
     mask: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     let position: u64 = mask & DOM_MASK_NUMERIC_POLICY;
     position == 3 || position == 5 || position == 6 || position == 7
 }
@@ -2628,7 +2672,8 @@ public machine has_policy_conflict(
 public machine seed_builtin_domains(
     prog: @mutable ProgramArena
 )
-    terminates? {
+    terminates?
+{
     prog.domains[1] = DomainEntry {
         decl_id: 0,
         carrier_ty: 0,
@@ -2710,7 +2755,8 @@ public machine push_domain(
     entry: DomainEntry,
     err_pos: u64
 ) -> u8
-    terminates? {
+    terminates?
+{
     let current: u64 = match prog.domain_count < 3 {
         true -> 3,
         _ -> prog.domain_count
@@ -2726,7 +2772,8 @@ public machine push_domain(
         next: u64
     ) -> u8
         requires next >= 4, next < 64
-        terminates? {
+        terminates?
+    {
         match prog.domain_count < 3 {
             true -> seed_builtin_domains(prog),
             _ -> {}
@@ -2740,7 +2787,8 @@ public machine push_domain(
         prog: @mutable ProgramArena,
         position: u64
     ) -> u8
-        terminates? {
+        terminates?
+    {
         _ = fail_program(prog, position);
         0
     }
@@ -2750,7 +2798,8 @@ public machine reset_access_policies(
     ap: @mutable AccessPolicyTable,
     prev_doms: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = ap.dirty;
     ap.dirty = 0;
     ap.route_count = 0;
@@ -2764,7 +2813,8 @@ public machine reset_access_policies(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_a(ap, index, limit),
             _ -> {}
@@ -2777,7 +2827,8 @@ public machine reset_access_policies(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         ap.has_policy[index] = 0;
         ap.issuance_kind[index] = 0;
         ap.issuance_first[index] = 0;
@@ -2801,7 +2852,8 @@ public machine push_access_route(
     ap: @mutable AccessPolicyTable,
     did: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     let rc: u64 = ap.route_count as u64;
     transition rc < 255 && did < 65536 {
         true -> write_r(ap, did, rc),
@@ -2814,7 +2866,8 @@ public machine push_access_route(
         rc: u64
     ) -> bool8
         requires rc < 255, did < 65536
-        terminates? {
+        terminates?
+    {
         let next: u64 = rc + 1;
         ap.dirty = 1;
         ap.route_decls[next] = did as u16;
@@ -2829,7 +2882,8 @@ public machine route_list_contains(
     count: u64,
     did: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition first > 0 && count > 0 && first < 256 && count < 256 {
         true -> walk(ap, first, count, did, 0),
         _ -> false
@@ -2842,7 +2896,8 @@ public machine route_list_contains(
         did: u64,
         key: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition key < count && first < 256 && key < 256 && first + key < 256 {
             true -> step(ap, first, count, did, key, first + key),
             _ -> false
@@ -2858,7 +2913,8 @@ public machine route_list_contains(
         slot: u64
     ) -> bool8
         requires key < 256, slot < 256
-        terminates? {
+        terminates?
+    {
         transition (ap.route_decls[slot] as u64) == did {
             true -> true,
             _ -> walk(ap, first, count, did, key + 1)
@@ -2870,7 +2926,8 @@ public machine reset_work(
     wk: @mutable WorkTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = wk.dirty;
     wk.dirty = 0;
     match was_dirty != 0 {
@@ -2883,7 +2940,8 @@ public machine reset_work(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_w(wk, index, limit),
             _ -> {}
@@ -2896,7 +2954,8 @@ public machine reset_work(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         wk.work_status[index] = 0;
         wk.work_bound[index] = 0;
         wk.work_req_ceiling[index] = 0;
@@ -2912,7 +2971,8 @@ public machine reset_layout_plans(
     prev_decls: u64,
     prev_members: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = lp.dirty;
     let prev_plans: u64 = lp.plan_count as u64;
     let prev_entries: u64 = lp.entry_count as u64;
@@ -2931,7 +2991,8 @@ public machine reset_layout_plans(
         pd: u64,
         pm: u64
     )
-        terminates? {
+        terminates?
+    {
         clear_plans(lp, 1, pp);
         clear_entries(lp, 1, pe);
         clear_decls(lp, 1, pd);
@@ -2943,7 +3004,8 @@ public machine reset_layout_plans(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_p(lp, index, limit),
             _ -> {}
@@ -2956,7 +3018,8 @@ public machine reset_layout_plans(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         lp.plan_target_decl[index] = 0;
         lp.plan_policy_decl[index] = 0;
         lp.plan_byte_order[index] = 0;
@@ -2975,7 +3038,8 @@ public machine reset_layout_plans(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 256 {
             true -> step_e(lp, index, limit),
             _ -> {}
@@ -2988,7 +3052,8 @@ public machine reset_layout_plans(
         limit: u64
     )
         requires index < 256
-        terminates? {
+        terminates?
+    {
         lp.entry_field_key[index] = 0;
         lp.entry_kind[index] = 0;
         lp.entry_offset[index] = 0;
@@ -3004,7 +3069,8 @@ public machine reset_layout_plans(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_d(lp, index, limit),
             _ -> {}
@@ -3017,7 +3083,8 @@ public machine reset_layout_plans(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         lp.decl_layout_plan[index] = 0;
         lp.decl_explicit_align[index] = 0;
         transition {
@@ -3030,7 +3097,8 @@ public machine reset_layout_plans(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_m(lp, index, limit),
             _ -> {}
@@ -3043,7 +3111,8 @@ public machine reset_layout_plans(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         lp.member_stable_id[index] = 0;
         lp.member_has_stable_id[index] = 0;
         transition {
@@ -3063,7 +3132,8 @@ public machine push_layout_plan(
     first_entry: u16,
     entry_count: u8
 ) -> u16
-    terminates? {
+    terminates?
+{
     let current: u64 = lp.plan_count as u64;
     transition current < 63 {
         true -> write_p(lp, current, target_decl, policy_decl, byte_order, flags, size_fixed, align, first_entry, entry_count),
@@ -3083,7 +3153,8 @@ public machine push_layout_plan(
         entry_count: u8
     ) -> u16
         requires current < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = current + 1;
         lp.dirty = 1;
         lp.plan_target_decl[next] = target_decl;
@@ -3107,7 +3178,8 @@ public machine push_layout_entry(
     width: u16,
     aux: u64
 ) -> u16
-    terminates? {
+    terminates?
+{
     let current: u64 = lp.entry_count as u64;
     transition current < 255 {
         true -> write_e(lp, current, field_key, kind, offset, width, aux),
@@ -3124,7 +3196,8 @@ public machine push_layout_entry(
         aux: u64
     ) -> u16
         requires current < 255
-        terminates? {
+        terminates?
+    {
         let next: u64 = current + 1;
         lp.dirty = 1;
         lp.entry_field_key[next] = field_key;
@@ -3142,7 +3215,8 @@ public machine lookup_layout_plan(
     target_decl: u16,
     policy_decl: u16
 ) -> u16
-    terminates? {
+    terminates?
+{
     walk(lp, target_decl, policy_decl, 1)
 
     machine walk(
@@ -3151,7 +3225,8 @@ public machine lookup_layout_plan(
         pd: u16,
         index: u64
     ) -> u16
-        terminates? {
+        terminates?
+    {
         let count: u64 = lp.plan_count as u64;
         transition index <= count && index < 64 {
             true -> step(lp, td, pd, index),
@@ -3166,7 +3241,8 @@ public machine lookup_layout_plan(
         index: u64
     ) -> u16
         requires index < 64
-        terminates? {
+        terminates?
+    {
         transition lp.plan_target_decl[index] == td && lp.plan_policy_decl[index] == pd {
             true -> (index as u16),
             _ -> walk(lp, td, pd, index + 1)
@@ -3178,7 +3254,8 @@ public machine reset_callables(
     ct: @mutable CallableTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = ct.dirty;
     ct.dirty = 0;
     match was_dirty != 0 {
@@ -3191,7 +3268,8 @@ public machine reset_callables(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_c(ct, index, limit),
             _ -> {}
@@ -3204,7 +3282,8 @@ public machine reset_callables(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         ct.flags[index] = 0;
         ct.ret_ty[index] = 0;
         ct.family_count[index] = 0;
@@ -3218,7 +3297,8 @@ public machine reset_some_table(
     st: @mutable SomeTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = st.dirty;
     st.dirty = 0;
     match was_dirty != 0 {
@@ -3231,7 +3311,8 @@ public machine reset_some_table(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_s(st, index, limit),
             _ -> {}
@@ -3244,7 +3325,8 @@ public machine reset_some_table(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         st.some_count[index] = 0;
         st.some_flags[index] = 0;
         st.some_gparam_idx[index] = 0;
@@ -3259,7 +3341,8 @@ public machine reset_const_eval(
     ce: @mutable ConstEvalTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = ce.dirty;
     ce.dirty = 0;
     match was_dirty != 0 {
@@ -3272,7 +3355,8 @@ public machine reset_const_eval(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_ce(ce, index, limit),
             _ -> {}
@@ -3285,7 +3369,8 @@ public machine reset_const_eval(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         ce.owner_decl[index] = 0;
         ce.eval_flags[index] = 0;
         ce.const_ty[index] = 0;
@@ -3300,7 +3385,8 @@ public machine reset_write_frames(
     wf: @mutable WriteFrameTable,
     prev_decls: u64
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = wf.dirty;
     wf.dirty = 0;
     match was_dirty != 0 {
@@ -3313,7 +3399,8 @@ public machine reset_write_frames(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 512 {
             true -> step_wf(wf, index, limit),
             _ -> {}
@@ -3326,7 +3413,8 @@ public machine reset_write_frames(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         wf.param_write_mask[index] = 0;
         wf.frame_flags[index] = 0;
         transition {
@@ -3338,7 +3426,8 @@ public machine reset_write_frames(
 public machine reset_act_plans(
     table: @mutable ActivationPlanTable
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = table.dirty;
     let prev: u64 = table.count;
     table.dirty = 0;
@@ -3353,7 +3442,8 @@ public machine reset_act_plans(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_ap(table, index, limit),
             _ -> {}
@@ -3366,7 +3456,8 @@ public machine reset_act_plans(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.worker_decl[index] = 0;
         table.storage_plan[index] = 0;
         table.flags[index] = 0;
@@ -3384,7 +3475,8 @@ public machine reset_act_plans(
 public machine reset_content_schemas(
     table: @mutable ContentSchemaTable
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = table.dirty;
     let prev: u64 = table.count;
     table.dirty = 0;
@@ -3399,7 +3491,8 @@ public machine reset_content_schemas(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_cs(table, index, limit),
             _ -> {}
@@ -3412,7 +3505,8 @@ public machine reset_content_schemas(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.owner_decl[index] = 0;
         table.proj_decl[index] = 0;
         table.algebra_kind[index] = 0;
@@ -3429,7 +3523,8 @@ public machine reset_content_schemas(
 public machine reset_entry_stacks(
     table: @mutable EntryStackTable
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = table.dirty;
     let prev_r: u64 = table.realization_count;
     let prev_e: u64 = table.epoch_count;
@@ -3446,7 +3541,8 @@ public machine reset_entry_stacks(
         pr: u64,
         pe: u64
     )
-        terminates? {
+        terminates?
+    {
         clear_r(table, 1, pr);
         clear_e(table, 1, pe);
     }
@@ -3456,7 +3552,8 @@ public machine reset_entry_stacks(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 32 {
             true -> step_r(table, index, limit),
             _ -> {}
@@ -3469,7 +3566,8 @@ public machine reset_entry_stacks(
         limit: u64
     )
         requires index < 32
-        terminates? {
+        terminates?
+    {
         table.entry_decl[index] = 0;
         table.first_epoch[index] = 0;
         table.num_epochs[index] = 0;
@@ -3488,7 +3586,8 @@ public machine reset_entry_stacks(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_e(table, index, limit),
             _ -> {}
@@ -3501,7 +3600,8 @@ public machine reset_entry_stacks(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.epoch_stage[index] = 0;
         table.epoch_domain[index] = 0;
         table.epoch_nest_allow[index] = 0;
@@ -3522,7 +3622,8 @@ public machine push_act_plan(
     exec_bytes: u32,
     wcsu_bytes: u32
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.act_plans.count < 63 {
         true -> write_ap(prog, worker_decl, storage_plan, flags, retained_bytes, exec_bytes, wcsu_bytes),
         _ -> 0
@@ -3538,7 +3639,8 @@ public machine push_act_plan(
         wb: u32
     ) -> u64
         requires prog.act_plans.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.act_plans.count + 1;
         prog.act_plans.dirty = 1;
         prog.act_plans.worker_decl[next] = wd;
@@ -3564,7 +3666,8 @@ public machine push_content_schema(
     field_a: u16,
     field_b: u16
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.content_schemas.count < 63 {
         true -> write_cs(prog, owner_decl, proj_decl, algebra_kind, flags, space_hash, field_a, field_b),
         _ -> 0
@@ -3581,7 +3684,8 @@ public machine push_content_schema(
         fb: u16
     ) -> u64
         requires prog.content_schemas.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.content_schemas.count + 1;
         prog.content_schemas.dirty = 1;
         prog.content_schemas.owner_decl[next] = od;
@@ -3606,7 +3710,8 @@ public machine push_entry_stack_realization(
     body_wcsu: u32,
     flags: u8
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.entry_stacks.realization_count < 31 {
         true -> write_r(prog, entry_decl, first_epoch, num_epochs, nest_kind, nest_max_depth, body_wcsu, flags),
         _ -> 0
@@ -3623,7 +3728,8 @@ public machine push_entry_stack_realization(
         fl: u8
     ) -> u64
         requires prog.entry_stacks.realization_count < 31
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.entry_stacks.realization_count + 1;
         prog.entry_stacks.dirty = 1;
         prog.entry_stacks.entry_decl[next] = ed;
@@ -3647,7 +3753,8 @@ public machine push_entry_stack_epoch(
     occ_bytes: u32,
     other_bytes: u32
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.entry_stacks.epoch_count < 63 {
         true -> write_e(prog, stage, dom, nest_allow, occ_bytes, other_bytes),
         _ -> 0
@@ -3662,7 +3769,8 @@ public machine push_entry_stack_epoch(
         otb: u32
     ) -> u64
         requires prog.entry_stacks.epoch_count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.entry_stacks.epoch_count + 1;
         prog.entry_stacks.dirty = 1;
         prog.entry_stacks.epoch_stage[next] = st;
@@ -3680,7 +3788,8 @@ public machine push_entry_stack_epoch(
 machine reset_foreign_binds(
     table: @mutable ForeignBindTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -3695,7 +3804,8 @@ machine reset_foreign_binds(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_fb(table, index, limit),
             _ -> {}
@@ -3708,7 +3818,8 @@ machine reset_foreign_binds(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.decl_id[index] = 0;
         table.kind[index] = 0;
         table.flags[index] = 0;
@@ -3726,7 +3837,8 @@ machine reset_foreign_binds(
 machine reset_opaques(
     table: @mutable OpaqueTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -3741,7 +3853,8 @@ machine reset_opaques(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_op(table, index, limit),
             _ -> {}
@@ -3754,9 +3867,10 @@ machine reset_opaques(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.decl_id[index] = 0;
-        table.state [index] = 0;
+        table.state[index] = 0;
         table.flags[index] = 0;
         table.byte_size[index] = 0;
         table.align[index] = 0;
@@ -3770,7 +3884,8 @@ machine reset_opaques(
 machine reset_callbacks(
     table: @mutable CallbackTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -3785,7 +3900,8 @@ machine reset_callbacks(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_cb(table, index, limit),
             _ -> {}
@@ -3798,7 +3914,8 @@ machine reset_callbacks(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.slot_decl[index] = 0;
         table.target_decl[index] = 0;
         table.record_decl[index] = 0;
@@ -3815,7 +3932,8 @@ machine reset_callbacks(
 machine reset_ext_roots(
     table: @mutable ExternalRootTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -3830,7 +3948,8 @@ machine reset_ext_roots(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_er(table, index, limit),
             _ -> {}
@@ -3843,7 +3962,8 @@ machine reset_ext_roots(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         table.owner_decl[index] = 0;
         table.install_op[index] = 0;
         table.kind[index] = 0;
@@ -3868,7 +3988,8 @@ public machine push_foreign_bind(
     param_mask: u64,
     field_offset: u32
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.foreign_binds.count < 63 {
         true -> write_fb(prog, decl_id, kind, flags, abi_id, sym_hash, lib_hash, param_mask, field_offset),
         _ -> 0
@@ -3886,7 +4007,8 @@ public machine push_foreign_bind(
         fo: u32
     ) -> u64
         requires prog.foreign_binds.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.foreign_binds.count + 1;
         prog.foreign_binds.dirty = 1;
         prog.foreign_binds.decl_id[next] = depth;
@@ -3911,7 +4033,8 @@ public machine push_opaque_repr(
     align: u16,
     conf_hash: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.opaques.count < 63 {
         true -> write_op(prog, decl_id, state, flags, byte_size, align, conf_hash),
         _ -> 0
@@ -3927,11 +4050,12 @@ public machine push_opaque_repr(
         ch: u64
     ) -> u64
         requires prog.opaques.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.opaques.count + 1;
         prog.opaques.dirty = 1;
         prog.opaques.decl_id[next] = depth;
-        prog.opaques.state [next] = st;
+        prog.opaques.state[next] = st;
         prog.opaques.flags[next] = fl;
         prog.opaques.byte_size[next] = bs;
         prog.opaques.align[next] = al;
@@ -3951,7 +4075,8 @@ public machine push_callback_slot(
     thunk_rva: u32,
     req_hash: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.callbacks.count < 63 {
         true -> write_cb(prog, slot_decl, target_decl, record_decl, flags, invokes_mask, thunk_rva, req_hash),
         _ -> 0
@@ -3968,7 +4093,8 @@ public machine push_callback_slot(
         rh: u64
     ) -> u64
         requires prog.callbacks.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.callbacks.count + 1;
         prog.callbacks.dirty = 1;
         prog.callbacks.slot_decl[next] = sd;
@@ -3993,7 +4119,8 @@ public machine push_ext_root(
     target_hash: u64,
     stack_bytes: u32
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.ext_roots.count < 63 {
         true -> write_er(prog, owner_decl, install_op, kind, ap_state, installed, target_hash, stack_bytes),
         _ -> 0
@@ -4010,7 +4137,8 @@ public machine push_ext_root(
         sb: u32
     ) -> u64
         requires prog.ext_roots.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.ext_roots.count + 1;
         prog.ext_roots.dirty = 1;
         prog.ext_roots.owner_decl[next] = od;
@@ -4030,7 +4158,8 @@ public machine push_ext_root(
 machine reset_quotients(
     table: @mutable QuotientTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -4045,7 +4174,8 @@ machine reset_quotients(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 16 {
             true -> step_q(table, index, limit),
             _ -> {}
@@ -4058,7 +4188,8 @@ machine reset_quotients(
         limit: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         table.decl_id[index] = 0;
         table.carrier_decl[index] = 0;
         table.flags[index] = 0;
@@ -4072,7 +4203,8 @@ machine reset_quotients(
 machine reset_preopt(
     table: @mutable PreOptSummary
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -4087,7 +4219,8 @@ machine reset_preopt(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 16 {
             true -> step_p(table, index, limit),
             _ -> {}
@@ -4100,7 +4233,8 @@ machine reset_preopt(
         limit: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         table.decl_id[index] = 0;
         table.crash_mask[index] = 0;
         table.svc_mask[index] = 0;
@@ -4116,7 +4250,8 @@ machine reset_preopt(
 machine reset_struct_preds(
     table: @mutable StructPredTable
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = table.dirty;
     let limit: u64 = table.count;
     table.dirty = 0;
@@ -4131,7 +4266,8 @@ machine reset_struct_preds(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 16 {
             true -> step_sp(table, index, limit),
             _ -> {}
@@ -4144,7 +4280,8 @@ machine reset_struct_preds(
         limit: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         table.decl_id[index] = 0;
         table.shape_kind[index] = 0;
         table.field_count[index] = 0;
@@ -4162,7 +4299,8 @@ machine reset_modules(
     prev_imps: u64,
     keep_deps: bool8
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = module_entry.dirty;
     let prev_deps: u64 = module_entry.dep_count;
     module_entry.dirty = match keep_deps && prev_deps > 0 {
@@ -4188,7 +4326,8 @@ machine reset_modules(
         pd: u64,
         keep_deps: bool8
     )
-        terminates? {
+        terminates?
+    {
         clear_f(module_entry, 1, pf);
         clear_i(module_entry, 1, pi);
         match !keep_deps {
@@ -4202,7 +4341,8 @@ machine reset_modules(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 64 {
             true -> step_f(module_entry, index, limit),
             _ -> {}
@@ -4215,7 +4355,8 @@ machine reset_modules(
         limit: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         module_entry.file_pkg_id[index] = 0;
         module_entry.file_is_gen[index] = 0;
         transition {
@@ -4228,7 +4369,8 @@ machine reset_modules(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 128 {
             true -> step_i(module_entry, index, limit),
             _ -> {}
@@ -4241,7 +4383,8 @@ machine reset_modules(
         limit: u64
     )
         requires index < 128
-        terminates? {
+        terminates?
+    {
         module_entry.imp_root_start[index] = 0;
         module_entry.imp_root_len[index] = 0;
         module_entry.imp_rel_start[index] = 0;
@@ -4258,7 +4401,8 @@ machine reset_modules(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= limit && index < 32 {
             true -> step_d(module_entry, index, limit),
             _ -> {}
@@ -4271,7 +4415,8 @@ machine reset_modules(
         limit: u64
     )
         requires index < 32
-        terminates? {
+        terminates?
+    {
         module_entry.dep_from_pkg[index] = 0;
         module_entry.dep_to_pkg[index] = 0;
         module_entry.dep_name_start[index] = 0;
@@ -4289,7 +4434,8 @@ public machine is_logical_filename(
     start: u64,
     byte_length: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition byte_length >= 5 && start < 1000000000 && byte_length < 1000000000 {
         true -> check_bounds(source, start, start + byte_length),
         _ -> false
@@ -4301,7 +4447,8 @@ public machine is_logical_filename(
         end: u64
     ) -> bool8
         requires slice < 1000000000, end < 2000000000
-        terminates? {
+        terminates?
+    {
         transition end >= 5 && slice <= end - 5 && end <= source.length {
             true -> check_ext(source, slice, end),
             _ -> false
@@ -4314,7 +4461,8 @@ public machine is_logical_filename(
         end: u64
     ) -> bool8
         requires slice < 1000000000, end < 2000000000, end >= 5, slice <= end - 5, end <= source.length
-        terminates? {
+        terminates?
+    {
         let stem_end: u64 = end - 4;
         let ext_ok: bool8 = source[stem_end] == 46 && source[stem_end + 1] == 111 && source[stem_end + 2] == 109 && source[stem_end + 3] == 103;
         transition ext_ok {
@@ -4330,7 +4478,8 @@ public machine is_logical_filename(
         comp_len: u64
     ) -> bool8
         requires end < 2000000000, end <= source.length
-        terminates? {
+        terminates?
+    {
         transition index < end {
             true -> step(source, index, end, comp_len),
             _ -> (comp_len > 0)
@@ -4344,28 +4493,37 @@ public machine is_logical_filename(
         comp_len: u64
     ) -> bool8
         requires index < end, end < 2000000000, end <= source.length
-        terminates? {
+        terminates?
+    {
         let byte: u8 = source[index];
         let is_ok: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte == 45;
         transition {
             byte == 47 && comp_len > 0 -> walk(source, index + 1, end, 0),
-            is_ok ->
-                step_finish(source, index, end, comp_len, is_ok),
+            is_ok -> step_finish(source, index, end, comp_len, is_ok),
             _ -> false
         }
 
-        machine step_finish(source: @[u8], index: u64, end: u64, comp_len: u64, is_ok: bool8) -> bool8
-        requires index < end, end < 2000000000, end <= source.length
-        terminates?
-            requires is_ok { walk(
-                    source,
-                    index + 1,
-                    end,
-                    match comp_len < 1000000000 {
-                        true -> comp_len + 1,
-                        _ -> comp_len
-                    }
-                ) }
+        machine step_finish(
+            source: @[u8],
+            index: u64,
+            end: u64,
+            comp_len: u64,
+            is_ok: bool8
+        ) -> bool8
+            requires index < end, end < 2000000000, end <= source.length
+            terminates?
+            requires is_ok
+        {
+            walk(
+                source,
+                index + 1,
+                end,
+                match comp_len < 1000000000 {
+                    true -> comp_len + 1,
+                    _ -> comp_len
+                }
+            )
+        }
     }
 }
 
@@ -4375,7 +4533,8 @@ public machine is_builtin_type_name(
     start: u64,
     byte_length: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition byte_length > 0 && start < 1000000000 && byte_length < 1000000000 && start < source.length && byte_length <= source.length - start {
         true -> check_b(source, start, byte_length),
         _ -> false
@@ -4387,7 +4546,8 @@ public machine is_builtin_type_name(
         left_bound: u64
     ) -> bool8
         requires slice < 1000000000, left_bound > 0, left_bound < 1000000000, slice < source.length, left_bound <= source.length - slice
-        terminates? {
+        terminates?
+    {
         let b0: u8 = source[slice];
         let outcome: bool8 = match {
             (b0 == 105 || b0 == 117) && all_digits(source, slice + 1, slice + left_bound) -> true,
@@ -4404,7 +4564,8 @@ public machine is_builtin_type_name(
         slice: u64
     ) -> bool8
         requires slice < 1000000000, slice + 3 <= source.length
-        terminates? {
+        terminates?
+    {
         source[slice] == 102 && ((source[slice + 1] == 51 && source[slice + 2] == 50) || (source[slice + 1] == 54 && source[slice + 2] == 52))
     }
 
@@ -4413,7 +4574,8 @@ public machine is_builtin_type_name(
         slice: u64
     ) -> bool8
         requires slice < 1000000000, slice + 4 <= source.length
-        terminates? {
+        terminates?
+    {
         source[slice] == 98 && source[slice + 1] == 111 && source[slice + 2] == 111 && source[slice + 3] == 108
     }
 
@@ -4422,7 +4584,8 @@ public machine is_builtin_type_name(
         slice: u64
     ) -> bool8
         requires slice < 1000000000, slice + 7 <= source.length
-        terminates? {
+        terminates?
+    {
         source[slice] == 97 && source[slice + 1] == 100 && source[slice + 2] == 100 && source[slice + 3] == 114 && source[slice + 4] == 101 && source[slice + 5] == 115
             && source[slice + 6] == 115
     }
@@ -4433,7 +4596,8 @@ public machine is_builtin_type_name(
         end: u64
     ) -> bool8
         requires end < 2000000000, end <= source.length
-        terminates? {
+        terminates?
+    {
         transition index < end {
             true -> step_d(source, index, end),
             _ -> true
@@ -4446,7 +4610,8 @@ public machine is_builtin_type_name(
         end: u64
     ) -> bool8
         requires index < end, end < 2000000000, end <= source.length
-        terminates? {
+        terminates?
+    {
         let byte: u8 = source[index];
         transition byte >= 48 && byte <= 57 {
             true -> all_digits(source, index + 1, end),
@@ -4461,7 +4626,8 @@ public machine set_file_meta(
     pkg_id: u16,
     is_gen: u8
 )
-    terminates? {
+    terminates?
+{
     match fid > 0 && fid < 64 {
         true -> wr(prog, fid, pkg_id, is_gen),
         _ -> {}
@@ -4474,7 +4640,8 @@ public machine set_file_meta(
         is_gen: u8
     )
         requires fid < 64
-        terminates? {
+        terminates?
+    {
         prog.mods.dirty = 1;
         prog.mods.file_pkg_id[fid] = pkg_id;
         prog.mods.file_is_gen[fid] = is_gen;
@@ -4491,7 +4658,8 @@ public machine set_import_meta(
     eff_s: u64,
     eff_l: u64
 )
-    terminates? {
+    terminates?
+{
     match imp_id > 0 && imp_id < 128 {
         true -> wr(prog, imp_id, root_s, root_l, rel_s, rel_l, eff_s, eff_l),
         _ -> {}
@@ -4508,7 +4676,8 @@ public machine set_import_meta(
         element: u64
     )
         requires imp_id < 128
-        terminates? {
+        terminates?
+    {
         prog.mods.dirty = 1;
         prog.mods.imp_root_start[imp_id] = rs;
         prog.mods.imp_root_len[imp_id] = rl;
@@ -4527,7 +4696,8 @@ public machine register_pkg_dep(
     name_l: u64,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.mods.dep_count < 31 && name_l > 0 {
         true -> wr_dep(prog, from_pkg, to_pkg, name_s, name_l),
         _ -> fail_program(prog, err_pos)
@@ -4541,7 +4711,8 @@ public machine register_pkg_dep(
         nl: u64
     ) -> bool8
         requires prog.mods.dep_count < 31
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.mods.dep_count + 1;
         prog.mods.dirty = 1;
         prog.mods.dep_from_pkg[next] = from_pkg;
@@ -4558,7 +4729,8 @@ machine span_is_omega(
     slice: u64,
     left_bound: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition left_bound == 5 && slice < 1000000000 && slice + 5 <= source.length {
         true -> chk(source, slice),
         _ -> false
@@ -4569,7 +4741,8 @@ machine span_is_omega(
         slice: u64
     ) -> bool8
         requires slice < 1000000000, slice + 5 <= source.length
-        terminates? {
+        terminates?
+    {
         source[slice] == 111 && source[slice + 1] == 109 && source[slice + 2] == 101 && source[slice + 3] == 103 && source[slice + 4] == 97
     }
 }
@@ -4581,7 +4754,8 @@ public machine resolve_pkg_dep(
     root_s: u64,
     root_l: u64
 ) -> u16
-    terminates? {
+    terminates?
+{
     let outcome: u16 = match span_is_omega(source, root_s, root_l) {
         true -> PKG_OMEGA,
         _ -> walk(source, prog, from_pkg, root_s, root_l, 1)
@@ -4596,7 +4770,8 @@ public machine resolve_pkg_dep(
         rl: u64,
         index: u64
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition index <= prog.mods.dep_count && index < 32 {
             true -> step(source, prog, from_pkg, rs, rl, index),
             _ -> PKG_INVALID
@@ -4612,14 +4787,15 @@ public machine resolve_pkg_dep(
         index: u64
     ) -> u16
         requires index < 32
-        terminates? {
+        terminates?
+    {
         let selected_branch: bool8 = prog.mods.dep_from_pkg[index] == from_pkg && spans_equal_arena(
-                source,
-                prog.mods.dep_name_start[index],
-                prog.mods.dep_name_len[index],
-                rs,
-                rl
-            );
+            source,
+            prog.mods.dep_name_start[index],
+            prog.mods.dep_name_len[index],
+            rs,
+            rl
+        );
         transition selected_branch {
             true -> prog.mods.dep_to_pkg[index],
             _ -> walk(source, prog, from_pkg, rs, rl, index + 1)
@@ -4634,7 +4810,8 @@ public machine lookup_file_in_pkg(
     rel_s: u64,
     rel_l: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     walk(source, prog, pkg_id, rel_s, rel_l, 1)
 
     machine walk(
@@ -4645,7 +4822,8 @@ public machine lookup_file_in_pkg(
         rl: u64,
         index: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition index <= prog.file_count && index < 64 {
             true -> step(source, prog, pkg_id, rs, rl, index),
             _ -> 0
@@ -4661,7 +4839,8 @@ public machine lookup_file_in_pkg(
         index: u64
     ) -> u64
         requires index < 64
-        terminates? {
+        terminates?
+    {
         let field_value: SourceFile = prog.files[index];
         let selected_branch: bool8 = prog.mods.file_pkg_id[index] == pkg_id && spans_equal_arena(source, field_value.path_start, field_value.path_len, rs, rl);
         transition selected_branch {
@@ -4678,7 +4857,8 @@ public machine resolve_file_alias(
     alias_s: u64,
     alias_l: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition cur_fid > 0 && cur_fid < 64 {
         true -> walk(source, prog, cur_fid, prog.mods.file_pkg_id[cur_fid], alias_s, alias_l, 1),
         _ -> 0
@@ -4693,7 +4873,8 @@ public machine resolve_file_alias(
         as_l: u64,
         index: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition index <= prog.import_count && index < 128 {
             true -> step(source, prog, cur_fid, cur_pkg, as_s, as_l, index),
             _ -> 0
@@ -4710,7 +4891,8 @@ public machine resolve_file_alias(
         index: u64
     ) -> u64
         requires index < 128
-        terminates? {
+        terminates?
+    {
         let imp: Import = prog.imports[index];
         let eff_s: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
             true -> prog.mods.imp_eff_alias_start[index],
@@ -4734,7 +4916,8 @@ public machine resolve_file_alias(
         index: u64
     ) -> u64
         requires index < 128
-        terminates? {
+        terminates?
+    {
         let rs: u64 = prog.mods.imp_root_start[index];
         let rl: u64 = prog.mods.imp_root_len[index];
         let rel_s: u64 = match prog.mods.imp_rel_len[index] > 0 {
@@ -4766,7 +4949,8 @@ public machine lookup_qualified_decl_in_file(
     name_l: u64,
     want_kind: u8
 ) -> u64
-    terminates? {
+    terminates?
+{
     let target_fid: u64 = resolve_file_alias(source, prog, cur_fid, alias_s, alias_l);
     transition cur_fid > 0 && cur_fid < 64 && target_fid > 0 && target_fid < 64 {
         true -> lookup_vis(source, prog, cur_fid, target_fid, name_s, name_l, want_kind),
@@ -4783,7 +4967,8 @@ public machine lookup_qualified_decl_in_file(
         want_kind: u8
     ) -> u64
         requires cur_fid < 64, target_fid < 64
-        terminates? {
+        terminates?
+    {
         // Package-private declarations are accessible within their owning package;
         // cross-package callers require a direct dependency and a `public` declaration.
         let same_pkg: bool8 = prog.mods.file_pkg_id[cur_fid] == prog.mods.file_pkg_id[target_fid];
@@ -4798,7 +4983,8 @@ public machine public_decl_address(
     prog: @ProgramArena,
     did: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition did > 0 && did <= prog.decl_count && did < 512 {
         true -> compute_addr(source, prog, did),
         _ -> 0
@@ -4810,7 +4996,8 @@ public machine public_decl_address(
         did: u64
     ) -> u64
         requires did < 512
-        terminates? {
+        terminates?
+    {
         let declaration: Decl = prog.decls[did];
         let is_pub: bool8 = (declaration.flags & FLAG_PUBLIC) != 0;
         transition is_pub && declaration.file_id > 0 && declaration.file_id < 64 {
@@ -4826,7 +5013,8 @@ public machine public_decl_address(
         fid: u64
     ) -> u64
         requires fid < 64
-        terminates? {
+        terminates?
+    {
         let field_value: SourceFile = prog.files[fid];
         let pkg_h: u64 = fnv1a_mix_u64(14695981039346656037u64, prog.mods.file_pkg_id[fid] as u64);
         let path_h: u64 = fnv1a_mix_u64(pkg_h, fnv1a_span(source, field_value.path_start, field_value.path_len));
@@ -4852,7 +5040,8 @@ public machine split_file_qual_span(
     start: u64,
     byte_length: u64
 ) -> QualNameSpan
-    terminates? {
+    terminates?
+{
     transition byte_length >= 6 && start < 1000000000 && byte_length < 1000000000 && start < source.length && byte_length <= source.length - start {
         true -> check_pipe(source, start, byte_length),
         _ -> QualNameSpan {
@@ -4870,7 +5059,8 @@ public machine split_file_qual_span(
         byte_length: u64
     ) -> QualNameSpan
         requires byte_length >= 6, start < 1000000000, byte_length < 1000000000, start < source.length, byte_length <= source.length - start
-        terminates? {
+        terminates?
+    {
         transition source[start] == 124 {
             true -> find_pipe(source, start + 1, start + byte_length, start + 1),
             _ -> QualNameSpan {
@@ -4890,7 +5080,8 @@ public machine split_file_qual_span(
         index: u64
     ) -> QualNameSpan
         requires end < 2000000000, end <= source.length
-        terminates? {
+        terminates?
+    {
         transition end >= 3 && index < end - 2 {
             true -> step(source, a_s, end, index),
             _ -> QualNameSpan { is_qual: false, alias_s: 0, alias_l: 0, name_s: 0, name_l: 0 }
@@ -4904,7 +5095,8 @@ public machine split_file_qual_span(
         index: u64
     ) -> QualNameSpan
         requires end < 2000000000, end <= source.length, end >= 3, index < end - 2
-        terminates? {
+        terminates?
+    {
         transition source[index] == 124 && source[index + 1] == 58 && source[index + 2] == 58 && index > a_s && index + 3 < end {
             true -> QualNameSpan {
                     is_qual: true,
@@ -4921,7 +5113,8 @@ public machine split_file_qual_span(
 public machine reset_deadlock_graph(
     group: @mutable DeadlockGraph
 )
-    terminates? {
+    terminates?
+{
     let was_dirty: u8 = group.dirty;
     group.dirty = 0;
     group.lock_count = 0;
@@ -4939,7 +5132,8 @@ public machine reset_deadlock_graph(
     machine clear_all(
         group: @mutable DeadlockGraph
     )
-        terminates? {
+        terminates?
+    {
         clear_16(group, 0);
         clear_32(group, 0);
     }
@@ -4948,7 +5142,8 @@ public machine reset_deadlock_graph(
         group: @mutable DeadlockGraph,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < 16 {
             true -> step_16(group, index),
             _ -> {}
@@ -4960,7 +5155,8 @@ public machine reset_deadlock_graph(
         index: u64
     )
         requires index < 16
-        terminates? {
+        terminates?
+    {
         group.edge_adj[index] = 0;
         group.wait_adj[index] = 0;
         group.held_rank[index] = 0;
@@ -4973,7 +5169,8 @@ public machine reset_deadlock_graph(
         group: @mutable DeadlockGraph,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < 32 {
             true -> step_32(group, index),
             _ -> {}
@@ -4985,7 +5182,8 @@ public machine reset_deadlock_graph(
         index: u64
     )
         requires index < 32
-        terminates? {
+        terminates?
+    {
         group.blk_in_held[index] = 0;
         group.blk_out_held[index] = 0;
         group.blk_visited[index] = 0;
@@ -5002,7 +5200,8 @@ public machine push_quotient(
     flags: u8,
     rel_hash: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.quotients.count < 15 {
         true -> write_q(prog, decl_id, carrier_decl, flags, rel_hash),
         _ -> 0
@@ -5016,7 +5215,8 @@ public machine push_quotient(
         rh: u64
     ) -> u64
         requires prog.quotients.count < 15
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.quotients.count + 1;
         prog.quotients.dirty = 1;
         prog.quotients.decl_id[next] = did;
@@ -5037,7 +5237,8 @@ public machine push_preopt_summary(
     opt_enabled: u32,
     hist_ret: u8
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.preopt.count < 15 {
         true -> write_po(prog, decl_id, crash_mask, svc_mask, phys_mask, opt_enabled, hist_ret),
         _ -> 0
@@ -5053,7 +5254,8 @@ public machine push_preopt_summary(
         hr: u8
     ) -> u64
         requires prog.preopt.count < 15
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.preopt.count + 1;
         prog.preopt.dirty = 1;
         prog.preopt.decl_id[next] = did;
@@ -5075,7 +5277,8 @@ public machine push_struct_pred(
     rel_count: u8,
     flags: u8
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.struct_preds.count < 15 {
         true -> write_sp(prog, decl_id, shape_kind, field_count, rel_count, flags),
         _ -> 0
@@ -5090,7 +5293,8 @@ public machine push_struct_pred(
         fl: u8
     ) -> u64
         requires prog.struct_preds.count < 15
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.struct_preds.count + 1;
         prog.struct_preds.dirty = 1;
         prog.struct_preds.decl_id[next] = did;
@@ -5106,14 +5310,16 @@ public machine push_struct_pred(
 public machine reset_program(
     prog: @mutable ProgramArena
 )
-    terminates? {
+    terminates?
+{
     reset_program_ex(prog, false);
 }
 
 public machine reset_program_keep_deps(
     prog: @mutable ProgramArena
 )
-    terminates? {
+    terminates?
+{
     reset_program_ex(prog, true);
 }
 
@@ -5121,7 +5327,8 @@ machine reset_program_ex(
     prog: @mutable ProgramArena,
     keep_deps: bool8
 )
-    terminates? {
+    terminates?
+{
     prog.has_atomic_types = false;
     prog.private_progress_checked = false;
     let dbc: u64 = prog.dirty_bucket_count;
@@ -5195,7 +5402,8 @@ machine reset_program_ex(
         index: u64,
         limit: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < limit && index < 512 {
             true -> step_d(prog, index, limit),
             _ -> {}
@@ -5208,7 +5416,8 @@ machine reset_program_ex(
         limit: u64
     )
         requires index < 512
-        terminates? {
+        terminates?
+    {
         let right: u64 = prog.dirty_buckets[index] as u64;
         match right < 1024 {
             true -> {
@@ -5226,7 +5435,8 @@ public machine fail_program(
     prog: @mutable ProgramArena,
     position: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     prog.ok = false;
     prog.err_pos = position;
     false
@@ -5237,7 +5447,8 @@ public machine push_file(
     field_value: SourceFile,
     err_pos: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition prog.file_count < 63 {
         true -> write_f(prog, field_value),
         _ -> fail_f(prog, err_pos)
@@ -5248,7 +5459,8 @@ public machine push_file(
         field_value: SourceFile
     ) -> u64
         requires prog.file_count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.file_count + 1;
         prog.files[next] = field_value;
         prog.file_count = next;
@@ -5259,7 +5471,8 @@ public machine push_file(
         prog: @mutable ProgramArena,
         position: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         _ = fail_program(prog, position);
         0
     }
@@ -5270,7 +5483,8 @@ public machine push_import(
     imp: Import,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.import_count < 127 {
         true -> write_imp(prog, imp),
         _ -> fail_program(prog, err_pos)
@@ -5281,7 +5495,8 @@ public machine push_import(
         imp: Import
     ) -> bool8
         requires prog.import_count < 127
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.import_count + 1;
         prog.imports[next] = imp;
         prog.import_count = next;
@@ -5294,7 +5509,8 @@ public machine push_param(
     parameter: Param,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.param_count < 1023 {
         true -> write_param(prog, parameter),
         _ -> fail_program(prog, err_pos)
@@ -5305,7 +5521,8 @@ public machine push_param(
         parameter: Param
     ) -> bool8
         requires prog.param_count < 1023
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.param_count + 1;
         prog.params[next] = parameter;
         prog.param_flags[next] = 0;
@@ -5319,7 +5536,8 @@ public machine push_member(
     mask: Member,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.member_count < 511 {
         true -> write_member(prog, mask),
         _ -> fail_program(prog, err_pos)
@@ -5330,7 +5548,8 @@ public machine push_member(
         mask: Member
     ) -> bool8
         requires prog.member_count < 511
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.member_count + 1;
         prog.members[next] = mask;
         prog.member_flags[next] = 0;
@@ -5344,7 +5563,8 @@ public machine push_decl(
     declaration: Decl,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.decl_count < 511 {
         true -> write_decl(prog, declaration),
         _ -> fail_program(prog, err_pos)
@@ -5355,7 +5575,8 @@ public machine push_decl(
         declaration: Decl
     ) -> bool8
         requires prog.decl_count < 511
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = declaration;
         prog.decl_proof_flags[next] = 0;
@@ -5369,7 +5590,8 @@ public machine push_req(
     range_value: ReqClause,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.req_count < 511 {
         true -> write_req(prog, range_value),
         _ -> fail_program(prog, err_pos)
@@ -5380,7 +5602,8 @@ public machine push_req(
         range_value: ReqClause
     ) -> bool8
         requires prog.req_count < 511
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.req_count + 1;
         prog.reqs[next] = range_value;
         prog.req_count = next;
@@ -5393,7 +5616,8 @@ public machine push_variant(
     value: Variant,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.variant_count < 127 {
         true -> write_var(prog, value),
         _ -> fail_program(prog, err_pos)
@@ -5404,7 +5628,8 @@ public machine push_variant(
         value: Variant
     ) -> bool8
         requires prog.variant_count < 127
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.variant_count + 1;
         prog.variants[next] = value;
         prog.variant_count = next;
@@ -5417,7 +5642,8 @@ public machine push_contract(
     count: ContractSpan,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.contract_count < 511 {
         true -> write_c(prog, count),
         _ -> fail_program(prog, err_pos)
@@ -5428,7 +5654,8 @@ public machine push_contract(
         count: ContractSpan
     ) -> bool8
         requires prog.contract_count < 511
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.contract_count + 1;
         prog.contracts[next] = count;
         prog.contract_count = next;
@@ -5441,7 +5668,8 @@ public machine push_lifetime(
     lt: LifetimeParam,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.lifetime_count < 127 {
         true -> write_lt(prog, lt),
         _ -> fail_program(prog, err_pos)
@@ -5452,7 +5680,8 @@ public machine push_lifetime(
         lt: LifetimeParam
     ) -> bool8
         requires prog.lifetime_count < 127
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.lifetime_count + 1;
         prog.lifetimes[next] = lt;
         prog.lifetime_count = next;
@@ -5465,7 +5694,8 @@ public machine push_gparam(
     gp: GenericParam,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.gparam_count < 255 {
         true -> write_gp(prog, gp),
         _ -> fail_program(prog, err_pos)
@@ -5476,7 +5706,8 @@ public machine push_gparam(
         gp: GenericParam
     ) -> bool8
         requires prog.gparam_count < 255
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.gparam_count + 1;
         prog.gparams[next] = gp;
         prog.gparam_count = next;
@@ -5487,7 +5718,8 @@ public machine push_gparam(
 public machine width_to_bytes(
     width: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition {
         width <= 8 -> 1,
         width <= 16 -> 2,
@@ -5501,7 +5733,8 @@ public machine fail_program_kind(
     kind: u8,
     position: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     prog.ok = false;
     prog.err_kind = kind;
     prog.err_pos = position;
@@ -5513,7 +5746,8 @@ public machine push_trait_op(
     operation: TraitOp,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.trait_op_count < 255 {
         true -> write_op(prog, operation),
         _ -> fail_program(prog, err_pos)
@@ -5524,7 +5758,8 @@ public machine push_trait_op(
         operation: TraitOp
     ) -> bool8
         requires prog.trait_op_count < 255
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.trait_op_count + 1;
         prog.trait_ops[next] = operation;
         prog.trait_op_count = next;
@@ -5537,7 +5772,8 @@ public machine push_trait_parent(
     tp: TraitParent,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.trait_parent_count < 127 {
         true -> write_tp(prog, tp),
         _ -> fail_program(prog, err_pos)
@@ -5548,7 +5784,8 @@ public machine push_trait_parent(
         tp: TraitParent
     ) -> bool8
         requires prog.trait_parent_count < 127
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.trait_parent_count + 1;
         prog.trait_parents[next] = tp;
         prog.trait_parent_count = next;
@@ -5561,7 +5798,8 @@ public machine push_sat_row(
     row: SatisfiesRow,
     err_pos: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prog.sat_row_count < 255 {
         true -> write_sr(prog, row),
         _ -> fail_program(prog, err_pos)
@@ -5572,7 +5810,8 @@ public machine push_sat_row(
         row: SatisfiesRow
     ) -> bool8
         requires prog.sat_row_count < 255
-        terminates? {
+        terminates?
+    {
         let next: u64 = prog.sat_row_count + 1;
         prog.sat_rows[next] = row;
         prog.sat_row_count = next;
@@ -5586,7 +5825,8 @@ public machine reset_providers(
     prov: @mutable ProviderTable,
     active_target: u8
 )
-    terminates? {
+    terminates?
+{
     let was_edge_dirty: u8 = prov.edge_dirty;
     prov.count = 0;
     prov.admitted_unsafe_mask = 0;
@@ -5606,7 +5846,8 @@ public machine reset_providers(
         prov: @mutable ProviderTable,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < 64 {
             true -> step_e(prov, index),
             _ -> {}
@@ -5618,7 +5859,8 @@ public machine reset_providers(
         index: u64
     )
         requires index < 64
-        terminates? {
+        terminates?
+    {
         prov.edge_unsafe_mask[index] = 0;
         transition {
             _ -> clear_edges(prov, index + 1)
@@ -5630,7 +5872,8 @@ public machine enable_unsafe_atom(
     prov: @mutable ProviderTable,
     boundary_bit: u8
 ) -> bool8
-    terminates? {
+    terminates?
+{
     // Reject parent `Unsafe` (bit 2) and any non-unsafe bit; only child atoms 3..=7 are admissible.
     transition boundary_bit >= BOUNDARY_BIT_RAW_MEM_READ && boundary_bit <= BOUNDARY_BIT_FOREIGN_EXEC {
         true -> admit_atom(prov, boundary_bit),
@@ -5641,7 +5884,8 @@ public machine enable_unsafe_atom(
         prov: @mutable ProviderTable,
         bit: u8
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         prov.admitted_unsafe_mask = prov.admitted_unsafe_mask | bit_u64(bit);
         true
     }
@@ -5649,7 +5893,8 @@ public machine enable_unsafe_atom(
     machine reject_atom(
         prov: @mutable ProviderTable
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         prov.ok = false;
         prov.err_code = CHK_UNSAFE_NOT_ADMITTED;
         false
@@ -5661,7 +5906,8 @@ public machine set_edge_unsafe_mask(
     edge_id: u64,
     mask: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition edge_id > 0 && edge_id < 64 {
         true -> write_em(prov, edge_id, mask & REACH_MASK_UNSAFE_CHILDREN),
         _ -> false
@@ -5673,7 +5919,8 @@ public machine set_edge_unsafe_mask(
         clean_mask: u64
     ) -> bool8
         requires edge_id < 64
-        terminates? {
+        terminates?
+    {
         prov.edge_dirty = 1;
         prov.edge_unsafe_mask[edge_id] = clean_mask;
         true
@@ -5684,7 +5931,8 @@ public machine set_wcsu_limit(
     prov: @mutable ProviderTable,
     limit_bytes: u64
 )
-    terminates? {
+    terminates?
+{
     prov.wcsu_limit_bytes = limit_bytes;
 }
 
@@ -5696,7 +5944,8 @@ public machine bind_provider(
     prov_kind: u8,
     prov_decl: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition prov.count < 63 && slot_decl > 0 && prov_decl > 0 {
         true -> write_p(prov, slot_decl, slot_arg_hash, target_id, prov_kind, prov_decl),
         _ -> fail_p(prov)
@@ -5711,7 +5960,8 @@ public machine bind_provider(
         prov_decl: u64
     ) -> bool8
         requires prov.count < 63
-        terminates? {
+        terminates?
+    {
         let next: u64 = prov.count + 1;
         prov.slot_decl[next] = slot_decl;
         prov.slot_arg_hash[next] = slot_arg_hash;
@@ -5725,7 +5975,8 @@ public machine bind_provider(
     machine fail_p(
         prov: @mutable ProviderTable
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         prov.ok = false;
         prov.err_code = CHK_BOUNDARY_UNBOUND;
         false
@@ -5736,7 +5987,8 @@ public machine bind_entry(
     prov: @mutable ProviderTable,
     entry_decl: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition entry_decl > 0 {
         true -> set_e(prov, entry_decl),
         _ -> false
@@ -5746,7 +5998,8 @@ public machine bind_entry(
         prov: @mutable ProviderTable,
         entry_decl: u64
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         prov.entry_decl = entry_decl;
         true
     }
@@ -5759,7 +6012,8 @@ public machine lookup_provider(
     slot_decl: u64,
     slot_arg_hash: u64
 ) -> ProviderLookupRes
-    terminates? {
+    terminates?
+{
     walk(prov, slot_decl, slot_arg_hash, 1, 0, 0, 0, 0)
 
     machine walk(
@@ -5772,7 +6026,8 @@ public machine lookup_provider(
         any_hit: u64,
         any_cnt: u64
     ) -> ProviderLookupRes
-        terminates? {
+        terminates?
+    {
         transition index <= prov.count && index < 64 {
             true -> step(prov, sdecl, shash, index, spec_hit, spec_cnt, any_hit, any_cnt),
             _ -> finish(prov, spec_hit, spec_cnt, any_hit, any_cnt)
@@ -5790,7 +6045,8 @@ public machine lookup_provider(
         any_cnt: u64
     ) -> ProviderLookupRes
         requires index < 64
-        terminates? {
+        terminates?
+    {
         let m_slot: bool8 = prov.slot_decl[index] == sdecl && prov.slot_arg_hash[index] == shash;
         let tid: u8 = prov.target_id[index];
         transition {
@@ -5808,7 +6064,8 @@ public machine lookup_provider(
         any_hit: u64,
         any_cnt: u64
     ) -> ProviderLookupRes
-        terminates? {
+        terminates?
+    {
         transition {
             spec_cnt > 1 -> ProviderLookupRes { found: false, ambiguous: true, prov_kind: 0, prov_decl: 0 },
             spec_cnt == 1 && spec_hit > 0 && spec_hit < 64 -> read_hit(prov, spec_hit),
@@ -5823,7 +6080,8 @@ public machine lookup_provider(
         hit: u64
     ) -> ProviderLookupRes
         requires hit < 64
-        terminates? {
+        terminates?
+    {
         ProviderLookupRes {
             found: true,
             ambiguous: false,
@@ -5841,7 +6099,8 @@ public machine collect_trait_ancestors(
     start_al: u64,
     out: @mutable TraitAncestorList
 )
-    terminates? {
+    terminates?
+{
     out.did = [0, 0, 0, 0, 0, 0, 0, 0];
     out.a_s = [0, 0, 0, 0, 0, 0, 0, 0];
     out.a_l = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -5859,7 +6118,8 @@ public machine collect_trait_ancestors(
         out: @mutable TraitAncestorList,
         head: u64
     )
-        terminates? {
+        terminates?
+    {
         transition head < out.count && head < 8 {
             true -> step(prog, out, head),
             _ -> {}
@@ -5872,7 +6132,8 @@ public machine collect_trait_ancestors(
         head: u64
     )
         requires head < 8
-        terminates? {
+        terminates?
+    {
         let tdid: u64 = out.did[head];
         let tas: u64 = out.a_s[head];
         let tal: u64 = out.a_l[head];
@@ -5892,7 +6153,8 @@ machine push_anc(
     tal: u64
 )
     requires out.count < 8
-    terminates? {
+    terminates?
+{
     let tail: u64 = out.count;
     out.did[tail] = did;
     out.count = tail + 1;
@@ -5908,7 +6170,8 @@ machine push_anc(
         a_l: u64
     )
         requires tail < 8
-        terminates? {
+        terminates?
+    {
         out.a_s[tail] = a_s;
         out.a_l[tail] = a_l;
     }
@@ -5921,7 +6184,8 @@ machine append_direct_parents(
     tal: u64,
     out: @mutable TraitAncestorList
 )
-    terminates? {
+    terminates?
+{
     transition tdid > 0 && tdid < 512 {
         true -> start_p(prog, tdid, tas, tal, out),
         _ -> {}
@@ -5935,7 +6199,8 @@ machine append_direct_parents(
         out: @mutable TraitAncestorList
     )
         requires tdid < 512
-        terminates? {
+        terminates?
+    {
         let td: Decl = prog.decls[tdid];
         walk_p(prog, td.first_req, td.req_count, tas, tal, 0, out);
     }
@@ -5949,7 +6214,8 @@ machine append_direct_parents(
         key: u64,
         out: @mutable TraitAncestorList
     )
-        terminates? {
+        terminates?
+    {
         transition key < pc && fp <= 128 && key < 128 && fp + key < 128 && out.count < 8 {
             true -> step_p(prog, fp, pc, tas, tal, key, fp + key, out),
             _ -> {}
@@ -5967,7 +6233,8 @@ machine append_direct_parents(
         out: @mutable TraitAncestorList
     )
         requires key < 128, slot < 128, out.count < 8
-        terminates? {
+        terminates?
+    {
         let tp: TraitParent = prog.trait_parents[slot];
         push_anc(out, tp.parent_trait, tp.type_args_start, tp.type_args_len, tas, tal);
         transition {
@@ -6039,14 +6306,16 @@ public machine fnv1a_span32(
     start: u64,
     length: u64
 ) -> u32
-    terminates? {
+    terminates?
+{
     (fnv1a_span(source, start, length) & 4294967295u64) as u32
 }
 
 public machine reset_stream_decl_index(
     sidx: @mutable StreamDeclIndex
 )
-    terminates? {
+    terminates?
+{
     let was: u8 = sidx.active;
     sidx.active = 0;
     sidx.count = 0;
@@ -6065,7 +6334,8 @@ public machine reset_stream_decl_index(
         sidx: @mutable StreamDeclIndex,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index < 8192 {
             true -> step_b(sidx, index),
             _ -> {}
@@ -6077,7 +6347,8 @@ public machine reset_stream_decl_index(
         index: u64
     )
         requires index < 8192
-        terminates? {
+        terminates?
+    {
         sidx.buckets[index] = 0;
         transition {
             _ -> clear_b(sidx, index + 1)
@@ -6090,7 +6361,8 @@ public machine stream_decl_begin_file(
     pkg_id: u16,
     file_path_hash: u32
 )
-    terminates? {
+    terminates?
+{
     sidx.cur_pkg_id = pkg_id;
     sidx.cur_file_hash = file_path_hash;
     sidx.cur_alias_count = 0;
@@ -6100,7 +6372,8 @@ public machine stream_alias_lookup(
     sidx: @StreamDeclIndex,
     alias_hash: u64
 ) -> u64
-    terminates? {
+    terminates?
+{
     walk(sidx, alias_hash, 0)
 
     machine walk(
@@ -6108,7 +6381,8 @@ public machine stream_alias_lookup(
         ah: u64,
         index: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition index < sidx.cur_alias_count && index < 64 {
             true -> step(sidx, ah, index),
             _ -> 0
@@ -6121,7 +6395,8 @@ public machine stream_alias_lookup(
         index: u64
     ) -> u64
         requires index < 64
-        terminates? {
+        terminates?
+    {
         transition sidx.cur_aliases[index].alias_hash == ah {
             true -> (index + 1),
             _ -> walk(sidx, ah, index + 1)
@@ -6135,7 +6410,8 @@ public machine stream_decl_record_imports(
     cur_pkg: u16,
     sidx: @mutable StreamDeclIndex
 )
-    terminates? {
+    terminates?
+{
     walk(source, prog, cur_pkg, sidx, 1)
 
     machine walk(
@@ -6145,7 +6421,8 @@ public machine stream_decl_record_imports(
         sidx: @mutable StreamDeclIndex,
         index: u64
     )
-        terminates? {
+        terminates?
+    {
         transition index <= prog.import_count && index < 128 {
             true -> step(source, prog, cur_pkg, sidx, index),
             _ -> {}
@@ -6160,7 +6437,8 @@ public machine stream_decl_record_imports(
         index: u64
     )
         requires index < 128
-        terminates? {
+        terminates?
+    {
         let imp: Import = prog.imports[index];
         let eff_s: u64 = match prog.mods.imp_eff_alias_len[index] > 0 {
             true -> prog.mods.imp_eff_alias_start[index],
@@ -6212,7 +6490,8 @@ public machine stream_decl_record_imports(
         tgt_pkg: u16
     )
         requires sidx.cur_alias_count < 64
-        terminates? {
+        terminates?
+    {
         let index: u64 = sidx.cur_alias_count;
         sidx.cur_aliases[index] = StreamAliasEntry {
             alias_hash: ah,
@@ -6229,7 +6508,8 @@ machine resolve_stream_scalar_ty(
     slice: u64,
     left_bound: u64
 ) -> u16
-    terminates? {
+    terminates?
+{
     let k_bool: [u8; 5] = "bool8";
     let k_u8: [u8; 2] = "u8";
     let k_u16: [u8; 3] = "u16";
@@ -6270,7 +6550,8 @@ machine resolve_stream_scalar_ty(
         remaining: u64
     ) -> u16
         requires second_param < source.length
-        terminates? {
+        terminates?
+    {
         let k_mut: [u8; 7] = "mutable";
         let k_wr: [u8; 5] = "write";
         let end: u64 = match remaining <= source.length - second_param {
@@ -6296,7 +6577,8 @@ machine resolve_stream_scalar_ty(
             end: u64
         ) -> u16
             requires end <= source.length
-            terminates? {
+            terminates?
+        {
             transition position < end {
                 true -> peek_m(source, position, end),
                 _ -> 8
@@ -6309,23 +6591,31 @@ machine resolve_stream_scalar_ty(
             end: u64
         ) -> u16
             requires position < end, end <= source.length
-            terminates? {
+            terminates?
+        {
             let byte: u8 = source[position];
             transition {
                 byte == 32 || byte == 9 || byte == 10 || byte == 13 -> chk_mut_after(source, position + 1, end),
-                byte == 91 ->
-                    peek_m_finish(source, position, end, byte),
+                byte == 91 -> peek_m_finish(source, position, end, byte),
                 _ -> 8
             }
 
-            machine peek_m_finish(source: @[u8], position: u64, end: u64, byte: u8) -> u16
-            requires position < end, end <= source.length
-            terminates?
-                requires byte == 91 { let outcome: u16 = match bracket_has_semi(source, position + 1, end) {
-                        true -> 8,
-                        _ -> 99
-                    };
-                outcome }
+            machine peek_m_finish(
+                source: @[u8],
+                position: u64,
+                end: u64,
+                byte: u8
+            ) -> u16
+                requires position < end, end <= source.length
+                terminates?
+                requires byte == 91
+            {
+                let outcome: u16 = match bracket_has_semi(source, position + 1, end) {
+                    true -> 8,
+                    _ -> 99
+                };
+                outcome
+            }
         }
 
         machine bracket_has_semi(
@@ -6334,7 +6624,8 @@ machine resolve_stream_scalar_ty(
             end: u64
         ) -> bool8
             requires end <= source.length
-            terminates? {
+            terminates?
+        {
             transition position < end {
                 true -> step_b(source, position, end),
                 _ -> false
@@ -6347,7 +6638,8 @@ machine resolve_stream_scalar_ty(
             end: u64
         ) -> bool8
             requires position < end, end <= source.length
-            terminates? {
+            terminates?
+        {
             let byte: u8 = source[position];
             transition {
                 byte == 59 -> true,
@@ -6363,7 +6655,8 @@ machine resolve_stream_scalar_ty(
         left_bound: u64,
         lit: @[u8]
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition left_bound == lit.length && slice <= source.length && left_bound <= source.length - slice {
             true -> walk_l(source, slice, lit, 0),
             _ -> false
@@ -6376,7 +6669,8 @@ machine resolve_stream_scalar_ty(
             index: u64
         ) -> bool8
             requires slice <= source.length, lit.length <= source.length - slice
-            terminates? {
+            terminates?
+        {
             transition index < lit.length {
                 true -> step_l(source, slice, lit, index),
                 _ -> true
@@ -6390,7 +6684,8 @@ machine resolve_stream_scalar_ty(
             index: u64
         ) -> bool8
             requires slice <= source.length, lit.length <= source.length - slice, index < lit.length
-            terminates? {
+            terminates?
+        {
             transition source[slice + index] == lit[index] {
                 true -> walk_l(source, slice, lit, index + 1),
                 _ -> false
@@ -6407,7 +6702,8 @@ public machine stream_decl_lookup(
     want_kind: u8,
     require_pub: bool8
 ) -> u64
-    terminates? {
+    terminates?
+{
     transition sidx.active != 0 && name_hash != 0 {
         true -> walk(sidx, pkg_id, file_path_hash, name_hash, want_kind, require_pub, sidx.buckets[name_hash & 8191] as u64, 0),
         _ -> 0
@@ -6423,7 +6719,8 @@ public machine stream_decl_lookup(
         current: u64,
         steps: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition current > 0 && current < 8192 && steps < 64 {
             true -> step(sidx, pkg_id, fhash, nh, wk, rpub, current, steps),
             _ -> 0
@@ -6441,7 +6738,8 @@ public machine stream_decl_lookup(
         steps: u64
     ) -> u64
         requires current < 8192, steps < 64
-        terminates? {
+        terminates?
+    {
         let entry: StreamDeclSummary = sidx.entries[current];
         let hit: bool8 = entry.name_hash == nh && entry.pkg_id == pkg_id && (fhash == 0 || entry.file_path_hash == fhash) && (wk == 0 || entry.kind == wk)
             && (!rpub || (entry.flags & FLAG_PUBLIC) != 0);
@@ -6460,7 +6758,8 @@ public machine stream_decl_record_batch(
     include_private: bool8,
     sidx: @mutable StreamDeclIndex
 )
-    terminates? {
+    terminates?
+{
     sidx.active = 1;
     walk(source, prog, pkg_id, file_path_hash, include_private, sidx, 1)
 
@@ -6473,7 +6772,8 @@ public machine stream_decl_record_batch(
         sidx: @mutable StreamDeclIndex,
         did: u64
     )
-        terminates? {
+        terminates?
+    {
         transition did <= prog.decl_count && did < 512 {
             true -> step(source, prog, pkg_id, fhash, inc_priv, sidx, did),
             _ -> {}
@@ -6490,7 +6790,8 @@ public machine stream_decl_record_batch(
         did: u64
     )
         requires did < 512
-        terminates? {
+        terminates?
+    {
         let declaration: Decl = prog.decls[did];
         let is_top: bool8 = declaration.parent_decl == 0 && declaration.file_id == 1 && declaration.kind != DECL_NONE && declaration.name_len > 0;
         let is_pub: bool8 = (declaration.flags & FLAG_PUBLIC) != 0;
@@ -6511,7 +6812,8 @@ public machine stream_decl_record_batch(
         fhash: u32,
         sidx: @mutable StreamDeclIndex
     )
-        terminates? {
+        terminates?
+    {
         let nh: u64 = fnv1a_span(source, declaration.name_start, declaration.name_len);
         let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, declaration.kind, false);
         match {
@@ -6537,7 +6839,8 @@ public machine stream_decl_record_batch(
         key: u64,
         accumulator: u16
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition key < vc && key < 64 && fv < 128 && fv + key < 128 && sidx.field_count < 16384 {
             true -> step_v(source, prog, fv, vc, sidx, key, fv + key, accumulator),
             _ -> accumulator
@@ -6554,7 +6857,8 @@ public machine stream_decl_record_batch(
             accumulator: u16
         ) -> u16
             requires key < 64, vslot < 128, sidx.field_count < 16384
-            terminates? {
+            terminates?
+        {
             let value: Variant = prog.variants[vslot];
             let vnh: u64 = match value.name_len > 0 {
                 true -> fnv1a_span(source, value.name_start, value.name_len),
@@ -6606,24 +6910,32 @@ public machine stream_decl_record_batch(
         key: u64,
         accumulator: u16
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition {
             key < mc && key < 256 && fm < 512 && fm + key < 512 && sidx.field_count < 16384 -> step_f(source, prog, fm, mc, sidx, key, fm + key, accumulator),
             key < mc && key < 256 && fm < 512 && fm + key < 512 -> record_data_fields_finish(fm, mc, sidx, key, accumulator),
             _ -> accumulator
         }
 
-        machine record_data_fields_finish(fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, key: u64, accumulator: u16) -> u16
-        terminates?
-            requires key < mc && key < 256 && fm < 512 && fm + key < 512 {
-                match sidx.overflow_count < 1000000000 {
-                    true -> {
-                        sidx.overflow_count = sidx.overflow_count + 1;
-                    },
-                    _ -> {}
-                };
-                accumulator
-            }
+        machine record_data_fields_finish(
+            fm: u64,
+            mc: u64,
+            sidx: @mutable StreamDeclIndex,
+            key: u64,
+            accumulator: u16
+        ) -> u16
+            terminates?
+            requires key < mc && key < 256 && fm < 512 && fm + key < 512
+        {
+            match sidx.overflow_count < 1000000000 {
+                true -> {
+                    sidx.overflow_count = sidx.overflow_count + 1;
+                },
+                _ -> {}
+            };
+            accumulator
+        }
 
         machine step_f(
             source: @[u8],
@@ -6636,7 +6948,8 @@ public machine stream_decl_record_batch(
             accumulator: u16
         ) -> u16
             requires key < 256, mslot < 512, sidx.field_count < 16384
-            terminates? {
+            terminates?
+        {
             let mask: Member = prog.members[mslot];
             let fnh: u64 = match mask.name_len > 0 {
                 true -> fnv1a_span(source, mask.name_start, mask.name_len),
@@ -6687,7 +7000,8 @@ public machine stream_decl_record_batch(
             tid: u64
         ) -> StreamFieldSummary
             requires tid < 256
-            terminates? {
+            terminates?
+        {
             let te: TypeEntry = prog.types[tid];
             let boff: u32 = match byte_off <= 4294967295u64 {
                 true -> (byte_off as u32),
@@ -6748,7 +7062,8 @@ public machine stream_decl_record_batch(
             boff: u32,
             te: TypeEntry
         ) -> StreamFieldSummary
-            terminates? {
+            terminates?
+        {
             let alen: u32 = match te.array_len <= 4294967295u64 {
                 true -> (te.array_len as u32),
                 _ -> 0
@@ -6787,7 +7102,8 @@ public machine stream_decl_record_batch(
             et_idx: u64
         ) -> StreamFieldSummary
             requires et_idx < 256
-            terminates? {
+            terminates?
+        {
             let ete: TypeEntry = prog.types[et_idx];
             let is_data: bool8 = (ete.kind == TYK_RECORD || ete.kind == TYK_SUM) && ete.decl_id > 0 && ete.decl_id < 512;
             let ety: u16 = match is_data {
@@ -6816,7 +7132,8 @@ public machine stream_decl_record_batch(
         machine prim_te_ty(
             te: TypeEntry
         ) -> u16
-            terminates? {
+            terminates?
+        {
             let outcome: u16 = match te.elem_ty != 0 {
                 true -> te.elem_ty,
                 _ ->
@@ -6838,7 +7155,8 @@ public machine stream_decl_record_batch(
             did: u64
         ) -> u64
             requires did < 512
-            terminates? {
+            terminates?
+        {
             let declaration: Decl = prog.decls[did];
             transition declaration.name_len > 0 {
                 true -> fnv1a_span(source, declaration.name_start, declaration.name_len),
@@ -6856,7 +7174,8 @@ public machine stream_decl_record_batch(
         key: u64,
         accumulator: u16
     ) -> u16
-        terminates? {
+        terminates?
+    {
         transition {
             key < pc && key < 64 && fp < 1024 && fp + key < 1024 && sidx.param_ty_count < 16384 ->
                 step_p(source, prog, fp, pc, sidx, key, fp + key, accumulator),
@@ -6864,17 +7183,24 @@ public machine stream_decl_record_batch(
             _ -> accumulator
         }
 
-        machine record_mach_params_finish(fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, key: u64, accumulator: u16) -> u16
-        terminates?
-            requires key < pc && key < 64 && fp < 1024 && fp + key < 1024 {
-                match sidx.overflow_count < 1000000000 {
-                    true -> {
-                        sidx.overflow_count = sidx.overflow_count + 1;
-                    },
-                    _ -> {}
-                };
-                accumulator
-            }
+        machine record_mach_params_finish(
+            fp: u64,
+            pc: u64,
+            sidx: @mutable StreamDeclIndex,
+            key: u64,
+            accumulator: u16
+        ) -> u16
+            terminates?
+            requires key < pc && key < 64 && fp < 1024 && fp + key < 1024
+        {
+            match sidx.overflow_count < 1000000000 {
+                true -> {
+                    sidx.overflow_count = sidx.overflow_count + 1;
+                },
+                _ -> {}
+            };
+            accumulator
+        }
 
         machine step_p(
             source: @[u8],
@@ -6887,7 +7213,8 @@ public machine stream_decl_record_batch(
             accumulator: u16
         ) -> u16
             requires key < 64, pslot < 1024, sidx.param_ty_count < 16384
-            terminates? {
+            terminates?
+        {
             let parameter: Param = prog.params[pslot];
             let pty_raw: u16 = match parameter.type_id > 0 && parameter.type_id < 100 {
                 true -> parameter.type_id,
@@ -6915,7 +7242,8 @@ public machine stream_decl_record_batch(
         slice: u64,
         left_bound: u64
     ) -> u64
-        terminates? {
+        terminates?
+    {
         transition left_bound > 0 && slice <= source.length && left_bound <= source.length - slice && source.length <= 1000000000 {
             true -> scan(source, slice, slice + left_bound, slice),
             _ -> 0
@@ -6928,7 +7256,8 @@ public machine stream_decl_record_batch(
             name_s: u64
         ) -> u64
             requires end <= source.length, end <= 1000000000, current <= end, name_s <= end
-            terminates? {
+            terminates?
+        {
             transition current < end {
                 true -> step_n(source, current, end, name_s),
                 _ -> finish_n(source, name_s, end)
@@ -6942,7 +7271,8 @@ public machine stream_decl_record_batch(
             name_s: u64
         ) -> u64
             requires end <= source.length, end <= 1000000000, current < end, name_s <= end
-            terminates? {
+            terminates?
+        {
             let byte: u8 = source[current];
             let nxt: u64 = current + 1;
             transition {
@@ -6959,7 +7289,8 @@ public machine stream_decl_record_batch(
             name_s: u64
         ) -> u64
             requires end <= source.length, end <= 1000000000, nxt < end, name_s <= end
-            terminates? {
+            terminates?
+        {
             transition source[nxt] == 58 {
                 true -> scan(source, nxt + 1, end, nxt + 1),
                 _ -> scan(source, nxt, end, name_s)
@@ -6971,7 +7302,8 @@ public machine stream_decl_record_batch(
             name_s: u64,
             name_e: u64
         ) -> u64
-            terminates? {
+            terminates?
+        {
             transition name_e > name_s {
                 true -> fnv1a_span(source, name_s, name_e - name_s),
                 _ -> 0
@@ -6989,7 +7321,8 @@ public machine stream_decl_record_batch(
         sidx: @mutable StreamDeclIndex
     )
         requires sidx.count < 8191
-        terminates? {
+        terminates?
+    {
         let slot: u64 = sidx.count + 1;
         let right: u64 = nh & 8191;
         let is_arr_const: bool8 = declaration.kind == DECL_CONST && declaration.alias_type_len >= 2 && declaration.alias_type_start < source.length

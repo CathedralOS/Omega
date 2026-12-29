@@ -147,13 +147,6 @@ public machine classify_extended_acl(
     |file_publication|::classify_extended_acl(acl_present, path_exists, tags, tag_count)
 }
 
-public machine resolve_confined_path(
-    root: @|host_capability|::CapabilityRoot,
-    relative_path: @[u8]
-) -> |host_capability|::ResolvedHostPath {
-    |host_capability|::resolve_confined_path(root, relative_path)
-}
-
 public machine resolve_confined_path_into(
     root_path: @[u8],
     relative_path: @[u8],
