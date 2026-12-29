@@ -1245,8 +1245,23 @@ public machine test_sort_rows_stable_past_legacy_512_cap()
     terminates?
     crashes? Trap
 {
-    // Positive twin: 540 rows (> legacy 512 hard cap, also > 256 inline fast path)
-    // sort stably in non-decreasing occurrence order preserving original tie order.
+    // Interleaved equal occurrences cross a run boundary. Only the selected
+    // slice may move and every event keeps its original order within a tie.
+    mutable mixed: [|policy|::AuthoredFormationRow; 9];
+    fill_descending_rows(@mutable mixed[..], 0u64);
+    mixed[0u64].occurrence = mixed[5u64].occurrence;
+    |admission|::sort_rows_stable(@mutable mixed[..0u64]);
+    |admission|::sort_rows_stable(@mutable mixed[..1u64]);
+    |admission|::sort_rows_stable(@mutable mixed[..8u64]);
+    check(verify_sorted_rows_stable(@mixed[..8u64], 0u64));
+    check(mixed[0u64].author_symbol_id == 8u64 && mixed[1u64].author_symbol_id == 1u64 && mixed[2u64].author_symbol_id == 6u64);
+    check(mixed[3u64].author_symbol_id == 7u64 && mixed[8u64].author_symbol_id == 9u64);
+    |admission|::sort_rows_stable(@mutable mixed[..]);
+    |admission|::sort_rows_stable(@mutable mixed[..]);
+    check(verify_sorted_rows_stable(@mixed[..], 0u64));
+    check(mixed[0u64].author_symbol_id == 8u64 && mixed[1u64].author_symbol_id == 9u64);
+
+    // A long descending sequence of equal pairs exercises both sides of the merge.
     match |dynamic_buffer|::allocate_zeroed::<|policy|::AuthoredFormationRow>(540u64) {
         |dynamic_buffer|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> {
             crash Trap;
