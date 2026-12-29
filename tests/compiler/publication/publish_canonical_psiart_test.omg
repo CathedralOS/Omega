@@ -522,8 +522,22 @@ machine check_destination(
     |helpers|::require_ok(published_view.input.struct_ops[3].op_tag == |structural|::OP_RELEASE_REFERENCE);
     |helpers|::require_ok(published_view.input.struct_ops[2].id_a == published_view.input.struct_ops[3].id_a);
     |helpers|::require_ok(published_view.input.struct_ops[4].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ);
-    // A store to another local cannot end this loan.
+    // The returned binding has no further use here. A direct store must
+    // update the original cell and cannot stand in for a referent store.
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 10, local);
+    |helpers|::publish_round_trip(@fixture, buffers);
+    mutable direct: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_all_2(direct.input.struct_op_count >= 5, direct.input.struct_ops.length >= 5);
+    |helpers|::require_all_2(direct.input.struct_ops[2].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE, direct.input.struct_ops[2].count_a == 0);
+    |helpers|::require_all_2(
+        direct.input.struct_ops[3].op_tag == |structural|::OP_PRIMITIVE_SCALAR_READ,
+        direct.input.struct_ops[3].id_a == direct.input.struct_ops[2].id_a
+    );
+    |helpers|::require_all_2(
+        direct.input.struct_ops[4].op_tag == |structural|::OP_RELEASE_REFERENCE,
+        direct.input.struct_ops[4].id_a != direct.input.struct_ops[2].id_a
+    );
+    |helpers|::set_instruction_operand_a(@mutable fixture.program, 10, |lowered_ir|::LOCAL_NONE);
     |helpers|::require_rejects(@fixture, buffers);
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 10, destination);
     |helpers|::set_instruction_opcode(@mutable fixture.program, 9, |lowered_ir|::OP_LOAD_LOCAL);
@@ -1837,6 +1851,16 @@ public machine test_shared_borrow_keeps_array_constructor_storage()
     |helpers|::set_instruction_operand_b(@mutable fixture.program, 4, |typed_table|::REF_ACCESS_MUTABLE);
     let saved_published_view: |canonical_stage07|::WorkspaceScalarSnapshot = |canonical_stage07|::snapshot_workspace(@published_view);
     |canonical_stage07|::apply_workspace_snapshot(@mutable buffers.arena, @saved_published_view);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
+    // A mutable loan can supply a shared reborrow. It must not give
+    // the callee mutable access. A write-only loan cannot supply a read.
+    |helpers|::publish_round_trip(@fixture, @mutable buffers);
+    mutable reborrow: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_all_2(reborrow.input.struct_arg_count == 1, reborrow.input.struct_args.length > 0);
+    |helpers|::require_ok(reborrow.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    |helpers|::set_instruction_type(@mutable fixture.program, 4, |helpers|::reference_type(@mutable fixture.typed, array, |typed_table|::REF_ACCESS_WRITE_ONLY));
+    |helpers|::set_instruction_operand_b(@mutable fixture.program, 4, |typed_table|::REF_ACCESS_WRITE_ONLY);
+    |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
     |helpers|::release_buffers(move buffers);
 }
@@ -4808,20 +4832,38 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     crashes? Trap
 {
     mutable fixture: |handoff|::PublicationFixture = |helpers|::open_constant_add_fixture();
-    let owner: u32 = |helpers|::declare_boundary_trait(@mutable fixture.resolved, |resolved_table|::ROOT_SYMBOL, "ProcessExit");
+    let scope: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_MODULE, |resolved_table|::ROOT_SYMBOL, "process_exit");
+    |helpers|::require_all_2(scope > 0, scope <= fixture.resolved.module_is_toolchain.length);
+    mutable revision: [u8; 32];
+    revision[0] = 1;
+    let filename: u32 = |resolved_table|::intern_name(@mutable fixture.resolved.names, "process/process_exit.omg");
+    |helpers|::require_ok(|resolved_table|::retain_file(
+        @mutable fixture.resolved,
+        |resolved_table|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |resolved_table|::FileOwner::Toolchain { revision: revision }
+        }
+    ));
+    |resolved_table|::module_is_toolchain_set(@mutable fixture.resolved, (scope - 1) as u64, true);
+    let owner: u32 = |helpers|::declare_boundary_trait(@mutable fixture.resolved, scope, "ProcessExit");
     fixture.resolved.primitives.process_exit.service = owner;
     _ = |lowered_ir|::set_service_row_count(@mutable fixture.program.reach, 0, 1);
     |helpers|::require_ok(|lowered_ir|::set_service_row_symbol(@mutable fixture.program.reach, 0, 0, owner as u64));
-    let primitive: u32 = |helpers|::declare_root_machine(@mutable fixture.resolved, "ProcessExitPrimitive");
+    let primitive: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_MACHINE, scope, "ProcessExitPrimitive");
     |helpers|::require_all_2(primitive > 0, (primitive as u64) <= fixture.typed.boundary_owner.length);
     |helpers|::require_ok((primitive as u64) <= fixture.typed.sym_types.length);
     fixture.resolved.primitives.process_exit.primitive = primitive;
     |typed_table|::boundary_owner_set(@mutable fixture.typed, (primitive - 1) as u64, owner);
+    let never: |helpers|::DeclaredRecord = |helpers|::declare_record_type(@mutable fixture, "ExitResult", |semantics|::MULTIPLICITY_UNRESTRICTED);
+    |helpers|::require_ok(never.symbol > 0);
+    |helpers|::bind_record_fields(@mutable fixture.program, never.symbol, 0, 0);
+    |lowered_ir|::set_empty_record(@mutable fixture.program, (never.symbol - 1) as u64, true);
     let first: u32 = fixture.typed.pool.args_count;
-    let signature: u32 = |helpers|::machine_type_1(@mutable fixture.typed, |typed_table|::TYPE_I32, |typed_table|::TYPE_UNIT);
+    let signature: u32 = |helpers|::machine_type_1(@mutable fixture.typed, |typed_table|::TYPE_I32, never.type_id);
     |helpers|::set_symbol_type(@mutable fixture.typed, primitive, signature);
     let prim_app: u32 = |typed_table|::retain_boundary_application(@mutable fixture.typed, primitive, 0, 0, signature, 0, 0);
-    let req_app_return_type: u32 = |typed_table|::TYPE_UNIT;
+    let req_app_return_type: u32 = never.type_id;
     let req_app: u32 = |helpers|::boundary_application(@mutable fixture.resolved, @mutable fixture.typed, owner, "exit_process", first, req_app_return_type);
     let flag: u32 = |helpers|::append_const_bool(@mutable fixture.program, 1, 1);
     let prim_block: u32 = |lowered_ir|::append_block(@mutable fixture.program);
@@ -4831,13 +4873,13 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     let prim_code: u32 = |helpers|::append_const_int(@mutable fixture.program, prim_block, |typed_table|::TYPE_I32, 10);
     |helpers|::require_all_3(prim_app > 0, req_app > 0, prim_code > 0);
     |helpers|::require_ok(|lowered_ir|::append_arg(@mutable fixture.program, prim_code));
-    _ = |lowered_ir|::append_inst(@mutable fixture.program, prim_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, prim_app, 0, 1);
+    _ = |lowered_ir|::append_inst(@mutable fixture.program, prim_block, |lowered_ir|::OP_BOUNDARY_CALL, never.type_id, prim_app, 0, 1);
     |helpers|::set_return(@mutable fixture.program, prim_block, 0);
     |lowered_ir|::begin_block_insts(@mutable fixture.program, req_block);
     let req_code: u32 = |helpers|::append_const_int(@mutable fixture.program, req_block, |typed_table|::TYPE_I32, 20);
     |helpers|::require_ok(req_code > 0);
     |helpers|::require_ok(|lowered_ir|::append_arg(@mutable fixture.program, req_code));
-    _ = |lowered_ir|::append_inst(@mutable fixture.program, req_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, req_app, 1, 1);
+    _ = |lowered_ir|::append_inst(@mutable fixture.program, req_block, |lowered_ir|::OP_BOUNDARY_CALL, never.type_id, req_app, 1, 1);
     |helpers|::set_return(@mutable fixture.program, req_block, 0);
     |helpers|::set_machine_block_count(@mutable fixture.program, 0, 3);
     let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
@@ -6795,7 +6837,18 @@ public machine test_exclusive_join_keeps_each_original_cell()
     |helpers|::require_ok(published_view.input.struct_ops[4].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
     |helpers|::require_ok(published_view.input.struct_ops[4].count_a == 0);
     |helpers|::require_ok(published_view.input.struct_ops[4].id_a == published_view.input.structural_params[0].place_id);
+    // With no use of the joined loan, a direct assignment still names
+    // the first source cell, independent of which branch reached the join.
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 12, first);
+    |helpers|::publish_round_trip(@fixture, @mutable buffers);
+    mutable direct: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_all_3(direct.input.struct_ops.length >= 5, direct.input.structural_params.length > 0, direct.input.struct_args.length > 0);
+    |helpers|::require_ok(direct.input.struct_ops[4].op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    |helpers|::require_all_2(
+        direct.input.struct_ops[4].id_a == direct.input.struct_args[0].place_id,
+        direct.input.struct_ops[4].id_a != direct.input.structural_params[0].place_id
+    );
+    |helpers|::set_instruction_operand_a(@mutable fixture.program, 12, |lowered_ir|::LOCAL_NONE);
     |helpers|::require_rejects(@fixture, @mutable buffers);
     |helpers|::set_instruction_operand_a(@mutable fixture.program, 12, binding);
     |helpers|::set_instruction_operand_b(@mutable fixture.program, 9, |typed_table|::REF_ACCESS_SHARED);
@@ -7027,6 +7080,14 @@ public machine test_terminal_arms_discard_affine_storage_after_a_shared_array_lo
     |helpers|::require_rejects(@fixture, @mutable buffers);
     |helpers|::set_instruction_operand_b(@mutable fixture.program, 8, |typed_table|::REF_ACCESS_SHARED);
     |lowered_ir|::set_block_terminator(@mutable fixture.program, false_branch, |lowered_ir|::TERM_JUMP, 0, 0, true_branch, 0);
+    // Both paths now reach the same return. Only that exit discards the array.
+    |helpers|::require_publish_ok(@fixture, @mutable buffers);
+    mutable joined: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_all_3(joined.input.cleanup_action_count == 1, joined.input.block_ext_count == 1, joined.input.block_exts.length > 0);
+    let exit_slot: u64 = joined.input.block_exts[0].block_slot as u64;
+    |helpers|::require_all_2(exit_slot < joined.input.blocks.count, exit_slot < joined.input.blocks.rows.length);
+    |helpers|::require_ok(joined.input.blocks.rows[exit_slot].exit in |scalar_body|::ScalarExit::Return);
+    |lowered_ir|::set_block_terminator(@mutable fixture.program, false_branch, |lowered_ir|::TERM_JUMP, 0, 0, 0, 0);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
     |helpers|::release_buffers(move buffers);
 }
