@@ -1,1055 +1,8 @@
-// Canonical finite sets over ordered caller-owned numeric identities.
-// Mirrors `source-rust/foundation/arena/src/normalized_set.rs` 1:1 using a
-// contiguous sorted array so union and subset checks run in O(n + m) linear
-// merges with binary-search membership and zero node pointer chasing.
+// Unbounded slice-backed canonical finite sets over ordered caller-owned
+// numeric identities. Mirrors `source-rust/foundation/arena/src/normalized_set.rs`
+// 1:1 using a contiguous sorted slice so union and subset checks run in O(n + m)
+// linear merges with binary-search membership and zero node pointer chasing.
 
-public const NORMALIZED_SET_MAX: u64 = 64u64;
-
-public data NormalizedIdentitySet {
-    len: u64;
-    items: [u64; 64];
-}
-
-public machine norm_set_init(
-    set: @mutable NormalizedIdentitySet
-) {
-    set.len = 0u64;
-}
-
-public machine norm_set_len(
-    set: @NormalizedIdentitySet
-) -> u64 {
-    set.len
-}
-
-public machine norm_set_is_empty(
-    set: @NormalizedIdentitySet
-) -> bool8 {
-    set.len == 0u64
-}
-
-// Binary search for `id` in a sorted normalized set.
-public machine norm_set_contains_id(
-    set: @NormalizedIdentitySet,
-    id: u64
-) -> bool8 {
-    let outcome: bool8 = match set.len <= NORMALIZED_SET_MAX {
-        false -> false,
-        true -> {
-            let item_count: u64 = set.len;
-            match item_count == 0u64 {
-                true -> false,
-                false -> {
-                    let first_id: u64 = set.items[0u64];
-                    match first_id == id {
-                        true -> true,
-                        false ->
-                            match first_id > id {
-                                true -> false,
-                                false -> {
-                                    let last_index: u64 = item_count - 1u64;
-                                    match last_index == 0u64 {
-                                        true -> false,
-                                        false -> {
-                                            let last_id: u64 = set.items[last_index];
-                                            match last_id == id {
-                                                true -> true,
-                                                false ->
-                                                    match last_id < id {
-                                                        true -> false,
-                                                        false ->
-                                                            match last_index > 1u64 {
-                                                                true -> bsearch(set, id, 1u64, last_index),
-                                                                false -> false
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-
-    machine bsearch(
-        set: @NormalizedIdentitySet,
-        id: u64,
-        low: u64,
-        high: u64
-    ) -> bool8
-        requires low <= high && high <= NORMALIZED_SET_MAX
-        terminates by high - low
-    {
-        transition low < high {
-            true -> bsearch_advance(set, id, low, high),
-            _ -> false
-        }
-
-        machine bsearch_advance(
-            set: @NormalizedIdentitySet,
-            id: u64,
-            low: u64,
-            high: u64
-        ) -> bool8
-            requires low <= high && high <= NORMALIZED_SET_MAX
-            terminates by high - low
-            requires low < high
-        {
-            let midpoint: u64 = low + ((high - low) / 2u64);
-            let current_id: u64 = set.items[midpoint];
-            transition current_id == id {
-                true -> true,
-                _ -> bsearch_step_2(set, id, low, high, current_id, midpoint)
-            }
-
-            machine bsearch_step_2(
-                set: @NormalizedIdentitySet,
-                id: u64,
-                low: u64,
-                high: u64,
-                current_id: u64,
-                midpoint: u64
-            ) -> bool8
-                requires low <= high && high <= NORMALIZED_SET_MAX
-                terminates by high - low
-                requires low <= midpoint && midpoint < high
-                requires current_id != id
-            {
-                transition current_id < id {
-                    true -> bsearch_step_3(set, id, low, high, current_id, midpoint),
-                    _ -> bsearch_step_4(set, id, low, high, current_id, midpoint)
-                }
-
-                machine bsearch_step_3(
-                    set: @NormalizedIdentitySet,
-                    id: u64,
-                    low: u64,
-                    high: u64,
-                    current_id: u64,
-                    midpoint: u64
-                ) -> bool8
-                    requires low <= high && high <= NORMALIZED_SET_MAX
-                    terminates by high - low
-                    requires low <= midpoint && midpoint < high
-                    requires current_id != id
-                    requires current_id < id
-                {
-                    let next_low: u64 = midpoint + 1u64;
-                    bsearch(set, id, next_low, high)
-                }
-
-                machine bsearch_step_4(
-                    set: @NormalizedIdentitySet,
-                    id: u64,
-                    low: u64,
-                    high: u64,
-                    current_id: u64,
-                    midpoint: u64
-                ) -> bool8
-                    requires low <= high && high <= NORMALIZED_SET_MAX
-                    terminates by high - low
-                    requires low <= midpoint && midpoint < high
-                    requires current_id != id
-                    requires current_id >= id
-                {
-                    bsearch(set, id, low, midpoint)
-                }
-            }
-        }
-    }
-}
-
-// Inserts `id` into `set`, keeping sorted deduplicated order.
-// Returns true if inserted (or already present), false if capacity is exhausted.
-public machine norm_set_insert(
-    set: @mutable NormalizedIdentitySet,
-    id: u64
-) -> bool8 {
-    let outcome: bool8 = match set.len <= NORMALIZED_SET_MAX {
-        false -> false,
-        true -> {
-            let item_count: u64 = set.len;
-            // O(1) monotonic append / tail-duplicate fast path.
-            match item_count == 0u64 {
-                true -> {
-                    set.items[0u64] = id;
-                    set.len = 1u64;
-                    true
-                },
-                _ -> {
-                    let last_id: u64 = set.items[item_count - 1u64];
-                    match id == last_id {
-                        true -> true,
-                        _ ->
-                            match id > last_id {
-                                true ->
-                                    match item_count < NORMALIZED_SET_MAX {
-                                        true -> {
-                                            set.items[item_count] = id;
-                                            set.len = item_count + 1u64;
-                                            true
-                                        },
-                                        _ -> false
-                                    },
-                                _ -> {
-                                    let last_index: u64 = item_count - 1u64;
-                                    let insert_position: u64 = match set.items[0u64] >= id {
-                                        true -> 0u64,
-                                        false ->
-                                            match last_index <= 1u64 {
-                                                true -> last_index,
-                                                false -> lower_bound(set, id, 1u64, last_index)
-                                            }
-                                    };
-                                    match insert_position < item_count && set.items[insert_position] == id {
-                                        true -> true,
-                                        _ ->
-                                            match item_count < NORMALIZED_SET_MAX && insert_position <= item_count {
-                                                true -> {
-                                                    shift_right(set, item_count, insert_position);
-                                                    set.items[insert_position] = id;
-                                                    set.len = item_count + 1u64;
-                                                    true
-                                                },
-                                                _ -> false
-                                            }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-
-    machine lower_bound(
-        set: @NormalizedIdentitySet,
-        id: u64,
-        low: u64,
-        high: u64
-    ) -> u64
-        requires low <= high && high <= NORMALIZED_SET_MAX
-        terminates by high - low
-    {
-        transition low < high {
-            true -> lower_bound_advance(set, id, low, high),
-            _ -> low
-        }
-
-        machine lower_bound_advance(
-            set: @NormalizedIdentitySet,
-            id: u64,
-            low: u64,
-            high: u64
-        ) -> u64
-            requires low <= high && high <= NORMALIZED_SET_MAX
-            terminates by high - low
-            requires low < high
-        {
-            let midpoint: u64 = low + ((high - low) / 2u64);
-            transition set.items[midpoint] < id {
-                true -> lower_bound_step_2(set, id, low, high, midpoint),
-                _ -> lower_bound_step_3(set, id, low, high, midpoint)
-            }
-
-            machine lower_bound_step_2(
-                set: @NormalizedIdentitySet,
-                id: u64,
-                low: u64,
-                high: u64,
-                midpoint: u64
-            ) -> u64
-                requires low <= high && high <= NORMALIZED_SET_MAX
-                terminates by high - low
-                requires low < high
-                requires low <= midpoint && midpoint < high
-            {
-                let next_low: u64 = midpoint + 1u64;
-                lower_bound(set, id, next_low, high)
-            }
-
-            machine lower_bound_step_3(
-                set: @NormalizedIdentitySet,
-                id: u64,
-                low: u64,
-                high: u64,
-                midpoint: u64
-            ) -> u64
-                requires low <= high && high <= NORMALIZED_SET_MAX
-                terminates by high - low
-                requires low < high
-                requires low <= midpoint && midpoint < high
-            {
-                lower_bound(set, id, low, midpoint)
-            }
-        }
-    }
-
-    machine shift_right(
-        set: @mutable NormalizedIdentitySet,
-        current_index: u64,
-        stop_index: u64
-    )
-        requires stop_index <= current_index && current_index < NORMALIZED_SET_MAX
-        terminates by current_index - stop_index
-    {
-        transition current_index > stop_index {
-            true -> shift_right_advance(set, current_index, stop_index),
-            _ -> {}
-        }
-
-        machine shift_right_advance(
-            set: @mutable NormalizedIdentitySet,
-            current_index: u64,
-            stop_index: u64
-        )
-            requires stop_index <= current_index && current_index < NORMALIZED_SET_MAX
-            terminates by current_index - stop_index
-            requires current_index > stop_index
-        {
-            let previous_index: u64 = current_index - 1u64;
-            set.items[current_index] = set.items[previous_index];
-            shift_right(set, previous_index, stop_index)
-        }
-    }
-}
-
-public machine norm_set_from_slice(
-    out: @mutable NormalizedIdentitySet,
-    ids: @[u64]
-) -> bool8 {
-    mutable staged: NormalizedIdentitySet;
-    norm_set_init(@mutable staged);
-    let outcome: bool8 = match insert_all(@mutable staged, ids, 0u64) {
-        false -> false,
-        true -> {
-            let staged_count: u64 = staged.len;
-            match staged_count <= NORMALIZED_SET_MAX {
-                false -> false,
-                true -> {
-                    copy_staged(@staged, out, 0u64, staged_count);
-                    out.len = staged_count;
-                    true
-                }
-            }
-        }
-    };
-    outcome
-
-    machine insert_all(
-        output: @mutable NormalizedIdentitySet,
-        identifiers: @[u64],
-        entry_index: u64
-    ) -> bool8
-        requires entry_index <= identifiers.length
-        terminates by identifiers.length - entry_index
-    {
-        transition entry_index < identifiers.length {
-            true -> insert_all_advance(output, identifiers, entry_index),
-            _ -> true
-        }
-
-        machine insert_all_advance(
-            output: @mutable NormalizedIdentitySet,
-            identifiers: @[u64],
-            entry_index: u64
-        ) -> bool8
-            requires entry_index <= identifiers.length
-            terminates by identifiers.length - entry_index
-            requires entry_index < identifiers.length
-        {
-            let selected_branch: bool8 = norm_set_insert(output, identifiers[entry_index]);
-            transition selected_branch {
-                true -> insert_all(output, identifiers, entry_index + 1u64),
-                _ -> false
-            }
-        }
-    }
-
-    machine copy_staged(
-        source: @NormalizedIdentitySet,
-        destination: @mutable NormalizedIdentitySet,
-        item_index: u64,
-        item_count: u64
-    )
-        requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
-        terminates by item_count - item_index
-    {
-        transition item_index < item_count {
-            true -> copy_staged_advance(source, destination, item_index, item_count),
-            _ -> {}
-        }
-
-        machine copy_staged_advance(
-            source: @NormalizedIdentitySet,
-            destination: @mutable NormalizedIdentitySet,
-            item_index: u64,
-            item_count: u64
-        )
-            requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
-            terminates by item_count - item_index
-            requires item_index < item_count
-        {
-            destination.items[item_index] = source.items[item_index];
-            copy_staged(source, destination, item_index + 1u64, item_count)
-        }
-    }
-}
-
-// O(n + m) two-pointer merge writing `a U b` into `out`.
-// Returns false without mutating `out` if either input length is invalid or
-// if the merged cardinality exceeds `NORMALIZED_SET_MAX`.
-public machine norm_set_union(
-    first: @NormalizedIdentitySet,
-    second: @NormalizedIdentitySet,
-    out: @mutable NormalizedIdentitySet
-) -> bool8 {
-    let outcome: bool8 = match first.len <= NORMALIZED_SET_MAX && second.len <= NORMALIZED_SET_MAX {
-        false -> false,
-        true -> {
-            let left_count: u64 = first.len;
-            let right_count: u64 = second.len;
-            match union_fits(first, left_count, second, right_count, 0u64, 0u64, 0u64) {
-                false -> false,
-                true -> {
-                    out.len = 0u64;
-                    // Empty, equal-set, and disjoint-range fast paths mirroring Rust `NormalizedIdentitySet::union`.
-                    match left_count == 0u64 {
-                        true -> drain_right(second, right_count, out, 0u64, 0u64),
-                        _ ->
-                            match right_count == 0u64 {
-                                true -> drain_left(first, left_count, second, 0u64, out, 0u64, 0u64, 0u64),
-                                _ ->
-                                    match left_count == right_count && norm_set_eq(first, second) {
-                                        true -> drain_left(first, left_count, second, 0u64, out, 0u64, 0u64, 0u64),
-                                        _ ->
-                                            match first.items[left_count - 1u64] < second.items[0u64] {
-                                                true -> drain_left(first, left_count, second, right_count, out, 0u64, 0u64, 0u64),
-                                                _ ->
-                                                    match second.items[right_count - 1u64] < first.items[0u64] {
-                                                        true -> drain_left(second, right_count, first, left_count, out, 0u64, 0u64, 0u64),
-                                                        _ -> merge(first, left_count, second, right_count, out, 0u64, 0u64, 0u64)
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-
-    machine union_fits(
-        left: @NormalizedIdentitySet,
-        left_count: u64,
-        right: @NormalizedIdentitySet,
-        right_count: u64,
-        left_index: u64,
-        right_index: u64,
-        merged_count: u64
-    ) -> bool8
-        requires left_index <= left_count
-            && left_count <= NORMALIZED_SET_MAX
-            && right_index <= right_count
-            && right_count <= NORMALIZED_SET_MAX
-            && merged_count <= NORMALIZED_SET_MAX
-        terminates by NORMALIZED_SET_MAX - merged_count
-    {
-        transition left_index < left_count && right_index < right_count {
-            true -> union_fits_advance(left, left_count, right, right_count, left_index, right_index, merged_count),
-            _ -> union_fits_finish(left_count, right_count, left_index, right_index, merged_count)
-        }
-
-        machine union_fits_advance(
-            left: @NormalizedIdentitySet,
-            left_count: u64,
-            right: @NormalizedIdentitySet,
-            right_count: u64,
-            left_index: u64,
-            right_index: u64,
-            merged_count: u64
-        ) -> bool8
-            requires left_index <= left_count
-                && left_count <= NORMALIZED_SET_MAX
-                && right_index <= right_count
-                && right_count <= NORMALIZED_SET_MAX
-                && merged_count <= NORMALIZED_SET_MAX
-            terminates by NORMALIZED_SET_MAX - merged_count
-            requires left_index < left_count && right_index < right_count
-        {
-            transition merged_count < NORMALIZED_SET_MAX {
-                false -> false,
-                true -> union_fits_step_2(left, left_count, right, right_count, left_index, right_index, merged_count)
-            }
-
-            machine union_fits_step_2(
-                left: @NormalizedIdentitySet,
-                left_count: u64,
-                right: @NormalizedIdentitySet,
-                right_count: u64,
-                left_index: u64,
-                right_index: u64,
-                merged_count: u64
-            ) -> bool8
-                requires left_index <= left_count
-                    && left_count <= NORMALIZED_SET_MAX
-                    && right_index <= right_count
-                    && right_count <= NORMALIZED_SET_MAX
-                    && merged_count <= NORMALIZED_SET_MAX
-                terminates by NORMALIZED_SET_MAX - merged_count
-                requires left_index < left_count && right_index < right_count
-                requires merged_count < NORMALIZED_SET_MAX
-            {
-                let left_value: u64 = left.items[left_index];
-                let right_value: u64 = right.items[right_index];
-                transition left_value < right_value {
-                    true -> union_fits(left, left_count, right, right_count, left_index + 1u64, right_index, merged_count + 1u64),
-                    _ -> union_fits_step_3(left, left_count, right, right_count, left_index, right_index, merged_count, right_value, left_value)
-                }
-
-                machine union_fits_step_3(
-                    left: @NormalizedIdentitySet,
-                    left_count: u64,
-                    right: @NormalizedIdentitySet,
-                    right_count: u64,
-                    left_index: u64,
-                    right_index: u64,
-                    merged_count: u64,
-                    right_value: u64,
-                    left_value: u64
-                ) -> bool8
-                    requires left_index <= left_count
-                        && left_count <= NORMALIZED_SET_MAX
-                        && right_index <= right_count
-                        && right_count <= NORMALIZED_SET_MAX
-                        && merged_count <= NORMALIZED_SET_MAX
-                    terminates by NORMALIZED_SET_MAX - merged_count
-                    requires left_index < left_count && right_index < right_count
-                    requires merged_count < NORMALIZED_SET_MAX
-                    requires left_value >= right_value
-                {
-                    transition right_value < left_value {
-                        true -> union_fits(left, left_count, right, right_count, left_index, right_index + 1u64, merged_count + 1u64),
-                        _ -> union_fits(left, left_count, right, right_count, left_index + 1u64, right_index + 1u64, merged_count + 1u64)
-                    }
-                }
-            }
-        }
-
-        machine union_fits_finish(
-            left_count: u64,
-            right_count: u64,
-            left_index: u64,
-            right_index: u64,
-            merged_count: u64
-        ) -> bool8
-            requires left_index <= left_count
-                && left_count <= NORMALIZED_SET_MAX
-                && right_index <= right_count
-                && right_count <= NORMALIZED_SET_MAX
-                && merged_count <= NORMALIZED_SET_MAX
-            terminates by NORMALIZED_SET_MAX - merged_count
-            requires !(left_index < left_count && right_index < right_count)
-        {
-            let left_remaining: u64 = left_count - left_index;
-            let right_remaining: u64 = right_count - right_index;
-            let room: u64 = NORMALIZED_SET_MAX - merged_count;
-            left_remaining <= room && right_remaining <= room - left_remaining
-        }
-    }
-
-    machine merge(
-        left: @NormalizedIdentitySet,
-        left_count: u64,
-        right: @NormalizedIdentitySet,
-        right_count: u64,
-        output: @mutable NormalizedIdentitySet,
-        left_index: u64,
-        right_index: u64,
-        output_index: u64
-    ) -> bool8
-        requires left_index <= left_count
-            && left_count <= NORMALIZED_SET_MAX
-            && right_index <= right_count
-            && right_count <= NORMALIZED_SET_MAX
-            && output_index <= NORMALIZED_SET_MAX
-        terminates by NORMALIZED_SET_MAX - output_index
-    {
-        transition left_index < left_count && right_index < right_count {
-            true -> merge_advance(left, left_count, right, right_count, output, left_index, right_index, output_index),
-            _ -> drain_left(left, left_count, right, right_count, output, left_index, right_index, output_index)
-        }
-
-        machine merge_advance(
-            left: @NormalizedIdentitySet,
-            left_count: u64,
-            right: @NormalizedIdentitySet,
-            right_count: u64,
-            output: @mutable NormalizedIdentitySet,
-            left_index: u64,
-            right_index: u64,
-            output_index: u64
-        ) -> bool8
-            requires left_index <= left_count
-                && left_count <= NORMALIZED_SET_MAX
-                && right_index <= right_count
-                && right_count <= NORMALIZED_SET_MAX
-                && output_index <= NORMALIZED_SET_MAX
-            terminates by NORMALIZED_SET_MAX - output_index
-            requires left_index < left_count && right_index < right_count
-        {
-            let left_value: u64 = left.items[left_index];
-            let right_value: u64 = right.items[right_index];
-            transition output_index < NORMALIZED_SET_MAX {
-                true -> merge_step_2(left, left_count, right, right_count, output, left_index, right_index, output_index, right_value, left_value),
-                _ -> false
-            }
-
-            machine merge_step_2(
-                left: @NormalizedIdentitySet,
-                left_count: u64,
-                right: @NormalizedIdentitySet,
-                right_count: u64,
-                output: @mutable NormalizedIdentitySet,
-                left_index: u64,
-                right_index: u64,
-                output_index: u64,
-                right_value: u64,
-                left_value: u64
-            ) -> bool8
-                requires left_index <= left_count
-                    && left_count <= NORMALIZED_SET_MAX
-                    && right_index <= right_count
-                    && right_count <= NORMALIZED_SET_MAX
-                    && output_index <= NORMALIZED_SET_MAX
-                terminates by NORMALIZED_SET_MAX - output_index
-                requires left_index < left_count && right_index < right_count
-                requires output_index < NORMALIZED_SET_MAX
-            {
-                transition left_value < right_value {
-                    true -> merge_step_3(left, left_count, right, right_count, output, left_index, right_index, output_index, right_value, left_value),
-                    _ -> merge_step_4(left, left_count, right, right_count, output, left_index, right_index, output_index, right_value, left_value)
-                }
-
-                machine merge_step_3(
-                    left: @NormalizedIdentitySet,
-                    left_count: u64,
-                    right: @NormalizedIdentitySet,
-                    right_count: u64,
-                    output: @mutable NormalizedIdentitySet,
-                    left_index: u64,
-                    right_index: u64,
-                    output_index: u64,
-                    right_value: u64,
-                    left_value: u64
-                ) -> bool8
-                    requires left_index <= left_count
-                        && left_count <= NORMALIZED_SET_MAX
-                        && right_index <= right_count
-                        && right_count <= NORMALIZED_SET_MAX
-                        && output_index <= NORMALIZED_SET_MAX
-                    terminates by NORMALIZED_SET_MAX - output_index
-                    requires left_index < left_count && right_index < right_count
-                    requires output_index < NORMALIZED_SET_MAX
-                    requires left_value < right_value
-                {
-                    output.items[output_index] = left_value;
-                    merge(left, left_count, right, right_count, output, left_index + 1u64, right_index, output_index + 1u64)
-                }
-
-                machine merge_step_4(
-                    left: @NormalizedIdentitySet,
-                    left_count: u64,
-                    right: @NormalizedIdentitySet,
-                    right_count: u64,
-                    output: @mutable NormalizedIdentitySet,
-                    left_index: u64,
-                    right_index: u64,
-                    output_index: u64,
-                    right_value: u64,
-                    left_value: u64
-                ) -> bool8
-                    requires left_index <= left_count
-                        && left_count <= NORMALIZED_SET_MAX
-                        && right_index <= right_count
-                        && right_count <= NORMALIZED_SET_MAX
-                        && output_index <= NORMALIZED_SET_MAX
-                    terminates by NORMALIZED_SET_MAX - output_index
-                    requires left_index < left_count && right_index < right_count
-                    requires output_index < NORMALIZED_SET_MAX
-                    requires left_value >= right_value
-                {
-                    transition right_value < left_value {
-                        true -> merge_step_5(left, left_count, right, right_count, output, left_index, right_index, output_index, right_value, left_value),
-                        _ -> merge_step_6(left, left_count, right, right_count, output, left_index, right_index, output_index, right_value, left_value)
-                    }
-
-                    machine merge_step_5(
-                        left: @NormalizedIdentitySet,
-                        left_count: u64,
-                        right: @NormalizedIdentitySet,
-                        right_count: u64,
-                        output: @mutable NormalizedIdentitySet,
-                        left_index: u64,
-                        right_index: u64,
-                        output_index: u64,
-                        right_value: u64,
-                        left_value: u64
-                    ) -> bool8
-                        requires left_index <= left_count
-                            && left_count <= NORMALIZED_SET_MAX
-                            && right_index <= right_count
-                            && right_count <= NORMALIZED_SET_MAX
-                            && output_index <= NORMALIZED_SET_MAX
-                        terminates by NORMALIZED_SET_MAX - output_index
-                        requires left_index < left_count && right_index < right_count
-                        requires output_index < NORMALIZED_SET_MAX
-                        requires left_value >= right_value
-                        requires right_value < left_value
-                    {
-                        output.items[output_index] = right_value;
-                        merge(left, left_count, right, right_count, output, left_index, right_index + 1u64, output_index + 1u64)
-                    }
-
-                    machine merge_step_6(
-                        left: @NormalizedIdentitySet,
-                        left_count: u64,
-                        right: @NormalizedIdentitySet,
-                        right_count: u64,
-                        output: @mutable NormalizedIdentitySet,
-                        left_index: u64,
-                        right_index: u64,
-                        output_index: u64,
-                        right_value: u64,
-                        left_value: u64
-                    ) -> bool8
-                        requires left_index <= left_count
-                            && left_count <= NORMALIZED_SET_MAX
-                            && right_index <= right_count
-                            && right_count <= NORMALIZED_SET_MAX
-                            && output_index <= NORMALIZED_SET_MAX
-                        terminates by NORMALIZED_SET_MAX - output_index
-                        requires left_index < left_count && right_index < right_count
-                        requires output_index < NORMALIZED_SET_MAX
-                        requires left_value >= right_value
-                        requires right_value >= left_value
-                    {
-                        output.items[output_index] = left_value;
-                        merge(left, left_count, right, right_count, output, left_index + 1u64, right_index + 1u64, output_index + 1u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine drain_left(
-        left: @NormalizedIdentitySet,
-        left_count: u64,
-        right: @NormalizedIdentitySet,
-        right_count: u64,
-        output: @mutable NormalizedIdentitySet,
-        left_index: u64,
-        right_index: u64,
-        output_index: u64
-    ) -> bool8
-        requires left_index <= left_count
-            && left_count <= NORMALIZED_SET_MAX
-            && right_index <= right_count
-            && right_count <= NORMALIZED_SET_MAX
-            && output_index <= NORMALIZED_SET_MAX
-        terminates by left_count - left_index
-    {
-        transition left_index < left_count {
-            true -> drain_left_advance(left, left_count, right, right_count, output, left_index, right_index, output_index),
-            _ -> drain_right(right, right_count, output, right_index, output_index)
-        }
-
-        machine drain_left_advance(
-            left: @NormalizedIdentitySet,
-            left_count: u64,
-            right: @NormalizedIdentitySet,
-            right_count: u64,
-            output: @mutable NormalizedIdentitySet,
-            left_index: u64,
-            right_index: u64,
-            output_index: u64
-        ) -> bool8
-            requires left_index <= left_count
-                && left_count <= NORMALIZED_SET_MAX
-                && right_index <= right_count
-                && right_count <= NORMALIZED_SET_MAX
-                && output_index <= NORMALIZED_SET_MAX
-            terminates by left_count - left_index
-            requires left_index < left_count
-        {
-            transition output_index < NORMALIZED_SET_MAX {
-                true -> drain_left_step_2(left, left_count, right, right_count, output, left_index, right_index, output_index),
-                _ -> false
-            }
-
-            machine drain_left_step_2(
-                left: @NormalizedIdentitySet,
-                left_count: u64,
-                right: @NormalizedIdentitySet,
-                right_count: u64,
-                output: @mutable NormalizedIdentitySet,
-                left_index: u64,
-                right_index: u64,
-                output_index: u64
-            ) -> bool8
-                requires left_index <= left_count
-                    && left_count <= NORMALIZED_SET_MAX
-                    && right_index <= right_count
-                    && right_count <= NORMALIZED_SET_MAX
-                    && output_index <= NORMALIZED_SET_MAX
-                terminates by left_count - left_index
-                requires left_index < left_count
-                requires output_index < NORMALIZED_SET_MAX
-            {
-                output.items[output_index] = left.items[left_index];
-                drain_left(left, left_count, right, right_count, output, left_index + 1u64, right_index, output_index + 1u64)
-            }
-        }
-    }
-
-    machine drain_right(
-        right: @NormalizedIdentitySet,
-        right_count: u64,
-        output: @mutable NormalizedIdentitySet,
-        right_index: u64,
-        output_index: u64
-    ) -> bool8
-        requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
-        terminates by right_count - right_index
-    {
-        transition right_index < right_count {
-            true -> drain_right_advance(right, right_count, output, right_index, output_index),
-            _ -> drain_right_finish(right_count, output, right_index, output_index)
-        }
-
-        machine drain_right_advance(
-            right: @NormalizedIdentitySet,
-            right_count: u64,
-            output: @mutable NormalizedIdentitySet,
-            right_index: u64,
-            output_index: u64
-        ) -> bool8
-            requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
-            terminates by right_count - right_index
-            requires right_index < right_count
-        {
-            transition output_index < NORMALIZED_SET_MAX {
-                true -> drain_right_step_2(right, right_count, output, right_index, output_index),
-                _ -> false
-            }
-
-            machine drain_right_step_2(
-                right: @NormalizedIdentitySet,
-                right_count: u64,
-                output: @mutable NormalizedIdentitySet,
-                right_index: u64,
-                output_index: u64
-            ) -> bool8
-                requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
-                terminates by right_count - right_index
-                requires right_index < right_count
-                requires output_index < NORMALIZED_SET_MAX
-            {
-                output.items[output_index] = right.items[right_index];
-                drain_right(right, right_count, output, right_index + 1u64, output_index + 1u64)
-            }
-        }
-
-        machine drain_right_finish(
-            right_count: u64,
-            output: @mutable NormalizedIdentitySet,
-            right_index: u64,
-            output_index: u64
-        ) -> bool8
-            requires right_index <= right_count && right_count <= NORMALIZED_SET_MAX && output_index <= NORMALIZED_SET_MAX
-            terminates by right_count - right_index
-            requires right_index >= right_count
-        {
-            output.len = output_index;
-            true
-        }
-    }
-}
-
-// O(n + m) two-pointer check whether `required` is a subset of `superset`.
-public machine norm_set_contains_subset(
-    superset: @NormalizedIdentitySet,
-    required: @NormalizedIdentitySet
-) -> bool8 {
-    let outcome: bool8 = match superset.len <= NORMALIZED_SET_MAX && required.len <= NORMALIZED_SET_MAX {
-        false -> false,
-        true -> {
-            let superset_count: u64 = superset.len;
-            let required_count: u64 = required.len;
-            match required_count == 0u64 {
-                true -> true,
-                _ ->
-                    match required_count > superset_count {
-                        true -> false,
-                        _ ->
-                            match required_count == superset_count {
-                                true -> norm_set_eq(superset, required),
-                                _ ->
-                                    match required.items[0u64] < superset.items[0u64] || required.items[required_count - 1u64] > superset.items[superset_count - 1u64] {
-                                        true -> false,
-                                        _ ->
-                                            match required_count == 1u64 {
-                                                true -> norm_set_contains_id(superset, required.items[0u64]),
-                                                _ -> scan(superset, superset_count, required, required_count, 0u64, 0u64)
-                                            }
-                                    }
-                            }
-                    }
-            }
-        }
-    };
-    outcome
-
-    machine scan(
-        superset: @NormalizedIdentitySet,
-        superset_count: u64,
-        required: @NormalizedIdentitySet,
-        required_count: u64,
-        superset_index: u64,
-        required_index: u64
-    ) -> bool8
-        requires superset_index <= superset_count
-            && superset_count <= NORMALIZED_SET_MAX
-            && required_index <= required_count
-            && required_count <= NORMALIZED_SET_MAX
-        terminates by superset_count - superset_index
-    {
-        transition required_index < required_count {
-            true -> scan_advance(superset, superset_count, required, required_count, superset_index, required_index),
-            _ -> true
-        }
-
-        machine scan_advance(
-            superset: @NormalizedIdentitySet,
-            superset_count: u64,
-            required: @NormalizedIdentitySet,
-            required_count: u64,
-            superset_index: u64,
-            required_index: u64
-        ) -> bool8
-            requires superset_index <= superset_count
-                && superset_count <= NORMALIZED_SET_MAX
-                && required_index <= required_count
-                && required_count <= NORMALIZED_SET_MAX
-            terminates by superset_count - superset_index
-            requires required_index < required_count
-        {
-            transition superset_count - superset_index >= required_count - required_index && superset_index < superset_count {
-                true -> scan_step_2(superset, superset_count, required, required_count, superset_index, required_index),
-                _ -> false
-            }
-
-            machine scan_step_2(
-                superset: @NormalizedIdentitySet,
-                superset_count: u64,
-                required: @NormalizedIdentitySet,
-                required_count: u64,
-                superset_index: u64,
-                required_index: u64
-            ) -> bool8
-                requires superset_index <= superset_count
-                    && superset_count <= NORMALIZED_SET_MAX
-                    && required_index <= required_count
-                    && required_count <= NORMALIZED_SET_MAX
-                terminates by superset_count - superset_index
-                requires required_index < required_count
-                requires superset_count - superset_index >= required_count - required_index && superset_index < superset_count
-            {
-                let superset_value: u64 = superset.items[superset_index];
-                let required_value: u64 = required.items[required_index];
-                transition superset_value == required_value {
-                    true -> scan(superset, superset_count, required, required_count, superset_index + 1u64, required_index + 1u64),
-                    _ -> scan_step_3(superset, superset_count, required, required_count, superset_index, required_index, required_value, superset_value)
-                }
-
-                machine scan_step_3(
-                    superset: @NormalizedIdentitySet,
-                    superset_count: u64,
-                    required: @NormalizedIdentitySet,
-                    required_count: u64,
-                    superset_index: u64,
-                    required_index: u64,
-                    required_value: u64,
-                    superset_value: u64
-                ) -> bool8
-                    requires superset_index <= superset_count
-                        && superset_count <= NORMALIZED_SET_MAX
-                        && required_index <= required_count
-                        && required_count <= NORMALIZED_SET_MAX
-                    terminates by superset_count - superset_index
-                    requires required_index < required_count
-                    requires superset_count - superset_index >= required_count - required_index && superset_index < superset_count
-                    requires superset_value != required_value
-                {
-                    transition superset_value < required_value {
-                        true -> scan(superset, superset_count, required, required_count, superset_index + 1u64, required_index),
-                        _ -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine norm_set_eq(
-    first: @NormalizedIdentitySet,
-    second: @NormalizedIdentitySet
-) -> bool8 {
-    transition first.len == second.len && first.len <= NORMALIZED_SET_MAX {
-        true -> cmp(first, second, first.len, 0u64),
-        _ -> false
-    }
-
-    machine cmp(
-        left: @NormalizedIdentitySet,
-        right: @NormalizedIdentitySet,
-        item_count: u64,
-        item_index: u64
-    ) -> bool8
-        requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
-        terminates by item_count - item_index
-    {
-        transition item_index < item_count {
-            true -> cmp_advance(left, right, item_count, item_index),
-            _ -> true
-        }
-
-        machine cmp_advance(
-            left: @NormalizedIdentitySet,
-            right: @NormalizedIdentitySet,
-            item_count: u64,
-            item_index: u64
-        ) -> bool8
-            requires item_index <= item_count && item_count <= NORMALIZED_SET_MAX
-            terminates by item_count - item_index
-            requires item_index < item_count
-        {
-            transition left.items[item_index] == right.items[item_index] {
-                true -> cmp(left, right, item_count, item_index + 1u64),
-                _ -> false
-            }
-        }
-    }
-}
-
-// Unbounded slice-backed sorted deduplicated identity set, lifting the 64-item
-// cap of inline `NormalizedIdentitySet`.
 public data NormalizedIdentitySetView [copy] {
     len: u64;
     cap: u64;
@@ -1064,6 +17,18 @@ public machine norm_set_view_init(
     items: @[u64]
 ) -> NormalizedIdentitySetView {
     NormalizedIdentitySetView { len: 0u64, cap: items.length }
+}
+
+public machine norm_set_view_len(
+    view: @NormalizedIdentitySetView
+) -> u64 {
+    view.len
+}
+
+public machine norm_set_view_is_empty(
+    view: @NormalizedIdentitySetView
+) -> bool8 {
+    view.len == 0u64
 }
 
 public machine norm_set_view_contains_id(
@@ -1274,6 +239,144 @@ public machine norm_set_view_insert(
     }
 }
 
+// Atomically populates `view`/`items` from an unsorted `ids` slice. Returns
+// `false` without mutating `view` or `items` if distinct IDs exceed `view.cap`.
+public machine norm_set_view_from_slice(
+    view: @mutable NormalizedIdentitySetView,
+    items: @mutable [u64],
+    ids: @[u64]
+) -> bool8 {
+    let outcome: bool8 = match view.cap <= items.length {
+        false -> false,
+        true -> {
+            let fits: bool8 = match ids.length <= view.cap {
+                true -> true,
+                false -> distinct_fits(ids, 0u64, 0u64, view.cap)
+            };
+            match fits {
+                false -> false,
+                true -> {
+                    view.len = 0u64;
+                    insert_all(view, items, ids, 0u64)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine seen_earlier(
+        ids: @[u64],
+        scan_index: u64,
+        limit_index: u64,
+        target: u64
+    ) -> bool8
+        requires scan_index <= limit_index && limit_index <= ids.length
+        terminates by limit_index - scan_index
+    {
+        transition scan_index < limit_index {
+            true -> seen_earlier_advance(ids, scan_index, limit_index, target),
+            _ -> false
+        }
+
+        machine seen_earlier_advance(
+            ids: @[u64],
+            scan_index: u64,
+            limit_index: u64,
+            target: u64
+        ) -> bool8
+            requires scan_index <= limit_index && limit_index <= ids.length
+            terminates by limit_index - scan_index
+            requires scan_index < limit_index
+        {
+            transition ids[scan_index] == target {
+                true -> true,
+                _ -> seen_earlier(ids, scan_index + 1u64, limit_index, target)
+            }
+        }
+    }
+
+    machine distinct_fits(
+        ids: @[u64],
+        item_index: u64,
+        distinct_count: u64,
+        capacity: u64
+    ) -> bool8
+        requires item_index <= ids.length && distinct_count <= capacity
+        terminates by ids.length - item_index
+    {
+        transition item_index < ids.length {
+            true -> distinct_fits_advance(ids, item_index, distinct_count, capacity),
+            _ -> true
+        }
+
+        machine distinct_fits_advance(
+            ids: @[u64],
+            item_index: u64,
+            distinct_count: u64,
+            capacity: u64
+        ) -> bool8
+            requires item_index <= ids.length && distinct_count <= capacity
+            terminates by ids.length - item_index
+            requires item_index < ids.length
+        {
+            let value: u64 = ids[item_index];
+            let duplicate: bool8 = seen_earlier(ids, 0u64, item_index, value);
+            transition duplicate {
+                true -> distinct_fits(ids, item_index + 1u64, distinct_count, capacity),
+                _ -> distinct_fits_step_2(ids, item_index, distinct_count, capacity)
+            }
+
+            machine distinct_fits_step_2(
+                ids: @[u64],
+                item_index: u64,
+                distinct_count: u64,
+                capacity: u64
+            ) -> bool8
+                requires item_index <= ids.length && distinct_count <= capacity
+                terminates by ids.length - item_index
+                requires item_index < ids.length
+            {
+                transition distinct_count < capacity {
+                    true -> distinct_fits(ids, item_index + 1u64, distinct_count + 1u64, capacity),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine insert_all(
+        view: @mutable NormalizedIdentitySetView,
+        items: @mutable [u64],
+        ids: @[u64],
+        item_index: u64
+    ) -> bool8
+        requires item_index <= ids.length
+        terminates by ids.length - item_index
+    {
+        transition item_index < ids.length {
+            true -> insert_all_advance(view, items, ids, item_index),
+            _ -> true
+        }
+
+        machine insert_all_advance(
+            view: @mutable NormalizedIdentitySetView,
+            items: @mutable [u64],
+            ids: @[u64],
+            item_index: u64
+        ) -> bool8
+            requires item_index <= ids.length
+            terminates by ids.length - item_index
+            requires item_index < ids.length
+        {
+            let inserted: bool8 = norm_set_view_insert(view, items, ids[item_index]);
+            transition inserted {
+                true -> insert_all(view, items, ids, item_index + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine norm_set_view_grow(
     view: @mutable NormalizedIdentitySetView,
     old_items: @[u64],
@@ -1315,6 +418,167 @@ public machine norm_set_view_grow(
         {
             destination[item_index] = source[item_index];
             copy_items(source, destination, item_index + 1u64, item_count)
+        }
+    }
+}
+
+// Linear O(n + m) subset test (`required <= superset`) with O(1) endpoint check
+// and O(log n) singleton fast path.
+public machine norm_set_view_contains_subset(
+    superset_view: @NormalizedIdentitySetView,
+    superset_items: @[u64],
+    required_view: @NormalizedIdentitySetView,
+    required_items: @[u64]
+) -> bool8 {
+    let outcome: bool8 = match superset_view.len <= superset_view.cap && superset_view.len <= superset_items.length && required_view.len <= required_view.cap
+            && required_view.len <= required_items.length {
+        false -> false,
+        true -> {
+            let superset_count: u64 = superset_view.len;
+            let required_count: u64 = required_view.len;
+            match required_count == 0u64 {
+                true -> true,
+                _ ->
+                    match required_count > superset_count {
+                        true -> false,
+                        _ ->
+                            match required_count == 1u64 {
+                                true -> norm_set_view_contains_id(superset_view, superset_items, required_items[0u64]),
+                                _ ->
+                                    match required_items[0u64] < superset_items[0u64] || required_items[required_count - 1u64] > superset_items[superset_count - 1u64] {
+                                        true -> false,
+                                        _ -> scan(superset_items, superset_count, required_items, required_count, 0u64, 0u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        superset: @[u64],
+        superset_count: u64,
+        required: @[u64],
+        required_count: u64,
+        superset_index: u64,
+        required_index: u64
+    ) -> bool8
+        requires superset_index <= superset_count && superset_count <= superset.length
+        requires required_index <= required_count && required_count <= required.length
+        terminates by superset_count - superset_index
+    {
+        transition required_index < required_count {
+            false -> true,
+            true -> scan_advance(superset, superset_count, required, required_count, superset_index, required_index)
+        }
+
+        machine scan_advance(
+            superset: @[u64],
+            superset_count: u64,
+            required: @[u64],
+            required_count: u64,
+            superset_index: u64,
+            required_index: u64
+        ) -> bool8
+            requires superset_index <= superset_count && superset_count <= superset.length
+            requires required_index <= required_count && required_count <= required.length
+            terminates by superset_count - superset_index
+            requires required_index < required_count
+        {
+            transition superset_index < superset_count {
+                false -> false,
+                true -> scan_step_2(superset, superset_count, required, required_count, superset_index, required_index)
+            }
+
+            machine scan_step_2(
+                superset: @[u64],
+                superset_count: u64,
+                required: @[u64],
+                required_count: u64,
+                superset_index: u64,
+                required_index: u64
+            ) -> bool8
+                requires superset_index <= superset_count && superset_count <= superset.length
+                requires required_index <= required_count && required_count <= required.length
+                terminates by superset_count - superset_index
+                requires required_index < required_count
+                requires superset_index < superset_count
+            {
+                let superset_value: u64 = superset[superset_index];
+                let required_value: u64 = required[required_index];
+                transition superset_value == required_value {
+                    true -> scan(superset, superset_count, required, required_count, superset_index + 1u64, required_index + 1u64),
+                    _ -> scan_step_3(superset, superset_count, required, required_count, superset_index, required_index, superset_value, required_value)
+                }
+
+                machine scan_step_3(
+                    superset: @[u64],
+                    superset_count: u64,
+                    required: @[u64],
+                    required_count: u64,
+                    superset_index: u64,
+                    required_index: u64,
+                    superset_value: u64,
+                    required_value: u64
+                ) -> bool8
+                    requires superset_index <= superset_count && superset_count <= superset.length
+                    requires required_index <= required_count && required_count <= required.length
+                    terminates by superset_count - superset_index
+                    requires required_index < required_count
+                    requires superset_index < superset_count
+                    requires superset_value != required_value
+                {
+                    transition superset_value < required_value {
+                        true -> scan(superset, superset_count, required, required_count, superset_index + 1u64, required_index),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine norm_set_view_eq(
+    left_view: @NormalizedIdentitySetView,
+    left_items: @[u64],
+    right_view: @NormalizedIdentitySetView,
+    right_items: @[u64]
+) -> bool8 {
+    transition left_view.len == right_view.len && left_view.len <= left_view.cap && left_view.len <= left_items.length && right_view.len <= right_view.cap
+            && right_view.len <= right_items.length {
+        true -> compare_items(left_items, right_items, left_view.len, 0u64),
+        _ -> false
+    }
+
+    machine compare_items(
+        left: @[u64],
+        right: @[u64],
+        item_count: u64,
+        item_index: u64
+    ) -> bool8
+        requires item_index <= item_count && item_count <= left.length && item_count <= right.length
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true -> compare_items_advance(left, right, item_count, item_index),
+            _ -> true
+        }
+
+        machine compare_items_advance(
+            left: @[u64],
+            right: @[u64],
+            item_count: u64,
+            item_index: u64
+        ) -> bool8
+            requires item_index <= item_count && item_count <= left.length && item_count <= right.length
+            terminates by item_count - item_index
+            requires item_index < item_count
+        {
+            transition left[item_index] == right[item_index] {
+                true -> compare_items(left, right, item_count, item_index + 1u64),
+                _ -> false
+            }
         }
     }
 }

@@ -2720,4 +2720,219 @@ public machine test_rvv_loop_detector_positive_and_negative()
         @mutable body_definitions[..],
         @mutable loops[..]
     ).loop_count == 0u64);
+
+    // 0-cap positive + negative twin: 10-block linear body chain (> legacy 8-block
+    // RVV_MAX_BODY_CHAIN) succeeds when caller provides >= 10 body_blocks_scratch
+    // slots, and fails closed cleanly when caller scratch is undersized (8 slots).
+    let long_chain_blocks: [|vdet|::RvRvvCfgBlock; 13] = [
+        // Entry(0) -> Header(1)
+        ok_blocks[0u64],
+        // Header(1): cond(100) ? Body0(2) : Exit(12)
+        |vdet|::RvRvvCfgBlock {
+            block_id: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64,
+            terminator_kind: |vdet|::RVV_TERM_CONDITIONAL,
+            condition_value_id: 100u64,
+            when_true_target: 2u64,
+            when_true_trivial: true,
+            when_false_target: 12u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        // Body blocks 2..10 jump linearly: 2->3->4->5->6->7->8->9->10->11->Header(1)
+        |vdet|::RvRvvCfgBlock {
+            block_id: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 3u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 3u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 4u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 4u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 5u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 5u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 6u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 6u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 7u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 7u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 8u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 8u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 9u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 9u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 10u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 10u64,
+            inst_start: 1u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 11u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 11u64,
+            inst_start: 2u64,
+            inst_len: 1u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 1u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 12u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_EXIT,
+            condition_value_id: 0u64,
+            when_true_target: 0u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        }
+    ];
+    mutable long_preds: [|vdet|::RvRvvPredCount; 16];
+    mutable long_body_ids: [u64; 16];
+    let det_long: |vdet|::RvRvvDetectResult = |vdet|::rv_rvv_detect_loops(
+        @long_chain_blocks[..],
+        @ok_instructions[..],
+        @empty_cases[0u64..0u64],
+        0u64,
+        @mutable long_preds[..],
+        @mutable long_body_ids[..],
+        @mutable body_definitions[..],
+        @mutable loops[..]
+    );
+    require_true(det_long.status == |vdet|::RVV_DETECT_OK && det_long.loop_count == 1u64 && loops[0u64].body_block_count == 10u64);
+    // Negative twin: undersized 8-slot body_ids scratch fails closed cleanly.
+    let det_short_scratch: |vdet|::RvRvvDetectResult = |vdet|::rv_rvv_detect_loops(
+        @long_chain_blocks[..],
+        @ok_instructions[..],
+        @empty_cases[0u64..0u64],
+        0u64,
+        @mutable long_preds[..],
+        @mutable body_ids[..],
+        @mutable body_definitions[..],
+        @mutable loops[..]
+    );
+    require_true(det_short_scratch.status == |vdet|::RVV_DETECT_OK && det_short_scratch.loop_count == 0u64);
 }

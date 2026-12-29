@@ -17,9 +17,6 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const DEFAULT_GIT_TIMEOUT_MS: u64 = 120000u64;
-public const SPAWN_MAX_ARG_COUNT: u64 = 127u64;
-public const SPAWN_MAX_ENV_COUNT: u64 = 64u64;
-public const SPAWN_MAX_ARG_BYTES: u64 = 24000u64;
 
 public data CommandResult [linear] {
     spawned: bool8;
@@ -1199,6 +1196,215 @@ machine spawn_resolved(
     }
 }
 
+public machine build_console_arg_views<'list>(
+    source_list: @'list |text_list|::TextList
+) -> [@'list [u8]; 127]
+    reaches none
+{
+    [
+        |text_list|::text_list_at(source_list, 0u64),
+        |text_list|::text_list_at(source_list, 1u64),
+        |text_list|::text_list_at(source_list, 2u64),
+        |text_list|::text_list_at(source_list, 3u64),
+        |text_list|::text_list_at(source_list, 4u64),
+        |text_list|::text_list_at(source_list, 5u64),
+        |text_list|::text_list_at(source_list, 6u64),
+        |text_list|::text_list_at(source_list, 7u64),
+        |text_list|::text_list_at(source_list, 8u64),
+        |text_list|::text_list_at(source_list, 9u64),
+        |text_list|::text_list_at(source_list, 10u64),
+        |text_list|::text_list_at(source_list, 11u64),
+        |text_list|::text_list_at(source_list, 12u64),
+        |text_list|::text_list_at(source_list, 13u64),
+        |text_list|::text_list_at(source_list, 14u64),
+        |text_list|::text_list_at(source_list, 15u64),
+        |text_list|::text_list_at(source_list, 16u64),
+        |text_list|::text_list_at(source_list, 17u64),
+        |text_list|::text_list_at(source_list, 18u64),
+        |text_list|::text_list_at(source_list, 19u64),
+        |text_list|::text_list_at(source_list, 20u64),
+        |text_list|::text_list_at(source_list, 21u64),
+        |text_list|::text_list_at(source_list, 22u64),
+        |text_list|::text_list_at(source_list, 23u64),
+        |text_list|::text_list_at(source_list, 24u64),
+        |text_list|::text_list_at(source_list, 25u64),
+        |text_list|::text_list_at(source_list, 26u64),
+        |text_list|::text_list_at(source_list, 27u64),
+        |text_list|::text_list_at(source_list, 28u64),
+        |text_list|::text_list_at(source_list, 29u64),
+        |text_list|::text_list_at(source_list, 30u64),
+        |text_list|::text_list_at(source_list, 31u64),
+        |text_list|::text_list_at(source_list, 32u64),
+        |text_list|::text_list_at(source_list, 33u64),
+        |text_list|::text_list_at(source_list, 34u64),
+        |text_list|::text_list_at(source_list, 35u64),
+        |text_list|::text_list_at(source_list, 36u64),
+        |text_list|::text_list_at(source_list, 37u64),
+        |text_list|::text_list_at(source_list, 38u64),
+        |text_list|::text_list_at(source_list, 39u64),
+        |text_list|::text_list_at(source_list, 40u64),
+        |text_list|::text_list_at(source_list, 41u64),
+        |text_list|::text_list_at(source_list, 42u64),
+        |text_list|::text_list_at(source_list, 43u64),
+        |text_list|::text_list_at(source_list, 44u64),
+        |text_list|::text_list_at(source_list, 45u64),
+        |text_list|::text_list_at(source_list, 46u64),
+        |text_list|::text_list_at(source_list, 47u64),
+        |text_list|::text_list_at(source_list, 48u64),
+        |text_list|::text_list_at(source_list, 49u64),
+        |text_list|::text_list_at(source_list, 50u64),
+        |text_list|::text_list_at(source_list, 51u64),
+        |text_list|::text_list_at(source_list, 52u64),
+        |text_list|::text_list_at(source_list, 53u64),
+        |text_list|::text_list_at(source_list, 54u64),
+        |text_list|::text_list_at(source_list, 55u64),
+        |text_list|::text_list_at(source_list, 56u64),
+        |text_list|::text_list_at(source_list, 57u64),
+        |text_list|::text_list_at(source_list, 58u64),
+        |text_list|::text_list_at(source_list, 59u64),
+        |text_list|::text_list_at(source_list, 60u64),
+        |text_list|::text_list_at(source_list, 61u64),
+        |text_list|::text_list_at(source_list, 62u64),
+        |text_list|::text_list_at(source_list, 63u64),
+        |text_list|::text_list_at(source_list, 64u64),
+        |text_list|::text_list_at(source_list, 65u64),
+        |text_list|::text_list_at(source_list, 66u64),
+        |text_list|::text_list_at(source_list, 67u64),
+        |text_list|::text_list_at(source_list, 68u64),
+        |text_list|::text_list_at(source_list, 69u64),
+        |text_list|::text_list_at(source_list, 70u64),
+        |text_list|::text_list_at(source_list, 71u64),
+        |text_list|::text_list_at(source_list, 72u64),
+        |text_list|::text_list_at(source_list, 73u64),
+        |text_list|::text_list_at(source_list, 74u64),
+        |text_list|::text_list_at(source_list, 75u64),
+        |text_list|::text_list_at(source_list, 76u64),
+        |text_list|::text_list_at(source_list, 77u64),
+        |text_list|::text_list_at(source_list, 78u64),
+        |text_list|::text_list_at(source_list, 79u64),
+        |text_list|::text_list_at(source_list, 80u64),
+        |text_list|::text_list_at(source_list, 81u64),
+        |text_list|::text_list_at(source_list, 82u64),
+        |text_list|::text_list_at(source_list, 83u64),
+        |text_list|::text_list_at(source_list, 84u64),
+        |text_list|::text_list_at(source_list, 85u64),
+        |text_list|::text_list_at(source_list, 86u64),
+        |text_list|::text_list_at(source_list, 87u64),
+        |text_list|::text_list_at(source_list, 88u64),
+        |text_list|::text_list_at(source_list, 89u64),
+        |text_list|::text_list_at(source_list, 90u64),
+        |text_list|::text_list_at(source_list, 91u64),
+        |text_list|::text_list_at(source_list, 92u64),
+        |text_list|::text_list_at(source_list, 93u64),
+        |text_list|::text_list_at(source_list, 94u64),
+        |text_list|::text_list_at(source_list, 95u64),
+        |text_list|::text_list_at(source_list, 96u64),
+        |text_list|::text_list_at(source_list, 97u64),
+        |text_list|::text_list_at(source_list, 98u64),
+        |text_list|::text_list_at(source_list, 99u64),
+        |text_list|::text_list_at(source_list, 100u64),
+        |text_list|::text_list_at(source_list, 101u64),
+        |text_list|::text_list_at(source_list, 102u64),
+        |text_list|::text_list_at(source_list, 103u64),
+        |text_list|::text_list_at(source_list, 104u64),
+        |text_list|::text_list_at(source_list, 105u64),
+        |text_list|::text_list_at(source_list, 106u64),
+        |text_list|::text_list_at(source_list, 107u64),
+        |text_list|::text_list_at(source_list, 108u64),
+        |text_list|::text_list_at(source_list, 109u64),
+        |text_list|::text_list_at(source_list, 110u64),
+        |text_list|::text_list_at(source_list, 111u64),
+        |text_list|::text_list_at(source_list, 112u64),
+        |text_list|::text_list_at(source_list, 113u64),
+        |text_list|::text_list_at(source_list, 114u64),
+        |text_list|::text_list_at(source_list, 115u64),
+        |text_list|::text_list_at(source_list, 116u64),
+        |text_list|::text_list_at(source_list, 117u64),
+        |text_list|::text_list_at(source_list, 118u64),
+        |text_list|::text_list_at(source_list, 119u64),
+        |text_list|::text_list_at(source_list, 120u64),
+        |text_list|::text_list_at(source_list, 121u64),
+        |text_list|::text_list_at(source_list, 122u64),
+        |text_list|::text_list_at(source_list, 123u64),
+        |text_list|::text_list_at(source_list, 124u64),
+        |text_list|::text_list_at(source_list, 125u64),
+        |text_list|::text_list_at(source_list, 126u64)
+    ]
+}
+
+public machine build_console_env_views<'list>(
+    source_list: @'list |text_list|::TextList
+) -> [@'list [u8]; 64]
+    reaches none
+{
+    [
+        |text_list|::text_list_at(source_list, 0u64),
+        |text_list|::text_list_at(source_list, 1u64),
+        |text_list|::text_list_at(source_list, 2u64),
+        |text_list|::text_list_at(source_list, 3u64),
+        |text_list|::text_list_at(source_list, 4u64),
+        |text_list|::text_list_at(source_list, 5u64),
+        |text_list|::text_list_at(source_list, 6u64),
+        |text_list|::text_list_at(source_list, 7u64),
+        |text_list|::text_list_at(source_list, 8u64),
+        |text_list|::text_list_at(source_list, 9u64),
+        |text_list|::text_list_at(source_list, 10u64),
+        |text_list|::text_list_at(source_list, 11u64),
+        |text_list|::text_list_at(source_list, 12u64),
+        |text_list|::text_list_at(source_list, 13u64),
+        |text_list|::text_list_at(source_list, 14u64),
+        |text_list|::text_list_at(source_list, 15u64),
+        |text_list|::text_list_at(source_list, 16u64),
+        |text_list|::text_list_at(source_list, 17u64),
+        |text_list|::text_list_at(source_list, 18u64),
+        |text_list|::text_list_at(source_list, 19u64),
+        |text_list|::text_list_at(source_list, 20u64),
+        |text_list|::text_list_at(source_list, 21u64),
+        |text_list|::text_list_at(source_list, 22u64),
+        |text_list|::text_list_at(source_list, 23u64),
+        |text_list|::text_list_at(source_list, 24u64),
+        |text_list|::text_list_at(source_list, 25u64),
+        |text_list|::text_list_at(source_list, 26u64),
+        |text_list|::text_list_at(source_list, 27u64),
+        |text_list|::text_list_at(source_list, 28u64),
+        |text_list|::text_list_at(source_list, 29u64),
+        |text_list|::text_list_at(source_list, 30u64),
+        |text_list|::text_list_at(source_list, 31u64),
+        |text_list|::text_list_at(source_list, 32u64),
+        |text_list|::text_list_at(source_list, 33u64),
+        |text_list|::text_list_at(source_list, 34u64),
+        |text_list|::text_list_at(source_list, 35u64),
+        |text_list|::text_list_at(source_list, 36u64),
+        |text_list|::text_list_at(source_list, 37u64),
+        |text_list|::text_list_at(source_list, 38u64),
+        |text_list|::text_list_at(source_list, 39u64),
+        |text_list|::text_list_at(source_list, 40u64),
+        |text_list|::text_list_at(source_list, 41u64),
+        |text_list|::text_list_at(source_list, 42u64),
+        |text_list|::text_list_at(source_list, 43u64),
+        |text_list|::text_list_at(source_list, 44u64),
+        |text_list|::text_list_at(source_list, 45u64),
+        |text_list|::text_list_at(source_list, 46u64),
+        |text_list|::text_list_at(source_list, 47u64),
+        |text_list|::text_list_at(source_list, 48u64),
+        |text_list|::text_list_at(source_list, 49u64),
+        |text_list|::text_list_at(source_list, 50u64),
+        |text_list|::text_list_at(source_list, 51u64),
+        |text_list|::text_list_at(source_list, 52u64),
+        |text_list|::text_list_at(source_list, 53u64),
+        |text_list|::text_list_at(source_list, 54u64),
+        |text_list|::text_list_at(source_list, 55u64),
+        |text_list|::text_list_at(source_list, 56u64),
+        |text_list|::text_list_at(source_list, 57u64),
+        |text_list|::text_list_at(source_list, 58u64),
+        |text_list|::text_list_at(source_list, 59u64),
+        |text_list|::text_list_at(source_list, 60u64),
+        |text_list|::text_list_at(source_list, 61u64),
+        |text_list|::text_list_at(source_list, 62u64),
+        |text_list|::text_list_at(source_list, 63u64)
+    ]
+}
+
 public machine spawn_from_text_lists(
     executable: @[u8],
     arguments: @|text_list|::TextList,
@@ -1246,227 +1452,6 @@ public machine spawn_from_text_lists(
         ]
     }
 
-    machine build_wide_arg_views<'list>(
-        source_list: @'list |text_list|::TextList
-    ) -> [@'list [u8]; 127]
-        reaches none
-    {
-        let block0: [@'list [u8]; 16] = extract_16_text_views(source_list, 0u64);
-        let block1: [@'list [u8]; 16] = extract_16_text_views(source_list, 16u64);
-        let block2: [@'list [u8]; 16] = extract_16_text_views(source_list, 32u64);
-        let block3: [@'list [u8]; 16] = extract_16_text_views(source_list, 48u64);
-        let block4: [@'list [u8]; 16] = extract_16_text_views(source_list, 64u64);
-        let block5: [@'list [u8]; 16] = extract_16_text_views(source_list, 80u64);
-        let block6: [@'list [u8]; 16] = extract_16_text_views(source_list, 96u64);
-        let block7: [@'list [u8]; 16] = extract_16_text_views(source_list, 112u64);
-        [
-            block0[0],
-            block0[1],
-            block0[2],
-            block0[3],
-            block0[4],
-            block0[5],
-            block0[6],
-            block0[7],
-            block0[8],
-            block0[9],
-            block0[10],
-            block0[11],
-            block0[12],
-            block0[13],
-            block0[14],
-            block0[15],
-            block1[0],
-            block1[1],
-            block1[2],
-            block1[3],
-            block1[4],
-            block1[5],
-            block1[6],
-            block1[7],
-            block1[8],
-            block1[9],
-            block1[10],
-            block1[11],
-            block1[12],
-            block1[13],
-            block1[14],
-            block1[15],
-            block2[0],
-            block2[1],
-            block2[2],
-            block2[3],
-            block2[4],
-            block2[5],
-            block2[6],
-            block2[7],
-            block2[8],
-            block2[9],
-            block2[10],
-            block2[11],
-            block2[12],
-            block2[13],
-            block2[14],
-            block2[15],
-            block3[0],
-            block3[1],
-            block3[2],
-            block3[3],
-            block3[4],
-            block3[5],
-            block3[6],
-            block3[7],
-            block3[8],
-            block3[9],
-            block3[10],
-            block3[11],
-            block3[12],
-            block3[13],
-            block3[14],
-            block3[15],
-            block4[0],
-            block4[1],
-            block4[2],
-            block4[3],
-            block4[4],
-            block4[5],
-            block4[6],
-            block4[7],
-            block4[8],
-            block4[9],
-            block4[10],
-            block4[11],
-            block4[12],
-            block4[13],
-            block4[14],
-            block4[15],
-            block5[0],
-            block5[1],
-            block5[2],
-            block5[3],
-            block5[4],
-            block5[5],
-            block5[6],
-            block5[7],
-            block5[8],
-            block5[9],
-            block5[10],
-            block5[11],
-            block5[12],
-            block5[13],
-            block5[14],
-            block5[15],
-            block6[0],
-            block6[1],
-            block6[2],
-            block6[3],
-            block6[4],
-            block6[5],
-            block6[6],
-            block6[7],
-            block6[8],
-            block6[9],
-            block6[10],
-            block6[11],
-            block6[12],
-            block6[13],
-            block6[14],
-            block6[15],
-            block7[0],
-            block7[1],
-            block7[2],
-            block7[3],
-            block7[4],
-            block7[5],
-            block7[6],
-            block7[7],
-            block7[8],
-            block7[9],
-            block7[10],
-            block7[11],
-            block7[12],
-            block7[13],
-            block7[14]
-        ]
-    }
-
-    machine build_wide_env_views<'list>(
-        source_list: @'list |text_list|::TextList
-    ) -> [@'list [u8]; 64]
-        reaches none
-    {
-        let block0: [@'list [u8]; 16] = extract_16_text_views(source_list, 0u64);
-        let block1: [@'list [u8]; 16] = extract_16_text_views(source_list, 16u64);
-        let block2: [@'list [u8]; 16] = extract_16_text_views(source_list, 32u64);
-        let block3: [@'list [u8]; 16] = extract_16_text_views(source_list, 48u64);
-        [
-            block0[0],
-            block0[1],
-            block0[2],
-            block0[3],
-            block0[4],
-            block0[5],
-            block0[6],
-            block0[7],
-            block0[8],
-            block0[9],
-            block0[10],
-            block0[11],
-            block0[12],
-            block0[13],
-            block0[14],
-            block0[15],
-            block1[0],
-            block1[1],
-            block1[2],
-            block1[3],
-            block1[4],
-            block1[5],
-            block1[6],
-            block1[7],
-            block1[8],
-            block1[9],
-            block1[10],
-            block1[11],
-            block1[12],
-            block1[13],
-            block1[14],
-            block1[15],
-            block2[0],
-            block2[1],
-            block2[2],
-            block2[3],
-            block2[4],
-            block2[5],
-            block2[6],
-            block2[7],
-            block2[8],
-            block2[9],
-            block2[10],
-            block2[11],
-            block2[12],
-            block2[13],
-            block2[14],
-            block2[15],
-            block3[0],
-            block3[1],
-            block3[2],
-            block3[3],
-            block3[4],
-            block3[5],
-            block3[6],
-            block3[7],
-            block3[8],
-            block3[9],
-            block3[10],
-            block3[11],
-            block3[12],
-            block3[13],
-            block3[14],
-            block3[15]
-        ]
-    }
-
     machine spawn_small_16(
         executable_path: @[u8],
         arg_list: @|text_list|::TextList,
@@ -1504,8 +1489,8 @@ public machine spawn_from_text_lists(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let arg_views: [@[u8]; 127] = build_wide_arg_views(arg_list);
-        let env_views: [@[u8]; 64] = build_wide_env_views(env_list);
+        let arg_views: [@[u8]; 127] = build_console_arg_views(arg_list);
+        let env_views: [@[u8]; 64] = build_console_env_views(env_list);
         blocks? spawn_resolved(executable_path, @arg_views[0..arg_len], working_dir, @env_views[0..env_len], stdio_config, cpu_limit)
     }
 }
@@ -1554,8 +1539,7 @@ machine capture_spawned_child(
     let start_instant: |time|::Instant = |time|::instant_now();
     mutable stdout_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
     mutable stderr_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(1024u64);
-    mutable stdout_scratch: [u8; 4096];
-    mutable stderr_scratch: [u8; 4096];
+    mutable pipe_scratch: [u8; 4096];
     let stdout_open: bool8 = |console_process|::pipe_reader_is_open(@stdout);
     let stderr_open: bool8 = |console_process|::pipe_reader_is_open(@stderr);
     mutable status_flags: [bool8; 4] = [false, false, false, false];
@@ -1573,8 +1557,7 @@ machine capture_spawned_child(
         stderr_open,
         @mutable stdout_buffer,
         @mutable stderr_buffer,
-        @mutable stdout_scratch,
-        @mutable stderr_scratch,
+        @mutable pipe_scratch,
         start_instant,
         timeout_milliseconds,
         @mutable status_flags,
@@ -1800,8 +1783,7 @@ machine capture_spawned_child(
         stderr_open: bool8,
         stdout_buffer: @mutable |byte_buffer|::ByteBuffer,
         stderr_buffer: @mutable |byte_buffer|::ByteBuffer,
-        stdout_scratch: @mutable [u8; 4096],
-        stderr_scratch: @mutable [u8; 4096],
+        pipe_scratch: @mutable [u8; 4096],
         start_instant: |time|::Instant,
         timeout_ms: u64,
         status_flags: @mutable [bool8; 4],
@@ -1816,9 +1798,9 @@ machine capture_spawned_child(
     {
         let active_writer: |console_process|::PipeWriter = blocks? step_pump_stdin(move stdin_writer, input_bytes, stdin_cursor, status_flags[0]);
         mutable out_flags: [bool8; 2] = [stdout_open, false];
-        blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, stdout_scratch, status_flags[0], @mutable out_flags);
+        blocks? drain_pipe(stdout_reader, stdout_open, stdout_buffer, pipe_scratch, status_flags[0], @mutable out_flags);
         mutable err_flags: [bool8; 2] = [stderr_open, false];
-        blocks? drain_pipe(stderr_reader, stderr_open, stderr_buffer, stderr_scratch, status_flags[0], @mutable err_flags);
+        blocks? drain_pipe(stderr_reader, stderr_open, stderr_buffer, pipe_scratch, status_flags[0], @mutable err_flags);
         let next_stdout_open: bool8 = out_flags[0];
         let next_stderr_open: bool8 = err_flags[0];
         let made_progress: bool8 = out_flags[1] || err_flags[1];
@@ -1856,8 +1838,7 @@ machine capture_spawned_child(
                     next_stderr_open,
                     stdout_buffer,
                     stderr_buffer,
-                    stdout_scratch,
-                    stderr_scratch,
+                    pipe_scratch,
                     start_instant,
                     timeout_ms,
                     status_flags,
@@ -2014,8 +1995,7 @@ public machine run_captured_text_lists(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let total_arg_bytes: u64 = measure_text_list_bytes(arguments, 0u64, arg_count, 0u64);
-    let exceeds_limits: bool8 = arg_count > SPAWN_MAX_ARG_COUNT || env_count > SPAWN_MAX_ENV_COUNT || total_arg_bytes > SPAWN_MAX_ARG_BYTES;
+    let exceeds_limits: bool8 = arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV;
     transition exceeds_limits {
         true -> failed_process_capture(|console_process|::ProcessErrorKind::InvalidInput),
         false ->
@@ -2030,27 +2010,6 @@ public machine run_captured_text_lists(
                 wall_timeout_ms,
                 cpu_seconds
             )
-    }
-
-    machine measure_text_list_bytes(
-        source_list: @|text_list|::TextList,
-        entry_index: u64,
-        total_count: u64,
-        accumulated: u64
-    ) -> u64
-        requires entry_index <= total_count
-        terminates by total_count - entry_index
-        reaches none
-    {
-        let finished: bool8 = entry_index >= total_count || accumulated > SPAWN_MAX_ARG_BYTES;
-        let next_accumulated: u64 = match finished {
-            true -> accumulated,
-            false -> accumulated +| |text_list|::text_list_at(source_list, entry_index).length +| 1u64
-        };
-        transition finished {
-            true -> accumulated,
-            false -> measure_text_list_bytes(source_list, entry_index + 1u64, total_count, next_accumulated)
-        }
     }
 
     machine launch_captured_lists(

@@ -22,7 +22,6 @@ use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
 
 public const ARGV_BUDGET: u64 = 24000u64;
-const MAX_SPAWN_ARGS: u64 = 127u64;
 
 public data ChunkBatchBounds [copy] {
     valid: bool8;
@@ -74,142 +73,6 @@ data TargetDepth [copy] {
     component_count: u64;
 }
 
-machine text_list_to_arg_array<'view>(
-    items: @'view |text_list|::TextList
-) -> [@'view [u8]; 127]
-    reaches none
-{
-    [
-        |text_list|::text_list_at(items, 0u64),
-        |text_list|::text_list_at(items, 1u64),
-        |text_list|::text_list_at(items, 2u64),
-        |text_list|::text_list_at(items, 3u64),
-        |text_list|::text_list_at(items, 4u64),
-        |text_list|::text_list_at(items, 5u64),
-        |text_list|::text_list_at(items, 6u64),
-        |text_list|::text_list_at(items, 7u64),
-        |text_list|::text_list_at(items, 8u64),
-        |text_list|::text_list_at(items, 9u64),
-        |text_list|::text_list_at(items, 10u64),
-        |text_list|::text_list_at(items, 11u64),
-        |text_list|::text_list_at(items, 12u64),
-        |text_list|::text_list_at(items, 13u64),
-        |text_list|::text_list_at(items, 14u64),
-        |text_list|::text_list_at(items, 15u64),
-        |text_list|::text_list_at(items, 16u64),
-        |text_list|::text_list_at(items, 17u64),
-        |text_list|::text_list_at(items, 18u64),
-        |text_list|::text_list_at(items, 19u64),
-        |text_list|::text_list_at(items, 20u64),
-        |text_list|::text_list_at(items, 21u64),
-        |text_list|::text_list_at(items, 22u64),
-        |text_list|::text_list_at(items, 23u64),
-        |text_list|::text_list_at(items, 24u64),
-        |text_list|::text_list_at(items, 25u64),
-        |text_list|::text_list_at(items, 26u64),
-        |text_list|::text_list_at(items, 27u64),
-        |text_list|::text_list_at(items, 28u64),
-        |text_list|::text_list_at(items, 29u64),
-        |text_list|::text_list_at(items, 30u64),
-        |text_list|::text_list_at(items, 31u64),
-        |text_list|::text_list_at(items, 32u64),
-        |text_list|::text_list_at(items, 33u64),
-        |text_list|::text_list_at(items, 34u64),
-        |text_list|::text_list_at(items, 35u64),
-        |text_list|::text_list_at(items, 36u64),
-        |text_list|::text_list_at(items, 37u64),
-        |text_list|::text_list_at(items, 38u64),
-        |text_list|::text_list_at(items, 39u64),
-        |text_list|::text_list_at(items, 40u64),
-        |text_list|::text_list_at(items, 41u64),
-        |text_list|::text_list_at(items, 42u64),
-        |text_list|::text_list_at(items, 43u64),
-        |text_list|::text_list_at(items, 44u64),
-        |text_list|::text_list_at(items, 45u64),
-        |text_list|::text_list_at(items, 46u64),
-        |text_list|::text_list_at(items, 47u64),
-        |text_list|::text_list_at(items, 48u64),
-        |text_list|::text_list_at(items, 49u64),
-        |text_list|::text_list_at(items, 50u64),
-        |text_list|::text_list_at(items, 51u64),
-        |text_list|::text_list_at(items, 52u64),
-        |text_list|::text_list_at(items, 53u64),
-        |text_list|::text_list_at(items, 54u64),
-        |text_list|::text_list_at(items, 55u64),
-        |text_list|::text_list_at(items, 56u64),
-        |text_list|::text_list_at(items, 57u64),
-        |text_list|::text_list_at(items, 58u64),
-        |text_list|::text_list_at(items, 59u64),
-        |text_list|::text_list_at(items, 60u64),
-        |text_list|::text_list_at(items, 61u64),
-        |text_list|::text_list_at(items, 62u64),
-        |text_list|::text_list_at(items, 63u64),
-        |text_list|::text_list_at(items, 64u64),
-        |text_list|::text_list_at(items, 65u64),
-        |text_list|::text_list_at(items, 66u64),
-        |text_list|::text_list_at(items, 67u64),
-        |text_list|::text_list_at(items, 68u64),
-        |text_list|::text_list_at(items, 69u64),
-        |text_list|::text_list_at(items, 70u64),
-        |text_list|::text_list_at(items, 71u64),
-        |text_list|::text_list_at(items, 72u64),
-        |text_list|::text_list_at(items, 73u64),
-        |text_list|::text_list_at(items, 74u64),
-        |text_list|::text_list_at(items, 75u64),
-        |text_list|::text_list_at(items, 76u64),
-        |text_list|::text_list_at(items, 77u64),
-        |text_list|::text_list_at(items, 78u64),
-        |text_list|::text_list_at(items, 79u64),
-        |text_list|::text_list_at(items, 80u64),
-        |text_list|::text_list_at(items, 81u64),
-        |text_list|::text_list_at(items, 82u64),
-        |text_list|::text_list_at(items, 83u64),
-        |text_list|::text_list_at(items, 84u64),
-        |text_list|::text_list_at(items, 85u64),
-        |text_list|::text_list_at(items, 86u64),
-        |text_list|::text_list_at(items, 87u64),
-        |text_list|::text_list_at(items, 88u64),
-        |text_list|::text_list_at(items, 89u64),
-        |text_list|::text_list_at(items, 90u64),
-        |text_list|::text_list_at(items, 91u64),
-        |text_list|::text_list_at(items, 92u64),
-        |text_list|::text_list_at(items, 93u64),
-        |text_list|::text_list_at(items, 94u64),
-        |text_list|::text_list_at(items, 95u64),
-        |text_list|::text_list_at(items, 96u64),
-        |text_list|::text_list_at(items, 97u64),
-        |text_list|::text_list_at(items, 98u64),
-        |text_list|::text_list_at(items, 99u64),
-        |text_list|::text_list_at(items, 100u64),
-        |text_list|::text_list_at(items, 101u64),
-        |text_list|::text_list_at(items, 102u64),
-        |text_list|::text_list_at(items, 103u64),
-        |text_list|::text_list_at(items, 104u64),
-        |text_list|::text_list_at(items, 105u64),
-        |text_list|::text_list_at(items, 106u64),
-        |text_list|::text_list_at(items, 107u64),
-        |text_list|::text_list_at(items, 108u64),
-        |text_list|::text_list_at(items, 109u64),
-        |text_list|::text_list_at(items, 110u64),
-        |text_list|::text_list_at(items, 111u64),
-        |text_list|::text_list_at(items, 112u64),
-        |text_list|::text_list_at(items, 113u64),
-        |text_list|::text_list_at(items, 114u64),
-        |text_list|::text_list_at(items, 115u64),
-        |text_list|::text_list_at(items, 116u64),
-        |text_list|::text_list_at(items, 117u64),
-        |text_list|::text_list_at(items, 118u64),
-        |text_list|::text_list_at(items, 119u64),
-        |text_list|::text_list_at(items, 120u64),
-        |text_list|::text_list_at(items, 121u64),
-        |text_list|::text_list_at(items, 122u64),
-        |text_list|::text_list_at(items, 123u64),
-        |text_list|::text_list_at(items, 124u64),
-        |text_list|::text_list_at(items, 125u64),
-        |text_list|::text_list_at(items, 126u64)
-    ]
-}
-
 public machine validate_chunk_arg_utf8_no_nul(
     argument: @[u8]
 ) -> bool8
@@ -226,7 +89,7 @@ public machine compute_chunk_batch_bounds(
     reaches none
 {
     let lane_count: u64 = |byte_buffer|::max_u64(lanes, 1u64);
-    let prefix_valid: bool8 = prefix.length > 0u64 && prefix.length <= MAX_SPAWN_ARGS && all_args_valid(prefix, 0u64);
+    let prefix_valid: bool8 = prefix.length > 0u64 && prefix.length <= |console_process|::CONSOLE_MAX_ARGS && all_args_valid(prefix, 0u64);
     let prefix_bytes: u64 = sum_arg_bytes(prefix, 0u64, 0u64);
     let outcome: ChunkBatchBounds = match !prefix_valid || prefix_bytes > ARGV_BUDGET {
         true -> ChunkBatchBounds {
@@ -390,10 +253,10 @@ public machine compute_chunk_batch_bounds(
             false -> {
                 let path: @[u8] = file_list[file_index];
                 let cost: u64 = path.length +| 1u64;
-                match !validate_chunk_arg_utf8_no_nul(path) || prefix_bytes +| cost > ARGV_BUDGET || prefix_count +| 1u64 > MAX_SPAWN_ARGS {
+                match !validate_chunk_arg_utf8_no_nul(path) || prefix_bytes +| cost > ARGV_BUDGET || prefix_count +| 1u64 > |console_process|::CONSOLE_MAX_ARGS {
                     true -> {},
                     false -> {
-                        let must_flush: bool8 = current_args > prefix_count && (current_bytes +| cost > ARGV_BUDGET || current_args +| 1u64 > MAX_SPAWN_ARGS);
+                        let must_flush: bool8 = current_args > prefix_count && (current_bytes +| cost > ARGV_BUDGET || current_args +| 1u64 > |console_process|::CONSOLE_MAX_ARGS);
                         next_chunks = match must_flush {
                             true -> chunks +| 1u64,
                             false -> chunks
@@ -1362,7 +1225,7 @@ machine run_full_workspace(
             false -> 2u64
         };
         let passthrough_count: u64 = |text_list|::text_list_count(passthrough);
-        let max_passthrough: u64 = MAX_SPAWN_ARGS - base_prefix - 1u64;
+        let max_passthrough: u64 = |console_process|::CONSOLE_MAX_ARGS - base_prefix - 1u64;
         let prefix_count: u64 = base_prefix +| passthrough_count;
         let check_bytes: u64 = match check_mode {
             true -> 8u64,
@@ -1370,7 +1233,7 @@ machine run_full_workspace(
         };
         let base_bytes: u64 = 18u64 +| edition.length +| 1u64 +| check_bytes;
         let prefix_bytes: u64 = base_bytes +| sum_text_list_arg_bytes(passthrough, 0u64, passthrough_count, 0u64);
-        let outcome: u64 = match passthrough_count > max_passthrough || prefix_bytes > ARGV_BUDGET || prefix_count >= MAX_SPAWN_ARGS {
+        let outcome: u64 = match passthrough_count > max_passthrough || prefix_bytes > ARGV_BUDGET || prefix_count >= |console_process|::CONSOLE_MAX_ARGS {
             true -> {
                 |stderr|::ErrorConsole::write_line("fmt: passthrough arguments exceed OS argument limit");
                 1u64
@@ -1531,7 +1394,7 @@ machine run_full_workspace(
                 false -> {
                     let file_path: @[u8] = |text_list|::text_list_at(files, file_index);
                     let cost: u64 = file_path.length +| 1u64;
-                    let valid_file: bool8 = validate_chunk_arg_utf8_no_nul(file_path) && prefix_bytes +| cost <= ARGV_BUDGET && prefix_count +| 1u64 <= MAX_SPAWN_ARGS;
+                    let valid_file: bool8 = validate_chunk_arg_utf8_no_nul(file_path) && prefix_bytes +| cost <= ARGV_BUDGET && prefix_count +| 1u64 <= |console_process|::CONSOLE_MAX_ARGS;
                     match !valid_file {
                         true -> {
                             |stderr|::ErrorConsole::write("fmt: oversized or invalid path argument: ");
@@ -1539,7 +1402,7 @@ machine run_full_workspace(
                             next_failures = failures +| 1u64;
                         },
                         false -> {
-                            let must_flush: bool8 = chunk_file_count > 0u64 && (chunk_bytes +| cost > ARGV_BUDGET || prefix_count +| chunk_file_count >= MAX_SPAWN_ARGS);
+                            let must_flush: bool8 = chunk_file_count > 0u64 && (chunk_bytes +| cost > ARGV_BUDGET || prefix_count +| chunk_file_count >= |console_process|::CONSOLE_MAX_ARGS);
                             match must_flush {
                                 true -> {
                                     |text_list|::text_list_append(chunk_blobs, |byte_buffer|::buffer_as_bytes(current_blob));
@@ -1813,7 +1676,7 @@ machine run_full_workspace(
                 crashes? Abort
                 reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch
             {
-                let arg_slices: [@[u8]; 127] = text_list_to_arg_array(args_list);
+                let arg_slices: [@[u8]; 127] = |process|::build_console_arg_views(args_list);
                 let active_args: @[@[u8]] = @arg_slices[0..arg_count];
                 match verbose_flag {
                     true -> print_rustfmt_verbose(active_args),
@@ -2907,7 +2770,7 @@ machine run_changed_check(
                 crashes? Abort
                 reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
             {
-                let arg_slices: [@[u8]; 127] = text_list_to_arg_array(args_list);
+                let arg_slices: [@[u8]; 127] = |process|::build_console_arg_views(args_list);
                 let active_args: @[@[u8]] = @arg_slices[0..arg_count];
                 match verbose_flag {
                     true -> print_rustfmt_verbose(active_args),

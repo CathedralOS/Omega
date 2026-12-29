@@ -99,7 +99,7 @@ public machine read_whole_file(
                                     _ -> FileReadOutcome::Failed { kind: kind }
                                 },
                             |filesystem|::OpenResult::Ok { file } -> {
-                                mutable read_scratch: [u8; 16384];
+                                mutable read_scratch: [u8; 4096];
                                 blocks? drain_chunks(file, |byte_buffer|::buffer_create(initial_capacity), @mutable read_scratch)
                             }
                         }
@@ -112,14 +112,14 @@ public machine read_whole_file(
     machine drain_chunks(
         handle: |filesystem|::File,
         accumulated: |byte_buffer|::ByteBuffer,
-        scratch: @mutable [u8; 16384]
+        scratch: @mutable [u8; 4096]
     ) -> FileReadOutcome
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead
         crashes? Abort
     {
-        let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::read(handle, @mutable scratch[..], 16384u64) {
+        let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::read(handle, @mutable scratch[..], 4096u64) {
             |filesystem|::IoResult::Error { kind } ->
                 match kind {
                     |filesystem|::ErrorKind::Interrupted -> blocks? drain_chunks(handle, move accumulated, scratch),
@@ -136,7 +136,7 @@ public machine read_whole_file(
                         FileReadOutcome::Ok { contents: move accumulated }
                     },
                     false -> {
-                        let clamped: u64 = |byte_buffer|::min_u64(count, 16384u64);
+                        let clamped: u64 = |byte_buffer|::min_u64(count, 4096u64);
                         blocks? drain_chunks(handle, |byte_buffer|::buffer_push_bytes(move accumulated, @scratch[0..clamped]), scratch)
                     }
                 }

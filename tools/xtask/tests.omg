@@ -14,6 +14,7 @@ use worktree/claims.omg;
 use worktree/codex_run.omg;
 use worktree/provenance.omg;
 use worktree/worktree.omg;
+use {system}/console_process/console_process.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/json_codec.omg;
@@ -225,7 +226,7 @@ public machine test_cli_args_capacity_above_64()
     let ok_oob: bool8 = |byte_buffer|::bytes_equal(|text_list|::text_list_at(@args, 200u64), "");
     |text_list|::text_list_release(move args);
     require_true(ok_count && ok_0 && ok_64 && ok_65 && ok_119 && ok_oob);
-    require_true(|process|::SPAWN_MAX_ARG_COUNT >= 127u64);
+    require_true(|console_process|::CONSOLE_MAX_ARGS >= 127u64);
     require_true(|byte_buffer|::bytes_compare("alpha", "beta") < 0i32);
     require_true(|byte_buffer|::bytes_compare("same", "same") == 0i32);
 
