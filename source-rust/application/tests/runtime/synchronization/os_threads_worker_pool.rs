@@ -843,7 +843,7 @@ fn linear_synchronization_primitives() {
     let report = compile(&source.replacen(release, &discard, 1), false);
     assert!(report.contains("a linear value is still held"), "{report}");
     let dismantle = format!("{erase} let |synchronization|::Guard {{ seal, .. }} = move raw;
-        transition move seal {{ |synchronization|::ReleaseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }}");
+        match move seal {{ |synchronization|::ReleaseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }};");
     let report = compile(&source.replacen(release, &dismantle, 1), false);
     assert!(
         report.contains("ReleaseSeal") && report.contains("not public"),
@@ -858,11 +858,152 @@ fn linear_synchronization_primitives() {
     let report = compile(&source.replacen(close_rx_line, &discard_rx, 1), false);
     assert!(report.contains("a linear value is still held"), "{report}");
     let dismantle_rx = format!(
-        "{erase_rx} let |synchronization|::ChannelReceiver {{ seal, .. }} = move raw_rx;\n        transition move seal {{ |synchronization|::ReceiverCloseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }}\n    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::ReceiverCloseOutcome::<u64>::Empty;"
+        "{erase_rx} let |synchronization|::ChannelReceiver {{ seal, .. }} = move raw_rx;\n        match move seal {{ |synchronization|::ReceiverCloseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }};\n    let closed_empty: |synchronization|::ReceiverCloseOutcome<u64> = |synchronization|::ReceiverCloseOutcome::<u64>::Empty;"
     );
     let report = compile(&source.replacen(close_rx_line, &dismantle_rx, 1), false);
     assert!(
         report.contains("ReceiverCloseSeal") && report.contains("not public"),
         "{report}"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn reference_end_installation_expands_unmatched_sum_disposal_and_rejects_linear_debt() {
+    let valid_source = r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Counter {
+    value: u64;
+}
+
+data Handle<'storage> access |layout|::DroppedBy<|reflect|::callable(drop_handle)> {
+    counter: @'storage mutable Counter;
+}
+
+machine drop_handle<'storage>(handle: Handle<'storage>) reaches none {
+    let Handle { counter } = move handle;
+    counter.value = counter.value +% 1u64;
+}
+
+data MaybeHandle<'storage> {
+    case Held(handle: Handle<'storage>);
+    case Empty;
+}
+
+machine make_maybe<'storage>(
+    flag: bool8,
+    counter: @'storage mutable Counter
+) -> MaybeHandle<'storage> reaches none {
+    transition flag {
+        true -> MaybeHandle::Held { handle: Handle { counter: counter } },
+        false -> MaybeHandle::Empty,
+    }
+}
+
+machine touch_borrowed(counter: @mutable Counter) reaches none {
+    counter.value = counter.value +% 10u64;
+}
+
+machine exercise<'storage>(flag: bool8, drops: @'storage mutable Counter) -> u64
+    reaches none
+    ensures result >= 0u64 {
+    mutable local_cell: Counter = Counter { value: 1u64 };
+    let local_borrow: @mutable Counter = @mutable local_cell;
+    let maybe: MaybeHandle<'storage> = make_maybe(flag, drops);
+    touch_borrowed(local_borrow);
+    // `local_borrow` requires `ReleaseReference` installation before `local_cell`
+    // is read, while `maybe` is an unmatched sum whose active case must be
+    // expanded on the return edge so `drop_handle` runs only for `Held`.
+    local_cell.value
+}
+
+public machine main() crashes? Trap {
+    mutable drops: Counter = Counter { value: 0u64 };
+    let first: u64 = exercise(true, @mutable drops);
+    let second: u64 = exercise(false, @mutable drops);
+    transition first == 11u64 && second == 11u64 && drops.value == 1u64 {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage("unmatched-sum-ref-ends", &[("main.omg", valid_source)]);
+    let build_output = run_isolated_omega(
+        scratch.path(),
+        &[
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            "out",
+            "main.omg",
+        ],
+    );
+    let (built, build_report) = project::status(&build_output);
+    assert!(
+        built,
+        "valid unmatched sum with reference end failed:
+{build_report}"
+    );
+    project::assert_native_returns(
+        &scratch.path().join("out/omega-program"),
+        "unmatched sum with reference end",
+    );
+    let psi_output = run_isolated_omega(
+        scratch.path(),
+        &["run", "--target", "linux_x86_64", "main.omg"],
+    );
+    let (psi_ok, psi_report) = project::status(&psi_output);
+    assert!(
+        psi_ok,
+        "Psi run failed:
+{psi_report}"
+    );
+
+    // Negative twin: a linear payload inside the same unmatched sum must fail
+    // closed with a linear-unconsumed violation rather than MissingActiveCase.
+    let linear_source = r#"data Counter {
+    value: u64;
+}
+
+data Debt [linear] {}
+
+data Seal {
+    case Active(debt: Debt);
+    case Empty;
+}
+
+machine make_seal(flag: bool8) -> Seal reaches none {
+    transition flag {
+        true -> Seal::Active { debt: Debt {} },
+        false -> Seal::Empty,
+    }
+}
+
+machine touch_borrowed(counter: @mutable Counter) reaches none {
+    counter.value = counter.value +% 10u64;
+}
+
+machine exercise_linear(flag: bool8) -> u64 reaches none {
+    mutable local_cell: Counter = Counter { value: 1u64 };
+    let local_borrow: @mutable Counter = @mutable local_cell;
+    let seal: Seal = make_seal(flag);
+    touch_borrowed(local_borrow);
+    local_cell.value
+}
+
+public machine main() reaches none {
+    let _result: u64 = exercise_linear(true);
+}
+"#;
+    project::write(scratch.path(), &[("main.omg", linear_source)]);
+    project::assert_check_refused_without_ice(
+        scratch.path(),
+        &["--check", "main.omg"],
+        &["a linear value is still held"],
+        "unmatched linear sum with reference end",
     );
 }

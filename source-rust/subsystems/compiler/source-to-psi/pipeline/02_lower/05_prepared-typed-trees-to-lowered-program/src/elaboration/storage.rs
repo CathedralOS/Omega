@@ -120,21 +120,24 @@ fn finish_storage_inner(
         },
     )?;
     elaboration.data_requires_origins = data_requires_origins;
-    let (carried, ends_dirty) = references::ends::install(
+    let (carried, ends_dirty, ends_sum_dirty) = references::ends::install(
         module,
         &elaboration.nominal_calls,
         tables,
         sources,
         further,
         carried,
-        &[],
-        &[],
-        if has_finished {
-            references::ends::ReferenceEndScope::Only(&unfinished_machine_ids)
-        } else {
-            references::ends::ReferenceEndScope::All
+        references::ends::ReferenceEndPass {
+            case_cleanup: &case_cleanup,
+            local_only_dirty: &[],
+            summary_changed_dirty: &[],
+            scope: if has_finished {
+                references::ends::ReferenceEndScope::Only(&unfinished_machine_ids)
+            } else {
+                references::ends::ReferenceEndScope::All
+            },
+            parallel,
         },
-        parallel,
     )?;
     if module.machines.len() >= 256 {
         worker_budget::purge_phase_memory();
@@ -164,7 +167,7 @@ fn finish_storage_inner(
     // callers in `ModuleSummaries`.
     let mut dirty = lower::machine_order::DirtySlots {
         local_only: ends_dirty.into(),
-        summary_changed: std::sync::Arc::from([]),
+        summary_changed: ends_sum_dirty.into(),
     };
     // Installing edge cleanup actions (`DiscardRoot`, `RetireHome`,
     // `InvokeOwned`) kills the discarded carriers in `descriptor_results`
@@ -682,34 +685,43 @@ fn finish_storage_inner(
         // local edge definitions in the edited machine; `InvokeOwned` cleanup
         // actions, displaced stores, and unmatched-sum expansions can affect
         // callers as well, so re-scan their reverse-caller closure too.
-        let (next_carried, follow_up_ends_dirty) = references::ends::install(
+        let (next_carried, follow_up_ends_dirty, follow_up_sum_dirty) = references::ends::install(
             module,
             &elaboration.nominal_calls,
             tables,
             sources,
             further,
             carried,
-            &dirty.local_only,
-            &dirty.summary_changed,
-            references::ends::ReferenceEndScope::Affected {
-                local_only: &rosters_changed_machines,
-                summary_changed: &summary_changed_machines,
+            references::ends::ReferenceEndPass {
+                case_cleanup: &case_cleanup,
+                local_only_dirty: &dirty.local_only,
+                summary_changed_dirty: &dirty.summary_changed,
+                scope: references::ends::ReferenceEndScope::Affected {
+                    local_only: &rosters_changed_machines,
+                    summary_changed: &summary_changed_machines,
+                },
+                parallel,
             },
-            parallel,
         )?;
         carried = next_carried;
         dirty.clear();
-        if follow_up_ends_dirty.is_empty() {
+        if follow_up_ends_dirty.is_empty() && follow_up_sum_dirty.is_empty() {
             break;
         }
         // Compute which machines remain settled before clearing inline claims.
         // `follow_up_ends_dirty` only inserted local `ReleaseReference` ops on
         // already-dead descriptors and changed no caller-visible summaries, so
         // only the edited machines themselves need re-walking (whereas
-        // `summary_changed_machines` also invalidates dependent callers).
+        // `summary_changed_machines` and `follow_up_sum_dirty` also invalidate
+        // dependent callers).
         let mut local_invalidated = arena::IdSet::new();
         let mut summary_invalidated = arena::IdSet::new();
         for machine in summary_changed_machines.drain(..) {
+            local_invalidated.insert(machine);
+            summary_invalidated.insert(machine);
+        }
+        for &slot in &follow_up_sum_dirty {
+            let machine = module.machines[slot].id;
             local_invalidated.insert(machine);
             summary_invalidated.insert(machine);
         }
@@ -730,6 +742,9 @@ fn finish_storage_inner(
             }
         }
         for &slot in &follow_up_ends_dirty {
+            claims_installed[slot] = false;
+        }
+        for &slot in &follow_up_sum_dirty {
             claims_installed[slot] = false;
         }
         claims_touching_walk.retain(|&slot| {
@@ -755,7 +770,7 @@ fn finish_storage_inner(
         drop(summary_invalidated);
         dirty = lower::machine_order::DirtySlots {
             local_only: follow_up_ends_dirty.into(),
-            summary_changed: std::sync::Arc::from([]),
+            summary_changed: follow_up_sum_dirty.into(),
         };
     }
     drop(settled);

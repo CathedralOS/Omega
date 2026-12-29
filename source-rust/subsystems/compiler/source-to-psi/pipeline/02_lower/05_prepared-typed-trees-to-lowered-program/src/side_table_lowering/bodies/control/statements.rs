@@ -1463,31 +1463,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         (guard, target)
                                     }
                                     Some(MatchPattern::Value(pattern_expr)) => {
-                                        let domain_cond =
-                                            if let ExpressionNode::Name { members, .. } = self
-                                                .context
-                                                .syntax
-                                                .expressions
-                                                .expression(pattern_expr)
-                                            {
-                                                let path: Vec<&str> = self
-                                                    .context
-                                                    .syntax
-                                                    .expressions
-                                                    .identifier_path_members(*members)
-                                                    .iter()
-                                                    .map(|ident| ident.as_str(self.context.syntax))
-                                                    .collect();
-                                                let joined = path.join("::");
-                                                self.lower_domain_membership_predicate(
-                                                    subject_expr.clone(),
-                                                    &joined,
-                                                    arena::HandleSpan::empty(),
-                                                    arm_origin,
-                                                )?
-                                            } else {
-                                                None
-                                            };
+                                        let domain_cond = self
+                                            .lower_domain_value_pattern_predicate(
+                                                &subject_expr,
+                                                pattern_expr,
+                                                arm_origin,
+                                            )?;
                                         let base_cond = match domain_cond {
                                             Some(pred) => pred,
                                             None => {
@@ -1705,11 +1686,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // wildcard alone needs a binding to evaluate the subject once.
                     let tested_once = dispatch.arms.split_first().is_some_and(|(first, rest)| {
                         matches!(first.patterns.as_ref(), [pat]
-                            if !pat.capture.is_valid() && matches!(pat.pattern, MatchPattern::Value(_)))
+                        if !pat.capture.is_valid()
+                            && matches!(
+                                pat.pattern,
+                                MatchPattern::Value(pattern_expr)
+                                    if !self.is_domain_value_pattern(pattern_expr)
+                            ))
                             && rest.iter().all(|arm| match arm.patterns.as_ref() {
                                 [] => true,
-                                [pat] => !pat.capture.is_valid()
-                                    && (exhaustive_bool_pair || matches!(pat.pattern, MatchPattern::Wildcard)),
+                                [pat] => {
+                                    !pat.capture.is_valid()
+                                        && (exhaustive_bool_pair
+                                            || matches!(pat.pattern, MatchPattern::Wildcard))
+                                }
                                 _ => false,
                             })
                     });
@@ -1756,26 +1745,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             arm_origin,
                                         ),
                                         _ => {
-                                            let mut rhs = self.lower_expression(pattern_expr)?;
-                                            if let Some(subject_ty) = subject_expr.result
-                                                && rhs.result != Some(subject_ty)
-                                            {
-                                                self.coerce_literal_expression(
+                                            if let Some(domain_predicate) = self
+                                                .lower_domain_value_pattern_predicate(
+                                                    &subject_expr,
                                                     pattern_expr,
-                                                    &mut rhs,
-                                                    subject_ty,
-                                                );
+                                                    arm_origin,
+                                                )?
+                                            {
+                                                domain_predicate
+                                            } else {
+                                                let mut rhs =
+                                                    self.lower_expression(pattern_expr)?;
+                                                if let Some(subject_ty) = subject_expr.result
+                                                    && rhs.result != Some(subject_ty)
+                                                {
+                                                    self.coerce_literal_expression(
+                                                        pattern_expr,
+                                                        &mut rhs,
+                                                        subject_ty,
+                                                    );
+                                                }
+                                                Expression::new(
+                                                    ExpressionKind::Strict {
+                                                        operation: Strict::Equal,
+                                                        policy: None,
+                                                        left: std::sync::Arc::new(
+                                                            subject_expr.clone(),
+                                                        ),
+                                                        right: std::sync::Arc::new(rhs),
+                                                    },
+                                                    Some(ValueType::plain(ScalarType::Boolean)),
+                                                    arm_origin,
+                                                )
                                             }
-                                            Expression::new(
-                                                ExpressionKind::Strict {
-                                                    operation: Strict::Equal,
-                                                    policy: None,
-                                                    left: std::sync::Arc::new(subject_expr.clone()),
-                                                    right: std::sync::Arc::new(rhs),
-                                                },
-                                                Some(ValueType::plain(ScalarType::Boolean)),
-                                                arm_origin,
-                                            )
                                         }
                                     };
                                     Some(cond_expr)
@@ -2127,6 +2129,64 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             StatementNode::AssemblyFact(_) => Ok(()),
         }
+    }
+
+    fn domain_value_pattern_name(
+        &self,
+        pattern_expression: syntax_trees::expression::ExpressionHandle,
+    ) -> Option<String> {
+        let ExpressionNode::Name { members, .. } = self
+            .context
+            .syntax
+            .expressions
+            .expression(pattern_expression)
+        else {
+            return None;
+        };
+        let parts = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(*members);
+        if parts.is_empty() {
+            return None;
+        }
+        Some(
+            parts
+                .iter()
+                .map(|ident| ident.as_str(self.context.syntax))
+                .collect::<Vec<_>>()
+                .join("::"),
+        )
+    }
+
+    fn is_domain_value_pattern(
+        &self,
+        pattern_expression: syntax_trees::expression::ExpressionHandle,
+    ) -> bool {
+        self.domain_value_pattern_name(pattern_expression)
+            .is_some_and(|domain_name| {
+                self.context
+                    .domain_definition_by_name(&domain_name)
+                    .is_some()
+            })
+    }
+
+    fn lower_domain_value_pattern_predicate(
+        &mut self,
+        subject_expr: &Expression,
+        pattern_expression: syntax_trees::expression::ExpressionHandle,
+        arm_origin: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let Some(domain_name) = self.domain_value_pattern_name(pattern_expression) else {
+            return Ok(None);
+        };
+        self.lower_domain_membership_predicate(
+            subject_expr.clone(),
+            &domain_name,
+            arena::HandleSpan::empty(),
+            arm_origin,
+        )
     }
 
     fn bind_dispatch_subject(
