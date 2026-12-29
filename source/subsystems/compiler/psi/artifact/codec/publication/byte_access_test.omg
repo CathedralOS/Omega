@@ -18,7 +18,10 @@ use publication/machines/encoding/machine_bodies.omg as mbodies;
 use publication/machines/checks/rank_checks.omg as rchecks;
 use publication/machines/graph/machine_graph.omg as mgraph;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 
@@ -1028,7 +1031,14 @@ public machine test_wave2_invoke_no_normal_and_terminating_ensures_twins(
         ..
     };
     buffers.input.machine_count = 2u64;
-    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published.ok && published.written <= buffers.artifact.length);
+    // Stage 10 bind_graph decodes unoptimized_behavior and rejects ISITE_EXTERNAL_COMPLETION on OP_INVOCATION.
+    |fixture|::verify_published_graph(@buffers.artifact[..published.written], 2u64);
     buffers.input.block_exts[0].invoke_crash_mask = 0u8;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }
@@ -1124,7 +1134,12 @@ public machine test_wave2_terminating_inductive_ensures_twins(
     };
     buffers.input.machine_count = 1u64;
     require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Derived termination on a recursive callee also discharges inductive ensures soundly.
     buffers.input.machines[0].promises.termination = false;
+    buffers.input.machines[0].derived_termination = true;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Neither promised nor derived termination must fail closed on cyclic ensures.
+    buffers.input.machines[0].derived_termination = false;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }
 
@@ -1233,4 +1248,590 @@ public machine test_byte_access_resolves_cross_block_and_block_param_operands(
     probe_read = cross_block_read;
     probe_read.id_a = 50u64;
     require_ok(!|checks|::valid_byte_access(@buffers.input, owner, 3u64, 1u64, read_operation, probe_read, |access|::ACCESS_SHARED_BORROW));
+}
+
+public machine test_wave2_sum_payload_field_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    let u64_field_ty: |sfield|::FieldType = |sfield|::FieldType::Scalar {
+        value: |canon|::publication_type(|scalar|::unsigned_type(64u16))
+    };
+
+    // Twin 1: Sum payload field read with places::SEG_CASE (7u8) narrows from sum requirement_bytes.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let n_mode: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Mode");
+    let n_low: u64 = |canon|::push_name_bytes(@mutable buffers.input, "Low");
+    let n_val: u64 = |canon|::push_name_bytes(@mutable buffers.input, "val");
+    let n_eval: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::eval");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_val,
+        name_len: 3u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u64_field_ty,
+        ..
+    };
+    buffers.input.structural_field_count = 1u64;
+    buffers.input.structural_cases[0] = |canon|::PublishedStructuralCase {
+        id: 1u64,
+        name_start: n_low,
+        name_len: 3u64,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_case_count = 1u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_mode,
+        name_len: 10u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_SUM,
+        first_case: 0u64,
+        case_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = 1u64;
+    mutable sum_bound: [|canon|::StructuralFieldBoundSpec; 1];
+    require_ok(|canon|::fixed_integer_bound_from_field(1u64, 1u64, u64_field_ty, false, true, false, 60u64, @mutable sum_bound[0]));
+    mutable req_full: bool8 = false;
+    require_ok(|canon|::publish_sum_field_bounds(@mutable buffers.input, 1u64, @sum_bound[..], @mutable req_full) && !req_full);
+    buffers.input.structural_params[0] = |canon|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 1u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        access: |access|::ACCESS_OWNED,
+        ..
+    };
+    buffers.input.structural_param_count = 1u64;
+    buffers.input.machine_param_order[0] = |contract|::PARAM_KIND_STRUCTURAL;
+    buffers.input.machine_param_order_count = 1u64;
+    buffers.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+    };
+    buffers.input.structural_place_count = 1u64;
+    buffers.input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_CASE, u64_a: 1u64, .. };
+    buffers.input.path_seg_count = 1u64;
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 1u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        constant: 0u64,
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 60i128,
+            carrier: |scalar|::unsigned_type(64u16),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_eval,
+        name_len: 10u64,
+        first_structural_param: 0u32,
+        structural_param_count: 1u32,
+        first_param_order: 0u32,
+        param_order_count: 1u32,
+        first_structural_place: 0u32,
+        structural_place_count: 1u32,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Negative twin: tighter ensures (<= 59) than Mode's payload invariant (<= 60) must fail closed.
+    buffers.input.contract_ensures[0].right_literal = 59i128;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_local_record_field_invariant_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    let u64_field_ty: |sfield|::FieldType = |sfield|::FieldType::Scalar {
+        value: |canon|::publication_type(|scalar|::unsigned_type(64u16))
+    };
+    // Twin 2: Local structural place (PLACE_OPERATION_RESULT) direct record field invariant narrows ensures.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 2u64 };
+    let n_box: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Box");
+    let n_first: u64 = |canon|::push_name_bytes(@mutable buffers.input, "first");
+    let n_make: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::make");
+    let n_read: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::read");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_first,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u64_field_ty,
+        ..
+    };
+    buffers.input.structural_field_count = 1u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_box,
+        name_len: 9u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = 1u64;
+    let direct_f: [u64; 1] = [1u64];
+    mutable rec_clause_buf: [u8; 128];
+    let rec_enc: |evidence|::RawEncodedProp = |evidence|::encode_raw_place_field_bound(
+        35u8,
+        1u64,
+        @direct_f[..],
+        |scalar|::unsigned_type(64u16),
+        |evidence|::SCALAR_PROP_EQUAL,
+        false,
+        10u64,
+        @mutable rec_clause_buf[..]
+    );
+    require_ok(rec_enc.ok && rec_enc.len <= 124u64);
+    mutable rec_req_list: [u8; 132];
+    let w_cnt: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable rec_req_list[..], 0u64, 1u32);
+    let w_body: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable rec_req_list[..], w_cnt.next_pos, @rec_clause_buf[..rec_enc.len]);
+    require_ok(w_cnt.ok && w_body.ok && w_body.next_pos <= rec_req_list.length);
+    require_ok(|canon|::push_structural_requirements(@mutable buffers.input, 1u64, @rec_req_list[..w_body.next_pos]));
+    buffers.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 2u64,
+            id_b: 1u64,
+            ..
+        }
+    };
+    buffers.input.structural_places[1] = |canon|::PublishedStructuralPlace {
+        place_id: 2u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 1u64,
+            id_b: 1u64,
+            ..
+        }
+    };
+    buffers.input.structural_place_count = 2u64;
+    buffers.input.record_field_inits[0] = |canon|::PublishedRecordFieldInit {
+        field_id: 1u64,
+        value_tag: |tags|::RECORD_FIELD_SCALAR,
+        scalar_value: 1u64,
+        ..
+    };
+    buffers.input.record_field_init_count = 1u64;
+    buffers.input.struct_op_results[0] = |canon|::PublishedStructOpResult {
+        place_id: 1u64,
+        structural_type: 1u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.struct_op_results[1] = |canon|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 1u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.struct_op_result_count = 2u64;
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_ESTABLISH_RECORD,
+        result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 0u32,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_ops[1] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_CALL_STRUCTURAL,
+        result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+        result_idx: 1u32,
+        id_a: 1u64,
+        ..
+    };
+    buffers.input.struct_ops[2] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        id_a: 2u64,
+        id_b: 1u64,
+        ..
+    };
+    buffers.input.struct_op_count = 3u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) }, 10u64, 0u64);
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        constant: 0u64,
+        ..
+    };
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        constant: 1u64,
+        ..
+    };
+    buffers.input.ops[3] = |scalar|::ScalarOperation {
+        id: 2u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        constant: 2u64,
+        ..
+    };
+    buffers.input.op_count = 4u64;
+    buffers.input.block_exts[0] = |canon|::PublishedBlockExt {
+        block_slot: 0u32,
+        term_kind: |twire|::TAG_RETURN_STRUCTURAL,
+        term_edge_id: 1u64,
+        term_source_place: 1u64,
+        ..
+    };
+    buffers.input.block_ext_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 2u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 2u64;
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 10i128,
+            carrier: |scalar|::unsigned_type(64u16),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_make,
+        name_len: 10u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        result_kind: |contract|::MACHINE_RESULT_STRUCTURAL,
+        result_place_id: 1u64,
+        result_structural_type: 1u64,
+        result_multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        first_structural_place: 0u32,
+        structural_place_count: 1u32,
+        first_block_ext: 0u32,
+        block_ext_count: 1u32,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        ..
+    };
+    buffers.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 2u64,
+        name_start: n_read,
+        name_len: 10u64,
+        first_structural_place: 1u32,
+        structural_place_count: 1u32,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Negative twin: asserting result == 11 against Box.first == 10 must fail closed.
+    buffers.input.contract_ensures[0].right_literal = 11i128;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+}
+
+public machine test_wave2_nested_record_raw_field_bound_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    let u64_field_ty: |sfield|::FieldType = |sfield|::FieldType::Scalar {
+        value: |canon|::publication_type(|scalar|::unsigned_type(64u16))
+    };
+    // Twin 3: Nested record IntegerField raw_requires (tag 35u8) narrows field reads and discharges call-site raw_requires.
+    |canon|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 2u64 };
+    let n_hdr: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Header");
+    let n_env: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Envelope");
+    let n_lim: u64 = |canon|::push_name_bytes(@mutable buffers.input, "limit");
+    let n_header: u64 = |canon|::push_name_bytes(@mutable buffers.input, "header");
+    let n_sum: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::sum");
+    let n_probe: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::probe");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: n_lim,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: u64_field_ty,
+        ..
+    };
+    buffers.input.structural_fields[1] = |canon|::PublishedStructuralField {
+        id: 2u64,
+        name_start: n_header,
+        name_len: 6u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Structural { type_id: 1u64 },
+        ..
+    };
+    buffers.input.structural_field_count = 2u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: n_hdr,
+        name_len: 12u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        name_start: n_env,
+        name_len: 14u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        first_field: 1u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+    buffers.input.structural_params[0] = |canon|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        access: |access|::ACCESS_OWNED,
+        ..
+    };
+    buffers.input.structural_params[1] = |canon|::PublishedStructuralParam {
+        place_id: 2u64,
+        structural_type: 2u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        access: |access|::ACCESS_OWNED,
+        ..
+    };
+    buffers.input.structural_param_count = 2u64;
+    buffers.input.machine_param_order[0] = |contract|::PARAM_KIND_STRUCTURAL;
+    buffers.input.machine_param_order[1] = |contract|::PARAM_KIND_STRUCTURAL;
+    buffers.input.machine_param_order_count = 2u64;
+    buffers.input.structural_places[0] = |canon|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+    };
+    buffers.input.structural_places[1] = |canon|::PublishedStructuralPlace {
+        place_id: 2u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+    };
+    buffers.input.structural_place_count = 2u64;
+    buffers.input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: 2u64, .. };
+    buffers.input.path_seg_count = 1u64;
+    buffers.input.struct_args[0] = |canon|::PublishedStructArg { place_id: 2u64, access: |access|::ACCESS_OWNED, .. };
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.struct_ids[0] = 1u64;
+    buffers.input.struct_id_count = 1u64;
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_SCALAR_STRUCTURAL_FIELD,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 1u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_ops[1] = |canon|::PublishedStructOp {
+        op_tag: |tags|::OP_CALL_STRUCTURAL_SCALAR,
+        result_kind: |block|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        first_b: 0u32,
+        count_b: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 2u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        constant: 0u64,
+        ..
+    };
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        constant: 1u64,
+        ..
+    };
+    buffers.input.op_count = 2u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 2u64;
+    let nested_fields: [u64; 2] = [2u64, 1u64];
+    mutable raw_buf_a: [u8; 128];
+    let enc_a: |evidence|::RawEncodedProp = |evidence|::encode_raw_place_field_bound(
+        35u8,
+        1u64,
+        @nested_fields[..],
+        |scalar|::unsigned_type(64u16),
+        |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        true,
+        50u64,
+        @mutable raw_buf_a[..]
+    );
+    require_ok(enc_a.ok && enc_a.len <= raw_buf_a.length && |canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @raw_buf_a[..enc_a.len]));
+    mutable raw_buf_b: [u8; 128];
+    let enc_b: |evidence|::RawEncodedProp = |evidence|::encode_raw_place_field_bound(
+        35u8,
+        2u64,
+        @nested_fields[..],
+        |scalar|::unsigned_type(64u16),
+        |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        true,
+        50u64,
+        @mutable raw_buf_b[..]
+    );
+    require_ok(enc_b.ok && enc_b.len <= raw_buf_b.length && |canon|::push_unique_machine_raw_require(@mutable buffers.input, 1u64, @raw_buf_b[..enc_b.len]));
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 50i128,
+            carrier: |scalar|::unsigned_type(64u16),
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_ensure(
+        @mutable buffers.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 50i128,
+            carrier: |scalar|::unsigned_type(64u16),
+            ..
+        }
+    ));
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: n_sum,
+        name_len: 9u64,
+        first_structural_param: 0u32,
+        structural_param_count: 1u32,
+        first_param_order: 0u32,
+        param_order_count: 1u32,
+        first_structural_place: 0u32,
+        structural_place_count: 1u32,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        first_raw_require: 0u32,
+        raw_require_count: 1u32,
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 2u64,
+        name_start: n_probe,
+        name_len: 11u64,
+        first_structural_param: 1u32,
+        structural_param_count: 1u32,
+        first_param_order: 1u32,
+        param_order_count: 1u32,
+        first_structural_place: 1u32,
+        structural_place_count: 1u32,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        first_raw_require: 1u32,
+        raw_require_count: 1u32,
+        first_contract_ensure: 1u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    // Negative twin: dropping caller's raw_require must fail closed when proving probe's ensures via sum.
+    buffers.input.machines[1].raw_require_count = 0u32;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }

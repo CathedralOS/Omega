@@ -6,6 +6,8 @@ use {psi_declaration_encoding}/declarations/structural_fields.omg as sfields;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/terms/integer_values.omg as int_values;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
+use {psi_artifact_wire}/codecs/machines/records/integer_predicates.omg as predicates;
 use {psi_artifact_wire}/codecs/machines/records/record_requirements.omg as record_rules;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
@@ -980,7 +982,7 @@ machine eval_block_ops_intervals(
                             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
                             match {
                                 sop.op_tag == |structural_operation_encode|::OP_SCALAR_STRUCTURAL_FIELD ->
-                                    eval_sum_payload_field_interval(input, spec, sop, result_type, full),
+                                    eval_structural_field_interval(input, spec, sop, result_type, full),
                                 sop.op_tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_LENGTH ->
                                     eval_byte_sequence_length_interval(input, spec, sop, full),
                                 sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR ->
@@ -1016,7 +1018,8 @@ machine eval_block_ops_intervals(
                                 false -> full,
                                 true -> {
                                     let callee: |canon|::PublishedMachineSpec = input.machines[callee_index];
-                                    let termination_inductive: bool8 = spec.promises.termination && callee.promises.termination;
+                                    let termination_inductive: bool8 = (spec.promises.termination || spec.derived_termination) && (callee.promises.termination
+                                        || callee.derived_termination);
                                     match use_contracts && callee.contract_ensure_count > 0u32 && callee.raw_require_count == 0u32 && callee.param_count == operation.argument_count
                                             && |scalar|::same_type(callee.result.scalar_type, result_type) && call_args_satisfy_callee_requires(
                                             input,
@@ -1594,7 +1597,400 @@ machine find_requirement_span_for_type(
     outcome
 }
 
-machine eval_sum_payload_field_interval(
+machine find_structural_place_type_by_place(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    place_id: u64,
+    count: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    let slot: u64 = (spec.first_structural_place as u64) +| offset;
+    let outcome: u64 = match {
+        offset == count || slot >= input.structural_place_count || slot >= input.structural_places.length -> 0u64,
+        input.structural_places[slot].place_id == place_id -> {
+            let kind: |places|::StructuralPlaceWire = input.structural_places[slot].kind;
+            match {
+                kind.tag == |places|::PLACE_OPERATION_RESULT || kind.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> kind.id_b,
+                _ -> 0u64
+            }
+        },
+        _ -> find_structural_place_type_by_place(input, spec, place_id, count, offset + 1u64)
+    };
+    outcome
+}
+
+machine find_structural_owner_type(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    place_id: u64
+) -> u64 {
+    let param_type: u64 = find_structural_param_type_by_place(input, spec, place_id, spec.structural_param_count as u64, 0u64);
+    transition param_type != 0u64 {
+        true -> param_type,
+        false -> find_structural_place_type_by_place(input, spec, place_id, spec.structural_place_count as u64, 0u64)
+    }
+}
+
+machine same_field_key(
+    left: @|homes|::FieldKey,
+    right: @|homes|::FieldKey
+) -> bool8 {
+    left.depth > 0u64 && left.depth == right.depth && left.depth <= left.ids.length && left.depth <= right.ids.length && left.element == right.element
+        && left.record_depth == right.record_depth && left.record_element == right.record_element && compare_ids(left, right, 0u64)
+
+    machine compare_ids(
+        left: @|homes|::FieldKey,
+        right: @|homes|::FieldKey,
+        index: u64
+    ) -> bool8
+        requires index <= left.depth && left.depth <= left.ids.length && left.depth <= right.ids.length
+        terminates by left.depth - index
+    {
+        transition {
+            index == left.depth -> true,
+            left.ids[index] != right.ids[index] -> false,
+            _ -> compare_ids(left, right, index + 1u64)
+        }
+    }
+}
+
+machine build_field_key_from_path(
+    input: @|canon|::CanonicalPublishInput,
+    seg_first: u64,
+    seg_count: u64,
+    leaf_field_id: u64
+) -> |homes|::FieldKey {
+    mutable key: |homes|::FieldKey;
+    let outcome: |homes|::FieldKey = match {
+        leaf_field_id == 0u64 || seg_count >= key.ids.length || seg_first > input.path_seg_count || seg_count > input.path_seg_count - seg_first || input.path_seg_count > input.path_segs.length ->
+            key,
+        !copy_field_segments(input, seg_first, seg_count, 0u64, @mutable key) -> |homes|::FieldKey { .. },
+        _ -> {
+            key.ids[seg_count] = leaf_field_id;
+            key.depth = seg_count + 1u64;
+            key
+        }
+    };
+    outcome
+
+    machine copy_field_segments(
+        input: @|canon|::CanonicalPublishInput,
+        seg_first: u64,
+        seg_count: u64,
+        offset: u64,
+        key: @mutable |homes|::FieldKey
+    ) -> bool8
+        requires offset <= seg_count && seg_count <= key.ids.length
+        requires seg_first <= input.path_seg_count && seg_count <= input.path_seg_count - seg_first && input.path_seg_count <= input.path_segs.length
+        terminates by seg_count - offset
+    {
+        let outcome: bool8 = match {
+            offset == seg_count -> true,
+            input.path_segs[seg_first + offset].tag != |places|::SEG_FIELD || input.path_segs[seg_first + offset].u64_a == 0u64 -> false,
+            _ -> {
+                key.ids[offset] = input.path_segs[seg_first + offset].u64_a;
+                copy_field_segments(input, seg_first, seg_count, offset + 1u64, key)
+            }
+        };
+        outcome
+    }
+}
+
+machine prepend_struct_arg_segments(
+    input: @|canon|::CanonicalPublishInput,
+    seg_first: u64,
+    seg_count: u64,
+    suffix: @|homes|::FieldKey
+) -> |homes|::FieldKey {
+    mutable combined: |homes|::FieldKey;
+    let outcome: |homes|::FieldKey = match {
+        suffix.depth == 0u64 || seg_count > combined.ids.length || suffix.depth > combined.ids.length - seg_count || suffix.depth > suffix.ids.length || seg_first > input.path_seg_count || seg_count > input.path_seg_count - seg_first || input.path_seg_count > input.path_segs.length ->
+            combined,
+        !copy_prefix(input, seg_first, seg_count, 0u64, @mutable combined) -> |homes|::FieldKey { .. },
+        _ -> {
+            copy_suffix(suffix, seg_count, 0u64, @mutable combined);
+            combined.depth = seg_count + suffix.depth;
+            combined
+        }
+    };
+    outcome
+
+    machine copy_prefix(
+        input: @|canon|::CanonicalPublishInput,
+        seg_first: u64,
+        seg_count: u64,
+        offset: u64,
+        destination: @mutable |homes|::FieldKey
+    ) -> bool8
+        requires offset <= seg_count && seg_count <= destination.ids.length
+        requires seg_first <= input.path_seg_count && seg_count <= input.path_seg_count - seg_first && input.path_seg_count <= input.path_segs.length
+        terminates by seg_count - offset
+    {
+        let outcome: bool8 = match {
+            offset == seg_count -> true,
+            input.path_segs[seg_first + offset].tag != |places|::SEG_FIELD || input.path_segs[seg_first + offset].u64_a == 0u64 -> false,
+            _ -> {
+                destination.ids[offset] = input.path_segs[seg_first + offset].u64_a;
+                copy_prefix(input, seg_first, seg_count, offset + 1u64, destination)
+            }
+        };
+        outcome
+    }
+
+    machine copy_suffix(
+        suffix: @|homes|::FieldKey,
+        base_offset: u64,
+        offset: u64,
+        destination: @mutable |homes|::FieldKey
+    )
+        requires offset <= suffix.depth && suffix.depth <= suffix.ids.length
+        requires base_offset <= destination.ids.length && suffix.depth <= destination.ids.length - base_offset
+        terminates by suffix.depth - offset
+    {
+        match offset == suffix.depth {
+            true -> {},
+            false -> {
+                destination.ids[base_offset + offset] = suffix.ids[offset];
+                copy_suffix(suffix, base_offset, offset + 1u64, destination)
+            }
+        };
+    }
+}
+
+data RawPlaceFieldBound [copy] {
+    valid: bool8;
+    place_id: u64;
+    key: |homes|::FieldKey;
+    carrier: |scalar|::ScalarType;
+    relation: u8;
+    is_upper: bool8;
+    endpoint: i128;
+}
+
+data RawFieldTerm [copy] {
+    valid: bool8;
+    place_id: u64;
+    key: |homes|::FieldKey;
+    carrier: |scalar|::ScalarType;
+}
+
+machine read_raw_field_term_after_tag(
+    reader: @mutable |decl_wire|::WireReader,
+    bytes: @[u8]
+) -> RawFieldTerm {
+    let invalid: RawFieldTerm = RawFieldTerm { .. };
+    let place_read: |decl_wire|::ReadU64Result = |decl_wire|::read_id(reader, bytes);
+    let path_len: |decl_wire|::ReadU32Result = match place_read.status == |decl_err|::CODEC_OK && place_read.value != 0u64 {
+        true -> |decl_wire|::read_u32(reader, bytes),
+        false -> |decl_wire|::ReadU32Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u32 }
+    };
+    mutable key: |homes|::FieldKey;
+    let depth: u64 = path_len.value as u64;
+    let segs_ok: bool8 = path_len.status == |decl_err|::CODEC_OK && depth > 0u64 && depth <= key.ids.length && read_field_segments(
+        reader,
+        bytes,
+        depth,
+        0u64,
+        @mutable key
+    );
+    let type_read: |places|::ReadScalarTypeResult = match segs_ok {
+        true -> |places|::decode_integer_type_wire(reader, bytes),
+        false -> |places|::ReadScalarTypeResult {
+                status: |decl_err|::CODEC_ERR_INVALID_TAG,
+                value: |places|::ScalarTypeWire { .. }
+            }
+    };
+    let carrier: |scalar|::ScalarType = |scalar|::admitted_type(type_read.value);
+    let outcome: RawFieldTerm = match segs_ok && type_read.status == |decl_err|::CODEC_OK && |scalar|::fixed_integer(carrier) {
+        true -> {
+            key.depth = depth;
+            RawFieldTerm {
+                valid: true,
+                place_id: place_read.value,
+                key: key,
+                carrier: carrier
+            }
+        },
+        false -> invalid
+    };
+    outcome
+
+    machine read_field_segments(
+        reader: @mutable |decl_wire|::WireReader,
+        bytes: @[u8],
+        depth: u64,
+        offset: u64,
+        key: @mutable |homes|::FieldKey
+    ) -> bool8
+        requires offset <= depth && depth <= key.ids.length
+        terminates by depth - offset
+    {
+        let outcome: bool8 = match offset == depth {
+            true -> true,
+            false -> {
+                let seg_tag: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
+                let field_id: |decl_wire|::ReadU64Result = match seg_tag.status == |decl_err|::CODEC_OK && seg_tag.value == |sfields|::SEG_FIELD {
+                    true -> |decl_wire|::read_id(reader, bytes),
+                    false -> |decl_wire|::ReadU64Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+                };
+                match field_id.status == |decl_err|::CODEC_OK && field_id.value != 0u64 {
+                    false -> false,
+                    true -> {
+                        key.ids[offset] = field_id.value;
+                        read_field_segments(reader, bytes, depth, offset + 1u64, key)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine read_raw_place_field_bound(
+    bytes: @[u8]
+) -> RawPlaceFieldBound {
+    let invalid: RawPlaceFieldBound = RawPlaceFieldBound { .. };
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
+    let row_count: |decl_wire|::ReadU32Result = |decl_wire|::read_u32(@mutable reader, bytes);
+    let rel: |decl_wire|::ReadU8Result = match row_count.status == |decl_err|::CODEC_OK && row_count.value == 1u32 {
+        true -> |decl_wire|::read_u8(@mutable reader, bytes),
+        false -> |decl_wire|::ReadU8Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+    };
+    let left_count: |decl_wire|::ReadU32Result = match rel.status == |decl_err|::CODEC_OK && (rel.value == |proposition|::EQUAL || rel.value == |proposition|::LESS
+            || rel.value == |proposition|::LESS_OR_EQUAL) {
+        true -> |decl_wire|::read_u32(@mutable reader, bytes),
+        false -> |decl_wire|::ReadU32Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u32 }
+    };
+    let left_tag: |decl_wire|::ReadU8Result = match left_count.status == |decl_err|::CODEC_OK && left_count.value == 1u32 {
+        true -> |decl_wire|::read_u8(@mutable reader, bytes),
+        false -> |decl_wire|::ReadU8Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+    };
+    let outcome: RawPlaceFieldBound = match {
+        left_tag.status != |decl_err|::CODEC_OK -> invalid,
+        left_tag.value == 35u8 -> {
+            let field_term: RawFieldTerm = read_raw_field_term_after_tag(@mutable reader, bytes);
+            let right_count: |decl_wire|::ReadU32Result = match field_term.valid {
+                true -> |decl_wire|::read_u32(@mutable reader, bytes),
+                false -> |decl_wire|::ReadU32Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u32 }
+            };
+            let right_tag: |decl_wire|::ReadU8Result = match right_count.status == |decl_err|::CODEC_OK && right_count.value == 1u32 {
+                true -> |decl_wire|::read_u8(@mutable reader, bytes),
+                false -> |decl_wire|::ReadU8Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+            };
+            let right_ty: |places|::ReadScalarTypeResult = match right_tag.status == |decl_err|::CODEC_OK && right_tag.value == 3u8 {
+                true -> |places|::decode_integer_type_wire(@mutable reader, bytes),
+                false -> |places|::ReadScalarTypeResult {
+                        status: |decl_err|::CODEC_ERR_INVALID_TAG,
+                        value: |places|::ScalarTypeWire { .. }
+                    }
+            };
+            mutable right_val: |int_values|::IntegerValue = |int_values|::IntegerValue { .. };
+            let right_status: u8 = match right_ty.status == |decl_err|::CODEC_OK && |scalar|::same_type(
+                    |scalar|::admitted_type(right_ty.value),
+                    field_term.carrier
+                ) {
+                true -> |int_values|::read_value(@mutable reader, bytes, @mutable right_val),
+                false -> |decl_err|::CODEC_ERR_INVALID_TAG
+            };
+            let endpoint_ok: bool8 = right_status == |decl_err|::CODEC_OK && right_val.high == 0u64 && reader.offset == bytes.length && ((right_val.sign_tag == 2u8)
+                || (right_val.sign_tag == 1u8 && field_term.carrier.signed && right_val.low <= 9223372036854775807u64));
+            match endpoint_ok {
+                true ->
+                    RawPlaceFieldBound {
+                        valid: true,
+                        place_id: field_term.place_id,
+                        key: field_term.key,
+                        carrier: field_term.carrier,
+                        relation: rel.value,
+                        is_upper: true,
+                        endpoint: right_val.low as i128
+                    },
+                false -> invalid
+            }
+        },
+        left_tag.value == 3u8 -> {
+            let left_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+            let left_carrier: |scalar|::ScalarType = |scalar|::admitted_type(left_ty.value);
+            mutable left_val: |int_values|::IntegerValue = |int_values|::IntegerValue { .. };
+            let left_status: u8 = match left_ty.status == |decl_err|::CODEC_OK && |scalar|::fixed_integer(left_carrier) {
+                true -> |int_values|::read_value(@mutable reader, bytes, @mutable left_val),
+                false -> |decl_err|::CODEC_ERR_INVALID_TAG
+            };
+            let left_ok: bool8 = left_status == |decl_err|::CODEC_OK && left_val.high == 0u64 && ((left_val.sign_tag == 2u8) || (left_val.sign_tag == 1u8
+                && left_carrier.signed && left_val.low <= 9223372036854775807u64));
+            let right_count: |decl_wire|::ReadU32Result = match left_ok {
+                true -> |decl_wire|::read_u32(@mutable reader, bytes),
+                false -> |decl_wire|::ReadU32Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u32 }
+            };
+            let right_tag: |decl_wire|::ReadU8Result = match right_count.status == |decl_err|::CODEC_OK && right_count.value == 1u32 {
+                true -> |decl_wire|::read_u8(@mutable reader, bytes),
+                false -> |decl_wire|::ReadU8Result { status: |decl_err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
+            };
+            let field_term: RawFieldTerm = match right_tag.status == |decl_err|::CODEC_OK && right_tag.value == 35u8 {
+                true -> read_raw_field_term_after_tag(@mutable reader, bytes),
+                false -> RawFieldTerm { .. }
+            };
+            match field_term.valid && |scalar|::same_type(left_carrier, field_term.carrier) && reader.offset == bytes.length {
+                true ->
+                    RawPlaceFieldBound {
+                        valid: true,
+                        place_id: field_term.place_id,
+                        key: field_term.key,
+                        carrier: field_term.carrier,
+                        relation: rel.value,
+                        is_upper: false,
+                        endpoint: left_val.low as i128
+                    },
+                false -> invalid
+            }
+        },
+        _ -> invalid
+    };
+    outcome
+}
+
+machine narrow_place_field_from_raw(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    place_id: u64,
+    key: @|homes|::FieldKey,
+    current: |ranges|::ScalarInterval,
+    count: u64,
+    offset: u64
+) -> |ranges|::ScalarInterval
+    requires offset <= count
+    terminates by count - offset
+{
+    let slot: u64 = (spec.first_raw_require as u64) +| offset;
+    let outcome: |ranges|::ScalarInterval = match offset == count || !current.valid {
+        true -> current,
+        false -> {
+            let next: |ranges|::ScalarInterval = match slot < input.machine_require_span_count && slot < input.machine_require_spans.length && input.machine_require_byte_count <= input.machine_require_bytes.length {
+                false -> current,
+                true -> {
+                    let span: |entry_wire|::ByteSpan = input.machine_require_spans[slot];
+                    match span.len > 0u64 && span.start <= input.machine_require_byte_count && span.len <= input.machine_require_byte_count - span.start {
+                        false -> current,
+                        true -> {
+                            let bound: RawPlaceFieldBound = read_raw_place_field_bound(@input.machine_require_bytes[span.start..span.start + span.len]);
+                            match bound.valid && bound.place_id == place_id && same_field_key(@bound.key, key) && |scalar|::same_type(bound.carrier, current.ty) {
+                                true -> |ranges|::constrain(current, bound.relation, bound.is_upper, bound.endpoint),
+                                false -> current
+                            }
+                        }
+                    }
+                }
+            };
+            narrow_place_field_from_raw(input, spec, place_id, key, next, count, offset + 1u64)
+        }
+    };
+    outcome
+}
+
+machine eval_structural_field_interval(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     sop: |canon|::PublishedStructOp,
@@ -1603,34 +1999,40 @@ machine eval_sum_payload_field_interval(
 ) -> |ranges|::ScalarInterval {
     let seg_first: u64 = sop.first_a as u64;
     let seg_count: u64 = sop.count_a as u64;
-    let outcome: |ranges|::ScalarInterval = match {
-        seg_count != 1u64 || seg_first >= input.path_seg_count || seg_first >= input.path_segs.length -> fallback,
-        input.path_segs[seg_first].tag != |sfields|::SEG_CASE -> fallback,
-        _ -> {
-            let case_id: u64 = input.path_segs[seg_first].u64_a;
-            let owner_type: u64 = find_structural_param_type_by_place(input, spec, sop.id_a, spec.structural_param_count as u64, 0u64);
-            let req_span: |entry_wire|::ByteSpan = match owner_type != 0u64 {
-                true -> find_requirement_span_for_type(input, owner_type, 0u64, 0u64),
-                false -> |entry_wire|::ByteSpan { .. }
+    let is_sum_payload: bool8 = seg_count == 1u64 && seg_first < input.path_seg_count && seg_first < input.path_segs.length && input.path_segs[seg_first].tag == |places|::SEG_CASE;
+    let field_key: |homes|::FieldKey = match is_sum_payload {
+        true -> |homes|::FieldKey { .. },
+        false -> build_field_key_from_path(input, seg_first, seg_count, sop.id_b)
+    };
+    let owner_type: u64 = find_structural_owner_type(input, spec, sop.id_a);
+    let req_span: |entry_wire|::ByteSpan = match owner_type != 0u64 {
+        true -> find_requirement_span_for_type(input, owner_type, 0u64, 0u64),
+        false -> |entry_wire|::ByteSpan { .. }
+    };
+    let type_narrowed: |ranges|::ScalarInterval = match req_span.len > 0u64 && req_span.start <= input.requirement_bytes.length && req_span.len <= input.requirement_bytes.length - req_span.start {
+        false -> fallback,
+        true -> {
+            let req_bytes: @[u8] = @input.requirement_bytes[req_span.start..req_span.start + req_span.len];
+            let candidate: |ranges|::ScalarInterval = match {
+                is_sum_payload -> |record_rules|::payload_range(req_bytes, input.path_segs[seg_first].u64_a, sop.id_b, result_type),
+                field_key.depth > 0u64 ->
+                    |record_rules|::field_range(req_bytes, |predicates|::Subject { root: 1u64, selected: 0u64 }, false, field_key, result_type),
+                _ -> |ranges|::ScalarInterval { .. }
             };
-            match req_span.len > 0u64 && req_span.start <= input.requirement_bytes.length && req_span.len <= input.requirement_bytes.length - req_span.start {
-                false -> fallback,
-                true -> {
-                    let narrowed: |ranges|::ScalarInterval = |record_rules|::payload_range(
-                        @input.requirement_bytes[req_span.start..req_span.start + req_span.len],
-                        case_id,
-                        sop.id_b,
-                        result_type
-                    );
-                    match narrowed.valid {
-                        true -> narrowed,
-                        false -> fallback
-                    }
-                }
+            match candidate.valid && candidate.lo <= candidate.hi {
+                true -> |ranges|::intersection(fallback, candidate),
+                false -> fallback
             }
         }
     };
-    outcome
+    let raw_narrowed: |ranges|::ScalarInterval = match field_key.depth > 0u64 && spec.raw_require_count > 0u32 {
+        true -> narrow_place_field_from_raw(input, spec, sop.id_a, @field_key, type_narrowed, spec.raw_require_count as u64, 0u64),
+        false -> type_narrowed
+    };
+    transition raw_narrowed.valid && raw_narrowed.lo <= raw_narrowed.hi {
+        true -> raw_narrowed,
+        false -> fallback
+    }
 }
 
 data RawScalarUpperAtom [copy] {
@@ -2064,47 +2466,122 @@ machine struct_call_satisfies_callee_raw_requires(
             match span.len == 0u64 || span.start > input.machine_require_byte_count || span.len > input.machine_require_byte_count - span.start {
                 true -> false,
                 false -> {
-                    let bound: RawViewExtentBound = read_raw_view_extent_bound(@input.machine_require_bytes[span.start..span.start + span.len]);
-                    let param_pos: u64 = match bound.valid {
-                        true -> find_structural_param_index_by_place(input, callee, bound.place_id, callee.structural_param_count as u64, 0u64),
-                        false -> callee.structural_param_count as u64
-                    };
-                    let arg_slot: u64 = first_struct_arg +| param_pos;
-                    match !bound.valid || param_pos >= struct_arg_count || arg_slot >= input.struct_arg_count || arg_slot >= input.struct_args.length
-                            || input.struct_args[arg_slot].seg_count != 0u32 {
-                        true -> false,
+                    let clause_bytes: @[u8] = @input.machine_require_bytes[span.start..span.start + span.len];
+                    let view_bound: RawViewExtentBound = read_raw_view_extent_bound(clause_bytes);
+                    let satisfied: bool8 = match view_bound.valid {
+                        true -> {
+                            let param_pos: u64 = find_structural_param_index_by_place(
+                                input,
+                                callee,
+                                view_bound.place_id,
+                                callee.structural_param_count as u64,
+                                0u64
+                            );
+                            let arg_slot: u64 = first_struct_arg +| param_pos;
+                            match param_pos >= struct_arg_count || arg_slot >= input.struct_arg_count || arg_slot >= input.struct_args.length
+                                    || input.struct_args[arg_slot].seg_count != 0u32 {
+                                true -> false,
+                                false -> {
+                                    let actual_place: u64 = input.struct_args[arg_slot].place_id;
+                                    let lit_iv: |ranges|::ScalarInterval = find_byte_literal_extent(input, caller, actual_place, 0u64);
+                                    let caller_iv: |ranges|::ScalarInterval = match lit_iv.valid {
+                                        true -> lit_iv,
+                                        false ->
+                                            narrow_view_extent_from_raw(
+                                                input,
+                                                caller,
+                                                actual_place,
+                                                |ranges|::full_range(|scalar|::unsigned_type(64)),
+                                                caller.raw_require_count as u64,
+                                                0u64
+                                            )
+                                    };
+                                    let endpoint_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval {
+                                        valid: true,
+                                        lo: view_bound.endpoint,
+                                        hi: view_bound.endpoint,
+                                        ty: |scalar|::unsigned_type(64),
+                                        ..
+                                    };
+                                    match view_bound.is_upper {
+                                        true -> |ranges|::satisfy(caller_iv, endpoint_iv, false, view_bound.relation),
+                                        false -> |ranges|::satisfy(endpoint_iv, caller_iv, false, view_bound.relation)
+                                    }
+                                }
+                            }
+                        },
                         false -> {
-                            let actual_place: u64 = input.struct_args[arg_slot].place_id;
-                            let lit_iv: |ranges|::ScalarInterval = find_byte_literal_extent(input, caller, actual_place, 0u64);
-                            let caller_iv: |ranges|::ScalarInterval = match lit_iv.valid {
-                                true -> lit_iv,
-                                false ->
-                                    narrow_view_extent_from_raw(
+                            let field_bound: RawPlaceFieldBound = read_raw_place_field_bound(clause_bytes);
+                            let param_pos: u64 = match field_bound.valid {
+                                true -> find_structural_param_index_by_place(input, callee, field_bound.place_id, callee.structural_param_count as u64, 0u64),
+                                false -> callee.structural_param_count as u64
+                            };
+                            let arg_slot: u64 = first_struct_arg +| param_pos;
+                            match !field_bound.valid || param_pos >= struct_arg_count || arg_slot >= input.struct_arg_count || arg_slot >= input.struct_args.length {
+                                true -> false,
+                                false -> {
+                                    let actual_arg: |canon|::PublishedStructArg = input.struct_args[arg_slot];
+                                    let caller_key: |homes|::FieldKey = prepend_struct_arg_segments(
                                         input,
-                                        caller,
-                                        actual_place,
-                                        |ranges|::full_range(|scalar|::unsigned_type(64)),
-                                        caller.raw_require_count as u64,
-                                        0u64
-                                    )
-                            };
-                            let endpoint_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval {
-                                valid: true,
-                                lo: bound.endpoint,
-                                hi: bound.endpoint,
-                                ty: |scalar|::unsigned_type(64),
-                                ..
-                            };
-                            let satisfied: bool8 = match bound.is_upper {
-                                true -> |ranges|::satisfy(caller_iv, endpoint_iv, false, bound.relation),
-                                false -> |ranges|::satisfy(endpoint_iv, caller_iv, false, bound.relation)
-                            };
-                            match satisfied {
-                                true ->
-                                    struct_call_satisfies_callee_raw_requires(input, caller, callee, first_struct_arg, struct_arg_count, count, offset + 1u64),
-                                false -> false
+                                        actual_arg.first_seg as u64,
+                                        actual_arg.seg_count as u64,
+                                        @field_bound.key
+                                    );
+                                    match caller_key.depth == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let base_iv: |ranges|::ScalarInterval = |ranges|::full_range(field_bound.carrier);
+                                            let owner_type: u64 = find_structural_owner_type(input, caller, actual_arg.place_id);
+                                            let req_span: |entry_wire|::ByteSpan = match owner_type != 0u64 {
+                                                true -> find_requirement_span_for_type(input, owner_type, 0u64, 0u64),
+                                                false -> |entry_wire|::ByteSpan { .. }
+                                            };
+                                            let type_iv: |ranges|::ScalarInterval = match req_span.len > 0u64 && req_span.start <= input.requirement_bytes.length
+                                                    && req_span.len <= input.requirement_bytes.length - req_span.start {
+                                                false -> base_iv,
+                                                true -> {
+                                                    let candidate: |ranges|::ScalarInterval = |record_rules|::field_range(
+                                                        @input.requirement_bytes[req_span.start..req_span.start + req_span.len],
+                                                        |predicates|::Subject { root: 1u64, selected: 0u64 },
+                                                        false,
+                                                        caller_key,
+                                                        field_bound.carrier
+                                                    );
+                                                    match candidate.valid && candidate.lo <= candidate.hi {
+                                                        true -> |ranges|::intersection(base_iv, candidate),
+                                                        false -> base_iv
+                                                    }
+                                                }
+                                            };
+                                            let caller_iv: |ranges|::ScalarInterval = narrow_place_field_from_raw(
+                                                input,
+                                                caller,
+                                                actual_arg.place_id,
+                                                @caller_key,
+                                                type_iv,
+                                                caller.raw_require_count as u64,
+                                                0u64
+                                            );
+                                            let endpoint_iv: |ranges|::ScalarInterval = |ranges|::ScalarInterval {
+                                                valid: true,
+                                                lo: field_bound.endpoint,
+                                                hi: field_bound.endpoint,
+                                                ty: field_bound.carrier,
+                                                ..
+                                            };
+                                            match field_bound.is_upper {
+                                                true -> |ranges|::satisfy(caller_iv, endpoint_iv, false, field_bound.relation),
+                                                false -> |ranges|::satisfy(endpoint_iv, caller_iv, false, field_bound.relation)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                    };
+                    match satisfied {
+                        true -> struct_call_satisfies_callee_raw_requires(input, caller, callee, first_struct_arg, struct_arg_count, count, offset + 1u64),
+                        false -> false
                     }
                 }
             }
@@ -2131,7 +2608,7 @@ machine eval_structural_scalar_call_interval(
         false -> full,
         true -> {
             let callee: |canon|::PublishedMachineSpec = input.machines[callee_index];
-            let termination_inductive: bool8 = spec.promises.termination && callee.promises.termination;
+            let termination_inductive: bool8 = (spec.promises.termination || spec.derived_termination) && (callee.promises.termination || callee.derived_termination);
             let scalar_ok: bool8 = callee.param_count == sop.id_c && call_args_satisfy_callee_requires(
                 input,
                 spec,
