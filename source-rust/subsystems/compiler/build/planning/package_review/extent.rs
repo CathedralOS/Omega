@@ -1024,6 +1024,13 @@ pub(super) fn open_type(
                                         IndexForm::ConstName,
                                         &format!("type-parameter:{position}"),
                                     )
+                                } else if let Some(encoded) = open_unit_variant_const_argument(
+                                    declarations,
+                                    files,
+                                    owner_path,
+                                    arg_handle,
+                                )? {
+                                    encoded
                                 } else {
                                     declared_type(
                                         declarations,
@@ -1073,6 +1080,75 @@ pub(super) fn open_type(
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => Err(unavailable("the open alias expansion")),
     }
+}
+
+fn open_unit_variant_const_argument(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner_path: &str,
+    arg_handle: TypeReferenceHandle,
+) -> Result<Option<String>, Vec<Diagnostic>> {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, arg_handle) else {
+        return Ok(None);
+    };
+    let Some((owner_symbol, ordinal)) = syntax.resolved.variant_owner(symbol) else {
+        return Ok(None);
+    };
+    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(owner_symbol)
+    });
+    let (Some(handle), None) = (matches.next(), matches.next()) else {
+        return Err(unavailable("one resolved enum owner"));
+    };
+    let Item::Data(data) = ast.root_item(handle) else {
+        return Err(unavailable("a declared enum owner"));
+    };
+    if data.generic_instance.is_some()
+        || !data.lifetime_parameters.is_empty()
+        || !ast.items.type_parameters(data.type_parameters).is_empty()
+    {
+        return Err(unavailable("a closed enum owner"));
+    }
+    let Some(syntax_trees::item::DataMember::Variant(variant)) =
+        ast.items.data_members(data.members).get(ordinal as usize)
+    else {
+        return Err(unavailable("a declared enum case"));
+    };
+    if !variant.payload.is_empty() {
+        return Err(unavailable("a unit enum case constant"));
+    }
+    let file = files
+        .file_at(data.name.source_span())
+        .filter(|file| files.source_is_selected(file.source_id))
+        .ok_or_else(|| unavailable("the enum case source"))?;
+    let owner_local = data.name.as_str(ast);
+    if !data.is_public && !file.origin.is_toolchain() {
+        return Err(unavailable(format!(
+            "private declaration `{owner_local}` in the public type of `{owner_path}`"
+        )));
+    }
+    let owner = if let Some(package) = file.package_identity {
+        byte_atom(OwnerForm::Package, &package.digest())
+    } else if file.origin.is_toolchain() {
+        let digest = files
+            .toolchain_source_identity_digest(file.source_id)
+            .map_err(unavailable)?;
+        byte_atom(OwnerForm::ToolchainSource, &digest)
+    } else {
+        return Err(unavailable("the enum case owner"));
+    };
+    let local = format!("{owner_local}::{}", variant.name.as_str(ast));
+    let path = match file.origin {
+        source_admission::SourceOrigin::Toolchain
+        | source_admission::SourceOrigin::ToolchainContract => local,
+        source_admission::SourceOrigin::User | source_admission::SourceOrigin::ToolchainLibrary => {
+            format!("{}::{local}", file.logical_filename().map_err(unavailable)?)
+        }
+    };
+    let nominal = compound(NameForm::Nominal, [owner, atom(Label::Path, &path)]);
+    Ok(Some(atom(IndexForm::ConstName, &nominal)))
 }
 
 pub(super) fn extent_expression(

@@ -19,7 +19,7 @@ use std::cell::{Cell, RefCell};
 use symbol_resolved_trees::side_table::SymbolId;
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
-    ConformanceItem, ConformanceMember, DomainDefinition, Item, TypeParameterKind,
+    ConformanceItem, ConformanceMember, DataMember, DomainDefinition, Item, TypeParameterKind,
 };
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use typed_trees::side_table::{TypeId, TypeKind};
@@ -1102,6 +1102,50 @@ impl Encoder<'_> {
                     self.closed(arg_id, false, depth + 1)?,
                 ],
             ));
+        }
+        if index
+            && row.kind == TypeKind::Data
+            && let Some((owner_symbol, ordinal)) = self.program.resolved.variant_owner(symbol)
+        {
+            let Item::Data(data) = self.declaration(owner_symbol)? else {
+                return Err("member type has an unsupported nominal owner".into());
+            };
+            let syntax = &self.program.ast;
+            if data.generic_instance.is_some()
+                || !data.lifetime_parameters.is_empty()
+                || !syntax
+                    .items
+                    .type_parameters(data.type_parameters)
+                    .is_empty()
+            {
+                return Err("member type has an unsupported nominal owner".into());
+            }
+            let Some(DataMember::Variant(variant)) = syntax
+                .items
+                .data_members(data.members)
+                .get(ordinal as usize)
+            else {
+                return Err("member type lost its case declaration".into());
+            };
+            if !variant.payload.is_empty() {
+                return Err("member type requires a unit case constant".into());
+            }
+            let local = format!(
+                "{}::{}",
+                data.name.as_str(syntax),
+                variant.name.as_str(syntax)
+            );
+            let nominal = super::nominal_name(
+                self.files,
+                data.name.source_span(),
+                &local,
+                self.exact_toolchain,
+            )?;
+            return Ok(if self.qualification == Qualification::PackageQualified {
+                atom(IndexForm::ConstName, &nominal)
+            } else {
+                compound(TypeForm::Named, [atom(Label::Name, &nominal)])
+            });
         }
         let (name, parameters, allow_some_type) = match self.declaration(symbol)? {
             Item::Data(data) if !index && data.generic_instance.is_none() => {
