@@ -95,7 +95,9 @@ public machine test_authentic_core_ownership_and_parked_wait_twins()
     let arg_edges: [|sync_termination|::SyncScalarArgEdge; 1] = [|sync_termination|::SyncScalarArgEdge { arg_value_id: 1u64, param_value_id: 2u64 }];
     mutable observed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     assert_true(|control_flow|::cf_compute_atomic_observed_words(3u64, @loads[..], @arg_edges[..], @roots[..], @mutable observed[..]) == |sync_termination|::SYNC_TERM_OK);
-    assert_true(observed[1u64] == 1u64 && observed[2u64] == 1u64);
+    assert_true(|sync_termination|::compute_atomic_observed_words(4u64, @loads[..], @arg_edges[..], @roots[..], @mutable observed[..]) == |sync_termination|::SYNC_TERM_CAPACITY_EXHAUSTED);
+    assert_true(|sync_termination|::compute_canonical_place_roots(18446744073709551615u64, @aliases[..], @mutable roots[..]) == |sync_termination|::SYNC_TERM_CAPACITY_EXHAUSTED);
+    assert_true(observed[1u64] == 1u64 && observed[2u64] == 1u64 && roots[2u64] == 1u64);
 
     let cycles: [|sync_termination|::SyncRetryCycleSpec; 1] = [|sync_termination|::SyncRetryCycleSpec { block_start: 0u64, block_count: 1u64, edge_start: 0u64, edge_count: 1u64 }];
     let cycle_blocks: [u64; 1] = [1u64];
@@ -270,11 +272,12 @@ public machine test_cas_contention_direct_and_scalar_diamond_twins()
     crashes? Trap
 {
     let aliases: [|sync_termination|::SyncPlaceAliasEdge; 2] = [
-        |sync_termination|::SyncPlaceAliasEdge { left_place: 4u64, right_place: 2u64, whole_or_referent: true },
-        |sync_termination|::SyncPlaceAliasEdge { left_place: 4u64, right_place: 3u64, whole_or_referent: true }
+        |sync_termination|::SyncPlaceAliasEdge { left_place: 4u64, right_place: 3u64, whole_or_referent: true },
+        |sync_termination|::SyncPlaceAliasEdge { left_place: 3u64, right_place: 2u64, whole_or_referent: true }
     ];
     mutable roots: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|control_flow|::cf_compute_canonical_place_roots(5u64, @aliases[..], @mutable roots[..]) == |sync_termination|::SYNC_TERM_OK);
+    assert_true(roots[4] == 2 && roots[3] == 2 && roots[2] == 2 && roots[5] == 5);
     let loads: [|sync_termination|::SyncAtomicObserveRow; 1] = [|sync_termination|::SyncAtomicObserveRow { result_value_id: 1u64, word_place_id: 1u64, whole_or_referent: true }];
     let empty_sargs: [|sync_termination|::SyncScalarArgEdge; 1] = [|sync_termination|::SyncScalarArgEdge { arg_value_id: 0u64, param_value_id: 0u64 }];
     mutable observed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];

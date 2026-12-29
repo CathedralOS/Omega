@@ -372,7 +372,6 @@ public const PRODUCER_TRANSPARENT: u8 = 2u8;
 public const PRODUCER_UNRECOGNIZED: u8 = 3u8;
 
 public const ABSENT_INDEX: u64 = 18446744073709551615u64;
-const MAX_SAFE_SYNC_NODES: u64 = 1048576u64;
 
 // ASCII marker: "concurrency/synchronization.omg::" (33 bytes)
 const CORE_SYNC_PATH_MARKER: [u8; 33] = [
@@ -605,86 +604,58 @@ machine init_place_roots_step(
     };
 }
 
-machine find_root_step(
+// Every link goes from a larger root to a smaller one. The place
+// itself is a decreasing rank, including for long chains of aliases.
+machine find_root(
     parent: @[u64],
-    current_id: u64,
-    steps_remaining: u64
+    current: u64
 ) -> u64
-    terminates by steps_remaining
+    requires current < parent.length
+    ensures result < parent.length
+    terminates by current
 {
-    let outcome: u64 = match steps_remaining == 0u64 || current_id >= parent.length {
-        true -> current_id,
-        false -> {
-            let next_id: u64 = parent[current_id];
-            match next_id == current_id || next_id == 0u64 || next_id >= parent.length {
-                true -> current_id,
-                false -> find_root_step(parent, next_id, steps_remaining - 1u64)
-            }
-        }
-    };
-    outcome
+    let next: u64 = parent[current];
+    transition next > 0u64 && next < current {
+        true -> find_root(parent, next),
+        false -> current
+    }
 }
 
-machine apply_alias_edges_pass(
-    alias_edges: @[SyncPlaceAliasEdge],
+// Joining the two current roots preserves every earlier equivalence.
+// One pass over the edges suffices, in any order.
+machine merge_aliases(
+    edges: @[SyncPlaceAliasEdge],
     parent: @mutable [u64],
-    max_place_id: u64,
-    edge_index: u64,
-    changed: bool8
-) -> bool8
-    requires edge_index <= alias_edges.length
-    requires max_place_id < parent.length
-    terminates by alias_edges.length - edge_index
-{
-    let outcome: bool8 = match edge_index < alias_edges.length {
-        false -> changed,
-        true -> {
-            let edge: SyncPlaceAliasEdge = alias_edges[edge_index];
-            match !edge.whole_or_referent || edge.left_place == 0u64 || edge.right_place == 0u64 || edge.left_place > max_place_id || edge.right_place > max_place_id {
-                true -> apply_alias_edges_pass(alias_edges, parent, max_place_id, edge_index + 1u64, changed),
-                false -> {
-                    let root_left: u64 = find_root_step(@parent[..], edge.left_place, max_place_id);
-                    let root_right: u64 = find_root_step(@parent[..], edge.right_place, max_place_id);
-                    match root_left == root_right || root_left == 0u64 || root_right == 0u64 || root_left > max_place_id || root_right > max_place_id {
-                        true -> apply_alias_edges_pass(alias_edges, parent, max_place_id, edge_index + 1u64, changed),
-                        false -> {
-                            match root_left < root_right {
-                                true -> {
-                                    parent[root_right] = root_left;
-                                },
-                                false -> {
-                                    parent[root_left] = root_right;
-                                }
-                            };
-                            apply_alias_edges_pass(alias_edges, parent, max_place_id, edge_index + 1u64, true)
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine run_alias_fixpoint(
-    alias_edges: @[SyncPlaceAliasEdge],
-    parent: @mutable [u64],
-    max_place_id: u64,
-    rounds_remaining: u64
+    index: u64
 )
-    requires max_place_id < parent.length
-    terminates by rounds_remaining
+    requires index <= edges.length
+    terminates by edges.length - index
 {
-    match rounds_remaining > 0u64 {
+    match index < edges.length {
         false -> {},
         true -> {
-            let did_change: bool8 = apply_alias_edges_pass(alias_edges, parent, max_place_id, 0u64, false);
-            match did_change {
+            let edge: SyncPlaceAliasEdge = edges[index];
+            match edge.whole_or_referent && edge.left_place > 0u64 && edge.right_place > 0u64 && edge.left_place < parent.length && edge.right_place < parent.length {
                 false -> {},
-                true -> run_alias_fixpoint(alias_edges, parent, max_place_id, rounds_remaining - 1u64)
-            }
+                true -> {
+                    let left: u64 = find_root(@parent[..], edge.left_place);
+                    let right: u64 = find_root(@parent[..], edge.right_place);
+                    match left < right {
+                        true -> {
+                            parent[right] = left;
+                        },
+                        false -> {
+                            parent[left] = right;
+                        }
+                    };
+                }
+            };
         }
     };
+    transition index < edges.length {
+        true -> merge_aliases(edges, parent, index + 1u64),
+        false -> {}
+    }
 }
 
 machine flatten_roots_step(
@@ -698,7 +669,7 @@ machine flatten_roots_step(
     match slot_index <= max_place_id {
         false -> {},
         true -> {
-            let canonical_id: u64 = find_root_step(@parent[..], slot_index, max_place_id);
+            let canonical_id: u64 = find_root(@parent[..], slot_index);
             parent[slot_index] = canonical_id;
             flatten_roots_step(parent, max_place_id, slot_index + 1u64)
         }
@@ -710,11 +681,11 @@ public machine compute_canonical_place_roots(
     alias_edges: @[SyncPlaceAliasEdge],
     roots_out: @mutable [u64]
 ) -> u8 {
-    let outcome: u8 = match max_place_id > MAX_SAFE_SYNC_NODES || max_place_id + 1u64 > roots_out.length {
+    let outcome: u8 = match max_place_id >= roots_out.length {
         true -> SYNC_TERM_CAPACITY_EXHAUSTED,
         false -> {
             init_place_roots_step(roots_out, max_place_id + 1u64, 0u64);
-            run_alias_fixpoint(alias_edges, roots_out, max_place_id, max_place_id + 1u64);
+            merge_aliases(alias_edges, @mutable roots_out[..max_place_id + 1u64], 0u64);
             flatten_roots_step(roots_out, max_place_id, 1u64);
             SYNC_TERM_OK
         }
@@ -837,7 +808,7 @@ public machine compute_atomic_observed_words(
     place_roots: @[u64],
     observed_out: @mutable [u64]
 ) -> u8 {
-    let outcome: u8 = match max_value_id > MAX_SAFE_SYNC_NODES || max_value_id + 1u64 > observed_out.length {
+    let outcome: u8 = match max_value_id >= observed_out.length {
         true -> SYNC_TERM_CAPACITY_EXHAUSTED,
         false -> {
             zero_sync_u64_step(observed_out, max_value_id + 1u64, 0u64);
