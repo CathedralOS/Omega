@@ -1,23 +1,21 @@
 use {psi_packed_tables}/columns.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/invocations.omg;
-use codecs/sections/calling/access_and_calling_catalog.omg as access;
-use codecs/sections/calling/callable_and_contract_catalog.omg as ccat;
+use codecs/sections/calling/access_and_calling_catalog.omg as access_catalog;
+use codecs/sections/calling/callable_and_contract_catalog.omg as callable_catalog;
 use verification/operation_evidence.omg as seals;
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg;
-use {wire}/codec_bytes.omg as bytes;
+use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
-use {psi_optimization_selections}/optimization_selections.omg as optsel;
-use loading_and_sections.omg as wire;
-use codecs/values/semantic_prefix.omg as prefix;
-use codecs/sections/structure/structural_catalog.omg as structural_cat;
-use codecs/sections/calling/access_and_calling_catalog.omg as access_cat;
-use codecs/sections/contracts/provider_and_schema_catalog.omg as provider_cat;
-use codecs/sections/contracts/service_reach_catalog.omg as service_reach_cat;
-use codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
-use codecs/sections/structure/layout_catalog.omg as layout_cat;
-use codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_optimization_selections}/optimization_selections.omg as selections;
+use loading_and_sections.omg as wire_sections;
+use codecs/values/semantic_prefix.omg;
+use codecs/sections/structure/structural_catalog.omg;
+use codecs/sections/contracts/provider_and_schema_catalog.omg as provider_catalog;
+use codecs/sections/contracts/service_reach_catalog.omg;
+use codecs/sections/structure/layout_catalog.omg;
+use codecs/sections/structure/module_catalog.omg;
 use codecs/scalars/scalar_module_declarations.omg as scalar_scope;
 use codecs/machines/scalar_machine_body.omg as scalar_values;
 use observation_profile.omg;
@@ -29,43 +27,221 @@ public trait PsiArtifactWireTests {
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
-    ensures ok
+    ensures condition
 {
-    transition ok {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine make_fp(
+machine make_fingerprint(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
 {
-    mutable out: [u8; 32] = |wire|::bytes32_zero();
-    fill(@mutable out, seed, 0u64);
-    out
+    mutable digest: [u8; 32] = |wire_sections|::bytes32_zero();
+    fill(@mutable digest, seed, 0u64);
+    digest
 
     machine fill(
-        out: @mutable [u8; 32],
-        seed: u8,
+        target: @mutable [u8; 32],
+        start_seed: u8,
         byte_index: u64
     )
-        requires seed <= 200u8 && byte_index <= 32u64
+        requires start_seed <= 200u8 && byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
         match byte_index < 32u64 {
             true -> {
-                out[byte_index] = seed + (byte_index as u8);
-                fill(out, seed, byte_index + 1u64)
+                target [byte_index] = start_seed + (byte_index as u8);
+                fill(target, start_seed, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
+    }
+}
+
+machine make_semantic_identity(
+    vocabulary_marker: u16,
+    seed: u8
+) -> |wire_sections|::TerminalPsiIdentity
+    requires seed <= 200u8
+{
+    |wire_sections|::TerminalPsiIdentity {
+        vocabulary_marker: vocabulary_marker,
+        program_fingerprint: make_fingerprint(seed)
+    }
+}
+
+machine make_debug_file(
+    file_id: u32,
+    origin: u8,
+    byte_length: u64
+) -> |wire_sections|::DebugSourceFileEntry {
+    |wire_sections|::DebugSourceFileEntry { id: file_id, origin: origin, byte_len: byte_length }
+}
+
+machine make_citation(
+    machine_id: u64,
+    site_operation_id: u64,
+    proof_position: u32
+) -> |verification|::TheoremCitationKey {
+    |verification|::TheoremCitationKey {
+        machine_id: machine_id,
+        site_op_id: site_operation_id,
+        proof_position: proof_position
+    }
+}
+
+machine make_identity_slot(
+    start: u64,
+    end: u64
+) -> |semantic_prefix|::IdentitySlot {
+    |semantic_prefix|::IdentitySlot { start: start, end: end }
+}
+
+machine make_port_argument(
+    bits: u16
+) -> |observation_profile|::ObservationInputArg {
+    |observation_profile|::ObservationInputArg {
+        is_scalar: true,
+        scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
+        bits: bits
+    }
+}
+
+machine assert_citation_range(
+    citations: @[|verification|::TheoremCitationKey],
+    machine_id: u64,
+    site_operation_id: u64,
+    expected_start: u64,
+    expected_end: u64
+)
+    crashes? Trap
+{
+    let range: |verification|::CitationRange = |verification|::citation_range_for_site(citations, machine_id, site_operation_id);
+    require_true(range.start == expected_start && range.end == expected_end);
+}
+
+machine assert_debug_file_lookup(
+    files: @[|wire_sections|::DebugSourceFileEntry],
+    file_id: u32,
+    expect_found: bool8,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    let lookup: |wire_sections|::DebugFileLookupResult = |wire_sections|::debug_find_file_binary(files, file_id);
+    match expect_found {
+        true -> require_true(lookup.found && lookup.index == expected_index),
+        false -> require_true(!lookup.found)
+    };
+}
+
+machine entry_matches_boundary(
+    entry: |semantic_prefix|::CallableEntry,
+    expected_id: u64,
+    identity_count: u64,
+    expected_count: u64,
+    identity_start: u64,
+    expected_start: u64,
+    next: u64,
+    expected_next: u64
+) -> bool8 {
+    transition entry {
+        |semantic_prefix|::CallableEntry::Boundary { id } ->
+            id == expected_id && identity_count == expected_count && identity_start == expected_start && next == expected_next,
+        |semantic_prefix|::CallableEntry::Machine { .. } -> false,
+        |semantic_prefix|::CallableEntry::None -> false
+    }
+}
+
+machine entry_matches_kind(
+    entry: |semantic_prefix|::CallableEntry,
+    expect_machine: bool8
+) -> bool8 {
+    transition expect_machine {
+        true -> entry in |semantic_prefix|::CallableEntry::Machine,
+        false -> entry in |semantic_prefix|::CallableEntry::None
+    }
+}
+
+machine header_error_matches_format_marker(
+    reason: |semantic_prefix|::SemanticHeaderError,
+    expected_marker: u16
+) -> bool8 {
+    transition reason {
+        |semantic_prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> marker == expected_marker,
+        |semantic_prefix|::SemanticHeaderError::InvalidMagic -> false,
+        |semantic_prefix|::SemanticHeaderError::UnsupportedVocabularyMarker { .. } -> false,
+        |semantic_prefix|::SemanticHeaderError::UnexpectedEnd -> false
+    }
+}
+
+machine prefix_matches_boundary(
+    outcome: |semantic_prefix|::PrefixResult,
+    expected_id: u64,
+    expected_count: u64,
+    expected_start: u64,
+    expected_next: u64
+) -> bool8 {
+    transition outcome {
+        |semantic_prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
+            entry_matches_boundary(entry, expected_id, identity_count, expected_count, identity_start, expected_start, next, expected_next),
+        |semantic_prefix|::PrefixResult::InvalidHeader { .. } -> false,
+        |semantic_prefix|::PrefixResult::InvalidEntry -> false,
+        |semantic_prefix|::PrefixResult::InvalidIdentities -> false,
+        |semantic_prefix|::PrefixResult::Truncated -> false,
+        |semantic_prefix|::PrefixResult::ResourceLimit -> false
+    }
+}
+
+machine prefix_matches_entry_kind(
+    outcome: |semantic_prefix|::PrefixResult,
+    expect_machine: bool8
+) -> bool8 {
+    transition outcome {
+        |semantic_prefix|::PrefixResult::Decoded { entry,.. } -> entry_matches_kind(entry, expect_machine),
+        |semantic_prefix|::PrefixResult::InvalidHeader { .. } -> false,
+        |semantic_prefix|::PrefixResult::InvalidEntry -> false,
+        |semantic_prefix|::PrefixResult::InvalidIdentities -> false,
+        |semantic_prefix|::PrefixResult::Truncated -> false,
+        |semantic_prefix|::PrefixResult::ResourceLimit -> false
+    }
+}
+
+machine prefix_matches_identity_count(
+    outcome: |semantic_prefix|::PrefixResult,
+    expected_count: u64,
+    expected_next: u64
+) -> bool8 {
+    transition outcome {
+        |semantic_prefix|::PrefixResult::Decoded { identity_count, next,.. } -> identity_count == expected_count && next == expected_next,
+        |semantic_prefix|::PrefixResult::InvalidHeader { .. } -> false,
+        |semantic_prefix|::PrefixResult::InvalidEntry -> false,
+        |semantic_prefix|::PrefixResult::InvalidIdentities -> false,
+        |semantic_prefix|::PrefixResult::Truncated -> false,
+        |semantic_prefix|::PrefixResult::ResourceLimit -> false
+    }
+}
+
+machine prefix_matches_unsupported_format_marker(
+    outcome: |semantic_prefix|::PrefixResult,
+    expected_marker: u16
+) -> bool8 {
+    transition outcome {
+        |semantic_prefix|::PrefixResult::InvalidHeader { reason } -> header_error_matches_format_marker(reason, expected_marker),
+        |semantic_prefix|::PrefixResult::Decoded { .. } -> false,
+        |semantic_prefix|::PrefixResult::InvalidEntry -> false,
+        |semantic_prefix|::PrefixResult::InvalidIdentities -> false,
+        |semantic_prefix|::PrefixResult::Truncated -> false,
+        |semantic_prefix|::PrefixResult::ResourceLimit -> false
     }
 }
 
@@ -73,35 +249,35 @@ public machine test_load_account_and_preparation_units()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    let dflt: |wire|::PsiLoadLimits = |wire|::psi_load_limits_default();
-    require_true(!dflt.has_max_input_bytes && dflt.work_units == |wire|::DEFAULT_LOAD_WORK_UNITS);
+    let default_limits: |wire_sections|::PsiLoadLimits = |wire_sections|::psi_load_limits_default();
+    require_true(!default_limits.has_max_input_bytes && default_limits.work_units == |wire_sections|::DEFAULT_LOAD_WORK_UNITS);
 
-    let capped: |wire|::PsiLoadLimits = |wire|::PsiLoadLimits {
+    let capped_limits: |wire_sections|::PsiLoadLimits = |wire_sections|::PsiLoadLimits {
         has_max_input_bytes: true,
         max_input_bytes: 1024u64,
         work_units: 500u64
     };
-    let too_big: |wire|::LoadAccountOpenResult = |wire|::load_account_open(capped, 1025u64);
-    require_true(too_big.status == |wire|::LOAD_ERR_INPUT_TOO_LARGE && too_big.limit == 1024u64 && too_big.actual == 1025u64);
+    let oversized_open: |wire_sections|::LoadAccountOpenResult = |wire_sections|::load_account_open(capped_limits, 1025u64);
+    require_true(oversized_open.status == |wire_sections|::LOAD_ERR_INPUT_TOO_LARGE && oversized_open.limit == 1024u64 && oversized_open.actual == 1025u64);
 
-    let opened: |wire|::LoadAccountOpenResult = |wire|::load_account_open(capped, 1024u64);
-    require_true(opened.status == |wire|::LOAD_OK && opened.account.limit == 500u64 && opened.account.used == 0u64);
+    let opened: |wire_sections|::LoadAccountOpenResult = |wire_sections|::load_account_open(capped_limits, 1024u64);
+    require_true(opened.status == |wire_sections|::LOAD_OK && opened.account.limit == 500u64 && opened.account.used == 0u64);
 
-    let load_charge_result: |wire|::LoadChargeResult = |wire|::load_account_charge(opened.account, 300u64);
-    require_true(load_charge_result.status == |wire|::LOAD_OK && load_charge_result.account.used == 300u64);
+    let first_charge: |wire_sections|::LoadChargeResult = |wire_sections|::load_account_charge(opened.account, 300u64);
+    require_true(first_charge.status == |wire_sections|::LOAD_OK && first_charge.account.used == 300u64);
 
     // Overflowing or over-limit charge refuses without mutating used.
-    let load_charge_result_2: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, 201u64);
-    require_true(load_charge_result_2.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && load_charge_result_2.account.used == 300u64);
+    let over_limit_charge: |wire_sections|::LoadChargeResult = |wire_sections|::load_account_charge(first_charge.account, 201u64);
+    require_true(over_limit_charge.status == |wire_sections|::LOAD_ERR_WORK_EXHAUSTED && over_limit_charge.account.used == 300u64);
 
-    let load_charge_result_3: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, |wire|::U64_MAX);
-    require_true(load_charge_result_3.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && load_charge_result_3.account.used == 300u64);
+    let max_overflow_charge: |wire_sections|::LoadChargeResult = |wire_sections|::load_account_charge(first_charge.account, |wire_sections|::U64_MAX);
+    require_true(max_overflow_charge.status == |wire_sections|::LOAD_ERR_WORK_EXHAUSTED && max_overflow_charge.account.used == 300u64);
 
-    let load_charge_result_4: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, 200u64);
-    require_true(load_charge_result_4.status == |wire|::LOAD_OK && load_charge_result_4.account.used == 500u64);
+    let exact_remaining_charge: |wire_sections|::LoadChargeResult = |wire_sections|::load_account_charge(first_charge.account, 200u64);
+    require_true(exact_remaining_charge.status == |wire_sections|::LOAD_OK && exact_remaining_charge.account.used == 500u64);
 
-    require_true(|wire|::load_preparation_units(10u64) == 40960u64);
-    require_true(|wire|::load_preparation_units(|wire|::U64_MAX) == |wire|::U64_MAX);
+    require_true(|wire_sections|::load_preparation_units(10u64) == 40960u64);
+    require_true(|wire_sections|::load_preparation_units(|wire_sections|::U64_MAX) == |wire_sections|::U64_MAX);
 }
 
 public machine test_optimization_execution_record_roundtrip_and_errors()
@@ -109,83 +285,94 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     crashes? Trap
 {
     mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
-        program_fingerprint: make_fp(10u8)
-    };
-    let sem_b: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
-        program_fingerprint: make_fp(20u8)
-    };
+    let input_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(|wire_sections|::CURRENT_VOCABULARY_MARKER, 10u8);
+    let output_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(|wire_sections|::CURRENT_VOCABULARY_MARKER, 20u8);
 
     // Empty selections must preserve semantic identity.
-    let bad_empty: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, |optsel|::psi_opt_sel_empty(), sem_a, sem_b);
-    require_true(bad_empty.status == |wire|::OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED);
+    let changed_without_selections: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_new(
+        @mutable domain_digest_encoder,
+        |selections|::psi_opt_sel_empty(),
+        input_identity,
+        output_identity
+    );
+    require_true(changed_without_selections.status == |wire_sections|::OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED);
 
     // Non-current vocabulary markers must be refused on construction with the rejected marker preserved.
-    let stale_sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: 142u16,
-        program_fingerprint: make_fp(10u8)
-    };
-    let bad_vocab_new: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(
+    let stale_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(142u16, 10u8);
+    let stale_record_attempt: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_new(
         @mutable domain_digest_encoder,
-        |optsel|::psi_opt_sel_empty(),
-        stale_sem,
-        stale_sem
+        |selections|::psi_opt_sel_empty(),
+        stale_identity,
+        stale_identity
     );
-    require_true(bad_vocab_new.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && bad_vocab_new.detail_u16 == 142u16);
+    require_true(stale_record_attempt.status == |wire_sections|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_record_attempt.detail_u16 == 142u16);
 
     // Non-empty selections permit input != output and round-trip identically.
-    let tags: [u8; 2] = [|optsel|::PSI_OPT_SCCP, |optsel|::PSI_OPT_LICM];
-    let built_sel: |optsel|::PsiOptBuildResult = |optsel|::psi_opt_sel_new(@tags[..]);
-    require_true(built_sel.ok);
+    let tags: [u8; 2] = [|selections|::PSI_OPT_SCCP, |selections|::PSI_OPT_LICM];
+    let built_selections: |selections|::PsiOptBuildResult = |selections|::psi_opt_sel_new(@tags[..]);
+    require_true(built_selections.ok);
 
-    let rec_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, built_sel.selections, sem_a, sem_b);
-    require_true(rec_result.status == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::opt_exec_record_validate_output(rec_result.record, sem_b) == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::opt_exec_record_validate_output(rec_result.record, sem_a) == |wire|::OPT_EXEC_ERR_OUTPUT_MISMATCH);
+    let record_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_new(
+        @mutable domain_digest_encoder,
+        built_selections.selections,
+        input_identity,
+        output_identity
+    );
+    require_true(record_result.status == |wire_sections|::OPT_EXEC_OK);
+    require_true(|wire_sections|::opt_exec_record_validate_output(record_result.record, output_identity) == |wire_sections|::OPT_EXEC_OK);
+    require_true(|wire_sections|::opt_exec_record_validate_output(record_result.record, input_identity) == |wire_sections|::OPT_EXEC_ERR_OUTPUT_MISMATCH);
 
-    let encoded: |wire|::OptExecEncodeResult = |wire|::opt_exec_record_encode(rec_result.record);
+    let encoded: |wire_sections|::OptExecEncodeResult = |wire_sections|::opt_exec_record_encode(record_result.record);
     // 18 header + (16 + 2) selections + 68 identities = 104 bytes.
     require_true(encoded.len == 104u64);
 
-    let decoded: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..104u64]);
-    require_true(decoded.status == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::bytes32_eq(decoded.record.identity, rec_result.record.identity));
-    require_true(|wire|::terminal_psi_identity_eq(decoded.record.input_semantic, sem_a));
-    require_true(|wire|::terminal_psi_identity_eq(decoded.record.output_semantic, sem_b));
+    let decoded: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..104u64]);
+    require_true(decoded.status == |wire_sections|::OPT_EXEC_OK);
+    require_true(|wire_sections|::bytes32_eq(decoded.record.identity, record_result.record.identity));
+    require_true(|wire_sections|::terminal_psi_identity_eq(decoded.record.input_semantic, input_identity));
+    require_true(|wire_sections|::terminal_psi_identity_eq(decoded.record.output_semantic, output_identity));
 
-    // Trailing byte must be refused.
-    let trailing_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..105u64]);
-    require_true(trailing_result.status == |wire|::OPT_EXEC_ERR_TRAILING_BYTES && trailing_result.trailing == 1u64);
-
-    // Truncation must be refused.
-    let trunc_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..103u64]);
-    require_true(trunc_result.status == |wire|::OPT_EXEC_ERR_UNEXPECTED_END);
+    // Trailing byte and truncation must be refused.
+    let trailing_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(
+        @mutable domain_digest_encoder,
+        @encoded.bytes[0u64..105u64]
+    );
+    require_true(trailing_result.status == |wire_sections|::OPT_EXEC_ERR_TRAILING_BYTES && trailing_result.trailing == 1u64);
+    let truncated_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(
+        @mutable domain_digest_encoder,
+        @encoded.bytes[0u64..103u64]
+    );
+    require_true(truncated_result.status == |wire_sections|::OPT_EXEC_ERR_UNEXPECTED_END);
 
     // Corrupt magic and non-current vocabulary markers must be refused with exact marker detail.
-    mutable bad_magic: [u8; 111] = encoded.bytes;
-    bad_magic[0] = 0u8;
-    let bad_magic_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @bad_magic[0u64..104u64]);
-    require_true(bad_magic_result.status == |wire|::OPT_EXEC_ERR_INVALID_MAGIC);
+    mutable tampered: [u8; 111] = encoded.bytes;
+    tampered[0] = 0u8;
+    require_true(|wire_sections|::opt_exec_record_decode(@mutable domain_digest_encoder, @tampered[0u64..104u64]).status == |wire_sections|::OPT_EXEC_ERR_INVALID_MAGIC);
 
-    mutable zero_vocab: [u8; 111] = encoded.bytes;
-    zero_vocab[36] = 0u8;
-    zero_vocab[37] = 0u8;
-    let zero_vocab_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @zero_vocab[0u64..104u64]);
-    require_true(zero_vocab_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && zero_vocab_result.detail_u16 == 0u16);
+    tampered = encoded.bytes;
+    tampered[36] = 0u8;
+    tampered[37] = 0u8;
+    let zero_vocab_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(
+        @mutable domain_digest_encoder,
+        @tampered[0u64..104u64]
+    );
+    require_true(zero_vocab_result.status == |wire_sections|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && zero_vocab_result.detail_u16 == 0u16);
 
-    mutable stale_in_vocab: [u8; 111] = encoded.bytes;
-    stale_in_vocab[36] = 142u8;
-    stale_in_vocab[37] = 0u8;
-    let stale_in_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @stale_in_vocab[0u64..104u64]);
-    require_true(stale_in_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_in_result.detail_u16 == 142u16);
+    tampered[36] = 142u8;
+    let stale_input_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(
+        @mutable domain_digest_encoder,
+        @tampered[0u64..104u64]
+    );
+    require_true(stale_input_result.status == |wire_sections|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_input_result.detail_u16 == 142u16);
 
-    mutable stale_out_vocab: [u8; 111] = encoded.bytes;
-    stale_out_vocab[70] = 144u8;
-    stale_out_vocab[71] = 0u8;
-    let stale_output_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @stale_out_vocab[0u64..104u64]);
-    require_true(stale_output_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_output_result.detail_u16 == 144u16);
+    tampered = encoded.bytes;
+    tampered[70] = 144u8;
+    tampered[71] = 0u8;
+    let stale_output_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_decode(
+        @mutable domain_digest_encoder,
+        @tampered[0u64..104u64]
+    );
+    require_true(stale_output_result.status == |wire_sections|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_output_result.detail_u16 == 144u16);
 }
 
 public machine test_artifact_manifest_and_publication_sensitivity()
@@ -193,108 +380,119 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     crashes? Trap
 {
     mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
-        program_fingerprint: make_fp(30u8)
-    };
-    let opt_id: [u8; 32] = make_fp(40u8);
+    let semantic_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(|wire_sections|::CURRENT_VOCABULARY_MARKER, 30u8);
+    let optimization_id: [u8; 32] = make_fingerprint(40u8);
     let empty_slice: [u8; 0] = [];
-    let inst_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let dbg_bytes: [u8; 3] = [9u8, 8u8, 7u8];
-    let pub_a: [u8; 2] = [11u8, 22u8];
-    let pub_b: [u8; 2] = [11u8, 23u8];
+    let installation_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let debug_bytes: [u8; 3] = [9u8, 8u8, 7u8];
+    let publication_first: [u8; 2] = [11u8, 22u8];
+    let publication_second: [u8; 2] = [11u8, 23u8];
 
-    let m_base: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(
+    let base_manifest: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_build(
         @mutable domain_digest_encoder,
-        sem,
-        opt_id,
+        semantic_identity,
+        optimization_id,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..]
     );
-    let m_with_inst: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(
+    let installed_manifest: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_build(
         @mutable domain_digest_encoder,
-        sem,
-        opt_id,
+        semantic_identity,
+        optimization_id,
         true,
-        @inst_bytes[..],
+        @installation_bytes[..],
         true,
-        @dbg_bytes[..]
+        @debug_bytes[..]
     );
-    require_true(!|wire|::bytes32_eq(m_base.identity, m_with_inst.identity));
+    require_true(!|wire_sections|::bytes32_eq(base_manifest.identity, installed_manifest.identity));
 
     // Replacing publication re-derives from base manifest identity rather than chaining.
-    let m_pub_a: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_with_inst, @pub_a[..]);
-    let m_pub_b_direct: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_with_inst, @pub_b[..]);
-    let m_pub_b_replaced: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_pub_a, @pub_b[..]);
-    require_true(!|wire|::bytes32_eq(m_pub_a.identity, m_pub_b_direct.identity));
-    require_true(|wire|::artifact_manifest_eq(@m_pub_b_direct, @m_pub_b_replaced));
+    let published_first: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_with_publication(
+        @mutable domain_digest_encoder,
+        installed_manifest,
+        @publication_first[..]
+    );
+    let published_second_direct: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_with_publication(
+        @mutable domain_digest_encoder,
+        installed_manifest,
+        @publication_second[..]
+    );
+    let published_second_replaced: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_with_publication(
+        @mutable domain_digest_encoder,
+        published_first,
+        @publication_second[..]
+    );
+    require_true(!|wire_sections|::bytes32_eq(published_first.identity, published_second_direct.identity));
+    require_true(|wire_sections|::artifact_manifest_eq(@published_second_direct, @published_second_replaced));
     // Independent BLAKE3 vectors for the format-4 Rust manifest framing.
-    let raw: [u8; 32] = "\xfc\x69\x90\xd0\x78\xed\x3f\xd0\x83\x96\x28\xab\xfa\x27\x2b\x50\x37\x90\xee\xc6\xdb\x68\x6f\xdb\x3f\x8e\x6c\x4b\x3b\x89\x11\xde";
-    let installed: [u8; 32] = "\x48\x54\xc0\xa4\xf2\x1d\xc0\xa7\xdc\x62\x5b\x1f\xda\xaa\x12\x33\xd1\x94\x2c\x43\x24\xd7\x5b\x90\x00\x14\x98\x0e\xe7\x02\xc2\x38";
-    let published: [u8; 32] = "\x1a\xeb\x1c\x36\x10\x24\x29\xab\x22\x21\xc3\xfe\x80\x1c\x13\x3b\x63\x00\x88\x99\x1d\x2c\xee\xb8\x51\x5d\xa5\x66\x75\x4e\xfa\x04";
-    require_true(|wire|::bytes32_eq(m_base.identity, raw));
-    require_true(|wire|::bytes32_eq(m_with_inst.identity, installed));
-    require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, published));
+    let raw_vector: [u8; 32] = "\xfc\x69\x90\xd0\x78\xed\x3f\xd0\x83\x96\x28\xab\xfa\x27\x2b\x50\x37\x90\xee\xc6\xdb\x68\x6f\xdb\x3f\x8e\x6c\x4b\x3b\x89\x11\xde";
+    let installed_vector: [u8; 32] = "\x48\x54\xc0\xa4\xf2\x1d\xc0\xa7\xdc\x62\x5b\x1f\xda\xaa\x12\x33\xd1\x94\x2c\x43\x24\xd7\x5b\x90\x00\x14\x98\x0e\xe7\x02\xc2\x38";
+    let published_vector: [u8; 32] = "\x1a\xeb\x1c\x36\x10\x24\x29\xab\x22\x21\xc3\xfe\x80\x1c\x13\x3b\x63\x00\x88\x99\x1d\x2c\xee\xb8\x51\x5d\xa5\x66\x75\x4e\xfa\x04";
+    require_true(|wire_sections|::bytes32_eq(base_manifest.identity, raw_vector));
+    require_true(|wire_sections|::bytes32_eq(installed_manifest.identity, installed_vector));
+    require_true(|wire_sections|::bytes32_eq(published_second_direct.identity, published_vector));
 
     // Validate `artifact_manifest_for_semantic` and `artifact_manifest_validate_with_publication`.
-    let opt_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, |optsel|::psi_opt_sel_empty(), sem, sem);
-    require_true(opt_result.status == |wire|::OPT_EXEC_OK);
-    let other_sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
-        program_fingerprint: make_fp(31u8)
-    };
-    let bad_opt: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
+    let optimization_result: |wire_sections|::OptExecRecordResult = |wire_sections|::opt_exec_record_new(
         @mutable domain_digest_encoder,
-        other_sem,
-        opt_result.record,
+        |selections|::psi_opt_sel_empty(),
+        semantic_identity,
+        semantic_identity
+    );
+    require_true(optimization_result.status == |wire_sections|::OPT_EXEC_OK);
+    let mismatched_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(|wire_sections|::CURRENT_VOCABULARY_MARKER, 31u8);
+    let mismatched_manifest: |wire_sections|::ArtifactManifestResult = |wire_sections|::artifact_manifest_for_semantic(
+        @mutable domain_digest_encoder,
+        mismatched_identity,
+        optimization_result.record,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..]
     );
-    require_true(bad_opt.status == |wire|::MANIFEST_ERR_OPTIMIZATION_OUTPUT);
+    require_true(mismatched_manifest.status == |wire_sections|::MANIFEST_ERR_OPTIMIZATION_OUTPUT);
 
-    let good_manifest: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
+    let matched_manifest: |wire_sections|::ArtifactManifestResult = |wire_sections|::artifact_manifest_for_semantic(
         @mutable domain_digest_encoder,
-        sem,
-        opt_result.record,
+        semantic_identity,
+        optimization_result.record,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..]
     );
-    require_true(good_manifest.status == |wire|::MANIFEST_OK);
-    let published_manifest: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(
+    require_true(matched_manifest.status == |wire_sections|::MANIFEST_OK);
+    let published_manifest: |wire_sections|::TerminalArtifactManifest = |wire_sections|::artifact_manifest_with_publication(
         @mutable domain_digest_encoder,
-        good_manifest.manifest,
-        @pub_a[..]
+        matched_manifest.manifest,
+        @publication_first[..]
     );
-    require_true(|wire|::artifact_manifest_validate_with_publication(
+    require_true(|wire_sections|::artifact_manifest_validate_with_publication(
         @mutable domain_digest_encoder,
-        sem,
-        opt_result.record,
+        semantic_identity,
+        optimization_result.record,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..],
         true,
-        @pub_a[..],
+        @publication_first[..],
         @published_manifest
-    ) == |wire|::MANIFEST_OK);
-    require_true(|wire|::artifact_manifest_validate_with_publication(
+    ) == |wire_sections|::MANIFEST_OK);
+    require_true(|wire_sections|::artifact_manifest_validate_with_publication(
         @mutable domain_digest_encoder,
-        sem,
-        opt_result.record,
+        semantic_identity,
+        optimization_result.record,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..],
         true,
-        @pub_b[..],
+        @publication_second[..],
         @published_manifest
-    ) == |wire|::MANIFEST_ERR_MISMATCH);
+    ) == |wire_sections|::MANIFEST_ERR_MISMATCH);
 }
 
 public machine test_debug_map_validation_and_package_event_tags()
@@ -302,91 +500,73 @@ public machine test_debug_map_validation_and_package_event_tags()
     crashes? Trap
 {
     mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let source_a: [u8; 5] = "alpha";
-    let source_b: [u8; 5] = "alphb";
-    let d_a: [u8; 32] = |wire|::debug_source_digest(@mutable domain_digest_encoder, @source_a[..]);
-    let d_b: [u8; 32] = |wire|::debug_source_digest(@mutable domain_digest_encoder, @source_b[..]);
-    require_true(!|wire|::bytes32_eq(d_a, d_b));
+    let source_first: [u8; 5] = "alpha";
+    let source_second: [u8; 5] = "alphb";
+    let digest_first: [u8; 32] = |wire_sections|::debug_source_digest(@mutable domain_digest_encoder, @source_first[..]);
+    let digest_second: [u8; 32] = |wire_sections|::debug_source_digest(@mutable domain_digest_encoder, @source_second[..]);
+    require_true(!|wire_sections|::bytes32_eq(digest_first, digest_second));
 
-    let files: [|wire|::DebugSourceFileEntry; 3] = [
-        |wire|::DebugSourceFileEntry {
-            id: 2u32,
-            origin: |wire|::DEBUG_ORIGIN_USER,
-            byte_len: 100u64
-        },
-        |wire|::DebugSourceFileEntry {
-            id: 5u32,
-            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
-            byte_len: 50u64
-        },
-        |wire|::DebugSourceFileEntry {
-            id: 9u32,
-            origin: |wire|::DEBUG_ORIGIN_USER,
-            byte_len: 200u64
-        }
+    let files: [|wire_sections|::DebugSourceFileEntry; 3] = [
+        make_debug_file(2u32, |wire_sections|::DEBUG_ORIGIN_USER, 100u64),
+        make_debug_file(5u32, |wire_sections|::DEBUG_ORIGIN_TOOLCHAIN, 50u64),
+        make_debug_file(9u32, |wire_sections|::DEBUG_ORIGIN_USER, 200u64)
     ];
-    require_true(|wire|::debug_files_strictly_increasing(@files[..]));
+    require_true(|wire_sections|::debug_files_strictly_increasing(@files[..]));
 
-    let unsorted: [|wire|::DebugSourceFileEntry; 2] = [
-        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },
-        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 }
+    let duplicate_files: [|wire_sections|::DebugSourceFileEntry; 2] = [
+        make_debug_file(5u32, |wire_sections|::DEBUG_ORIGIN_USER, 10u64),
+        make_debug_file(5u32, |wire_sections|::DEBUG_ORIGIN_USER, 10u64)
     ];
-    require_true(!|wire|::debug_files_strictly_increasing(@unsorted[..]));
+    require_true(!|wire_sections|::debug_files_strictly_increasing(@duplicate_files[..]));
 
-    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 10u64, end: 50u64 }) == |wire|::DEBUG_SPAN_OK);
-    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 10u64, end: 51u64 }) == |wire|::DEBUG_SPAN_ERR_INVALID_RANGE);
-    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 5u32, start: 12u64, end: 11u64 }) == |wire|::DEBUG_SPAN_ERR_INVALID_RANGE);
-    require_true(|wire|::debug_validate_span(@files[..], |wire|::DebugSourceSpan { file: 4u32, start: 0u64, end: 1u64 }) == |wire|::DEBUG_SPAN_ERR_UNKNOWN_FILE);
+    require_true(|wire_sections|::debug_validate_span(@files[..], |wire_sections|::DebugSourceSpan { file: 5u32, start: 10u64, end: 50u64 }) == |wire_sections|::DEBUG_SPAN_OK);
+    require_true(|wire_sections|::debug_validate_span(@files[..], |wire_sections|::DebugSourceSpan { file: 5u32, start: 10u64, end: 51u64 }) == |wire_sections|::DEBUG_SPAN_ERR_INVALID_RANGE);
+    require_true(|wire_sections|::debug_validate_span(@files[..], |wire_sections|::DebugSourceSpan { file: 5u32, start: 12u64, end: 11u64 }) == |wire_sections|::DEBUG_SPAN_ERR_INVALID_RANGE);
+    require_true(|wire_sections|::debug_validate_span(@files[..], |wire_sections|::DebugSourceSpan { file: 4u32, start: 0u64, end: 1u64 }) == |wire_sections|::DEBUG_SPAN_ERR_UNKNOWN_FILE);
 
-    require_true(|wire|::debug_origin_tag_valid(1u8) && |wire|::debug_origin_tag_valid(2u8) && !|wire|::debug_origin_tag_valid(3u8));
-    require_true(|wire|::debug_subject_tag_valid(1u8) && |wire|::debug_subject_tag_valid(9u8) && !|wire|::debug_subject_tag_valid(10u8));
+    require_true(|wire_sections|::debug_origin_tag_valid(1u8) && |wire_sections|::debug_origin_tag_valid(2u8) && !|wire_sections|::debug_origin_tag_valid(3u8));
+    require_true(|wire_sections|::debug_subject_tag_valid(1u8) && |wire_sections|::debug_subject_tag_valid(9u8) && !|wire_sections|::debug_subject_tag_valid(10u8));
 
-    require_true(|wire|::package_event_tag_valid(|wire|::PKG_EVENT_CONSTRUCT));
-    require_true(|wire|::package_event_tag_valid(|wire|::PKG_EVENT_STORE));
-    require_true(!|wire|::package_event_tag_valid(5u8));
-    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_PROJECT) == 12u64);
-    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_INVOKE) == 4u64);
-    require_true(|wire|::package_event_fixed_payload_bytes(|wire|::PKG_EVENT_STORE) == 12u64);
+    require_true(|wire_sections|::package_event_tag_valid(|wire_sections|::PKG_EVENT_CONSTRUCT));
+    require_true(|wire_sections|::package_event_tag_valid(|wire_sections|::PKG_EVENT_STORE));
+    require_true(!|wire_sections|::package_event_tag_valid(5u8));
+    require_true(|wire_sections|::package_event_fixed_payload_bytes(|wire_sections|::PKG_EVENT_PROJECT) == 12u64);
+    require_true(|wire_sections|::package_event_fixed_payload_bytes(|wire_sections|::PKG_EVENT_INVOKE) == 4u64);
+    require_true(|wire_sections|::package_event_fixed_payload_bytes(|wire_sections|::PKG_EVENT_STORE) == 12u64);
 }
 
 public machine test_observation_profile_header_ordering_and_validation()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |observation_profile|::OBS_VOCABULARY_MARKER_CURRENT,
-        program_fingerprint: make_fp(30u8)
-    };
+    let identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(|observation_profile|::OBS_VOCABULARY_MARKER_CURRENT, 30u8);
     mutable buffer: [u8; 73];
-    require_true(|observation_profile|::obs_encode_header(id, @mutable buffer[..]) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_encode_header(identity, @mutable buffer[..]) == |observation_profile|::OBS_OK);
 
-    let observation_header_decode: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(@buffer[..]);
-    require_true(observation_header_decode.status == |observation_profile|::OBS_OK && observation_header_decode.schema_version == |observation_profile|::OBS_SCHEMA_VERSION);
-    require_true(|observation_profile|::obs_compare_identities(observation_header_decode.identity, id) == |observation_profile|::OBS_OK);
-    require_true(|observation_profile|::obs_check_expected_commitment(observation_header_decode.identity, true, id.program_fingerprint) == |observation_profile|::OBS_OK);
-    require_true(|observation_profile|::obs_check_expected_commitment(observation_header_decode.identity, true, make_fp(40u8)) == |observation_profile|::OBS_ERR_COMMITMENT_MISMATCH);
+    let decoded_header: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(@buffer[..]);
+    require_true(decoded_header.status == |observation_profile|::OBS_OK && decoded_header.schema_version == |observation_profile|::OBS_SCHEMA_VERSION);
+    require_true(|observation_profile|::obs_compare_identities(decoded_header.identity, identity) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_check_expected_commitment(decoded_header.identity, true, identity.program_fingerprint) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_check_expected_commitment(decoded_header.identity, true, make_fingerprint(40u8)) == |observation_profile|::OBS_ERR_COMMITMENT_MISMATCH);
 
     // Non-current vocabulary markers (142, 144) are refused on both encode and decode.
-    let stale_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: 142u16,
-        program_fingerprint: make_fp(30u8)
-    };
-    require_true(|observation_profile|::obs_encode_header(stale_id, @mutable buffer[..]) == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
-    mutable bad_vocab_buffer: [u8; 73] = buffer;
-    bad_vocab_buffer[39] = 142u8;
-    bad_vocab_buffer[40] = 0u8;
-    require_true(|observation_profile|::obs_decode_header(@bad_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
-    bad_vocab_buffer[39] = 144u8;
-    require_true(|observation_profile|::obs_decode_header(@bad_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
+    let stale_identity: |wire_sections|::TerminalPsiIdentity = make_semantic_identity(142u16, 30u8);
+    require_true(|observation_profile|::obs_encode_header(stale_identity, @mutable buffer[..]) == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
+    mutable tampered_vocab_buffer: [u8; 73] = buffer;
+    tampered_vocab_buffer[39] = 142u8;
+    tampered_vocab_buffer[40] = 0u8;
+    require_true(|observation_profile|::obs_decode_header(@tampered_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
+    tampered_vocab_buffer[39] = 144u8;
+    require_true(|observation_profile|::obs_decode_header(@tampered_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
 
     // Empty input, zero commitment, and wrong schema version are refused.
-    let empty: [u8; 0] = [];
-    require_true(|observation_profile|::obs_decode_header(@empty[..]).status == |observation_profile|::OBS_ERR_EMPTY);
-    let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
+    let empty_bytes: [u8; 0] = [];
+    require_true(|observation_profile|::obs_decode_header(@empty_bytes[..]).status == |observation_profile|::OBS_ERR_EMPTY);
+    let zero_identity: |wire_sections|::TerminalPsiIdentity = |wire_sections|::TerminalPsiIdentity {
         vocabulary_marker: |observation_profile|::OBS_VOCABULARY_MARKER_CURRENT,
-        program_fingerprint: |wire|::bytes32_zero()
+        program_fingerprint: |wire_sections|::bytes32_zero()
     };
-    require_true(|observation_profile|::obs_encode_header(zero_id, @mutable buffer[..]) == |observation_profile|::OBS_ERR_ZERO_COMMITMENT);
+    require_true(|observation_profile|::obs_encode_header(zero_identity, @mutable buffer[..]) == |observation_profile|::OBS_ERR_ZERO_COMMITMENT);
     buffer[37] = 9u8;
     require_true(|observation_profile|::obs_decode_header(@buffer[..]).status == |observation_profile|::OBS_ERR_UNSUPPORTED_VERSION);
 
@@ -399,65 +579,37 @@ public machine test_observation_profile_header_ordering_and_validation()
     require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_ADDRESS, 64u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
     require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_CALLABLE, 0u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
 
-    let pw_ok: [|observation_profile|::ObservationInputArg; 2] = [
-        |observation_profile|::ObservationInputArg {
-            is_scalar: true,
-            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
-            bits: 16u16
-        },
-        |observation_profile|::ObservationInputArg {
-            is_scalar: true,
-            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
-            bits: 8u16
-        }
-    ];
-    let pw_bad: [|observation_profile|::ObservationInputArg; 2] = [
-        |observation_profile|::ObservationInputArg {
-            is_scalar: true,
-            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
-            bits: 32u16
-        },
-        |observation_profile|::ObservationInputArg {
-            is_scalar: true,
-            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
-            bits: 8u16
-        }
-    ];
-    require_true(|observation_profile|::obs_is_port_write_arguments(@pw_ok[..]));
-    require_true(!|observation_profile|::obs_is_port_write_arguments(@pw_bad[..]));
+    let port_write_valid: [|observation_profile|::ObservationInputArg; 2] = [make_port_argument(16u16), make_port_argument(8u16)];
+    let port_write_invalid: [|observation_profile|::ObservationInputArg; 2] = [make_port_argument(32u16), make_port_argument(8u16)];
+    require_true(|observation_profile|::obs_is_port_write_arguments(@port_write_valid[..]));
+    require_true(!|observation_profile|::obs_is_port_write_arguments(@port_write_invalid[..]));
 
     // Crash-site and boundary-crash strict ordering.
-    let observation_crash_site: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
+    let first_crash_site: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
         site: |observation_profile|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 3u64 },
         cause: |observation_profile|::OBS_CAUSE_TRAP
     };
-    let observation_crash_site_2: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
+    let second_crash_site: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
         site: |observation_profile|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 4u64 },
         cause: |observation_profile|::OBS_CAUSE_ABORT
     };
-    let ordered_crashes: [|observation_profile|::ObservationCrashSite; 2] = [observation_crash_site, observation_crash_site_2];
-    let dup_crashes: [|observation_profile|::ObservationCrashSite; 2] = [observation_crash_site, observation_crash_site];
+    let ordered_crashes: [|observation_profile|::ObservationCrashSite; 2] = [first_crash_site, second_crash_site];
+    let duplicate_crashes: [|observation_profile|::ObservationCrashSite; 2] = [first_crash_site, first_crash_site];
     require_true(|observation_profile|::crash_sites_strictly_increasing(@ordered_crashes[..]));
-    require_true(!|observation_profile|::crash_sites_strictly_increasing(@dup_crashes[..]));
+    require_true(!|observation_profile|::crash_sites_strictly_increasing(@duplicate_crashes[..]));
 
-    let observation_boundary_crash_key: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
+    let first_boundary_crash: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
         site: |observation_profile|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
         cause: |observation_profile|::OBS_CAUSE_TRAP
     };
-    let observation_boundary_crash_key_2: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
+    let second_boundary_crash: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
         site: |observation_profile|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
         cause: |observation_profile|::OBS_CAUSE_ABORT
     };
-    let ok_bk: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [
-        observation_boundary_crash_key,
-        observation_boundary_crash_key_2
-    ];
-    let bad_bk: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [
-        observation_boundary_crash_key_2,
-        observation_boundary_crash_key
-    ];
-    require_true(|observation_profile|::boundary_crash_keys_strictly_increasing(@ok_bk[..]));
-    require_true(!|observation_profile|::boundary_crash_keys_strictly_increasing(@bad_bk[..]));
+    let ordered_boundary_crashes: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [first_boundary_crash, second_boundary_crash];
+    let reversed_boundary_crashes: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [second_boundary_crash, first_boundary_crash];
+    require_true(|observation_profile|::boundary_crash_keys_strictly_increasing(@ordered_boundary_crashes[..]));
+    require_true(!|observation_profile|::boundary_crash_keys_strictly_increasing(@reversed_boundary_crashes[..]));
 }
 
 public machine test_wire_verification_seals_citations_and_identity_rows()
@@ -466,24 +618,24 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
 {
     // Obligation evidence seal fingerprinting and tamper sensitivity.
     mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let parts_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let parts_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
-    let fp_a: [u8; 32] = |verification|::evidence_seal_fingerprint(@mutable domain_digest_encoder, @parts_a[..]);
-    require_true(|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @parts_a[..], fp_a));
-    require_true(!|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @parts_b[..], fp_a));
+    let intact_parts: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let tampered_parts: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
+    let fingerprint: [u8; 32] = |verification|::evidence_seal_fingerprint(@mutable domain_digest_encoder, @intact_parts[..]);
+    require_true(|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @intact_parts[..], fingerprint));
+    require_true(!|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @tampered_parts[..], fingerprint));
 
     // Identity formation catalog validation & suffix contiguity.
-    let no_rows: [|verification|::IdentityFormationRow; 0] = [];
-    let no_spans: [|verification|::OriginSpan; 0] = [];
-    require_true(|verification|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], false, 0u64) == |verification|::VERIFY_OK);
-    require_true(|verification|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |verification|::VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE);
+    let empty_rows: [|verification|::IdentityFormationRow; 0] = [];
+    let empty_spans: [|verification|::OriginSpan; 0] = [];
+    require_true(|verification|::validate_identity_formation_rows(@empty_rows[..], @empty_spans[..], false, 0u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::validate_identity_formation_rows(@empty_rows[..], @empty_spans[..], true, 0u64) == |verification|::VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE);
 
-    let spans_ok: [|verification|::OriginSpan; 2] = [
+    let valid_spans: [|verification|::OriginSpan; 2] = [
         |verification|::OriginSpan { start: 10u32, end: 20u32 },
         |verification|::OriginSpan { start: 25u32, end: 25u32 }
     ];
-    let spans_bad: [|verification|::OriginSpan; 1] = [|verification|::OriginSpan { start: 30u32, end: 20u32 }];
-    let rows_ok: [|verification|::IdentityFormationRow; 2] = [
+    let invalid_spans: [|verification|::OriginSpan; 1] = [|verification|::OriginSpan { start: 30u32, end: 20u32 }];
+    let valid_rows: [|verification|::IdentityFormationRow; 2] = [
         |verification|::IdentityFormationRow {
             declaration: 3u32,
             has_owner_identity: true,
@@ -501,62 +653,52 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
             carriers_len: 1u32
         }
     ];
-    require_true(|verification|::validate_identity_formation_rows(@rows_ok[..], @spans_ok[..], true, 5u64) == |verification|::VERIFY_OK);
-    require_true(|verification|::verify_identity_formation_suffix(@rows_ok[..], 5u64) == |verification|::VERIFY_OK);
-    require_true(|verification|::verify_identity_formation_suffix(@rows_ok[..], 6u64) == |verification|::VERIFY_ERR_UNASSOCIATED_DECLARATIONS);
+    require_true(|verification|::validate_identity_formation_rows(@valid_rows[..], @valid_spans[..], true, 5u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::verify_identity_formation_suffix(@valid_rows[..], 5u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::verify_identity_formation_suffix(@valid_rows[..], 6u64) == |verification|::VERIFY_ERR_UNASSOCIATED_DECLARATIONS);
 
-    let row_inv: [|verification|::IdentityFormationRow; 1] = [|verification|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
-    require_true(|verification|::validate_identity_formation_rows(@row_inv[..], @spans_bad[..], true, 1u64) == |verification|::VERIFY_ERR_INVALID_ORIGINS);
+    let invalid_origin_row: [|verification|::IdentityFormationRow; 1] = [|verification|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
+    require_true(|verification|::validate_identity_formation_rows(@invalid_origin_row[..], @invalid_spans[..], true, 1u64) == |verification|::VERIFY_ERR_INVALID_ORIGINS);
 
     // Theorem citation strict ordering and O(1)/O(log N) site range partition points.
-    let no_cits: [|verification|::TheoremCitationKey; 0] = [];
-    let r_empty: |verification|::CitationRange = |verification|::citation_range_for_site(@no_cits[..], 1u64, 1u64);
-    require_true(r_empty.start == 0u64 && r_empty.end == 0u64);
+    let empty_citations: [|verification|::TheoremCitationKey; 0] = [];
+    assert_citation_range(@empty_citations[..], 1u64, 1u64, 0u64, 0u64);
 
-    let one_cit: [|verification|::TheoremCitationKey; 1] = [|verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 }];
-    let r_one_hit: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 5u64);
-    require_true(r_one_hit.start == 0u64 && r_one_hit.end == 1u64);
-    let r_one_lo: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 4u64);
-    require_true(r_one_lo.start == 0u64 && r_one_lo.end == 0u64);
-    let r_one_hi: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 6u64);
-    require_true(r_one_hi.start == 1u64 && r_one_hi.end == 1u64);
+    let single_citation: [|verification|::TheoremCitationKey; 1] = [make_citation(2u64, 5u64, 0u32)];
+    assert_citation_range(@single_citation[..], 2u64, 5u64, 0u64, 1u64);
+    assert_citation_range(@single_citation[..], 2u64, 4u64, 0u64, 0u64);
+    assert_citation_range(@single_citation[..], 2u64, 6u64, 1u64, 1u64);
 
-    let all_same_cits: [|verification|::TheoremCitationKey; 3] = [
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 2u32 }
+    let same_site_citations: [|verification|::TheoremCitationKey; 3] = [
+        make_citation(2u64, 5u64, 0u32),
+        make_citation(2u64, 5u64, 1u32),
+        make_citation(2u64, 5u64, 2u32)
     ];
-    let r_all: |verification|::CitationRange = |verification|::citation_range_for_site(@all_same_cits[..], 2u64, 5u64);
-    require_true(r_all.start == 0u64 && r_all.end == 3u64);
+    assert_citation_range(@same_site_citations[..], 2u64, 5u64, 0u64, 3u64);
 
-    let two_cits: [|verification|::TheoremCitationKey; 2] = [
-        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 }
+    let two_site_citations: [|verification|::TheoremCitationKey; 2] = [
+        make_citation(1u64, 10u64, 0u32),
+        make_citation(2u64, 9u64, 0u32)
     ];
-    let r_two_first: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 1u64, 10u64);
-    require_true(r_two_first.start == 0u64 && r_two_first.end == 1u64);
-    let r_two_second: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 2u64, 9u64);
-    require_true(r_two_second.start == 1u64 && r_two_second.end == 2u64);
-    let r_two_gap: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 2u64, 5u64);
-    require_true(r_two_gap.start == r_two_gap.end);
+    assert_citation_range(@two_site_citations[..], 1u64, 10u64, 0u64, 1u64);
+    assert_citation_range(@two_site_citations[..], 2u64, 9u64, 1u64, 2u64);
+    let gap_range: |verification|::CitationRange = |verification|::citation_range_for_site(@two_site_citations[..], 2u64, 5u64);
+    require_true(gap_range.start == gap_range.end);
 
-    let cits: [|verification|::TheoremCitationKey; 6] = [
-        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 1u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 1u32 }
+    let citations: [|verification|::TheoremCitationKey; 6] = [
+        make_citation(1u64, 10u64, 0u32),
+        make_citation(1u64, 10u64, 1u32),
+        make_citation(2u64, 5u64, 0u32),
+        make_citation(2u64, 5u64, 1u32),
+        make_citation(2u64, 9u64, 0u32),
+        make_citation(2u64, 9u64, 1u32)
     ];
-    require_true(|verification|::validate_citation_order(@cits[..]) == |verification|::VERIFY_OK);
-    let r_prefix: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 1u64, 10u64);
-    require_true(r_prefix.start == 0u64 && r_prefix.end == 2u64);
-    let citation_range: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 5u64);
-    require_true(citation_range.start == 2u64 && citation_range.end == 4u64);
-    let r_suffix: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 9u64);
-    require_true(r_suffix.start == 4u64 && r_suffix.end == 6u64);
-    let r_miss: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 7u64);
-    require_true(r_miss.start == r_miss.end);
+    require_true(|verification|::validate_citation_order(@citations[..]) == |verification|::VERIFY_OK);
+    assert_citation_range(@citations[..], 1u64, 10u64, 0u64, 2u64);
+    assert_citation_range(@citations[..], 2u64, 5u64, 2u64, 4u64);
+    assert_citation_range(@citations[..], 2u64, 9u64, 4u64, 6u64);
+    let missing_range: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 2u64, 7u64);
+    require_true(missing_range.start == missing_range.end);
 
     // Closed callable catalog binary search.
     let callables: [u64; 3] = [10u64, 42u64, 99u64];
@@ -573,15 +715,12 @@ public machine test_semantic_prefix()
     mutable output: [u8; 256];
     mutable arena: [u8; 128];
     mutable names: [u8; 18];
-    mutable slots: [|prefix|::IdentitySlot; 6];
-    mutable page: |prefix|::PageScratch;
+    mutable slots: [|semantic_prefix|::IdentitySlot; 6];
+    mutable page: |semantic_prefix|::PageScratch;
     mutable tables: |columns|::Columns;
-    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { limit: 10000, .. };
-    let identities: [|prefix|::IdentitySlot; 2] = [
-        |prefix|::IdentitySlot { start: 0, end: 1 },
-        |prefix|::IdentitySlot { start: 1, end: 2 }
-    ];
-    require_true(|prefix|::write_identity_table(@mutable names[..], "AO", @identities[..]).next_pos == 18);
+    mutable work: |wire_sections|::LoadAccount = |wire_sections|::LoadAccount { limit: 10000, .. };
+    let identities: [|semantic_prefix|::IdentitySlot; 2] = [make_identity_slot(0, 1), make_identity_slot(1, 2)];
+    require_true(|semantic_prefix|::write_identity_table(@mutable names[..], "AO", @identities[..]).next_pos == 18);
     let length: u64 = |columns|::write(
         @names[..],
         "\x01\x02\x05\0\0\0\0\0\0\0",
@@ -595,63 +734,44 @@ public machine test_semantic_prefix()
         @mutable page.stream[..]
     );
     require_true(length > 12 && length <= output.length);
-    require_true(|prefix|::prefix_slots(@output[..length]) == 6 && |prefix|::prefix_slots(@output[..25]) == 0);
-    require_true(
-        match |prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) {
-            |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } ->
-                match entry {
-                    |prefix|::CallableEntry::Boundary { id } -> id == 5 && identity_count == 3 && identity_start == 4 && next == 28,
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
+    require_true(|semantic_prefix|::prefix_slots(@output[..length]) == 6 && |semantic_prefix|::prefix_slots(@output[..25]) == 0);
+    require_true(prefix_matches_boundary(
+        |semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page),
+        5,
+        3,
+        4,
+        28
+    ));
     require_true(slots[1].start == 12 && slots[2].start == 17 && arena[17] == 79);
-    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..5], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
-    mutable limited: |wire|::LoadAccount;
-    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable limited) in |prefix|::PrefixResult::ResourceLimit);
+    require_true(|semantic_prefix|::read_entry(@arena[..28], 18, @mutable slots[..5], @mutable work) in |semantic_prefix|::PrefixResult::ResourceLimit);
+    mutable limited: |wire_sections|::LoadAccount;
+    require_true(|semantic_prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable limited) in |semantic_prefix|::PrefixResult::ResourceLimit);
     arena[19] = 1;
-    require_true(
-        match |prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::Decoded { entry,.. } -> entry in |prefix|::CallableEntry::Machine,
-            _ -> false
-        }
-    );
+    require_true(prefix_matches_entry_kind(|semantic_prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work), true));
     arena[19] = 3;
-    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidEntry);
+    require_true(|semantic_prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidEntry);
     arena[19] = 1;
     arena[20] = 0;
-    require_true(|prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidEntry);
+    require_true(|semantic_prefix|::read_entry(@arena[..28], 18, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidEntry);
     arena[18] = 0;
-    require_true(
-        match |prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::Decoded { entry,.. } -> entry in |prefix|::CallableEntry::None,
-            _ -> false
-        }
-    );
+    require_true(prefix_matches_entry_kind(|semantic_prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work), false));
     arena[17] = 65;
-    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    require_true(|semantic_prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidIdentities);
     arena[17] = 255;
-    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    require_true(|semantic_prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidIdentities);
     arena[4] = 1;
-    require_true(|prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    require_true(|semantic_prefix|::read_entry(@arena[..19], 18, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidIdentities);
     output[8] = 73;
-    require_true(
-        match |prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) {
-            |prefix|::PrefixResult::InvalidHeader { reason } ->
-                match reason {
-                    |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> marker == 329,
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
+    require_true(prefix_matches_unsupported_format_marker(
+        |semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page),
+        329
+    ));
     output[8] = 74;
-    require_true(|prefix|::open_header(@output[..11], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
+    require_true(|semantic_prefix|::open_header(@output[..11], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |semantic_prefix|::PrefixResult::InvalidHeader);
     output[10] = 0;
-    require_true(|prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
+    require_true(|semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |semantic_prefix|::PrefixResult::InvalidHeader);
     output[0] = 0;
-    require_true(|prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |prefix|::PrefixResult::InvalidHeader);
+    require_true(|semantic_prefix|::open_header(@output[..length], @mutable arena[..], @mutable tables, @mutable slots[..], @mutable work, @mutable page) in |semantic_prefix|::PrefixResult::InvalidHeader);
 }
 
 machine machine_header_matches(
@@ -671,14 +791,7 @@ machine matches_header_flags(
     expected_may_suspend: bool8
 ) -> bool8 {
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 5 };
-    let outcome: bool8 = match |scalar_scope|::callable_header(
-            record,
-            @mutable cursor_position,
-            1,
-            2,
-            supplies_body,
-            |prefix|::IdentitySlot { start: 4, end: 5 }
-        ) {
+    let outcome: bool8 = match |scalar_scope|::callable_header(record, @mutable cursor_position, 1, 2, supplies_body, make_identity_slot(4, 5)) {
         |scalar_scope|::CallableHeader::Checked { entry_requires, local_terminates, may_block, may_suspend,.. } ->
             cursor_position.offset == record.length && entry_requires == requires_entry && local_terminates == terminates_locally && may_block == expected_may_block
                 && may_suspend == expected_may_suspend,
@@ -732,11 +845,11 @@ public machine test_toolchain_callable_header()
     row[32] = 0;
     // A hosted machine may name its evaluation services before the flags.
     mutable named: [u8; 53];
-    require_true(|bytes|::write_bytes(@mutable named[..], 0, @row[..32]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable named[..], 0, @row[..32]).ok);
     named[28] = 1;
     named[32] = 1;
     named[36] = 120;
-    require_true(|bytes|::write_bytes(@mutable named[..], 37, @row[32..]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable named[..], 37, @row[32..]).ok);
     require_true(machine_header_matches(@named[..], false, true));
     named[16] = 0;
     require_true(!matches_header(@named[..], false, false, true));
@@ -788,35 +901,35 @@ public machine test_evaluation_services_follow_identity_across_different_orders(
     crashes? Trap
 {
     // Text order A, B. Service IDs 1, 2 name B, A respectively.
-    mutable bytes: [u8; 36];
-    bytes[0] = 65;
-    bytes[1] = 66;
-    bytes[2] = 2;
-    bytes[6] = 1;
-    bytes[10] = 65;
-    bytes[11] = 1;
-    bytes[15] = 66;
-    bytes[16] = 2;
-    bytes[20] = 1;
-    bytes[28] = 2;
-    mutable tables: |catalog|::ModuleCatalogTables;
+    mutable service_bytes: [u8; 36];
+    service_bytes[0] = 65;
+    service_bytes[1] = 66;
+    service_bytes[2] = 2;
+    service_bytes[6] = 1;
+    service_bytes[10] = 65;
+    service_bytes[11] = 1;
+    service_bytes[15] = 66;
+    service_bytes[16] = 2;
+    service_bytes[20] = 1;
+    service_bytes[28] = 2;
+    mutable tables: |module_catalog|::ModuleCatalogTables;
     tables.services[0].service_id = 1;
     tables.services[0].identity = 2;
     tables.services[1].service_id = 2;
     tables.services[1].identity = 1;
-    mutable names: [|prefix|::IdentitySlot; 3];
-    names[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
-    names[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
-    let reach: |ccat|::EnvelopeSummary = |ccat|::EnvelopeSummary { service_reach_start: 16, service_reach_count: 2, .. };
-    require_true(|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
-    bytes[15] = 65;
-    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
-    bytes[15] = 67;
-    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
-    bytes[2] = 1;
-    require_true(!|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
-    bytes[2] = 0;
-    require_true(|scalar_scope|::evaluation_reach(@bytes[..], @tables, @names[..], 2, 2, reach));
+    mutable names: [|semantic_prefix|::IdentitySlot; 3];
+    names[1] = make_identity_slot(0, 1);
+    names[2] = make_identity_slot(1, 2);
+    let reach: |callable_catalog|::EnvelopeSummary = |callable_catalog|::EnvelopeSummary { service_reach_start: 16, service_reach_count: 2, .. };
+    require_true(|scalar_scope|::evaluation_reach(@service_bytes[..], @tables, @names[..], 2, 2, reach));
+    service_bytes[15] = 65;
+    require_true(!|scalar_scope|::evaluation_reach(@service_bytes[..], @tables, @names[..], 2, 2, reach));
+    service_bytes[15] = 67;
+    require_true(!|scalar_scope|::evaluation_reach(@service_bytes[..], @tables, @names[..], 2, 2, reach));
+    service_bytes[2] = 1;
+    require_true(!|scalar_scope|::evaluation_reach(@service_bytes[..], @tables, @names[..], 2, 2, reach));
+    service_bytes[2] = 0;
+    require_true(|scalar_scope|::evaluation_reach(@service_bytes[..], @tables, @names[..], 2, 2, reach));
 }
 
 public machine test_package_callable_header()
@@ -850,9 +963,9 @@ public machine test_package_callable_header()
     // The same declaration, now a boundary, has Rust's file-qualified
     // evaluation name but retains the original callable ID and custody.
     mutable boundary: [u8; 123];
-    require_true(|bytes|::write_bytes(@mutable boundary[..], 0, @row[..58]).ok);
-    require_true(|bytes|::write_bytes(@mutable boundary[..], 58, "main.omg::").ok);
-    require_true(|bytes|::write_bytes(@mutable boundary[..], 68, @row[58..]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable boundary[..], 0, @row[..58]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable boundary[..], 58, "main.omg::").ok);
+    require_true(|codec_bytes|::write_bytes(@mutable boundary[..], 68, @row[58..]).ok);
     boundary[48] = 0;
     boundary[54] = 11;
     require_true(boundary_header_matches(@boundary[..]));
@@ -888,127 +1001,124 @@ public machine test_declaration_graph_obligation_owners()
 {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
-    mutable data: [u8; 349];
+    mutable payload: [u8; 349];
     // Empty identity sentinel, "x", empty prelude and one checked declaration.
-    data[4] = 1;
-    data[8] = 120;
-    data[102] = 1;
-    data[106] = 2;
-    data[107] = 1;
-    data[111] = 1;
-    data[115] = 1;
-    data[123] = 1;
-    data[127] = 1;
-    data[131] = 7;
+    payload[4] = 1;
+    payload[8] = 120;
+    payload[102] = 1;
+    payload[106] = 2;
+    payload[107] = 1;
+    payload[111] = 1;
+    payload[115] = 1;
+    payload[123] = 1;
+    payload[127] = 1;
+    payload[131] = 7;
     // One toolchain contract with an entry requirement.
-    data[166] = 1;
-    data[170] = 1;
-    data[174] = 1;
-    data[175] = 1;
-    data[180] = 1;
-    data[181] = 1;
-    data[186] = 1;
-    data[187] = 1;
-    data[191] = 120;
-    data[192] = 5;
-    data[199] = 1;
-    data[200] = 1;
-    data[203] = 1;
-    data[208] = 1;
+    payload[166] = 1;
+    payload[170] = 1;
+    payload[174] = 1;
+    payload[175] = 1;
+    payload[180] = 1;
+    payload[181] = 1;
+    payload[186] = 1;
+    payload[187] = 1;
+    payload[191] = 120;
+    payload[192] = 5;
+    payload[199] = 1;
+    payload[200] = 1;
+    payload[203] = 1;
+    payload[208] = 1;
     // Callable association, obligation flag and selected machine plan.
-    data[213] = 1;
-    data[217] = 1;
-    data[221] = 1;
-    data[222] = 1;
-    data[230] = 1;
-    data[232] = 1;
-    data[236] = 1;
-    data[252] = 1;
+    payload[213] = 1;
+    payload[217] = 1;
+    payload[221] = 1;
+    payload[222] = 1;
+    payload[230] = 1;
+    payload[232] = 1;
+    payload[236] = 1;
+    payload[252] = 1;
     // Declaration and owner lists both contain machine 1. No outgoing calls.
-    data[257] = 1;
-    data[261] = 1;
-    data[265] = 1;
-    data[269] = 1;
-    data[277] = 1;
-    data[281] = 1;
+    payload[257] = 1;
+    payload[261] = 1;
+    payload[265] = 1;
+    payload[269] = 1;
+    payload[277] = 1;
+    payload[281] = 1;
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
-    require_true(read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    require_true(read_scope(@payload[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph_rows[0].owns_obligations && graph_rows[0].entry_requires && graph.has_entry_requirements);
-    check_boundary_scope(@data[..301], @mutable graph, @mutable graph_rows[..]);
-    require_true(!read_scope(@data[0..272], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 2;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 0;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 1;
-    data[230] = 0;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    check_boundary_scope(@payload[..301], @mutable graph, @mutable graph_rows[..]);
+    require_true(!read_scope(@payload[0..272], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[269] = 2;
+    require_true(!read_scope(@payload[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[269] = 0;
+    require_true(!read_scope(@payload[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[269] = 1;
+    payload[230] = 0;
+    require_true(!read_scope(@payload[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     // Reuse the graph without the owner or entry requirement. Shift the
     // summary up one word after removing the owner's declaration id.
-    data[200] = 0;
-    data[265] = 0;
-    data[269] = 0;
-    data[273] = 1;
-    data[281] = 0;
-    require_true(read_scope(@data[0..297], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[200] = 0;
+    payload[265] = 0;
+    payload[269] = 0;
+    payload[273] = 1;
+    payload[281] = 0;
+    require_true(read_scope(@payload[0..297], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     require_true(!graph_rows[0].owns_obligations && !graph_rows[0].entry_requires && !graph.has_entry_requirements && graph.obligation_owner_count == 0);
 
     // Add one direct self-call and a checked component for its ordinal.
-    data[281] = 1;
-    data[289] = 1;
-    data[309] = 1;
-    data[317] = 1;
-    data[321] = 1;
-    data[325] = 1;
-    data[329] = 1;
-    data[337] = 1;
-    require_true(read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && progress[0]);
-    require_true(!read_scope(@data[..340], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[333] = 1;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[333] = 0;
-    data[337] = 2;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[337] = 1;
-    data[313] = 1;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[313] = 0;
-    data[309] = 2;
-    data[341] = 1;
-    data[345] = 1;
-    require_true(!read_scope(@data[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[281] = 1;
+    payload[289] = 1;
+    payload[309] = 1;
+    payload[317] = 1;
+    payload[321] = 1;
+    payload[325] = 1;
+    payload[329] = 1;
+    payload[337] = 1;
+    require_true(read_scope(@payload[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && progress[0]);
+    require_true(!read_scope(@payload[..340], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[333] = 1;
+    require_true(!read_scope(@payload[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[333] = 0;
+    payload[337] = 2;
+    require_true(!read_scope(@payload[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[337] = 1;
+    payload[313] = 1;
+    require_true(!read_scope(@payload[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    payload[313] = 0;
+    payload[309] = 2;
+    payload[341] = 1;
+    payload[345] = 1;
+    require_true(!read_scope(@payload[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     // Reusing the same site without a component must drop its evidence.
-    data[309] = 0;
-    require_true(read_scope(@data[..317], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && !progress[0]);
+    payload[309] = 0;
+    require_true(read_scope(@payload[..317], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && !progress[0]);
 
-    check_call_location(@data[..317], @mutable graph, @mutable graph_rows[..]);
+    check_call_location(@payload[..317], @mutable graph, @mutable graph_rows[..]);
 
     machine read_scope(
         input: @[u8],
         output: @mutable |scalar_scope|::ScalarGraph,
-        graph_rows: @mutable [|scalar_scope|::GraphMachine],
-        sites: @mutable [|scalar_values|::CallSite],
-        progress: @mutable [bool8]
+        rows: @mutable [|scalar_scope|::GraphMachine],
+        call_sites: @mutable [|scalar_values|::CallSite],
+        progress_flags: @mutable [bool8]
     ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
-        let names: [|prefix|::IdentitySlot; 2] = [
-            |prefix|::IdentitySlot { start: 4, end: 4 },
-            |prefix|::IdentitySlot { start: 8, end: 9 }
-        ];
-        mutable none: [|access|::BoundaryMachineRow; 0];
+        let names: [|semantic_prefix|::IdentitySlot; 2] = [make_identity_slot(4, 4), make_identity_slot(8, 9)];
+        mutable empty_boundaries: [|access_catalog|::BoundaryMachineRow; 0];
         |scalar_scope|::decode_declaration_graph(
             input,
             @mutable cursor_position,
             @names[..],
             @mutable parameters[..],
-            @none[..],
+            @empty_boundaries[..],
             output,
-            graph_rows,
-            sites,
-            progress
+            rows,
+            call_sites,
+            progress_flags
         ) && cursor_position.offset == input.length
     }
 }
@@ -1026,99 +1136,22 @@ machine check_call_location(
     mutable raw: [u8; 343];
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
-    require_true(|bytes|::write_bytes(@mutable raw[..], 0, proof).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable raw[..], 0, proof).ok);
     raw[318] = 1; // block
     raw[326] = |invocations|::ISITE_INVOKE_NO_NORMAL;
     raw[327] = 9;
     raw[335] = 1; // callee
-    mutable tables: |catalog|::ModuleCatalogTables;
-    mutable machines: [|catalog|::MachineEntryRow; 2];
-    mutable machine_envelopes: [|callable_cat|::OptionalEnvelopeRow; 2];
-    mutable unoptimized_behavior: [|provider_cat|::UnoptimizedBehaviorRow; 2];
-    tables.proof_scope_end = 317;
-    machines[0].start = 1;
-    machines[0].end = 2;
-    machines[0].body.machine_id = 1;
-    machine_envelopes[0].present = true;
-    machine_envelopes[0].owner_id = 1;
-    unoptimized_behavior[0].machine_id = 1;
-    unoptimized_behavior[0].operation_count = 1;
-    unoptimized_behavior[0].operations_start = 317;
-    unoptimized_behavior[0].end = raw.length;
-    tables.proof_scope_start = 8;
-    require_true(!bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
-    tables.proof_scope_start = 317;
-    require_true(!bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
-    tables.proof_scope_start = 102;
-    require_true(bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
+    require_true(!bind(@raw[..], 8, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    require_true(!bind(@raw[..], 317, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    require_true(bind(@raw[..], 102, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     require_true(sites[0].location.tag == |formation|::TAG_CALL_SITE_EDGE && sites[0].location.id == 9);
     raw[327] = 0;
-    require_true(!bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
+    require_true(!bind(@raw[..], 102, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     raw[327] = 9;
     raw[326] = |invocations|::ISITE_EXTERNAL_COMPLETION;
-    require_true(!bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
+    require_true(!bind(@raw[..], 102, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     raw[326] = |invocations|::ISITE_OPERATION;
-    require_true(bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
+    require_true(bind(@raw[..], 102, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     require_true(sites[0].location.tag == |formation|::TAG_CALL_SITE_OPERATION && sites[0].location.id == 9);
     // Rust can emit operation 10 in block 3 before operation 9 in
     // block 5. Only duplicate coordinates in the same namespace conflict.
@@ -1132,41 +1165,40 @@ machine check_call_location(
     sites[1].location.tag = |formation|::TAG_CALL_SITE_EDGE;
     require_true(!|scalar_values|::distinct_call_sites(@sites[..2]));
     raw[317] = 1;
-    require_true(!bind(
-        @raw[..],
-        @tables,
-        @unoptimized_behavior[..],
-        @machine_envelopes[..],
-        @machines[..],
-        graph,
-        graph_rows,
-        @mutable sites[..],
-        @mutable progress[..]
-    ));
+    require_true(!bind(@raw[..], 102, graph, graph_rows, @mutable sites[..], @mutable progress[..]));
 
     machine bind(
         input: @[u8],
-        catalog_tables: @|catalog|::ModuleCatalogTables,
-        unoptimized_behavior: @[|provider_cat|::UnoptimizedBehaviorRow],
-        machine_envelopes: @[|callable_cat|::OptionalEnvelopeRow],
-        machines: @[|catalog|::MachineEntryRow],
+        proof_scope_start: u64,
         output: @mutable |scalar_scope|::ScalarGraph,
-        graph_rows: @mutable [|scalar_scope|::GraphMachine],
-        sites: @mutable [|scalar_values|::CallSite],
-        progress: @mutable [bool8]
+        rows: @mutable [|scalar_scope|::GraphMachine],
+        call_sites: @mutable [|scalar_values|::CallSite],
+        progress_flags: @mutable [bool8]
     ) -> bool8 {
+        mutable tables: |module_catalog|::ModuleCatalogTables;
+        mutable machines: [|module_catalog|::MachineEntryRow; 2];
+        mutable machine_envelopes: [|callable_catalog|::OptionalEnvelopeRow; 2];
+        mutable unoptimized_behavior: [|provider_catalog|::UnoptimizedBehaviorRow; 2];
+        tables.proof_scope_start = proof_scope_start;
+        tables.proof_scope_end = 317;
+        machines[0].start = 1;
+        machines[0].end = 2;
+        machines[0].body.machine_id = 1;
+        machine_envelopes[0].present = true;
+        machine_envelopes[0].owner_id = 1;
+        unoptimized_behavior[0].machine_id = 1;
+        unoptimized_behavior[0].operation_count = 1;
+        unoptimized_behavior[0].operations_start = 317;
+        unoptimized_behavior[0].end = input.length;
         mutable parameters: [u32; 1];
-        mutable empty_types: [|structural_cat|::StructuralRow; 1];
-        mutable empty_boundaries: [|access_cat|::BoundaryMachineRow; 1];
-        mutable empty_descs: [|callable_cat|::MachineDescriptorRow; 1];
-        mutable empty_benv: [|callable_cat|::OptionalEnvelopeRow; 1];
+        mutable empty_types: [|structural_catalog|::StructuralRow; 1];
+        mutable empty_boundaries: [|access_catalog|::BoundaryMachineRow; 1];
+        mutable empty_descriptors: [|callable_catalog|::MachineDescriptorRow; 1];
+        mutable empty_boundary_envelopes: [|callable_catalog|::OptionalEnvelopeRow; 1];
         mutable empty_edges: [u64; 1];
-        mutable empty_layouts: [|layout_cat|::NativeLayoutRecordRow; 1];
-        let names: [|prefix|::IdentitySlot; 2] = [
-            |prefix|::IdentitySlot { start: 4, end: 4 },
-            |prefix|::IdentitySlot { start: 8, end: 9 }
-        ];
-        let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
+        mutable empty_layouts: [|layout_catalog|::NativeLayoutRecordRow; 1];
+        let names: [|semantic_prefix|::IdentitySlot; 2] = [make_identity_slot(4, 4), make_identity_slot(8, 9)];
+        let counts: |module_catalog|::ModuleSectionCounts = |module_catalog|::ModuleSectionCounts {
             machine_count: 1,
             machine_envelope_count: 1,
             unoptimized_behavior_count: 1,
@@ -1177,23 +1209,23 @@ machine check_call_location(
             9,
             @names[..],
             @mutable parameters[..],
-            catalog_tables,
+            @tables,
             @empty_types[..0],
             @empty_boundaries[..0],
-            unoptimized_behavior,
-            @empty_descs[..0],
-            machine_envelopes,
-            @empty_benv[..0],
-            machines,
+            @unoptimized_behavior[..],
+            @empty_descriptors[..0],
+            @machine_envelopes[..],
+            @empty_boundary_envelopes[..0],
+            @machines[..],
             @empty_edges[..0],
             @empty_layouts[..0],
             @counts,
             0,
             @names[..0],
             output,
-            graph_rows,
-            sites,
-            progress
+            rows,
+            call_sites,
+            progress_flags
         )
     }
 }
@@ -1204,10 +1236,10 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
 {
     let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];
-    let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 4, end: 46 }];
+    let names: [|semantic_prefix|::IdentitySlot; 1] = [make_identity_slot(4, 46)];
     require_true(|scalar_scope|::scalar_types(@boolean[..], @names[..], @mutable retained[..]));
     require_true(|scalar_values|::is_boolean(retained[0]));
-    mutable sparse: [|prefix|::IdentitySlot; 4097];
+    mutable sparse: [|semantic_prefix|::IdentitySlot; 4097];
     sparse[4096] = names[0];
     require_true(|scalar_scope|::signature_matches(@boolean[..], @sparse[..], 4096, retained[0]));
     require_true(!|scalar_scope|::signature_matches(@boolean[..], @sparse[..4096], 4096, retained[0]));
@@ -1226,7 +1258,7 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[0..52], 2, @mutable widths[..]));
     require_true(!|scalar_scope|::fixed_unsigned_widths(@encoded[..], 2, @mutable widths[0..1]));
 
-    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    mutable counts: |module_catalog|::ModuleSectionCounts = |module_catalog|::zero_module_section_counts();
     counts.machine_count = 2;
     counts.unoptimized_behavior_count = 2;
     require_true(!|scalar_scope|::scalar_shape(@counts));
@@ -1244,16 +1276,16 @@ public machine test_scalar_identity_forms_and_service_parent_dag_twins()
     crashes? Trap
 {
     // Positive twin: wrapped `named(name(...))` and bare atom forms decode to exact scalar types.
-    let ident_bytes: [u8; 56] = "named(name(u64))named(name(bool8))named(name(f64))u32bad";
-    let slots: [|prefix|::IdentitySlot; 5] = [
-        |prefix|::IdentitySlot { start: 0, end: 16 },
-        |prefix|::IdentitySlot { start: 16, end: 34 },
-        |prefix|::IdentitySlot { start: 34, end: 50 },
-        |prefix|::IdentitySlot { start: 50, end: 53 },
-        |prefix|::IdentitySlot { start: 53, end: 56 }
+    let identity_bytes: [u8; 56] = "named(name(u64))named(name(bool8))named(name(f64))u32bad";
+    let slots: [|semantic_prefix|::IdentitySlot; 5] = [
+        make_identity_slot(0, 16),
+        make_identity_slot(16, 34),
+        make_identity_slot(34, 50),
+        make_identity_slot(50, 53),
+        make_identity_slot(53, 56)
     ];
     mutable decoded: [|scalar_values|::ScalarType; 5];
-    require_true(|scalar_scope|::scalar_types(@ident_bytes[..], @slots[..], @mutable decoded[..]));
+    require_true(|scalar_scope|::scalar_types(@identity_bytes[..], @slots[..], @mutable decoded[..]));
     require_true(|scalar_values|::same_type(decoded[0], |scalar_values|::unsigned_type(64)));
     require_true(|scalar_values|::is_boolean(decoded[1]));
     require_true(|scalar_values|::same_type(decoded[2], |scalar_values|::float_type(64)));
@@ -1262,25 +1294,26 @@ public machine test_scalar_identity_forms_and_service_parent_dag_twins()
     require_true(decoded[4].tag == 0u8);
 
     // Positive twin: transitively closed service parent DAG (1 <- 2 <- 3, so 3 lists [1, 2]).
-    mutable services: [|service_reach_cat|::ServiceDeclarationRow; 3];
-    services[0] = |service_reach_cat|::ServiceDeclarationRow {
-        service_id: 1u64,
-        parents_start: 0u64,
-        parents_count: 0u64,
-        ..
-    };
-    services[1] = |service_reach_cat|::ServiceDeclarationRow {
-        service_id: 2u64,
-        parents_start: 0u64,
-        parents_count: 1u64,
-        ..
-    };
-    services[2] = |service_reach_cat|::ServiceDeclarationRow {
-        service_id: 3u64,
-        parents_start: 1u64,
-        parents_count: 2u64,
-        ..
-    };
+    mutable services: [|service_reach_catalog|::ServiceDeclarationRow; 3] = [
+        |service_reach_catalog|::ServiceDeclarationRow {
+            service_id: 1u64,
+            parents_start: 0u64,
+            parents_count: 0u64,
+            ..
+        },
+        |service_reach_catalog|::ServiceDeclarationRow {
+            service_id: 2u64,
+            parents_start: 0u64,
+            parents_count: 1u64,
+            ..
+        },
+        |service_reach_catalog|::ServiceDeclarationRow {
+            service_id: 3u64,
+            parents_start: 1u64,
+            parents_count: 2u64,
+            ..
+        }
+    ];
     mutable parents: [u64; 3] = [1u64, 1u64, 2u64];
     require_true(|scalar_scope|::valid_service_parents(@services[..], @parents[..]));
 
@@ -1311,32 +1344,32 @@ machine check_boundary_scope(
     requires source.length == 301 && graph_rows.length > 0
     crashes? Trap
 {
-    mutable data: [u8; 417];
+    mutable payload: [u8; 417];
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
-    require_true(|bytes|::write_bytes(@mutable data[..], 0, @source[..166]).ok);
-    require_true(|bytes|::write_bytes(@mutable data[..], 166, @source[106..166]).ok);
-    data[102] = 2;
-    data[183] = 2;
-    require_true(|bytes|::write_bytes(@mutable data[..], 226, @source[166..213]).ok);
-    require_true(|bytes|::write_bytes(@mutable data[..], 273, @source[170..213]).ok);
-    data[226] = 2;
-    data[273] = 2;
-    data[278] = 2;
-    data[284] = 0; // supplies_body
-    data[294] = 121; // y
-    data[303] = 0;
-    require_true(|bytes|::write_bytes(@mutable data[..], 316, @source[213..230]).ok);
-    data[316] = 2;
-    data[320] = 2;
-    data[324] = 2; // BoundaryId(1)
-    require_true(|bytes|::write_bytes(@mutable data[..], 333, @source[217..]).ok);
-    require_true(read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 0, @source[..166]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 166, @source[106..166]).ok);
+    payload[102] = 2;
+    payload[183] = 2;
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 226, @source[166..213]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 273, @source[170..213]).ok);
+    payload[226] = 2;
+    payload[273] = 2;
+    payload[278] = 2;
+    payload[284] = 0; // supplies_body
+    payload[294] = 121; // y
+    payload[303] = 0;
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 316, @source[213..230]).ok);
+    payload[316] = 2;
+    payload[320] = 2;
+    payload[324] = 2; // BoundaryId(1)
+    require_true(|codec_bytes|::write_bytes(@mutable payload[..], 333, @source[217..]).ok);
+    require_true(read(@payload[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph_rows[0].decl.machine == 1 && graph_rows[0].owns_obligations);
     // Proof ordinal 2 names boundary 1, not machine 1. Reusing the
     // graph for a direct call must also discard the previous binding.
     mutable calls: [u8; 437];
-    require_true(|bytes|::write_bytes(@mutable calls[..], 0, @data[..]).ok);
+    require_true(|codec_bytes|::write_bytes(@mutable calls[..], 0, @payload[..]).ok);
     calls[401] = 1;
     calls[409] = 2;
     require_true(read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]) && graph.call_count == 1 && sites[0].boundary == 1
@@ -1345,33 +1378,33 @@ machine check_boundary_scope(
     require_true(!read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     calls[409] = 1;
     require_true(read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]) && sites[0].boundary == 0 && sites[0].callee == 1);
-    data[325] = 2; // Missing boundary.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[325] = 1;
-    data[324] = 1; // Boundary presented as a machine.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[324] = 2;
-    data[333] = 2; // Repeated declaration ordinal.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[333] = 1;
-    data[284] = 1; // A boundary cannot supply a body.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    payload[325] = 2; // Missing boundary.
+    require_true(!read(@payload[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    payload[325] = 1;
+    payload[324] = 1; // Boundary presented as a machine.
+    require_true(!read(@payload[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    payload[324] = 2;
+    payload[333] = 2; // Repeated declaration ordinal.
+    require_true(!read(@payload[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    payload[333] = 1;
+    payload[284] = 1; // A boundary cannot supply a body.
+    require_true(!read(@payload[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
 
     machine read(
         input: @[u8],
         output: @mutable |scalar_scope|::ScalarGraph,
-        graph_rows: @mutable [|scalar_scope|::GraphMachine],
-        sites: @mutable [|scalar_values|::CallSite],
-        progress: @mutable [bool8]
+        rows: @mutable [|scalar_scope|::GraphMachine],
+        call_sites: @mutable [|scalar_values|::CallSite],
+        progress_flags: @mutable [bool8]
     ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
-        let names: [|prefix|::IdentitySlot; 3] = [
-            |prefix|::IdentitySlot { start: 4, end: 4 },
-            |prefix|::IdentitySlot { start: 8, end: 9 },
-            |prefix|::IdentitySlot { start: 294, end: 295 }
+        let names: [|semantic_prefix|::IdentitySlot; 3] = [
+            make_identity_slot(4, 4),
+            make_identity_slot(8, 9),
+            make_identity_slot(294, 295)
         ];
-        let boundary: [|access|::BoundaryMachineRow; 1] = [|access|::BoundaryMachineRow { boundary_id: 1, identity: 2, owner: 2, has_declaration: true,.. }];
+        let boundary: [|access_catalog|::BoundaryMachineRow; 1] = [|access_catalog|::BoundaryMachineRow { boundary_id: 1, identity: 2, owner: 2, has_declaration: true,.. }];
         |scalar_scope|::decode_declaration_graph(
             input,
             @mutable cursor_position,
@@ -1379,9 +1412,9 @@ machine check_boundary_scope(
             @mutable parameters[..],
             @boundary[..],
             output,
-            graph_rows,
-            sites,
-            progress
+            rows,
+            call_sites,
+            progress_flags
         ) && cursor_position.offset == input.length
     }
 }
@@ -1392,30 +1425,32 @@ public machine test_process_exit_installations_check_the_entire_catalog()
 {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
-    mutable rows: [|access|::BoundaryMachineRow; 2];
-    mutable providers: [|scalar_scope|::ProviderBody; 2];
-    rows[0] = |access|::BoundaryMachineRow {
-        boundary_id: 3,
-        completion: |access|::BOUNDARY_COMPLETION_PROCESS_EXIT,
-        ..
-    };
-    rows[1] = |access|::BoundaryMachineRow {
-        boundary_id: 7,
-        completion: |access|::BOUNDARY_COMPLETION_PROCESS_EXIT,
-        ..
-    };
-    providers[0] = |scalar_scope|::ProviderBody {
-        boundary: 3,
-        external: |scalar_values|::ExternalCall::None,
-        is_process_exit: true,
-        ..
-    };
-    providers[1] = |scalar_scope|::ProviderBody {
-        boundary: 7,
-        external: |scalar_values|::ExternalCall::None,
-        is_process_exit: true,
-        ..
-    };
+    let rows: [|access_catalog|::BoundaryMachineRow; 2] = [
+        |access_catalog|::BoundaryMachineRow {
+            boundary_id: 3,
+            completion: |access_catalog|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+            ..
+        },
+        |access_catalog|::BoundaryMachineRow {
+            boundary_id: 7,
+            completion: |access_catalog|::BOUNDARY_COMPLETION_PROCESS_EXIT,
+            ..
+        }
+    ];
+    mutable providers: [|scalar_scope|::ProviderBody; 2] = [
+        |scalar_scope|::ProviderBody {
+            boundary: 3,
+            external: |scalar_values|::ExternalCall::None,
+            is_process_exit: true,
+            ..
+        },
+        |scalar_scope|::ProviderBody {
+            boundary: 7,
+            external: |scalar_values|::ExternalCall::None,
+            is_process_exit: true,
+            ..
+        }
+    ];
     require_true(|scalar_scope|::check_installations(@mutable graph, @mutable graph_rows[..], @rows[..], @providers[..]));
     require_true(graph.process_exit_boundary_count == 2 && graph.process_exit_boundaries[0] == 3 && graph.process_exit_boundaries[1] == 7);
     providers[0].callee = 1;
@@ -1432,24 +1467,25 @@ public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    mutable rows: [|access|::BoundaryMachineRow; 2];
-    mutable slots: [|ccat|::OptionalEnvelopeRow; 3];
-    rows[0] = |access|::BoundaryMachineRow {
-        boundary_id: 1,
-        identity: 1,
-        owner: 2,
-        has_declaration: true,
-        ..
-    };
-    rows[1] = |access|::BoundaryMachineRow {
-        boundary_id: 3,
-        identity: 3,
-        owner: 2,
-        has_declaration: true,
-        ..
-    };
-    slots[0] = |ccat|::OptionalEnvelopeRow { present: true, owner_id: 1, .. };
-    slots[2] = |ccat|::OptionalEnvelopeRow { present: true, owner_id: 3, .. };
+    mutable rows: [|access_catalog|::BoundaryMachineRow; 2] = [
+        |access_catalog|::BoundaryMachineRow {
+            boundary_id: 1,
+            identity: 1,
+            owner: 2,
+            has_declaration: true,
+            ..
+        },
+        |access_catalog|::BoundaryMachineRow {
+            boundary_id: 3,
+            identity: 3,
+            owner: 2,
+            has_declaration: true,
+            ..
+        }
+    ];
+    mutable slots: [|callable_catalog|::OptionalEnvelopeRow; 3];
+    slots[0] = |callable_catalog|::OptionalEnvelopeRow { present: true, owner_id: 1, .. };
+    slots[2] = |callable_catalog|::OptionalEnvelopeRow { present: true, owner_id: 3, .. };
     require_true(|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
     require_true(!|scalar_scope|::boundary_declarations(@rows[..1], @slots[..], 4));
     require_true(!|scalar_scope|::boundary_declarations(@rows[..], @slots[..2], 4));
@@ -1467,7 +1503,7 @@ public machine test_selected_boundary_declarations_keep_their_wire_coordinates()
     require_true(|scalar_scope|::boundary_declarations(@rows[..], @slots[..], 4));
 
     // An unselected scalar artifact has no installation context.
-    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    mutable counts: |module_catalog|::ModuleSectionCounts = |module_catalog|::zero_module_section_counts();
     counts.boundary_machine_count = 1;
     counts.boundary_envelope_count = 1;
     require_true(!|scalar_scope|::scalar_shape(@counts));
@@ -1499,63 +1535,73 @@ public machine test_dense_and_sparse_wire_lookups()
     require_true(!|verification|::closed_callable_contains(@shifted_callables[0..2], 12u64));
     require_true(!|verification|::closed_callable_contains(@sparse_callables[0..2], 3u64));
 
-    let dense_files: [|wire|::DebugSourceFileEntry; 3] = [
-        |wire|::DebugSourceFileEntry { id: 1u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },
-        |wire|::DebugSourceFileEntry { id: 2u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 20u64 },
-        |wire|::DebugSourceFileEntry {
-            id: 3u32,
-            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
-            byte_len: 30u64
-        }
+    let dense_files: [|wire_sections|::DebugSourceFileEntry; 3] = [
+        make_debug_file(1u32, |wire_sections|::DEBUG_ORIGIN_USER, 10u64),
+        make_debug_file(2u32, |wire_sections|::DEBUG_ORIGIN_USER, 20u64),
+        make_debug_file(3u32, |wire_sections|::DEBUG_ORIGIN_TOOLCHAIN, 30u64)
     ];
-    let debug_file_lookup_result: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 1u32);
-    require_true(debug_file_lookup_result.found && debug_file_lookup_result.index == 0u64);
-    let debug_file_lookup_result_2: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 3u32);
-    require_true(debug_file_lookup_result_2.found && debug_file_lookup_result_2.index == 2u64);
-    let debug_file_lookup_result_3: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 0u32);
-    require_true(!debug_file_lookup_result_3.found);
-    let debug_file_lookup_result_4: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 4u32);
-    require_true(!debug_file_lookup_result_4.found);
-    let dfe: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[0..0], 1u32);
-    require_true(!dfe.found);
+    assert_debug_file_lookup(@dense_files[..], 1u32, true, 0u64);
+    assert_debug_file_lookup(@dense_files[..], 3u32, true, 2u64);
+    assert_debug_file_lookup(@dense_files[..], 0u32, false, 0u64);
+    assert_debug_file_lookup(@dense_files[..], 4u32, false, 0u64);
+    assert_debug_file_lookup(@dense_files[0..0], 1u32, false, 0u64);
 
-    let sparse_files: [|wire|::DebugSourceFileEntry; 3] = [
-        |wire|::DebugSourceFileEntry { id: 2u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 12u64 },
-        |wire|::DebugSourceFileEntry { id: 5u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 25u64 },
-        |wire|::DebugSourceFileEntry {
-            id: 9u32,
-            origin: |wire|::DEBUG_ORIGIN_TOOLCHAIN,
-            byte_len: 39u64
-        }
+    let sparse_files: [|wire_sections|::DebugSourceFileEntry; 3] = [
+        make_debug_file(2u32, |wire_sections|::DEBUG_ORIGIN_USER, 12u64),
+        make_debug_file(5u32, |wire_sections|::DEBUG_ORIGIN_USER, 25u64),
+        make_debug_file(9u32, |wire_sections|::DEBUG_ORIGIN_TOOLCHAIN, 39u64)
     ];
-    let debug_file_lookup_result_5: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 2u32);
-    require_true(debug_file_lookup_result_5.found && debug_file_lookup_result_5.index == 0u64);
-    let debug_file_lookup_result_6: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 5u32);
-    require_true(debug_file_lookup_result_6.found && debug_file_lookup_result_6.index == 1u64);
-    let debug_file_lookup_result_7: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 9u32);
-    require_true(debug_file_lookup_result_7.found && debug_file_lookup_result_7.index == 2u64);
-    let debug_file_lookup_result_8: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 1u32);
-    require_true(!debug_file_lookup_result_8.found);
-    let debug_file_lookup_result_9: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 6u32);
-    require_true(!debug_file_lookup_result_9.found);
+    assert_debug_file_lookup(@sparse_files[..], 2u32, true, 0u64);
+    assert_debug_file_lookup(@sparse_files[..], 5u32, true, 1u64);
+    assert_debug_file_lookup(@sparse_files[..], 9u32, true, 2u64);
+    assert_debug_file_lookup(@sparse_files[..], 1u32, false, 0u64);
+    assert_debug_file_lookup(@sparse_files[..], 6u32, false, 0u64);
 
     let citations: [|verification|::TheoremCitationKey; 3] = [
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 0u32 },
-        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 1u32 },
-        |verification|::TheoremCitationKey { machine_id: 4u64, site_op_id: 20u64, proof_position: 0u32 }
+        make_citation(2u64, 10u64, 0u32),
+        make_citation(2u64, 10u64, 1u32),
+        make_citation(4u64, 20u64, 0u32)
     ];
-    let c_empty: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[0..0], 2u64, 10u64);
-    require_true(c_empty.start == 0u64 && c_empty.end == 0u64);
-    let c_below: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 1u64, 99u64);
-    require_true(c_below.start == 0u64 && c_below.end == 0u64);
-    let c_above: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 5u64, 1u64);
-    require_true(c_above.start == 3u64 && c_above.end == 3u64);
-    let c_gap: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 3u64, 1u64);
-    require_true(c_gap.start == 2u64 && c_gap.end == 2u64);
-    let c_multi: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 2u64, 10u64);
-    require_true(c_multi.start == 0u64 && c_multi.end == 2u64);
-    let c_single: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 4u64, 20u64);
-    require_true(c_single.start == 2u64 && c_single.end == 3u64);
+    assert_citation_range(@citations[0..0], 2u64, 10u64, 0u64, 0u64);
+    assert_citation_range(@citations[..], 1u64, 99u64, 0u64, 0u64);
+    assert_citation_range(@citations[..], 5u64, 1u64, 3u64, 3u64);
+    assert_citation_range(@citations[..], 3u64, 1u64, 2u64, 2u64);
+    assert_citation_range(@citations[..], 2u64, 10u64, 0u64, 2u64);
+    assert_citation_range(@citations[..], 4u64, 20u64, 2u64, 3u64);
+}
+
+machine set_graph_machine_id(
+    row: @mutable |scalar_scope|::GraphMachine,
+    machine_id: u64
+) {
+    row.decl = |scalar_scope|::ScalarDeclarationLayout { machine: machine_id, .. };
+}
+
+machine select_closure_empty_edges(
+    graph: @mutable |scalar_scope|::ScalarGraph,
+    graph_rows: @mutable [|scalar_scope|::GraphMachine],
+    sites: @[|scalar_values|::CallSite],
+    entry_machine: u64,
+    evidence: @[|semantic_prefix|::IdentitySlot],
+    checked: @[|seals|::GoalLink],
+    machines: @[|module_catalog|::MachineEntryRow]
+) -> bool8 {
+    let edges: [u64; 0] = [];
+    let descriptors: [|callable_catalog|::MachineDescriptorRow; 0] = [];
+    |scalar_scope|::select_closure(graph, graph_rows, sites, entry_machine, evidence, checked, machines, @edges[..], @descriptors[..])
+}
+
+machine select_closure_with_descriptors(
+    graph: @mutable |scalar_scope|::ScalarGraph,
+    graph_rows: @mutable [|scalar_scope|::GraphMachine],
+    sites: @[|scalar_values|::CallSite],
+    machines: @[|module_catalog|::MachineEntryRow],
+    edges: @[u64],
+    descriptors: @[|callable_catalog|::MachineDescriptorRow]
+) -> bool8 {
+    let evidence: [|semantic_prefix|::IdentitySlot; 0] = [];
+    let checked: [|seals|::GoalLink; 0] = [];
+    |scalar_scope|::select_closure(graph, graph_rows, sites, 1, @evidence[..], @checked[..], machines, edges, descriptors)
 }
 
 // Machine IDs are coordinates in the original catalog, even when the
@@ -1567,30 +1613,18 @@ public machine test_scalar_entry_closure()
     let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
-    mutable machines: [|catalog|::MachineEntryRow; 4];
-    mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
+    mutable machines: [|module_catalog|::MachineEntryRow; 4];
+    mutable descriptors: [|callable_catalog|::MachineDescriptorRow; 1];
     graph.count = 4;
     graph.call_count = 3;
-    graph_rows[0].decl.
-
-    machine = 1;
-
+    set_graph_machine_id(@mutable graph_rows[0], 1);
     graph_rows[0].entry_requires = true;
-    graph_rows[1].decl.
-
-    machine = 2;
-
+    set_graph_machine_id(@mutable graph_rows[1], 2);
     graph_rows[1].first_call = 0;
     graph_rows[1].call_count = 1;
-    graph_rows[2].decl.
-
-    machine = 3;
-
+    set_graph_machine_id(@mutable graph_rows[2], 3);
     graph_rows[2].owns_obligations = true;
-    graph_rows[3].decl.
-
-    machine = 4;
-
+    set_graph_machine_id(@mutable graph_rows[3], 4);
     graph_rows[3].first_call = 1;
     graph_rows[3].call_count = 2;
     mutable sites: [|scalar_values|::CallSite; 4];
@@ -1598,95 +1632,22 @@ public machine test_scalar_entry_closure()
     sites[1].callee = 2;
     sites[2].callee = 4;
     mutable checked: [|seals|::GoalLink; 2];
-    let evidence: [|prefix|::IdentitySlot; 2] = [
-        |prefix|::IdentitySlot { start: 3, end: 1 },
-        |prefix|::IdentitySlot { start: 4, end: 1 }
-    ];
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        0,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        5,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        1,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        2,
-        @evidence[..],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    let evidence: [|semantic_prefix|::IdentitySlot; 2] = [make_identity_slot(3, 1), make_identity_slot(4, 1)];
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 0, @evidence[..0], @checked[..0], @machines[..]));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 5, @evidence[..0], @checked[..0], @machines[..]));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 1, @evidence[..0], @checked[..0], @machines[..]));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 2, @evidence[..], @checked[..0], @machines[..]));
     checked[1].site.operation = 24;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        2,
-        @evidence[..],
-        @checked[..],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 2, @evidence[..], @checked[..], @machines[..]));
     sites[2].callee = 5;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        2,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 2, @evidence[..0], @checked[..0], @machines[..]));
     sites[2].callee = 4;
     require_true(graph.count == 4 && graph_rows[1].decl.machine == 2 && graph_rows[3].decl.machine == 4);
     checked[1].psi_operation = 7;
     // Machine 2 needs an argument proof. It can be retained for the
     // body checker as a dependency, but cannot be selected as the root.
     graph_rows[1].entry_requires = true;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        2,
-        @evidence[..],
-        @checked[..],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 2, @evidence[..], @checked[..], @machines[..]));
     // Publication has already used the marks. Both retries must discard them.
     let semantic: [u8; 0] = [];
     mutable seen: [bool8; 4] = [true, true, true, true];
@@ -1735,28 +1696,14 @@ public machine test_selection_keeps_only_live_descriptor_targets()
 {
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
-    mutable machines: [|catalog|::MachineEntryRow; 4];
-    mutable descriptors: [|ccat|::MachineDescriptorRow; 65];
-    mutable checked: [|seals|::GoalLink; 1];
-    mutable evidence: [|prefix|::IdentitySlot; 1];
+    mutable machines: [|module_catalog|::MachineEntryRow; 4];
+    mutable descriptors: [|callable_catalog|::MachineDescriptorRow; 65];
     graph.count = 4;
     graph.call_count = 1;
-    graph_rows[0].decl.
-
-    machine = 1;
-
-    graph_rows[1].decl.
-
-    machine = 2;
-
-    graph_rows[2].decl.
-
-    machine = 3;
-
-    graph_rows[3].decl.
-
-    machine = 4;
-
+    set_graph_machine_id(@mutable graph_rows[0], 1);
+    set_graph_machine_id(@mutable graph_rows[1], 2);
+    set_graph_machine_id(@mutable graph_rows[2], 3);
+    set_graph_machine_id(@mutable graph_rows[3], 4);
     // Entry 1 selects descriptor 65. Its target 4 calls 2, which
     // selects 4 again. Only the unreachable owner 3 selects 3.
     let edges: [u64; 4] = [65, 65, 65, 1];
@@ -1772,52 +1719,12 @@ public machine test_selection_keeps_only_live_descriptor_targets()
     graph_rows[3].call_count = 1;
     mutable sites: [|scalar_values|::CallSite; 2];
     sites[0].callee = 2;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        1,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..64]
-    ));
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        1,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..2],
-        @descriptors[..]
-    ));
+    require_true(!select_closure_with_descriptors(@mutable graph, @mutable graph_rows[..], @sites[..], @machines[..], @edges[..], @descriptors[..64]));
+    require_true(!select_closure_with_descriptors(@mutable graph, @mutable graph_rows[..], @sites[..], @machines[..], @edges[..2], @descriptors[..]));
     descriptors[64].machine_id = 5;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        1,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..]
-    ));
+    require_true(!select_closure_with_descriptors(@mutable graph, @mutable graph_rows[..], @sites[..], @machines[..], @edges[..], @descriptors[..]));
     descriptors[64].machine_id = 4;
-    require_true(|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        1,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..]
-    ));
+    require_true(select_closure_with_descriptors(@mutable graph, @mutable graph_rows[..], @sites[..], @machines[..], @edges[..], @descriptors[..]));
     require_true(graph.count == 3 && graph.call_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, @graph_rows[..], 2) == 1 && |scalar_scope|::machine_index(@graph, @graph_rows[..], 4) == 2);
     require_true(|scalar_scope|::machine_index(@graph, @graph_rows[..], 3) == graph.count);
@@ -1827,69 +1734,28 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    let edges: [u64; 0] = [];
     mutable graph: |scalar_scope|::ScalarGraph;
     mutable graph_rows: [|scalar_scope|::GraphMachine; 512];
-    mutable machines: [|catalog|::MachineEntryRow; 512];
-    mutable descriptors: [|ccat|::MachineDescriptorRow; 1];
+    mutable machines: [|module_catalog|::MachineEntryRow; 512];
     graph.count = 512;
     graph.call_count = 2;
-    graph_rows[128].decl.
-
-    machine = 129;
-
+    set_graph_machine_id(@mutable graph_rows[128], 129);
     graph_rows[128].first_call = 0;
     graph_rows[128].call_count = 1;
     graph_rows[128].owns_obligations = true;
-    graph_rows[511].decl.
-
-    machine = 512;
-
+    set_graph_machine_id(@mutable graph_rows[511], 512);
     graph_rows[511].first_call = 1;
     graph_rows[511].call_count = 1;
     mutable sites: [|scalar_values|::CallSite; 2];
     sites[0].callee = 512;
     sites[1].callee = 129;
     mutable checked: [|seals|::GoalLink; 2];
-    let evidence: [|prefix|::IdentitySlot; 2] = [
-        |prefix|::IdentitySlot { start: 511, end: 1 },
-        |prefix|::IdentitySlot { start: 129, end: 1 }
-    ];
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        512,
-        @evidence[..],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    let evidence: [|semantic_prefix|::IdentitySlot; 2] = [make_identity_slot(511, 1), make_identity_slot(129, 1)];
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 512, @evidence[..], @checked[..0], @machines[..]));
     sites[1].callee = 513;
-    require_true(!|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        512,
-        @evidence[..0],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    require_true(!select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 512, @evidence[..0], @checked[..0], @machines[..]));
     sites[1].callee = 129;
-    require_true(|scalar_scope|::select_closure(
-        @mutable graph,
-        @mutable graph_rows[..],
-        @sites[..],
-        512,
-        @evidence[..1],
-        @checked[..0],
-        @machines[..],
-        @edges[..],
-        @descriptors[..0]
-    ));
+    require_true(select_closure_empty_edges(@mutable graph, @mutable graph_rows[..], @sites[..], 512, @evidence[..1], @checked[..0], @machines[..]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, @graph_rows[..], 129) == 0);
     require_true(|scalar_scope|::machine_index(@graph, @graph_rows[..], 512) == 1);
@@ -1903,23 +1769,18 @@ public machine test_large_identity_index()
     crashes? Trap
 {
     mutable encoded: [u8; 49161];
-    mutable slots: [|prefix|::IdentitySlot; 16386];
-    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000000 };
-    require_true(|bytes|::write_bytes(@mutable encoded[..], 0, "\x01\x20\0\0\0\0\0\0").ok);
-    names(@mutable encoded[..], 0);
-    require_true(|prefix|::read_entry(@encoded[..], 49160, @mutable slots[..16385], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
-    require_true(
-        match |prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work) {
-            |prefix|::PrefixResult::Decoded { identity_count, next,.. } -> identity_count == 8193 && next == encoded.length,
-            _ -> false
-        }
-    );
+    mutable slots: [|semantic_prefix|::IdentitySlot; 16386];
+    mutable work: |wire_sections|::LoadAccount = |wire_sections|::LoadAccount { used: 0, limit: 10000000 };
+    require_true(|codec_bytes|::write_bytes(@mutable encoded[..], 0, "\x01\x20\0\0\0\0\0\0").ok);
+    fill_identity_names(@mutable encoded[..], 0);
+    require_true(|semantic_prefix|::read_entry(@encoded[..], 49160, @mutable slots[..16385], @mutable work) in |semantic_prefix|::PrefixResult::ResourceLimit);
+    require_true(prefix_matches_identity_count(|semantic_prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work), 8193, encoded.length));
     require_true(slots[8192].start == 49158 && slots[8192].end == 49160);
     encoded[49158] = encoded[12];
     encoded[49159] = encoded[13];
-    require_true(|prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+    require_true(|semantic_prefix|::read_entry(@encoded[..], 49160, @mutable slots[..], @mutable work) in |semantic_prefix|::PrefixResult::InvalidIdentities);
 
-    machine names(
+    machine fill_identity_names(
         output: @mutable [u8],
         index: u64
     )
@@ -1932,7 +1793,7 @@ public machine test_large_identity_index()
                 output[position] = 2;
                 output[position + 4] = (33 + index / 94) as u8;
                 output[position + 5] = (33 + index % 94) as u8;
-                names(output, index + 1)
+                fill_identity_names(output, index + 1)
             },
             false -> {}
         };
