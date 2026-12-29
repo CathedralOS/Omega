@@ -42,7 +42,10 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
             },
             entry_memory: &[],
         },
-        Default::default(),
+        compiler::CompileOptions {
+            retain_object_readback: true,
+            ..Default::default()
+        },
     )
     .unwrap()
     .artifact

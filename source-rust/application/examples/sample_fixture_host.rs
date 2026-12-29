@@ -118,7 +118,10 @@ fn run() -> Result<bool, String> {
                 program,
                 entry_memory: &[],
             },
-            Default::default(),
+            compiler::CompileOptions {
+                retain_object_readback: true,
+                ..Default::default()
+            },
         )
         .map_err(|error| diagnostics(error.into_diagnostics()))?
         .artifact

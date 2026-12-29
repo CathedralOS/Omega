@@ -138,10 +138,41 @@ pub(crate) fn open_captured_directory_with_metadata(
     Ok((child, metadata))
 }
 
+static ACTIVE_CAPTURE_SCOPES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Tracks one active concurrent capture scope so process-wide descriptor limits
+/// (such as macOS's default soft `RLIMIT_NOFILE = 256`) are divided fairly across
+/// concurrent threads without slowing single-scope CLI runs.
+pub(crate) struct CaptureScopeGuard {
+    _private: (),
+}
+
+impl CaptureScopeGuard {
+    pub(crate) fn enter() -> Self {
+        ACTIVE_CAPTURE_SCOPES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self { _private: () }
+    }
+}
+
+impl Drop for CaptureScopeGuard {
+    fn drop(&mut self) {
+        ACTIVE_CAPTURE_SCOPES.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+pub(crate) fn active_capture_scopes() -> usize {
+    ACTIVE_CAPTURE_SCOPES
+        .load(std::sync::atomic::Ordering::Acquire)
+        .max(1)
+}
+
 /// Host-aware directory-handle retention ceiling derived from the host's
-/// descriptor limit (`RLIMIT_NOFILE` on Unix, 4096 on Windows).
+/// descriptor limit (`RLIMIT_NOFILE` on Unix, 4096 on Windows), divided across
+/// concurrently active capture scopes in this process.
 pub(crate) fn retained_directory_handles() -> usize {
-    platform_custody::capability::fs::recommended_retained_directory_handles()
+    let process_budget = platform_custody::capability::fs::recommended_retained_directory_handles();
+    process_budget / active_capture_scopes()
 }
 
 #[cfg(all(test, unix))]

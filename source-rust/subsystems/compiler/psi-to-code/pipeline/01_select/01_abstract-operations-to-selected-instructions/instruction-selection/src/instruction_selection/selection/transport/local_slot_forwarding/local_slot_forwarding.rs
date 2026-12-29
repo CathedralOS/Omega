@@ -54,6 +54,20 @@ struct SlotDominatorSafety {
     write_block: SlotWriteBlock,
 }
 
+/// Returns `true` when `block` is an `EdgeTransfer` bridge jumping into its
+/// `EdgeTransferContinuation` target. Bridge construction has already emitted
+/// every `WholeValue`, `Address`, and `ScalarReference` store into
+/// `block.instructions`, so the continuation `Jump` performs no extra writes
+/// to `destination`.
+#[inline]
+fn is_materialized_edge_transfer_edge(
+    block: &selected_instructions::SelectedBlock,
+    successor: &selected_instructions::SelectedSuccessor,
+) -> bool {
+    matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+        && successor.role == selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
+}
+
 fn compute_multi_pred_slot_safety_into(
     function: &SelectedFunction,
     inst_accesses: &InstructionAccessIndex,
@@ -442,6 +456,7 @@ fn compute_multi_pred_slot_safety_into(
         }
         for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let successor_block_index = find_block_index(successor.block);
+            let materialized_edge_transfer = is_materialized_edge_transfer_edge(block, successor);
             for binding in &successor.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
@@ -460,8 +475,11 @@ fn compute_multi_pred_slot_safety_into(
                     SelectedStructuralTransport::Unused => {}
                     SelectedStructuralTransport::WholeValue { destination, .. } => {
                         // `WholeValue` reads bytes from `argument` without leaking its
-                        // stack address and writes `destination` on entry to `successor.block`.
-                        if let Some(destination_slot_index) = slot_index_of(destination) {
+                        // stack address and writes `destination` on entry to `successor.block`
+                        // unless already materialized inside an `EdgeTransfer` bridge.
+                        if !materialized_edge_transfer
+                            && let Some(destination_slot_index) = slot_index_of(destination)
+                        {
                             if let Some(target_block_index) = successor_block_index {
                                 summaries[destination_slot_index]
                                     .write_block
@@ -489,7 +507,9 @@ fn compute_multi_pred_slot_safety_into(
                                 }
                             }
                         }
-                        if let Some(destination_slot_index) = slot_index_of(destination) {
+                        if !materialized_edge_transfer
+                            && let Some(destination_slot_index) = slot_index_of(destination)
+                        {
                             if let Some(target_block_index) = successor_block_index {
                                 summaries[destination_slot_index]
                                     .write_block
@@ -1848,15 +1868,25 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                             next.retain(|entry| entry.register != parameter);
                         }
                     }
-                    for binding in &succ.structural_bindings {
-                        match binding.transport {
-                            SelectedStructuralTransport::Unused => {}
-                            SelectedStructuralTransport::WholeValue { destination, .. }
-                            | SelectedStructuralTransport::Address { destination, .. }
-                            | SelectedStructuralTransport::ScalarReference {
-                                destination, ..
-                            } => {
-                                next.retain(|entry| entry.slot != destination);
+                    // An `EdgeTransfer` bridge block has already materialized every
+                    // `WholeValue`, `Address`, and `ScalarReference` write into its
+                    // destination slot inside `block.instructions`; `scan_block`
+                    // already recorded those exact stores and invalidated prior
+                    // bytes, while the continuation `Jump` itself performs no write.
+                    // Fail closed on non-bridge edges whose structural bindings were
+                    // not materialized in the predecessor block body.
+                    if !is_materialized_edge_transfer_edge(block, succ) {
+                        for binding in &succ.structural_bindings {
+                            match binding.transport {
+                                SelectedStructuralTransport::Unused => {}
+                                SelectedStructuralTransport::WholeValue { destination, .. }
+                                | SelectedStructuralTransport::Address { destination, .. }
+                                | SelectedStructuralTransport::ScalarReference {
+                                    destination,
+                                    ..
+                                } => {
+                                    next.retain(|entry| entry.slot != destination);
+                                }
                             }
                         }
                     }
