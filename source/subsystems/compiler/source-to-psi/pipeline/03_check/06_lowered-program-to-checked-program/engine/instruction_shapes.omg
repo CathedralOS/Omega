@@ -429,6 +429,7 @@ machine can_zero_element_type(
         depth == 0u32 -> false,
         kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || |lowered_types|::is_numeric_type(@facts.pool, ty) ->
             true,
+        kind == |lowered_types|::TY_KIND_ATOMIC -> can_zero_element_type(program, facts, |lowered_types|::type_data_a(@facts.pool, ty), depth - 1u32),
         kind == |lowered_types|::TY_KIND_DATA -> |lowered_program|::can_zero_record(program, |lowered_types|::type_data_a(@facts.pool, ty)),
         kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> |lowered_program|::can_zero_application(program, |lowered_types|::type_data_a(@facts.pool, ty), ty),
         kind == |lowered_types|::TY_KIND_ARRAY -> {
