@@ -2,39 +2,41 @@
 // storage/element budget accounting, and sorted unique coordinate finalization.
 // 1:1 port of review/evidence/src/encoding/encode/policy_rows/{policy_rows.rs,assembly.rs,builder.rs,components.rs,declarations.rs}.
 
-public const PACKAGE_POLICY_BASELINE_VERSION: u16 = 81u16;
-public const PACKAGE_POLICY_ROW_VERSION: u16 = 81u16;
+use encoding/policy/policy_rows.omg;
+
+public const PACKAGE_POLICY_BASELINE_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_BASELINE_VERSION;
+public const PACKAGE_POLICY_ROW_VERSION: u16 = |policy_rows|::PACKAGE_POLICY_ROW_VERSION;
 
 // Canonical PackagePolicyRowKind tags.
-public const KIND_HEADER: u8 = 0u8;
-public const KIND_PUBLIC_TRAIT: u8 = 1u8;
-public const KIND_PUBLIC_CONFORMANCE: u8 = 2u8;
-public const KIND_PUBLIC_DOMAIN: u8 = 3u8;
-public const KIND_PUBLIC_PROPOSITION: u8 = 4u8;
-public const KIND_PUBLIC_CONST: u8 = 5u8;
-public const KIND_PUBLIC_OPERATOR: u8 = 6u8;
-public const KIND_PUBLIC_DATA: u8 = 7u8;
-public const KIND_CALLABLE: u8 = 8u8;
-public const KIND_SELECTED_PROVIDER_ASSOCIATION: u8 = 9u8;
-public const KIND_TERMINAL_SERVICE: u8 = 10u8;
-public const KIND_TERMINAL_PERMISSION: u8 = 11u8;
-public const KIND_REPRESENTATION_TARGET: u8 = 12u8;
-public const KIND_REPRESENTATION_DECLARATION: u8 = 13u8;
-public const KIND_REPRESENTATION_AVAILABILITY: u8 = 14u8;
-public const KIND_REPRESENTATION_SELECTION: u8 = 15u8;
-public const KIND_REPRESENTATION_DEMAND: u8 = 16u8;
-public const KIND_EXTERNAL_SUPPLY: u8 = 17u8;
-public const KIND_DANGEROUS_CAPABILITY: u8 = 18u8;
-public const KIND_DANGEROUS_SLACK: u8 = 19u8;
-public const KIND_SEMANTIC_DEPENDENCY: u8 = 20u8;
-public const KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = 21u8;
-public const KIND_RESTRICTED_BUILD_REQUEST: u8 = 22u8;
-public const KIND_SERVICE_AUDIT: u8 = 23u8;
-public const KIND_NATIVE_BINDING: u8 = 24u8;
-public const KIND_COMPONENT_ASSUMPTION: u8 = 25u8;
-public const KIND_PUBLIC_TYPE_ALIAS: u8 = 26u8;
-public const KIND_DOMAIN_ISSUANCE: u8 = 27u8;
-public const KIND_PUBLIC_MATHEMATICAL_DEFINITION: u8 = 28u8;
+public const KIND_HEADER: u8 = |policy_rows|::ROW_KIND_HEADER;
+public const KIND_PUBLIC_TRAIT: u8 = |policy_rows|::ROW_KIND_PUBLIC_TRAIT;
+public const KIND_PUBLIC_CONFORMANCE: u8 = |policy_rows|::ROW_KIND_PUBLIC_CONFORMANCE;
+public const KIND_PUBLIC_DOMAIN: u8 = |policy_rows|::ROW_KIND_PUBLIC_DOMAIN;
+public const KIND_PUBLIC_PROPOSITION: u8 = |policy_rows|::ROW_KIND_PUBLIC_PROPOSITION;
+public const KIND_PUBLIC_CONST: u8 = |policy_rows|::ROW_KIND_PUBLIC_CONST;
+public const KIND_PUBLIC_OPERATOR: u8 = |policy_rows|::ROW_KIND_PUBLIC_OPERATOR;
+public const KIND_PUBLIC_DATA: u8 = |policy_rows|::ROW_KIND_PUBLIC_DATA;
+public const KIND_CALLABLE: u8 = |policy_rows|::ROW_KIND_CALLABLE;
+public const KIND_SELECTED_PROVIDER_ASSOCIATION: u8 = |policy_rows|::ROW_KIND_SELECTED_PROVIDER_ASSOCIATION;
+public const KIND_TERMINAL_SERVICE: u8 = |policy_rows|::ROW_KIND_TERMINAL_SERVICE;
+public const KIND_TERMINAL_PERMISSION: u8 = |policy_rows|::ROW_KIND_TERMINAL_PERMISSION;
+public const KIND_REPRESENTATION_TARGET: u8 = |policy_rows|::ROW_KIND_REPRESENTATION_TARGET;
+public const KIND_REPRESENTATION_DECLARATION: u8 = |policy_rows|::ROW_KIND_REPRESENTATION_DECLARATION;
+public const KIND_REPRESENTATION_AVAILABILITY: u8 = |policy_rows|::ROW_KIND_REPRESENTATION_AVAILABILITY;
+public const KIND_REPRESENTATION_SELECTION: u8 = |policy_rows|::ROW_KIND_REPRESENTATION_SELECTION;
+public const KIND_REPRESENTATION_DEMAND: u8 = |policy_rows|::ROW_KIND_REPRESENTATION_DEMAND;
+public const KIND_EXTERNAL_SUPPLY: u8 = |policy_rows|::ROW_KIND_EXTERNAL_SUPPLY;
+public const KIND_DANGEROUS_CAPABILITY: u8 = |policy_rows|::ROW_KIND_DANGEROUS_CAPABILITY;
+public const KIND_DANGEROUS_SLACK: u8 = |policy_rows|::ROW_KIND_DANGEROUS_SLACK;
+public const KIND_SEMANTIC_DEPENDENCY: u8 = |policy_rows|::ROW_KIND_SEMANTIC_DEPENDENCY;
+public const KIND_SYMBOLIC_BOUNDARY_DEMAND: u8 = |policy_rows|::ROW_KIND_SYMBOLIC_BOUNDARY_DEMAND;
+public const KIND_RESTRICTED_BUILD_REQUEST: u8 = |policy_rows|::ROW_KIND_RESTRICTED_BUILD_REQUEST;
+public const KIND_SERVICE_AUDIT: u8 = |policy_rows|::ROW_KIND_SERVICE_AUDIT;
+public const KIND_NATIVE_BINDING: u8 = |policy_rows|::ROW_KIND_NATIVE_BINDING;
+public const KIND_COMPONENT_ASSUMPTION: u8 = |policy_rows|::ROW_KIND_COMPONENT_ASSUMPTION;
+public const KIND_PUBLIC_TYPE_ALIAS: u8 = |policy_rows|::ROW_KIND_PUBLIC_TYPE_ALIAS;
+public const KIND_DOMAIN_ISSUANCE: u8 = |policy_rows|::ROW_KIND_DOMAIN_ISSUANCE;
+public const KIND_PUBLIC_MATHEMATICAL_DEFINITION: u8 = |policy_rows|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
 
 // Builder error codes.
 public const ERR_OK: u8 = 0u8;
@@ -114,7 +116,7 @@ public data RowSliceBuilder [copy] {
 public machine is_valid_row_kind(
     kind: u8
 ) -> bool8 {
-    kind <= KIND_PUBLIC_MATHEMATICAL_DEFINITION
+    |policy_rows|::is_valid_row_kind_tag(kind)
 }
 
 // 1:1 port of `PackagePolicyRowKind::retained_in_acceptance`.
@@ -122,7 +124,7 @@ public machine retained_in_acceptance(
     kind: u8,
     initial: bool8
 ) -> bool8 {
-    is_valid_row_kind(kind) && (initial || kind == KIND_DOMAIN_ISSUANCE)
+    is_valid_row_kind(kind) && |policy_rows|::row_kind_retained_in_acceptance(kind, initial)
 }
 
 public machine is_current_schema_version(
