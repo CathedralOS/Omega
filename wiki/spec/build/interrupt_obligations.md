@@ -99,6 +99,24 @@ where that timer can interrupt the work. Publishing a table leaves the CPU mask
 unchanged; an interval begins only when both mask and timer configuration permit
 delivery.
 
+## Interrupt work state
+
+[`X86StaticInterruptScope::run_with_state`](../../../source/library/core/hardware/static_interrupt.omg)
+applies the [exclusive state rule](external_roots.md#exclusive-state-during-an-installation)
+to `Work::run`. The installer passes `@Context` and the exclusive
+`@mutable State` to work. An interrupt handler can obtain only the shared
+context for its own active installation through `view_static_interrupt_context`.
+Neither the handler nor its callees may access the work state, including
+through a saved alias or a nested interrupt. This also applies to completion
+callbacks and generated entry code.
+
+For example, work and a timer handler may communicate through an atomic
+counter in the shared context under its declared access rules. Admission
+must reject a context whose slice refers into the work buffer, even if the
+handler only reads it. The installation must also keep the work loan separate
+from the live interrupt table, descriptor storage and interrupt stacks.
+If validation refuses the installation, work must never receive the loan.
+
 ## Mask and acknowledgement custody
 
 `InterruptMaskGuard` and `InterruptAcknowledgement` are independent opaque
