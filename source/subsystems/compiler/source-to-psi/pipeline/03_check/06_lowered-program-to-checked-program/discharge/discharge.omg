@@ -134,6 +134,47 @@ public machine discharge_lookup_stdlib_candidates(
     |ledger|::lookup_stdlib_candidates(stdlib_entries, stdlib_count, identity_hash)
 }
 
+public machine discharge_build_external_indices(
+    expected_compiler: @[u8; 32],
+    require_nonzero_source_digest: bool8,
+    raw_entries: @[|ledger|::ExternalMachineEntry],
+    raw_count: u32,
+    out_identity_entries: @mutable [|ledger|::ExternalMachineEntry],
+    out_content_entries: @mutable [|ledger|::ExternalMachineEntry]
+) -> |ledger|::ExternalIndexCounts {
+    |ledger|::build_external_indices(expected_compiler, require_nonzero_source_digest, raw_entries, raw_count, out_identity_entries, out_content_entries)
+}
+
+public machine discharge_extend_external_indices(
+    expected_compiler: @[u8; 32],
+    require_nonzero_source_digest: bool8,
+    raw_entries: @[|ledger|::ExternalMachineEntry],
+    raw_count: u32,
+    existing_counts: |ledger|::ExternalIndexCounts,
+    identity_entries: @mutable [|ledger|::ExternalMachineEntry],
+    content_entries: @mutable [|ledger|::ExternalMachineEntry]
+) -> |ledger|::ExternalIndexCounts {
+    |ledger|::extend_external_indices(
+        expected_compiler,
+        require_nonzero_source_digest,
+        raw_entries,
+        raw_count,
+        existing_counts,
+        identity_entries,
+        content_entries
+    )
+}
+
+public machine discharge_lookup_external_candidates(
+    identity_entries: @[|ledger|::ExternalMachineEntry],
+    identity_count: u32,
+    content_entries: @[|ledger|::ExternalMachineEntry],
+    content_count: u32,
+    current_key: @|ledger|::MachineKey
+) -> |ledger|::ExternalCandidateRange {
+    |ledger|::lookup_external_candidates(identity_entries, identity_count, content_entries, content_count, current_key)
+}
+
 public machine discharge_machine_counts_as_reused(
     state: |ledger|::MachineReuseState
 ) -> bool8 {

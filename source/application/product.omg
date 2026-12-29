@@ -1,5 +1,6 @@
 use project_build/inputs/build_sources_test.omg as retained;
 use project_build/inputs/tier5_stdlib_test.omg as tier5_stdlib;
+use project_build/proof_ledgers_test.omg as proof_ledgers_tests;
 use commands/compile/validators_test.omg as validator_tests;
 use alpha_main.omg;
 use main.omg as app;
@@ -230,5 +231,6 @@ machine build(
     _ = builder.tests.group::<|retained|::CapturedSourceTests::run>();
     _ = builder.tests.group::<|retained|::SourceBatchTests::run>();
     _ = builder.tests.group::<|tier5_stdlib|::Tier5StdlibTests::run>();
+    _ = builder.tests.group::<|proof_ledgers_tests|::ProofLedgersTests::run>();
     _ = builder.tests.group::<|validator_tests|::CompileValidatorsTests::run, |validator_tests|::run_compile_validators_test>();
 }

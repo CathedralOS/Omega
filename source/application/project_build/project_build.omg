@@ -114,6 +114,7 @@ use {backend_target}/image/image_request.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use project_build/inputs/build_directory.omg as output;
 use project_build/inputs/stdlib_bundle.omg;
+use project_build/proof_ledgers.omg;
 use {omega_source}/source.omg as source_tools;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
@@ -2260,6 +2261,55 @@ public machine open_project_stdlib_product_set(
     let outcome: |stdlib_bundle|::MappedStdlibProductSetResult = match ready {
         false -> |stdlib_bundle|::MappedStdlibProductSetResult::Miss,
         true -> blocks? |stdlib_bundle|::open_verified_stdlib_product_set(false, @project.compiler_identity, target_name, selected_packages, core_tree_digest)
+    };
+    move outcome
+}
+
+// Mode A / workspace-wide proof-certificate reuse (`#29866`): opens every
+// explicitly supplied upstream dependency `.psi` file path via zero-copy OS
+// `mmap`, cryptographically verifies its Section 6 `PSIALN\0\0` rev 4 proof
+// ledger (Mode A user-package or Mode B stdlib) against the active compiler
+// binary identity, and collects all verified spans into an unbounded
+// `VerifiedProofLedgerSet`. Missing, damaged, tampered, or foreign-compiler
+// files fail closed and are omitted.
+public machine open_project_dependency_proof_ledgers_from_paths(
+    project: @mutable Project,
+    path_bytes: @[u8],
+    path_slices: @[|proof_ledgers|::ProofLedgerSlice]
+) -> |proof_ledgers|::VerifiedProofLedgerSetOutcome
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
+    let outcome: |proof_ledgers|::VerifiedProofLedgerSetOutcome = match ready {
+        false -> |proof_ledgers|::verified_ledger_set_new(),
+        true -> blocks? |proof_ledgers|::open_verified_proof_ledgers_from_paths(path_bytes, path_slices, @project.compiler_identity)
+    };
+    move outcome
+}
+
+// Mode A / workspace-wide proof-certificate reuse (`#29866`): verifies
+// explicitly supplied in-memory upstream dependency `.psi` artifacts against
+// the active compiler binary identity into an unbounded `VerifiedProofLedgerSet`,
+// failing closed on any damaged, tampered, unsupported, or foreign artifact.
+public machine open_project_dependency_proof_ledgers_from_artifacts(
+    project: @mutable Project,
+    artifact_bytes: @[u8],
+    artifact_slices: @[|proof_ledgers|::ProofLedgerSlice]
+) -> |proof_ledgers|::VerifiedProofLedgerSetOutcome
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
+    let outcome: |proof_ledgers|::VerifiedProofLedgerSetOutcome = match ready {
+        false -> |proof_ledgers|::verified_ledger_set_new(),
+        true -> |proof_ledgers|::verified_proof_ledgers_from_artifacts(artifact_bytes, artifact_slices, @project.compiler_identity)
     };
     move outcome
 }

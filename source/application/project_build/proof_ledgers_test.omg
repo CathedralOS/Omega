@@ -1,0 +1,652 @@
+// Positive and fail-closed negative tests for workspace-wide Mode A
+// (user-package) and Mode B (shipped stdlib) `.psi` proof-ledger opening,
+// verification, unbounded `VerifiedProofLedgerSet` aggregation, and
+// `identity_hash` + `(abi_hash, content_sha256)` lookup (`#29866`).
+
+use {wire}/codec_bytes.omg as wire_bytes;
+use {wire}/hashes/digest_encoder.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/envelope.omg;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_synthesis;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use project_build/inputs/stdlib_section6.omg as section6;
+use project_build/proof_ledgers.omg;
+
+public trait ProofLedgersTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_test_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill_loop(@mutable out, seed, 0u64);
+    out
+
+    machine fill_loop(
+        target: @mutable [u8; 32],
+        seed: u8,
+        cursor: u64
+    )
+        requires cursor <= 32u64
+        terminates by 32u64 - cursor
+    {
+        match cursor < 32u64 {
+            false -> {},
+            true -> {
+                target [cursor] = seed +% (cursor as u8);
+                fill_loop(target, seed, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine build_truth_oracle_payload(
+    identity: u64,
+    out_payload: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    ensures result > 0u64 && result <= out_payload.length
+{
+    let written: u64 = match |pages|::allocate_zeroed::<|compact_terms|::CompactTermArena>(1u64) {
+        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Failed -> 0u64,
+        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Ready { storage as term_pages_in } ->
+            match |pages|::allocate_zeroed::<|oracle_codec|::OracleProofArena>(1u64) {
+                |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Failed -> {
+                    |pages|::release_plain::<|compact_terms|::CompactTermArena>(move term_pages_in);
+                    0u64
+                },
+                |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Ready { storage as proof_pages_in } -> {
+                    mutable term_pages: |pages|::PageBuffer<|compact_terms|::CompactTermArena> = move term_pages_in;
+                    mutable proof_pages: |pages|::PageBuffer<|oracle_codec|::OracleProofArena> = move proof_pages_in;
+                    let result_len: u64 = match term_pages.count == 1u64 && proof_pages.count == 1u64 {
+                        false -> 0u64,
+                        true -> write_truth_in_pages(@mutable term_pages, @mutable proof_pages, identity, out_payload)
+                    };
+                    |pages|::release_plain::<|oracle_codec|::OracleProofArena>(move proof_pages);
+                    |pages|::release_plain::<|compact_terms|::CompactTermArena>(move term_pages);
+                    result_len
+                }
+            }
+    };
+    require_true(written > 0u64 && written <= out_payload.length);
+    written
+
+    machine write_truth_in_pages(
+        term_pages: @mutable |pages|::PageBuffer<|compact_terms|::CompactTermArena>,
+        proof_pages: @mutable |pages|::PageBuffer<|oracle_codec|::OracleProofArena>,
+        identity: u64,
+        out_payload: @mutable [u8]
+    ) -> u64
+        requires term_pages.count == 1u64 && proof_pages.count == 1u64
+    {
+        let term_slice: @mutable [|compact_terms|::CompactTermArena] = |pages|::as_mut_slice::<|compact_terms|::CompactTermArena>(term_pages);
+        let proof_slice: @mutable [|oracle_codec|::OracleProofArena] = |pages|::as_mut_slice::<|oracle_codec|::OracleProofArena>(proof_pages);
+        |compact_terms|::arena_reset(@mutable term_slice[0u64]);
+        |oracle_codec|::proof_arena_reset(@mutable proof_slice[0u64]);
+        let truth_handle: u32 = |compact_terms|::make_prop_nullary(@mutable term_slice[0u64], |compact_terms|::PROP_TRUTH);
+        let root_handle: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_slice[0u64], truth_handle, |oracle_synthesis|::PRIM_TRUTH);
+        let empty_u32_buf: [u32; 1] = [0u32];
+        let wr: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
+            @mutable term_slice[0u64],
+            @proof_slice[0u64],
+            truth_handle,
+            @empty_u32_buf[..0u64],
+            @empty_u32_buf[..0u64],
+            root_handle,
+            identity,
+            |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
+            out_payload,
+            0u64
+        );
+        let out_len: u64 = match wr.ok && wr.total_len > 0u64 && wr.total_len <= out_payload.length {
+            true -> wr.total_len,
+            false -> 0u64
+        };
+        out_len
+    }
+}
+
+// Encodes a real canonical `PSIART\0\0` v4 + Section 6 `PSIALN\0\0` rev 4
+// artifact (Mode A when `is_stdlib == false`, canonical aligned Mode B stdlib
+// when `is_stdlib == true`) with real oracle proof seals using off-stack
+// `PageBuffer`/`DynamicBuffer` scratch (zero stack bombs).
+machine encode_test_psi_artifact(
+    compiler_id: [u8; 32],
+    declarations_digest: [u8; 32],
+    is_stdlib: bool8,
+    source_digest: [u8; 32],
+    machines: @[|codec_ledger|::MachineKey],
+    seals: @[|oevd|::RawSealRecord],
+    payload_bytes: @[u8],
+    out_artifact: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    ensures result > 47u64 && result <= out_artifact.length
+{
+    let semantic: [u8; 12] = "PSITERM\0\x4a\x01\x8f\0";
+    let env_res: |envelope|::EnvelopeEncodeResult = |envelope|::envelope_encode(@semantic[..], "", false, "", false, "", out_artifact);
+    require_true(env_res.status == |envelope|::ENV_OK && env_res.written == 47u64 && out_artifact.length >= 512u64);
+    mutable dde: |digest_encoder|::DomainDigestEncoder;
+    |digest_encoder|::dde_init(@mutable dde, "psi-terminal-semantic-fingerprint\0");
+    |digest_encoder|::dde_bytes(@mutable dde, @semantic[..]);
+    let fingerprint: [u8; 32] = |digest_encoder|::dde_finish(@dde);
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint };
+    require_true(machines.length == 2u64);
+
+    let ledger_res: |codec_ledger|::LedgerEncodeResult = alloc_and_encode(
+        module,
+        compiler_id,
+        declarations_digest,
+        is_stdlib,
+        source_digest,
+        machines,
+        seals,
+        payload_bytes,
+        out_artifact
+    );
+    require_true(ledger_res.ok && ledger_res.written >= 178u64 && ledger_res.written <= out_artifact.length - 47u64);
+    47u64 + ledger_res.written
+
+    machine alloc_and_encode(
+        module: |loading|::TerminalPsiIdentity,
+        compiler_id: [u8; 32],
+        declarations_digest: [u8; 32],
+        is_stdlib: bool8,
+        source_digest: [u8; 32],
+        machines: @[|codec_ledger|::MachineKey],
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        out_artifact: @mutable [u8]
+    ) -> |codec_ledger|::LedgerEncodeResult
+        requires out_artifact.length >= 512u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: |codec_ledger|::LedgerEncodeResult = |codec_ledger|::LedgerEncodeResult { ok: false, written: 0u64 };
+        let enc_out: |codec_ledger|::LedgerEncodeResult = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceEncodeCore>(1u64) {
+            |pages|::ZeroedAllocation::<|prop_pool|::EvidenceEncodeCore>::Failed -> fail,
+            |pages|::ZeroedAllocation::<|prop_pool|::EvidenceEncodeCore>::Ready { storage as enc_pages_in } ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(131072u64) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_pages_in);
+                        fail
+                    },
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dict_in } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(77568u64) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move dict_in);
+                                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_pages_in);
+                                fail
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as model_in } ->
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                                    |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move model_in);
+                                        |dynamic_buffer|::release::<u32>(move dict_in);
+                                        |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_pages_in);
+                                        fail
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as rows_in } ->
+                                        match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                                            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                |dynamic_buffer|::release::<u8>(move rows_in);
+                                                |dynamic_buffer|::release::<u32>(move model_in);
+                                                |dynamic_buffer|::release::<u32>(move dict_in);
+                                                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_pages_in);
+                                                fail
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as stream_in } -> {
+                                                mutable enc_pages: |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore> = move enc_pages_in;
+                                                mutable dict_buf: |dynamic_buffer|::DynamicBuffer<u32> = move dict_in;
+                                                mutable model_buf: |dynamic_buffer|::DynamicBuffer<u32> = move model_in;
+                                                mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
+                                                mutable stream_buf: |dynamic_buffer|::DynamicBuffer<u8> = move stream_in;
+                                                let outcome: |codec_ledger|::LedgerEncodeResult = match enc_pages.count == 1u64 {
+                                                    false -> fail,
+                                                    true ->
+                                                        run_encode_in_pages(
+                                                            module,
+                                                            compiler_id,
+                                                            declarations_digest,
+                                                            is_stdlib,
+                                                            source_digest,
+                                                            machines,
+                                                            seals,
+                                                            payload_bytes,
+                                                            out_artifact,
+                                                            @mutable enc_pages,
+                                                            @mutable dict_buf,
+                                                            @mutable model_buf,
+                                                            @mutable rows_buf,
+                                                            @mutable stream_buf
+                                                        )
+                                                };
+                                                |dynamic_buffer|::release::<u8>(move stream_buf);
+                                                |dynamic_buffer|::release::<u8>(move rows_buf);
+                                                |dynamic_buffer|::release::<u32>(move model_buf);
+                                                |dynamic_buffer|::release::<u32>(move dict_buf);
+                                                |pages|::release_plain::<|prop_pool|::EvidenceEncodeCore>(move enc_pages);
+                                                outcome
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+        enc_out
+    }
+
+    machine run_encode_in_pages(
+        module: |loading|::TerminalPsiIdentity,
+        compiler_id: [u8; 32],
+        declarations_digest: [u8; 32],
+        is_stdlib: bool8,
+        source_digest: [u8; 32],
+        machines: @[|codec_ledger|::MachineKey],
+        seals: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        out_artifact: @mutable [u8],
+        enc_pages: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceEncodeCore>,
+        dict_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        model_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        stream_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> |codec_ledger|::LedgerEncodeResult
+        requires out_artifact.length >= 512u64 && enc_pages.count == 1u64
+    {
+        let zero_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+        let empty_u32_buf: [u32; 1] = [0u32];
+        mutable summaries: [|prop_pool|::ParsedSealSummary; 16];
+        mutable hyp_indices: [u32; 64];
+        mutable pool_header: |prop_pool|::PropositionPoolHeader;
+        mutable pool_starts: [u32; 64];
+        mutable pool_lens: [u32; 64];
+        mutable pool_buckets: [|prop_pool|::PropPoolBucket; 128];
+        mutable prefix_copy: [u8; 47];
+        _ = |wire_bytes|::write_bytes(@mutable prefix_copy[..], 0u64, @out_artifact[..47u64]);
+        let enc_slice: @mutable [|prop_pool|::EvidenceEncodeCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceEncodeCore>(enc_pages);
+        let outcome: |codec_ledger|::LedgerEncodeResult = match is_stdlib {
+            true ->
+                |codec_ledger|::encode_stdlib_mapped_in_slices(
+                    @prefix_copy[..],
+                    module,
+                    compiler_id,
+                    declarations_digest,
+                    source_digest,
+                    machines,
+                    @zero_offsets[..],
+                    @empty_u32_buf[..0u64],
+                    @zero_offsets[..],
+                    @empty_u32_buf[..0u64],
+                    "",
+                    seals,
+                    payload_bytes,
+                    @mutable out_artifact[47u64..],
+                    |dynamic_buffer|::as_mut_slice::<u8>(rows_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(dict_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(model_buf),
+                    |dynamic_buffer|::as_mut_slice::<u8>(stream_buf),
+                    @mutable enc_slice[0u64],
+                    @mutable summaries[..],
+                    @mutable hyp_indices[..],
+                    @mutable pool_header,
+                    @mutable pool_starts[..],
+                    @mutable pool_lens[..],
+                    @mutable pool_buckets[..]
+                ),
+            false -> {
+                let mod_res: |codec_ledger|::ModularEncodeOutcome = |codec_ledger|::encode_modular_columnar_in_slices(
+                    @prefix_copy[..],
+                    module,
+                    compiler_id,
+                    declarations_digest,
+                    machines,
+                    @zero_offsets[..],
+                    @empty_u32_buf[..0u64],
+                    @zero_offsets[..],
+                    @empty_u32_buf[..0u64],
+                    "",
+                    seals,
+                    payload_bytes,
+                    @mutable out_artifact[47u64..],
+                    |dynamic_buffer|::as_mut_slice::<u8>(rows_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(dict_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(model_buf),
+                    |dynamic_buffer|::as_mut_slice::<u8>(stream_buf),
+                    @mutable enc_slice[0u64],
+                    @mutable summaries[..],
+                    @mutable hyp_indices[..],
+                    @mutable pool_header,
+                    @mutable pool_starts[..],
+                    @mutable pool_lens[..],
+                    @mutable pool_buckets[..]
+                );
+                |codec_ledger|::LedgerEncodeResult {
+                    ok: mod_res.status == |codec_ledger|::MODULAR_ENCODE_OK,
+                    written: mod_res.written
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Test 1: Mode A user-package `.psi` opening (identity + zero-identity fallback)
+// and fail-closed rejection of `require_stdlib = true`, foreign compiler, and
+// 1-bit Section 6 commitment tampering.
+public machine test_mode_a_user_package_open_and_fail_closed()
+    satisfies ProofLedgersTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let compiler_ok: [u8; 32] = make_test_digest(0x11u8);
+    let compiler_foreign: [u8; 32] = make_test_digest(0x99u8);
+    let decl_lib_a: [u8; 32] = make_test_digest(0x21u8);
+    let stdlib_src: [u8; 32] = make_test_digest(0x33u8);
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+
+    mutable payload_buf: [u8; 128];
+    let payload_len: u64 = build_truth_oracle_payload(1u64, @mutable payload_buf[..]);
+    let one_seal: [|oevd|::RawSealRecord; 1] = [|oevd|::RawSealRecord { machine_id: 1u64, obligation_id: 1u64, payload_offset: 0u64, payload_len: payload_len }];
+
+    let id_math: [u8; 32] = make_test_digest(0x41u8);
+    let abi_math: [u8; 32] = make_test_digest(0x42u8);
+    let cnt_math: [u8; 32] = make_test_digest(0x43u8);
+    let machines_id: [|codec_ledger|::MachineKey; 2] = [
+        |codec_ledger|::MachineKey {
+            abi_hash: abi_math,
+            content_sha256: cnt_math,
+            identity_hash: id_math
+        },
+        |codec_ledger|::MachineKey {
+            abi_hash: make_test_digest(0x44u8),
+            content_sha256: make_test_digest(0x45u8),
+            identity_hash: make_test_digest(0x46u8)
+        }
+    ];
+    mutable art_id_buf: [u8; 2048];
+    let art_id_len: u64 = encode_test_psi_artifact(
+        compiler_ok,
+        decl_lib_a,
+        false,
+        zero32,
+        @machines_id[..],
+        @one_seal[..],
+        @payload_buf[..payload_len],
+        @mutable art_id_buf[..]
+    );
+
+    // Positive: Mode A opens cleanly with `require_stdlib = false`.
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@art_id_buf[..art_id_len], @compiler_ok, false, @zero32) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> require_true(false),
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            let ledger_src: [u8; 32] = ledger.source_digest;
+            require_true(ledger.mode in |proof_ledgers|::ProofLedgerMode::ModeAModular);
+            require_true(|section6|::is_zero_digest(@ledger_src));
+            require_true(ledger.has_identity_hashes && ledger.machine_count == 2u32 && ledger.total_seals == 1u64);
+            let spans: @[|proof_ledgers|::VerifiedMachineSpan] = |proof_ledgers|::verified_proof_ledger_spans(@ledger);
+            require_true(spans.length == 2u64);
+            let span0: |proof_ledgers|::VerifiedMachineSpan = spans[0u64];
+            require_true(span0.seal_count == 1u32 && spans[1u64].seal_count == 0u32);
+            require_true(|section6|::digests_equal(@span0.abi_hash, @abi_math));
+            require_true(|section6|::digests_equal(@span0.content_sha256, @cnt_math));
+            require_true(|section6|::digests_equal(@span0.identity_hash, @id_math));
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+        }
+    };
+
+    // Negative 1: Mode A MUST be refused when `require_stdlib = true`.
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@art_id_buf[..art_id_len], @compiler_ok, true, @stdlib_src) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> {},
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+            require_true(false);
+        }
+    };
+
+    // Negative 2: Foreign compiler identity MUST fail closed.
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@art_id_buf[..art_id_len], @compiler_foreign, false, @zero32) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> {},
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+            require_true(false);
+        }
+    };
+
+    // Negative 3: 1-bit tamper MUST fail closed.
+    mutable tampered_buf: [u8; 2048];
+    _ = |wire_bytes|::write_bytes(@mutable tampered_buf[..], 0u64, @art_id_buf[..art_id_len]);
+    tampered_buf[art_id_len - 1u64] = tampered_buf[art_id_len - 1u64] ^ 0x01u8;
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@tampered_buf[..art_id_len], @compiler_ok, false, @zero32) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> {},
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+            require_true(false);
+        }
+    };
+}
+
+// Test 2: Canonical Mode B stdlib separation + unbounded `VerifiedProofLedgerSet`
+// aggregation across `[Mode A id, tampered, foreign, Mode A content-only, Mode B stdlib]`
+// with canonical `identity_hash` and Mode A `(abi_hash, content_sha256)` fallback lookups.
+public machine test_mode_b_stdlib_and_verified_proof_ledger_set()
+    satisfies ProofLedgersTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let compiler_ok: [u8; 32] = make_test_digest(0x11u8);
+    let compiler_foreign: [u8; 32] = make_test_digest(0x99u8);
+    let decl_lib_a: [u8; 32] = make_test_digest(0x21u8);
+    let decl_lib_b: [u8; 32] = make_test_digest(0x22u8);
+    let stdlib_src: [u8; 32] = make_test_digest(0x33u8);
+    let stdlib_src_wrong: [u8; 32] = make_test_digest(0x34u8);
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+
+    mutable payload_buf: [u8; 128];
+    let payload_len: u64 = build_truth_oracle_payload(1u64, @mutable payload_buf[..]);
+    let one_seal: [|oevd|::RawSealRecord; 1] = [|oevd|::RawSealRecord { machine_id: 1u64, obligation_id: 1u64, payload_offset: 0u64, payload_len: payload_len }];
+
+    // Artifact 1: Mode A user library with canonical `identity_hash`.
+    let id_math: [u8; 32] = make_test_digest(0x41u8);
+    let abi_math: [u8; 32] = make_test_digest(0x42u8);
+    let cnt_math: [u8; 32] = make_test_digest(0x43u8);
+    let machines_id: [|codec_ledger|::MachineKey; 2] = [
+        |codec_ledger|::MachineKey {
+            abi_hash: abi_math,
+            content_sha256: cnt_math,
+            identity_hash: id_math
+        },
+        |codec_ledger|::MachineKey {
+            abi_hash: make_test_digest(0x44u8),
+            content_sha256: make_test_digest(0x45u8),
+            identity_hash: make_test_digest(0x46u8)
+        }
+    ];
+    mutable art_id_buf: [u8; 2048];
+    let art_id_len: u64 = encode_test_psi_artifact(
+        compiler_ok,
+        decl_lib_a,
+        false,
+        zero32,
+        @machines_id[..],
+        @one_seal[..],
+        @payload_buf[..payload_len],
+        @mutable art_id_buf[..]
+    );
+
+    // Tampered copy of Artifact 1.
+    mutable tampered_buf: [u8; 2048];
+    _ = |wire_bytes|::write_bytes(@mutable tampered_buf[..], 0u64, @art_id_buf[..art_id_len]);
+    tampered_buf[art_id_len - 1u64] = tampered_buf[art_id_len - 1u64] ^ 0x01u8;
+
+    // Foreign-compiler Mode A artifact.
+    mutable art_foreign_buf: [u8; 2048];
+    let art_foreign_len: u64 = encode_test_psi_artifact(
+        compiler_foreign,
+        decl_lib_a,
+        false,
+        zero32,
+        @machines_id[..],
+        @one_seal[..],
+        @payload_buf[..payload_len],
+        @mutable art_foreign_buf[..]
+    );
+
+    // Artifact 2: Mode A user library with `identity_hash == [0; 32]` (64-byte stride -> content fallback!).
+    let abi_cnt: [u8; 32] = make_test_digest(0x52u8);
+    let cnt_cnt: [u8; 32] = make_test_digest(0x53u8);
+    let machines_cnt: [|codec_ledger|::MachineKey; 2] = [
+        |codec_ledger|::MachineKey {
+            abi_hash: abi_cnt,
+            content_sha256: cnt_cnt,
+            identity_hash: zero32
+        },
+        |codec_ledger|::MachineKey {
+            abi_hash: make_test_digest(0x54u8),
+            content_sha256: make_test_digest(0x55u8),
+            identity_hash: zero32
+        }
+    ];
+    mutable art_cnt_buf: [u8; 2048];
+    let art_cnt_len: u64 = encode_test_psi_artifact(
+        compiler_ok,
+        decl_lib_b,
+        false,
+        zero32,
+        @machines_cnt[..],
+        @one_seal[..],
+        @payload_buf[..payload_len],
+        @mutable art_cnt_buf[..]
+    );
+
+    // Artifact 3: Canonical rev-4 Mode B stdlib artifact (`source_digest != [0; 32]`).
+    let id_stdlib: [u8; 32] = make_test_digest(0x61u8);
+    let abi_stdlib: [u8; 32] = make_test_digest(0x62u8);
+    let cnt_stdlib: [u8; 32] = make_test_digest(0x63u8);
+    let machines_stdlib: [|codec_ledger|::MachineKey; 2] = [
+        |codec_ledger|::MachineKey {
+            abi_hash: abi_stdlib,
+            content_sha256: cnt_stdlib,
+            identity_hash: id_stdlib
+        },
+        |codec_ledger|::MachineKey {
+            abi_hash: make_test_digest(0x64u8),
+            content_sha256: make_test_digest(0x65u8),
+            identity_hash: make_test_digest(0x66u8)
+        }
+    ];
+    mutable art_stdlib_buf: [u8; 2048];
+    let art_stdlib_len: u64 = encode_test_psi_artifact(
+        compiler_ok,
+        decl_lib_a,
+        true,
+        stdlib_src,
+        @machines_stdlib[..],
+        @one_seal[..],
+        @payload_buf[..payload_len],
+        @mutable art_stdlib_buf[..]
+    );
+
+    // Positive & Negative: Mode B stdlib requires exact `expected_source_digest` when `require_stdlib = true`.
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@art_stdlib_buf[..art_stdlib_len], @compiler_ok, true, @stdlib_src) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> require_true(false),
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            let stdlib_ledger_src: [u8; 32] = ledger.source_digest;
+            require_true(ledger.mode in |proof_ledgers|::ProofLedgerMode::ModeBStdlib);
+            require_true(|section6|::digests_equal(@stdlib_ledger_src, @stdlib_src));
+            require_true(ledger.machine_count == 2u32 && ledger.total_seals == 1u64);
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+        }
+    };
+    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@art_stdlib_buf[..art_stdlib_len], @compiler_ok, true, @stdlib_src_wrong) {
+        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> {},
+        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+            require_true(false);
+        }
+    };
+
+    // Aggregate all 5 artifacts into unbounded `VerifiedProofLedgerSet`.
+    match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> require_true(false),
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as combined_in } -> {
+            mutable combined: |dynamic_buffer|::DynamicBuffer<u8> = move combined_in;
+            mutable slices: [|proof_ledgers|::ProofLedgerSlice; 5];
+            let off0: u64 = |dynamic_buffer|::len::<u8>(@combined);
+            require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @art_id_buf[..art_id_len]));
+            slices[0u64] = |proof_ledgers|::ProofLedgerSlice { start: off0, len: art_id_len };
+
+            let off1: u64 = |dynamic_buffer|::len::<u8>(@combined);
+            require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @tampered_buf[..art_id_len]));
+            slices[1u64] = |proof_ledgers|::ProofLedgerSlice { start: off1, len: art_id_len };
+
+            let off2: u64 = |dynamic_buffer|::len::<u8>(@combined);
+            require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @art_foreign_buf[..art_foreign_len]));
+            slices[2u64] = |proof_ledgers|::ProofLedgerSlice { start: off2, len: art_foreign_len };
+
+            let off3: u64 = |dynamic_buffer|::len::<u8>(@combined);
+            require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @art_cnt_buf[..art_cnt_len]));
+            slices[3u64] = |proof_ledgers|::ProofLedgerSlice { start: off3, len: art_cnt_len };
+
+            let off4: u64 = |dynamic_buffer|::len::<u8>(@combined);
+            require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable combined, @art_stdlib_buf[..art_stdlib_len]));
+            slices[4u64] = |proof_ledgers|::ProofLedgerSlice { start: off4, len: art_stdlib_len };
+
+            match |proof_ledgers|::verified_proof_ledgers_from_artifacts(|dynamic_buffer|::as_slice::<u8>(@combined), @slices[..], @compiler_ok) {
+                |proof_ledgers|::VerifiedProofLedgerSetOutcome::OutOfMemory -> {
+                    |dynamic_buffer|::release::<u8>(move combined);
+                    require_true(false);
+                },
+                |proof_ledgers|::VerifiedProofLedgerSetOutcome::Ready { set } -> {
+                    // Only the 3 valid artifacts (math_lib, content_lib, stdlib) survive!
+                    require_true(|proof_ledgers|::verified_ledger_set_count(@set) == 3u64);
+                    // Lookup by canonical `identity_hash` finds both Mode A `math_lib` and Mode B `stdlib`.
+                    let hit_math_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_math, 0u64);
+                    require_true(hit_math_id.found && |section6|::is_zero_digest(@hit_math_id.source_digest) && hit_math_id.span.seal_count == 1u32);
+                    let hit_stdlib_id: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_identity(@set, @id_stdlib, 0u64);
+                    require_true(hit_stdlib_id.found && !|section6|::is_zero_digest(@hit_stdlib_id.source_digest) && hit_stdlib_id.span.seal_count == 1u32);
+                    // Fallback lookup by `(abi_hash, content_sha256)` finds `content_lib` (zero identity!) AND `math_lib`,
+                    // and does NOT match Mode B `stdlib`.
+                    let hit_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_cnt, @cnt_cnt, 0u64);
+                    require_true(hit_cnt.found && |section6|::is_zero_digest(@hit_cnt.source_digest) && hit_cnt.span.seal_count == 1u32);
+                    let hit_math_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(@set, @abi_math, @cnt_math, 0u64);
+                    require_true(hit_math_cnt.found && |section6|::is_zero_digest(@hit_math_cnt.source_digest) && hit_math_cnt.span.seal_count == 1u32);
+                    let miss_stdlib_cnt: |proof_ledgers|::SpanLookupResult = |proof_ledgers|::lookup_verified_span_by_content(
+                        @set,
+                        @abi_stdlib,
+                        @cnt_stdlib,
+                        0u64
+                    );
+                    require_true(!miss_stdlib_cnt.found);
+                    |proof_ledgers|::release_verified_proof_ledger_set(move set);
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move combined);
+        }
+    };
+}

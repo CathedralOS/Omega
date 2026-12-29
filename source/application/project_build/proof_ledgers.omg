@@ -1,0 +1,1212 @@
+// Explicit workspace-wide Mode A (user-package) and Mode B (shipped stdlib)
+// Section 6 `PSIALN\0\0` rev 4 `.psi` proof-ledger opening, verification, and
+// span extraction (`wiki/spec/build/compiler_storage.md`, mirror of Rust
+// `#29866` `project_build.rs` + `MappedProofLedger`).
+//
+// Zero implicit disk caches: only explicitly supplied file paths or verified
+// in-memory `.psi` artifacts are opened. Missing, damaged, unsupported,
+// tampered, or foreign-compiler artifacts fail closed and are omitted.
+// Zero fixed-capacity ceilings: every variable-size scratch and output table
+// grows dynamically via `DynamicBuffer<T>` / `PageBuffer<T>`.
+
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_artifact_codec}/envelope.omg;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {wire}/hashes/digest_encoder.omg;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use project_build/inputs/stdlib_section6.omg as section6;
+
+public data ProofLedgerMode [copy] {
+    case ModeAModular;
+    case ModeBStdlib;
+}
+
+public data VerifiedMachineSpan [copy] {
+    machine_slot: u32;
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    identity_hash: [u8; 32];
+    seal_count: u32;
+    blob_file_offset: u64;
+    blob_byte_len: u64;
+}
+
+public data ProofReuseSummary [copy] {
+    reused_machines: u64;
+    verified_certificates: u64;
+    stdlib_reused: u64;
+    dependency_reused: u64;
+}
+
+public data VerifiedProofLedger [linear] {
+    mode: ProofLedgerMode;
+    prefix_len: u64;
+    machine_count: u32;
+    total_seals: u64;
+    compiler_binary_identity: [u8; 32];
+    declarations_digest: [u8; 32];
+    source_digest: [u8; 32];
+    has_identity_hashes: bool8;
+    spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>;
+}
+
+public data MappedArtifactProofLedger [linear] {
+    mapped: |mapping|::MappedReadFile;
+    ledger: VerifiedProofLedger;
+}
+
+public data OpenProofLedgerOutcome {
+    case Ready(ledger: VerifiedProofLedger);
+    case Refused;
+}
+
+public data OpenMappedProofLedgerOutcome {
+    case Ready(ledger: MappedArtifactProofLedger);
+    case Refused;
+}
+
+public data VerifiedLedgerMetadata [copy] {
+    mode: ProofLedgerMode;
+    compiler_binary_identity: [u8; 32];
+    declarations_digest: [u8; 32];
+    source_digest: [u8; 32];
+    span_start: u64;
+    span_count: u64;
+    total_seals: u64;
+}
+
+public data VerifiedProofLedgerSet [linear] {
+    ledgers: |dynamic_buffer|::DynamicBuffer<VerifiedLedgerMetadata>;
+    spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>;
+}
+
+public data VerifiedProofLedgerSetOutcome {
+    case Ready(set: VerifiedProofLedgerSet);
+    case OutOfMemory;
+}
+
+public data ProofLedgerSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SpanLookupResult [copy] {
+    found: bool8;
+    ledger_index: u64;
+    span_index: u64;
+    span: VerifiedMachineSpan;
+    source_digest: [u8; 32];
+}
+
+data UlebReadU32 [copy] {
+    ok: bool8;
+    value: u32;
+    next_offset: u64;
+}
+
+public machine release_verified_proof_ledger(
+    ledger: VerifiedProofLedger
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        mode as _,
+        prefix_len as _,
+        machine_count as _,
+        total_seals as _,
+        compiler_binary_identity as _,
+        declarations_digest as _,
+        source_digest as _,
+        has_identity_hashes as _,
+        spans
+    } = move ledger;
+    |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+}
+
+public machine release_mapped_artifact_proof_ledger(
+    mapped_ledger: MappedArtifactProofLedger
+)
+    reaches |virtual_memory|::OsPageMemory
+    blocks?
+    crashes? Trap
+    crashes? Abort
+{
+    let { mapped, ledger } = move mapped_ledger;
+    release_verified_proof_ledger(move ledger);
+    _ = blocks? |mapping|::unmap_read_slice(move mapped);
+}
+
+public machine release_verified_proof_ledger_set(
+    set: VerifiedProofLedgerSet
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { ledgers, spans } = move set;
+    |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+    |dynamic_buffer|::release::<VerifiedLedgerMetadata>(move ledgers);
+}
+
+public machine verified_proof_ledger_spans<'view>(
+    ledger: @'view VerifiedProofLedger
+) -> @'view [VerifiedMachineSpan]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<VerifiedMachineSpan>(@ledger.spans)
+}
+
+public machine verified_ledger_set_metadata<'view>(
+    set: @'view VerifiedProofLedgerSet
+) -> @'view [VerifiedLedgerMetadata]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<VerifiedLedgerMetadata>(@set.ledgers)
+}
+
+public machine verified_ledger_set_spans<'view>(
+    set: @'view VerifiedProofLedgerSet
+) -> @'view [VerifiedMachineSpan]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<VerifiedMachineSpan>(@set.spans)
+}
+
+public machine verified_ledger_set_count(
+    set: @VerifiedProofLedgerSet
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::len::<VerifiedLedgerMetadata>(@set.ledgers)
+}
+
+public machine verified_ledger_set_new(
+) -> VerifiedProofLedgerSetOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VerifiedProofLedgerSetOutcome = match |dynamic_buffer|::allocate::<VerifiedLedgerMetadata>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<VerifiedLedgerMetadata>::Failed -> VerifiedProofLedgerSetOutcome::OutOfMemory,
+        |dynamic_buffer|::CreateOutcome::<VerifiedLedgerMetadata>::Ok { buffer as ledgers } ->
+            match |dynamic_buffer|::allocate::<VerifiedMachineSpan>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Failed -> {
+                    |dynamic_buffer|::release::<VerifiedLedgerMetadata>(move ledgers);
+                    VerifiedProofLedgerSetOutcome::OutOfMemory
+                },
+                |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans } ->
+                    VerifiedProofLedgerSetOutcome::Ready {
+                        set: VerifiedProofLedgerSet { ledgers: move ledgers, spans: move spans }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine zero_digest32(
+) -> [u8; 32] {
+    mutable zeros: [u8; 32];
+    zeros
+}
+
+machine copy_digest32(
+    bytes: @[u8],
+    offset: u64
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    match bytes.length >= 32u64 && offset <= bytes.length - 32u64 {
+        false -> {},
+        true -> {
+            let window: @[u8] = @bytes[offset..offset + 32u64];
+            copy_loop(window, @mutable out, 0u64);
+        }
+    };
+    out
+
+    machine copy_loop(
+        window: @[u8],
+        out: @mutable [u8; 32],
+        cursor: u64
+    )
+        requires window.length >= 32u64 && cursor <= 32u64
+        terminates by 32u64 - cursor
+    {
+        match cursor < 32u64 {
+            false -> {},
+            true -> {
+                out[cursor] = window[cursor];
+                copy_loop(window, out, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine read_uleb128_u32(
+    bytes: @[u8],
+    offset: u64
+) -> UlebReadU32 {
+    step(bytes, offset, 0u32, 0u8, 5u32)
+
+    machine step(
+        bytes: @[u8],
+        position: u64,
+        accumulator: u32,
+        shift_bits: u8,
+        budget: u32
+    ) -> UlebReadU32
+        terminates by budget
+    {
+        let outcome: UlebReadU32 = match budget == 0u32 || position >= bytes.length {
+            true -> UlebReadU32 { ok: false, value: 0u32, next_offset: position },
+            false -> {
+                let raw: u8 = bytes[position];
+                let payload: u8 = raw & 127u8;
+                let more: bool8 = (raw & 128u8) != 0u8;
+                let overflow_fifth: bool8 = shift_bits == 28u8 && (payload > 15u8 || more);
+                let non_minimal: bool8 = shift_bits > 0u8 && !more && payload == 0u8;
+                let payload_u32: u32 = payload as u32;
+                match overflow_fifth || non_minimal || shift_bits > 28u8 {
+                    true -> UlebReadU32 { ok: false, value: 0u32, next_offset: position },
+                    false -> {
+                        let shifted: u32 = match {
+                            shift_bits == 0u8 -> payload_u32,
+                            shift_bits == 7u8 -> payload_u32 << 7u8,
+                            shift_bits == 14u8 -> payload_u32 << 14u8,
+                            shift_bits == 21u8 -> payload_u32 << 21u8,
+                            shift_bits == 28u8 && payload_u32 <= 15u32 -> payload_u32 << 28u8,
+                            _ -> 0u32
+                        };
+                        let valid_shift: bool8 = shift_bits == 0u8 || shift_bits == 7u8 || shift_bits == 14u8 || shift_bits == 21u8 || (shift_bits == 28u8
+                            && payload_u32 <= 15u32);
+                        let next_acc: u32 = accumulator | shifted;
+                        match !valid_shift {
+                            true -> UlebReadU32 { ok: false, value: 0u32, next_offset: position },
+                            false ->
+                                match !more {
+                                    true -> UlebReadU32 { ok: true, value: next_acc, next_offset: position + 1u64 },
+                                    false -> step(bytes, position + 1u64, next_acc, shift_bits + 7u8, budget - 1u32)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine nonempty_u64(
+    count: u64
+) -> u64 {
+    transition count == 0u64 {
+        true -> 1u64,
+        false -> count
+    }
+}
+
+// Opens and cryptographically verifies a Mode B aligned stdlib Section 6 rev 4
+// proof ledger (`source_digest != [0; 32]`, 146-byte canonical header with
+// `TerminalPsiIdentity`) directly through `{psi_artifact_codec}/proof_ledger.omg`
+// into an unbounded `VerifiedProofLedger`.
+machine open_verified_mode_b_from_bytes(
+    artifact: @[u8],
+    inspect: @|envelope|::EnvelopeLedgerInspect,
+    expected_compiler: @[u8; 32],
+    expected_source_digest: @[u8; 32],
+    require_explicit_source_digest: bool8
+) -> OpenProofLedgerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sizes: |codec_ledger|::LedgerVerifySizes = inspect.ledger_sizes;
+    let prefix_offset: u64 = inspect.prefix_offset;
+    let header_ok: bool8 = artifact.length >= |codec_ledger|::PROOF_LEDGER_HEADER_BYTES && prefix_offset <= artifact.length - |codec_ledger|::PROOF_LEDGER_HEADER_BYTES;
+    let semantic_ok: bool8 = inspect.semantic_start <= artifact.length && inspect.semantic_len <= artifact.length - inspect.semantic_start;
+    let outcome: OpenProofLedgerOutcome = match !header_ok || !semantic_ok || sizes.status != |codec_ledger|::LEDGER_INSPECT_OK || !sizes.is_stdlib
+            || sizes.machine_count > 4294967295u64 {
+        true -> OpenProofLedgerOutcome::Refused,
+        false -> {
+            let target_src: [u8; 32] = match !require_explicit_source_digest && |section6|::is_zero_digest(expected_source_digest) {
+                true -> copy_digest32(artifact, prefix_offset + 80u64),
+                false -> $expected_source_digest
+            };
+            mutable dde: |digest_encoder|::DomainDigestEncoder;
+            |digest_encoder|::dde_init(@mutable dde, "psi-terminal-semantic-fingerprint\0");
+            |digest_encoder|::dde_bytes(@mutable dde, @artifact[inspect.semantic_start..inspect.semantic_start + inspect.semantic_len]);
+            let module_id: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+                vocabulary_marker: 143u16,
+                program_fingerprint: |digest_encoder|::dde_finish(@dde)
+            };
+            match |dynamic_buffer|::allocate_zeroed::<|codec_ledger|::MappedMachineSealSpan>(nonempty_u64(sizes.machine_count)) {
+                |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MappedMachineSealSpan>::Failed -> OpenProofLedgerOutcome::Refused,
+                |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MappedMachineSealSpan>::Ok { buffer as mapped_spans_in } -> {
+                    mutable mapped_spans: |dynamic_buffer|::DynamicBuffer<|codec_ledger|::MappedMachineSealSpan> = move mapped_spans_in;
+                    let hdr: |codec_ledger|::MappedStdlibLedgerHeader = |codec_ledger|::open_mapped_stdlib_ledger(
+                        artifact,
+                        prefix_offset,
+                        module_id,
+                        $expected_compiler,
+                        target_src,
+                        |dynamic_buffer|::as_mut_slice::<|codec_ledger|::MappedMachineSealSpan>(@mutable mapped_spans)
+                    );
+                    let mapped_view: @[|codec_ledger|::MappedMachineSealSpan] = |dynamic_buffer|::as_slice::<|codec_ledger|::MappedMachineSealSpan>(@mapped_spans);
+                    match !hdr.valid || hdr.machine_count > 4294967295u64 || hdr.machine_count > mapped_view.length {
+                        true -> {
+                            |dynamic_buffer|::release::<|codec_ledger|::MappedMachineSealSpan>(move mapped_spans);
+                            OpenProofLedgerOutcome::Refused
+                        },
+                        false -> {
+                            let count_u64: u64 = hdr.machine_count;
+                            let body_start: u64 = prefix_offset + |codec_ledger|::PROOF_LEDGER_HEADER_BYTES;
+                            let padding: u64 = (64u64 - (body_start % 64u64)) % 64u64;
+                            let rows_start: u64 = body_start +| padding;
+                            match |dynamic_buffer|::allocate_zeroed::<VerifiedMachineSpan>(count_u64) {
+                                |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Failed -> {
+                                    |dynamic_buffer|::release::<|codec_ledger|::MappedMachineSealSpan>(move mapped_spans);
+                                    OpenProofLedgerOutcome::Refused
+                                },
+                                |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans_in } -> {
+                                    mutable spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan> = move spans_in;
+                                    mutable total_seals: u64 = 0u64;
+                                    let extracted: bool8 = extract_mode_b_spans(
+                                        artifact,
+                                        rows_start,
+                                        mapped_view,
+                                        count_u64,
+                                        0u64,
+                                        |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(@mutable spans),
+                                        @mutable total_seals
+                                    );
+                                    |dynamic_buffer|::release::<|codec_ledger|::MappedMachineSealSpan>(move mapped_spans);
+                                    match !extracted {
+                                        true -> {
+                                            |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                                            OpenProofLedgerOutcome::Refused
+                                        },
+                                        false ->
+                                            OpenProofLedgerOutcome::Ready {
+                                                ledger: VerifiedProofLedger {
+                                                    mode: ProofLedgerMode::ModeBStdlib,
+                                                    prefix_len: prefix_offset,
+                                                    machine_count: count_u64 as u32,
+                                                    total_seals: total_seals,
+                                                    compiler_binary_identity: hdr.compiler_binary_identity,
+                                                    declarations_digest: hdr.declarations_digest,
+                                                    source_digest: hdr.source_digest,
+                                                    has_identity_hashes: true,
+                                                    spans: move spans
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+
+    machine extract_mode_b_spans(
+        artifact: @[u8],
+        rows_start: u64,
+        mapped_spans: @[|codec_ledger|::MappedMachineSealSpan],
+        count_u64: u64,
+        slot: u64,
+        out_spans: @mutable [VerifiedMachineSpan],
+        total_seals: @mutable u64
+    ) -> bool8
+        requires count_u64 <= mapped_spans.length && count_u64 <= out_spans.length && slot <= count_u64 && count_u64 <= 4294967295u64
+        terminates by count_u64 - slot
+    {
+        let ok: bool8 = match slot == count_u64 {
+            true -> true,
+            false -> {
+                let row_offset: u64 = rows_start +| (slot *| |codec_ledger|::STDLIB_ROW_BYTES);
+                match artifact.length < |codec_ledger|::STDLIB_ROW_BYTES || row_offset > artifact.length - |codec_ledger|::STDLIB_ROW_BYTES {
+                    true -> false,
+                    false -> {
+                        let row: @[u8] = @artifact[row_offset..row_offset + |codec_ledger|::STDLIB_ROW_BYTES];
+                        let mapped_item: |codec_ledger|::MappedMachineSealSpan = mapped_spans[slot];
+                        let abi_hash: [u8; 32] = copy_digest32(row, 16u64);
+                        let content_sha256: [u8; 32] = copy_digest32(row, 48u64);
+                        out_spans[slot] = VerifiedMachineSpan {
+                            machine_slot: slot as u32,
+                            abi_hash: abi_hash,
+                            content_sha256: content_sha256,
+                            identity_hash: mapped_item.identity_hash,
+                            seal_count: mapped_item.seal_count,
+                            blob_file_offset: mapped_item.file_offset,
+                            blob_byte_len: mapped_item.byte_len
+                        };
+                        $total_seals = $total_seals +| (mapped_item.seal_count as u64);
+                        extract_mode_b_spans(artifact, rows_start, mapped_spans, count_u64, slot + 1u64, out_spans, total_seals)
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Opens and cryptographically verifies a Mode A modular columnar Section 6
+// rev 4 user-package `.psi` proof ledger (`source_digest == [0; 32]`) directly
+// through `{psi_artifact_codec}/proof_ledger.omg` using exact-sized grow-only
+// `DynamicBuffer<T>` / `PageBuffer<T>` scratch (ZERO fixed capacity caps).
+machine open_verified_mode_a_from_bytes(
+    artifact: @[u8],
+    inspect: @|envelope|::EnvelopeLedgerInspect,
+    expected_compiler: @[u8; 32]
+) -> OpenProofLedgerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sizes: |codec_ledger|::LedgerVerifySizes = inspect.ledger_sizes;
+    let semantic_ok: bool8 = inspect.semantic_start <= artifact.length && inspect.semantic_len <= artifact.length - inspect.semantic_start;
+    let outcome: OpenProofLedgerOutcome = match !semantic_ok || sizes.status != |codec_ledger|::LEDGER_INSPECT_OK || sizes.is_stdlib || sizes.machine_count > 4294967295u64 {
+        true -> OpenProofLedgerOutcome::Refused,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(nonempty_u64(sizes.rows_needed)) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> OpenProofLedgerOutcome::Refused,
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as rows_buf } -> open_with_rows(artifact, inspect, expected_compiler, move rows_buf)
+            }
+    };
+    move outcome
+
+    machine open_with_rows(
+        artifact: @[u8],
+        inspect: @|envelope|::EnvelopeLedgerInspect,
+        expected_compiler: @[u8; 32],
+        rows_buf: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> OpenProofLedgerOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let sizes: |codec_ledger|::LedgerVerifySizes = inspect.ledger_sizes;
+        let outcome: OpenProofLedgerOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(nonempty_u64(sizes.dictionary_slots)) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                OpenProofLedgerOutcome::Refused
+            },
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dict_buf } ->
+                open_with_dict(artifact, inspect, expected_compiler, move rows_buf, move dict_buf)
+        };
+        move outcome
+    }
+
+    machine open_with_dict(
+        artifact: @[u8],
+        inspect: @|envelope|::EnvelopeLedgerInspect,
+        expected_compiler: @[u8; 32],
+        rows_buf: |dynamic_buffer|::DynamicBuffer<u8>,
+        dict_buf: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> OpenProofLedgerOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let sizes: |codec_ledger|::LedgerVerifySizes = inspect.ledger_sizes;
+        let outcome: OpenProofLedgerOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(nonempty_u64(sizes.model_slots)) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                |dynamic_buffer|::release::<u32>(move dict_buf);
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                OpenProofLedgerOutcome::Refused
+            },
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as model_buf } ->
+                open_with_scratch(artifact, inspect, expected_compiler, move rows_buf, move dict_buf, move model_buf)
+        };
+        move outcome
+    }
+
+    machine open_with_scratch(
+        artifact: @[u8],
+        inspect: @|envelope|::EnvelopeLedgerInspect,
+        expected_compiler: @[u8; 32],
+        rows_in: |dynamic_buffer|::DynamicBuffer<u8>,
+        dict_in: |dynamic_buffer|::DynamicBuffer<u32>,
+        model_in: |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> OpenProofLedgerOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
+        mutable dict_buf: |dynamic_buffer|::DynamicBuffer<u32> = move dict_in;
+        mutable model_buf: |dynamic_buffer|::DynamicBuffer<u32> = move model_in;
+        let opened_acct: |closed|::LoadOpenResult = |closed|::load_account_open(|closed|::default_load_limits(), artifact.length);
+        mutable account: |closed|::LoadAccount = opened_acct.account;
+        let sem_start: u64 = inspect.semantic_start;
+        let sem_len: u64 = inspect.semantic_len;
+        let unpacked: |codec_ledger|::UnpackedModularLedger = match opened_acct.status == |closed|::LOAD_OK && sem_start <= artifact.length && sem_len <= artifact.length - sem_start {
+            true ->
+                |codec_ledger|::unpack_modular_ledger(
+                    artifact,
+                    inspect.prefix_offset,
+                    @artifact[sem_start..sem_start + sem_len],
+                    @mutable account,
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable dict_buf),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable model_buf)
+                ),
+            false -> |codec_ledger|::UnpackedModularLedger { status: |codec_ledger|::LEDGER_INSPECT_INVALID, .. }
+        };
+        |dynamic_buffer|::release::<u32>(move model_buf);
+        |dynamic_buffer|::release::<u32>(move dict_buf);
+        let compiler_ok: bool8 = unpacked.status == |codec_ledger|::LEDGER_INSPECT_OK && |section6|::digests_equal(
+            @unpacked.compiler_binary_identity,
+            expected_compiler
+        );
+        let rows_len: u64 = |dynamic_buffer|::len::<u8>(@rows_buf);
+        let outcome: OpenProofLedgerOutcome = match !compiler_ok || unpacked.unpacked_len > rows_len {
+            true -> {
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                OpenProofLedgerOutcome::Refused
+            },
+            false -> verify_and_extract_mode_a(artifact, inspect.prefix_offset, @unpacked, move rows_buf)
+        };
+        move outcome
+    }
+
+    machine verify_and_extract_mode_a(
+        artifact: @[u8],
+        prefix_offset: u64,
+        info: @|codec_ledger|::UnpackedModularLedger,
+        rows_in: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> OpenProofLedgerOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
+        let outcome: OpenProofLedgerOutcome = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+            |pages|::ZeroedAllocation::<|prop_pool|::EvidenceReadCore>::Failed -> {
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                OpenProofLedgerOutcome::Refused
+            },
+            |pages|::ZeroedAllocation::<|prop_pool|::EvidenceReadCore>::Ready { storage as read_core_in } ->
+                match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(nonempty_u64(info.pool_count)) {
+                    |dynamic_buffer|::CreateOutcome::<|oracle|::ByteSpan>::Failed -> {
+                        |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core_in);
+                        |dynamic_buffer|::release::<u8>(move rows_buf);
+                        OpenProofLedgerOutcome::Refused
+                    },
+                    |dynamic_buffer|::CreateOutcome::<|oracle|::ByteSpan>::Ok { buffer as pool_spans_in } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(nonempty_u64(info.pool_count)) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans_in);
+                                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core_in);
+                                |dynamic_buffer|::release::<u8>(move rows_buf);
+                                OpenProofLedgerOutcome::Refused
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as pool_handles_in } -> {
+                                mutable read_core_pages: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move read_core_in;
+                                mutable pool_spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move pool_spans_in;
+                                mutable pool_handles: |dynamic_buffer|::DynamicBuffer<u32> = move pool_handles_in;
+                                let rows_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@rows_buf);
+                                let verified_ok: bool8 = match info.unpacked_len <= rows_view.length && read_core_pages.count == 1u64 {
+                                    false -> false,
+                                    true ->
+                                        run_verify_in_pages(
+                                            @rows_view[..info.unpacked_len],
+                                            info,
+                                            @mutable read_core_pages,
+                                            @mutable pool_handles,
+                                            @mutable pool_spans
+                                        )
+                                };
+                                |dynamic_buffer|::release::<u32>(move pool_handles);
+                                |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pool_spans);
+                                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move read_core_pages);
+                                match !verified_ok || info.machine_count > 4294967295u64 {
+                                    true -> {
+                                        |dynamic_buffer|::release::<u8>(move rows_buf);
+                                        OpenProofLedgerOutcome::Refused
+                                    },
+                                    false -> extract_verified_mode_a_spans(artifact, prefix_offset, info, move rows_buf)
+                                }
+                            }
+                        }
+                }
+        };
+        move outcome
+
+        machine run_verify_in_pages(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            read_core_pages: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+            pool_handles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            pool_spans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>
+        ) -> bool8
+            requires read_core_pages.count == 1u64
+        {
+            let core_slice: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(read_core_pages);
+            let verified: bool8 = match |codec_ledger|::verify_unpacked_modular_ledger(
+                    unpacked,
+                    info,
+                    @mutable core_slice[0u64],
+                    |dynamic_buffer|::as_mut_slice::<u32>(pool_handles),
+                    |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(pool_spans)
+                ) {
+                |codec_ledger|::Status::Valid -> true,
+                |codec_ledger|::Status::Invalid -> false,
+                |codec_ledger|::Status::ResourceLimit -> false
+            };
+            verified
+        }
+    }
+
+    machine extract_verified_mode_a_spans(
+        artifact: @[u8],
+        prefix_offset: u64,
+        info: @|codec_ledger|::UnpackedModularLedger,
+        rows_in: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> OpenProofLedgerOutcome
+        requires info.machine_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
+        let has_ids: bool8 = info.stride == 96u64;
+        let stride_ok: bool8 = info.stride == 64u64 || info.stride == 96u64;
+        let outcome: OpenProofLedgerOutcome = match !stride_ok {
+            true -> {
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                OpenProofLedgerOutcome::Refused
+            },
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<VerifiedMachineSpan>(info.machine_count) {
+                    |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Failed -> {
+                        |dynamic_buffer|::release::<u8>(move rows_buf);
+                        OpenProofLedgerOutcome::Refused
+                    },
+                    |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans_in } -> {
+                        mutable spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan> = move spans_in;
+                        let rows_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@rows_buf);
+                        let extracted: bool8 = match info.unpacked_len <= rows_view.length && info.counts_start <= info.unpacked_len {
+                            false -> false,
+                            true ->
+                                read_mode_a_machines(
+                                    artifact,
+                                    @rows_view[..info.unpacked_len],
+                                    info.keys_start,
+                                    info.stride,
+                                    has_ids,
+                                    info.counts_start,
+                                    info.machine_count,
+                                    0u64,
+                                    |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(@mutable spans)
+                                )
+                        };
+                        |dynamic_buffer|::release::<u8>(move rows_buf);
+                        match !extracted {
+                            true -> {
+                                |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                                OpenProofLedgerOutcome::Refused
+                            },
+                            false ->
+                                OpenProofLedgerOutcome::Ready {
+                                    ledger: VerifiedProofLedger {
+                                        mode: ProofLedgerMode::ModeAModular,
+                                        prefix_len: prefix_offset,
+                                        machine_count: info.machine_count as u32,
+                                        total_seals: info.total_seals,
+                                        compiler_binary_identity: info.compiler_binary_identity,
+                                        declarations_digest: info.declarations_digest,
+                                        source_digest: zero_digest32(),
+                                        has_identity_hashes: has_ids,
+                                        spans: move spans
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        move outcome
+    }
+
+    machine read_mode_a_machines(
+        artifact: @[u8],
+        unpacked: @[u8],
+        key_offset: u64,
+        stride: u64,
+        has_ids: bool8,
+        counts_offset: u64,
+        machine_count: u64,
+        slot: u64,
+        out_spans: @mutable [VerifiedMachineSpan]
+    ) -> bool8
+        requires machine_count <= out_spans.length && slot <= machine_count && machine_count <= 4294967295u64
+        terminates by machine_count - slot
+    {
+        let ok: bool8 = match slot == machine_count {
+            true -> true,
+            false -> {
+                let count_read: UlebReadU32 = read_uleb128_u32(unpacked, counts_offset);
+                let key_in_bounds: bool8 = artifact.length >= stride && key_offset <= artifact.length - stride && stride >= 64u64;
+                match !count_read.ok || !key_in_bounds {
+                    true -> false,
+                    false -> {
+                        let abi_hash: [u8; 32] = copy_digest32(artifact, key_offset);
+                        let content_sha256: [u8; 32] = copy_digest32(artifact, key_offset +| 32u64);
+                        let identity_hash: [u8; 32] = match has_ids && stride >= 96u64 && artifact.length >= 96u64 && key_offset <= artifact.length - 96u64 {
+                            true -> copy_digest32(artifact, key_offset +| 64u64),
+                            false -> zero_digest32()
+                        };
+                        out_spans[slot] = VerifiedMachineSpan {
+                            machine_slot: slot as u32,
+                            abi_hash: abi_hash,
+                            content_sha256: content_sha256,
+                            identity_hash: identity_hash,
+                            seal_count: count_read.value,
+                            blob_file_offset: 0u64,
+                            blob_byte_len: 0u64
+                        };
+                        read_mode_a_machines(
+                            artifact,
+                            unpacked,
+                            key_offset + stride,
+                            stride,
+                            has_ids,
+                            count_read.next_offset,
+                            machine_count,
+                            slot + 1u64,
+                            out_spans
+                        )
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Opens and cryptographically verifies an explicitly supplied `.psi` artifact
+// byte slice â€” accepting both Mode A user-package modular ledgers
+// (`source_digest == [0; 32]`) and Mode B shipped stdlib ledgers
+// (`source_digest != [0; 32]`). When `require_stdlib == true`, Mode A user
+// artifacts are strictly refused fail-closed.
+public machine open_verified_proof_ledger_from_bytes(
+    artifact: @[u8],
+    expected_compiler: @[u8; 32],
+    require_stdlib: bool8,
+    expected_source_digest: @[u8; 32]
+) -> OpenProofLedgerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: OpenProofLedgerOutcome = match |section6|::is_zero_digest(expected_compiler) {
+        true -> OpenProofLedgerOutcome::Refused,
+        false -> {
+            let inspect: |envelope|::EnvelopeLedgerInspect = |envelope|::envelope_inspect_ledger(artifact, |closed|::default_load_limits());
+            match inspect.status != |envelope|::ENV_OK || !inspect.has_ledger || inspect.ledger_sizes.status != |codec_ledger|::LEDGER_INSPECT_OK {
+                true -> OpenProofLedgerOutcome::Refused,
+                false ->
+                    match inspect.ledger_sizes.is_stdlib {
+                        true -> open_verified_mode_b_from_bytes(artifact, @inspect, expected_compiler, expected_source_digest, require_stdlib),
+                        false ->
+                            match require_stdlib {
+                                true -> OpenProofLedgerOutcome::Refused,
+                                false -> open_verified_mode_a_from_bytes(artifact, @inspect, expected_compiler)
+                            }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+machine open_mmap_readonly_file(
+    valid_path: @[u8]
+) -> |mapping|::MapReadResult
+    requires |byte_obs|::no_nul(valid_path)
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |mapping|::MapReadResult = match blocks? |filesystem|::Filesystem::open(valid_path as + |paths|::Path) {
+        |filesystem|::OpenResult::Error { kind as _ } -> |mapping|::MapReadResult::Error,
+        |filesystem|::OpenResult::Ok { file } -> {
+            let mappable: bool8 = match blocks? |filesystem|::Filesystem::metadata(file) {
+                |filesystem|::MetadataResult::Ok { meta } -> (meta.kind in |filesystem|::FileKind::File) && meta.length > 0,
+                _ -> false
+            };
+            match mappable {
+                false -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    |mapping|::MapReadResult::Error
+                },
+                true -> {
+                    let mapped_res: |mapping|::MapReadResult = blocks? |mapping|::map_read_slice(file);
+                    _ = blocks? |filesystem|::Filesystem::close(file);
+                    move mapped_res
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+// Opens an explicitly supplied `.psi` file path via zero-copy read-only OS
+// `mmap` and cryptographically verifies its Section 6 `PSIALN\0\0` rev 4
+// proof ledger (Mode A or Mode B). Unmaps and fails closed on any error.
+public machine open_verified_proof_ledger_from_path(
+    file_path: @[u8],
+    expected_compiler: @[u8; 32],
+    require_stdlib: bool8,
+    expected_source_digest: @[u8; 32]
+) -> OpenMappedProofLedgerOutcome
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: OpenMappedProofLedgerOutcome = match file_path.length == 0u64 || !|byte_obs|::no_nul(file_path) || |section6|::is_zero_digest(expected_compiler) {
+        true -> OpenMappedProofLedgerOutcome::Refused,
+        false ->
+            match blocks? open_mmap_readonly_file(file_path) {
+                |mapping|::MapReadResult::Error -> OpenMappedProofLedgerOutcome::Refused,
+                |mapping|::MapReadResult::Ok { mapped } -> {
+                    let verified: OpenProofLedgerOutcome = open_verified_proof_ledger_from_bytes(
+                        |mapping|::as_read_slice(@mapped),
+                        expected_compiler,
+                        require_stdlib,
+                        expected_source_digest
+                    );
+                    match move verified {
+                        OpenProofLedgerOutcome::Ready { ledger } ->
+                            OpenMappedProofLedgerOutcome::Ready {
+                                ledger: MappedArtifactProofLedger { mapped: move mapped, ledger: move ledger }
+                            },
+                        OpenProofLedgerOutcome::Refused -> {
+                            _ = blocks? |mapping|::unmap_read_slice(move mapped);
+                            OpenMappedProofLedgerOutcome::Refused
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+}
+
+// Appends a verified proof ledger into an unbounded `VerifiedProofLedgerSet`.
+public machine append_verified_proof_ledger(
+    set: @mutable VerifiedProofLedgerSet,
+    ledger: VerifiedProofLedger
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_start: u64 = |dynamic_buffer|::len::<VerifiedMachineSpan>(@set.spans);
+    let span_slice: @[VerifiedMachineSpan] = |dynamic_buffer|::as_slice::<VerifiedMachineSpan>(@ledger.spans);
+    let span_count: u64 = span_slice.length;
+    let spans_ok: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<VerifiedMachineSpan>(@mutable set.spans, span_slice);
+    let meta: VerifiedLedgerMetadata = VerifiedLedgerMetadata {
+        mode: ledger.mode,
+        compiler_binary_identity: ledger.compiler_binary_identity,
+        declarations_digest: ledger.declarations_digest,
+        source_digest: ledger.source_digest,
+        span_start: span_start,
+        span_count: span_count,
+        total_seals: ledger.total_seals
+    };
+    let meta_ok: bool8 = match spans_ok {
+        true -> |dynamic_buffer|::push_in_place::<VerifiedLedgerMetadata>(@mutable set.ledgers, meta),
+        false -> false
+    };
+    match !meta_ok && spans_ok {
+        true -> |dynamic_buffer|::truncate::<VerifiedMachineSpan>(@mutable set.spans, span_start),
+        false -> {}
+    };
+    release_verified_proof_ledger(move ledger);
+    spans_ok && meta_ok
+}
+
+// Mirrors Rust `open_verified_proof_ledgers_from_paths` (`#29866`):
+// Opens every explicitly supplied `.psi` path via zero-copy `mmap`, verifies
+// Section 6 (Mode A user-package or Mode B stdlib) against `expected_compiler`,
+// collects all verified machine spans into an unbounded `VerifiedProofLedgerSet`,
+// and silently omits (fail-closed!) missing, damaged, tampered, or foreign files.
+public machine open_verified_proof_ledgers_from_paths(
+    path_bytes: @[u8],
+    path_slices: @[ProofLedgerSlice],
+    expected_compiler: @[u8; 32]
+) -> VerifiedProofLedgerSetOutcome
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: VerifiedProofLedgerSetOutcome = match verified_ledger_set_new() {
+        VerifiedProofLedgerSetOutcome::OutOfMemory -> VerifiedProofLedgerSetOutcome::OutOfMemory,
+        VerifiedProofLedgerSetOutcome::Ready { set as created } -> {
+            mutable set: VerifiedProofLedgerSet = move created;
+            let zeros: [u8; 32] = zero_digest32();
+            blocks? open_each_path(path_bytes, path_slices, expected_compiler, @zeros, @mutable set, 0u64);
+            VerifiedProofLedgerSetOutcome::Ready { set: move set }
+        }
+    };
+    move outcome
+
+    machine open_each_path(
+        path_bytes: @[u8],
+        path_slices: @[ProofLedgerSlice],
+        expected_compiler: @[u8; 32],
+        zero_source: @[u8; 32],
+        set: @mutable VerifiedProofLedgerSet,
+        cursor: u64
+    )
+        requires cursor <= path_slices.length
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        match cursor == path_slices.length {
+            true -> {},
+            false -> {
+                let slice: ProofLedgerSlice = path_slices[cursor];
+                match slice.start <= path_bytes.length && slice.len <= path_bytes.length - slice.start {
+                    true ->
+                        match blocks? open_verified_proof_ledger_from_path(
+                                @path_bytes[slice.start..slice.start + slice.len],
+                                expected_compiler,
+                                false,
+                                zero_source
+                            ) {
+                            OpenMappedProofLedgerOutcome::Refused -> {},
+                            OpenMappedProofLedgerOutcome::Ready { ledger as mapped_ledger } -> {
+                                let { mapped, ledger } = move mapped_ledger;
+                                _ = append_verified_proof_ledger(set, move ledger);
+                                _ = blocks? |mapping|::unmap_read_slice(move mapped);
+                            }
+                        },
+                    false -> {}
+                };
+                blocks? open_each_path(path_bytes, path_slices, expected_compiler, zero_source, set, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// Mirrors Rust `verified_proof_ledgers_from_artifacts` (`#29866`):
+// Extracts verified Mode A/B Section 6 proof ledgers from explicitly supplied
+// in-memory `.psi` artifacts matching `expected_compiler`, failing closed on
+// damaged, tampered, unsupported, or foreign-compiler artifacts.
+public machine verified_proof_ledgers_from_artifacts(
+    artifact_bytes: @[u8],
+    artifact_slices: @[ProofLedgerSlice],
+    expected_compiler: @[u8; 32]
+) -> VerifiedProofLedgerSetOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: VerifiedProofLedgerSetOutcome = match verified_ledger_set_new() {
+        VerifiedProofLedgerSetOutcome::OutOfMemory -> VerifiedProofLedgerSetOutcome::OutOfMemory,
+        VerifiedProofLedgerSetOutcome::Ready { set as created } -> {
+            mutable set: VerifiedProofLedgerSet = move created;
+            let zeros: [u8; 32] = zero_digest32();
+            verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, @zeros, @mutable set, 0u64);
+            VerifiedProofLedgerSetOutcome::Ready { set: move set }
+        }
+    };
+    move outcome
+
+    machine verify_each_artifact(
+        artifact_bytes: @[u8],
+        artifact_slices: @[ProofLedgerSlice],
+        expected_compiler: @[u8; 32],
+        zero_source: @[u8; 32],
+        set: @mutable VerifiedProofLedgerSet,
+        cursor: u64
+    )
+        requires cursor <= artifact_slices.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by artifact_slices.length - cursor
+    {
+        match cursor == artifact_slices.length {
+            true -> {},
+            false -> {
+                let slice: ProofLedgerSlice = artifact_slices[cursor];
+                match slice.start <= artifact_bytes.length && slice.len <= artifact_bytes.length - slice.start {
+                    true ->
+                        match open_verified_proof_ledger_from_bytes(
+                                @artifact_bytes[slice.start..slice.start + slice.len],
+                                expected_compiler,
+                                false,
+                                zero_source
+                            ) {
+                            OpenProofLedgerOutcome::Refused -> {},
+                            OpenProofLedgerOutcome::Ready { ledger } -> {
+                                _ = append_verified_proof_ledger(set, move ledger);
+                            }
+                        },
+                    false -> {}
+                };
+                verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, zero_source, set, cursor + 1u64)
+            }
+        };
+    }
+}
+
+// Locates the next verified machine span matching canonical `identity_hash`
+// across all ledgers in `set`, starting at flat span index `start_span`.
+public machine lookup_verified_span_by_identity(
+    set: @VerifiedProofLedgerSet,
+    identity_hash: @[u8; 32],
+    start_span: u64
+) -> SpanLookupResult {
+    let ledgers: @[VerifiedLedgerMetadata] = verified_ledger_set_metadata(set);
+    let spans: @[VerifiedMachineSpan] = verified_ledger_set_spans(set);
+    let outcome: SpanLookupResult = match |section6|::is_zero_digest(identity_hash) || start_span >= spans.length {
+        true -> SpanLookupResult { .. },
+        false -> scan_ledgers_identity(ledgers, spans, identity_hash, start_span, 0u64)
+    };
+    outcome
+
+    machine scan_ledgers_identity(
+        ledgers: @[VerifiedLedgerMetadata],
+        spans: @[VerifiedMachineSpan],
+        target_id: @[u8; 32],
+        start_span: u64,
+        ledger_idx: u64
+    ) -> SpanLookupResult
+        requires ledger_idx <= ledgers.length
+        terminates by ledgers.length - ledger_idx
+    {
+        let outcome: SpanLookupResult = match ledger_idx == ledgers.length {
+            true -> SpanLookupResult { .. },
+            false -> {
+                let meta: VerifiedLedgerMetadata = ledgers[ledger_idx];
+                let end_span: u64 = meta.span_start +| meta.span_count;
+                let scan_start: u64 = match start_span > meta.span_start {
+                    true -> start_span,
+                    false -> meta.span_start
+                };
+                let hit: SpanLookupResult = match scan_start < end_span && end_span <= spans.length {
+                    true -> scan_spans_identity(spans, target_id, ledger_idx, meta.source_digest, scan_start, end_span),
+                    false -> SpanLookupResult { .. }
+                };
+                match hit.found {
+                    true -> hit,
+                    false -> scan_ledgers_identity(ledgers, spans, target_id, start_span, ledger_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_spans_identity(
+        spans: @[VerifiedMachineSpan],
+        target_id: @[u8; 32],
+        ledger_idx: u64,
+        source_digest: [u8; 32],
+        cursor: u64,
+        end_span: u64
+    ) -> SpanLookupResult
+        requires end_span <= spans.length && cursor <= end_span
+        terminates by end_span - cursor
+    {
+        let outcome: SpanLookupResult = match cursor == end_span {
+            true -> SpanLookupResult { .. },
+            false -> {
+                let item: VerifiedMachineSpan = spans[cursor];
+                match item.seal_count > 0u32 && |section6|::digests_equal(@item.identity_hash, target_id) {
+                    true -> SpanLookupResult {
+                            found: true,
+                            ledger_index: ledger_idx,
+                            span_index: cursor,
+                            span: item,
+                            source_digest: source_digest
+                        },
+                    false -> scan_spans_identity(spans, target_id, ledger_idx, source_digest, cursor + 1u64, end_span)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Fallback lookup by exact `(abi_hash, content_sha256)` across verified Mode A
+// user-package dependency ledgers in `set` when `identity_hash` is absent or
+// differs between standalone and imported package paths.
+public machine lookup_verified_span_by_content(
+    set: @VerifiedProofLedgerSet,
+    abi_hash: @[u8; 32],
+    content_sha256: @[u8; 32],
+    start_span: u64
+) -> SpanLookupResult {
+    let ledgers: @[VerifiedLedgerMetadata] = verified_ledger_set_metadata(set);
+    let spans: @[VerifiedMachineSpan] = verified_ledger_set_spans(set);
+    let outcome: SpanLookupResult = match |section6|::is_zero_digest(abi_hash) || |section6|::is_zero_digest(content_sha256) || start_span >= spans.length {
+        true -> SpanLookupResult { .. },
+        false -> scan_ledgers_content(ledgers, spans, abi_hash, content_sha256, start_span, 0u64)
+    };
+    outcome
+
+    machine scan_ledgers_content(
+        ledgers: @[VerifiedLedgerMetadata],
+        spans: @[VerifiedMachineSpan],
+        target_abi: @[u8; 32],
+        target_content: @[u8; 32],
+        start_span: u64,
+        ledger_idx: u64
+    ) -> SpanLookupResult
+        requires ledger_idx <= ledgers.length
+        terminates by ledgers.length - ledger_idx
+    {
+        let outcome: SpanLookupResult = match ledger_idx == ledgers.length {
+            true -> SpanLookupResult { .. },
+            false -> {
+                let meta: VerifiedLedgerMetadata = ledgers[ledger_idx];
+                let is_mode_a: bool8 = meta.mode in ProofLedgerMode::ModeAModular;
+                let end_span: u64 = meta.span_start +| meta.span_count;
+                let scan_start: u64 = match start_span > meta.span_start {
+                    true -> start_span,
+                    false -> meta.span_start
+                };
+                let hit: SpanLookupResult = match is_mode_a && scan_start < end_span && end_span <= spans.length {
+                    true -> scan_spans_content(spans, target_abi, target_content, ledger_idx, meta.source_digest, scan_start, end_span),
+                    false -> SpanLookupResult { .. }
+                };
+                match hit.found {
+                    true -> hit,
+                    false -> scan_ledgers_content(ledgers, spans, target_abi, target_content, start_span, ledger_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_spans_content(
+        spans: @[VerifiedMachineSpan],
+        target_abi: @[u8; 32],
+        target_content: @[u8; 32],
+        ledger_idx: u64,
+        source_digest: [u8; 32],
+        cursor: u64,
+        end_span: u64
+    ) -> SpanLookupResult
+        requires end_span <= spans.length && cursor <= end_span
+        terminates by end_span - cursor
+    {
+        let outcome: SpanLookupResult = match cursor == end_span {
+            true -> SpanLookupResult { .. },
+            false -> {
+                let item: VerifiedMachineSpan = spans[cursor];
+                match item.seal_count > 0u32 && |section6|::digests_equal(@item.abi_hash, target_abi) && |section6|::digests_equal(
+                        @item.content_sha256,
+                        target_content
+                    ) {
+                    true -> SpanLookupResult {
+                            found: true,
+                            ledger_index: ledger_idx,
+                            span_index: cursor,
+                            span: item,
+                            source_digest: source_digest
+                        },
+                    false -> scan_spans_content(spans, target_abi, target_content, ledger_idx, source_digest, cursor + 1u64, end_span)
+                }
+            }
+        };
+        outcome
+    }
+}
