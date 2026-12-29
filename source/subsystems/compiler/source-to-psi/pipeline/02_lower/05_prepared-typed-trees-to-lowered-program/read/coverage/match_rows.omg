@@ -689,6 +689,18 @@ public machine check_coverage(
     check_coverage_with_budget(tables, resolved, typed, dispatch, 18446744073709551615u64)
 }
 
+public machine check_coverage_with_exclusions(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
+    exclusions: @[|coverage|::CaseExclusion]
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    check_coverage_with_budget_excluding(tables, resolved, typed, dispatch, exclusions, 18446744073709551615u64)
+}
+
 public machine check_coverage_with_budget(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -698,9 +710,23 @@ public machine check_coverage_with_budget(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
-    let status: u8 = check_coverage_small(tables, resolved, typed, dispatch, budget);
+    let empty_exclusions: [|coverage|::CaseExclusion; 1] = zero_value::<[|coverage|::CaseExclusion; 1]>();
+    check_coverage_with_budget_excluding(tables, resolved, typed, dispatch, @empty_exclusions[..0u64], budget)
+}
+
+machine check_coverage_with_budget_excluding(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: Dispatch,
+    exclusions: @[|coverage|::CaseExclusion],
+    budget: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let status: u8 = check_coverage_small(tables, resolved, typed, dispatch, exclusions, budget);
     transition status == |coverage|::RESULT_MATRIX_FULL {
-        true -> check_coverage_large(tables, resolved, typed, dispatch, budget, 1u8),
+        true -> check_coverage_large(tables, resolved, typed, dispatch, exclusions, budget, 1u8),
         false -> status
     }
 }
@@ -728,13 +754,14 @@ machine check_coverage_small(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
+    exclusions: @[|coverage|::CaseExclusion],
     budget: u64
 ) -> u8 {
     mutable matrix: |coverage|::SmallMatrix;
     clear_matrix_headers(@mutable matrix.used[..], @mutable matrix.assignment[..], 0u64);
     matrix.meta = |coverage|::MatrixMeta { axes: 0u64, first_stable: 0u64, count: 0u64 };
     mutable row: SmallRow;
-    collect_small(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix, budget)
+    collect_small(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix, exclusions, budget)
 }
 
 // Keep dynamic allocation out of the hot small-path prologue.
@@ -743,6 +770,7 @@ machine check_coverage_large(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
+    exclusions: @[|coverage|::CaseExclusion],
     budget: u64,
     enter: u8
 ) -> u8
@@ -750,7 +778,7 @@ machine check_coverage_large(
     terminates by enter as u64
 {
     let outcome: u8 = match enter > 1u8 {
-        true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
+        true -> check_coverage_large(tables, resolved, typed, dispatch, exclusions, budget, enter - 1u8),
         false -> {
             let subj_hint: u64 = (dispatch.subjects.count as u64) +| 64u64;
             let arm_hint: u64 = (dispatch.arms.count as u64) +| 256u64;
@@ -775,6 +803,7 @@ machine check_coverage_large(
                                 |dynamic_buffer|::as_mut_slice::<Selector>(@mutable row.selectors),
                                 @mutable state,
                                 @mutable matrix,
+                                exclusions,
                                 budget
                             );
                             row_release(move row);
@@ -817,12 +846,13 @@ machine collect_small(
     remaining: u32,
     row: @mutable SmallRow,
     matrix: @mutable |coverage|::SmallMatrix,
+    exclusions: @[|coverage|::CaseExclusion],
     budget: u64
 ) -> u8
     terminates by remaining
 {
     let outcome: u8 = match remaining == 0 {
-        true -> |coverage|::complete_small(matrix, resolved, typed, budget),
+        true -> |coverage|::complete_small_excluding(matrix, resolved, typed, exclusions, budget),
         false -> {
             read_small(tables, resolved, typed, dispatch, remaining - 1, row);
             match !row.state.finite && dispatch.subjects.count == 0 {
@@ -846,7 +876,7 @@ machine collect_small(
                 refusal != 0 -> refusal,
                 literal != 0 && literal == first_boolean_in(@row.selectors[..], row.state.count) -> |lowered_program|::LOWER_REFUSAL_NONE,
                 literal == 0 && row.state.count == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
-                _ -> collect_small(tables, resolved, typed, dispatch, remaining - 1, row, matrix, budget)
+                _ -> collect_small(tables, resolved, typed, dispatch, remaining - 1, row, matrix, exclusions, budget)
             }
         }
     };
@@ -862,12 +892,13 @@ machine collect_large(
     selectors: @mutable [Selector],
     state: @mutable RowState,
     matrix: @mutable |coverage|::Matrix,
+    exclusions: @[|coverage|::CaseExclusion],
     budget: u64
 ) -> u8
     terminates by remaining
 {
     let outcome: u8 = match remaining == 0 {
-        true -> |coverage|::complete(matrix, resolved, typed, budget),
+        true -> |coverage|::complete_excluding(matrix, resolved, typed, exclusions, budget),
         false -> {
             read_into(tables, resolved, typed, dispatch, remaining - 1, selectors, state);
             match !state.finite && dispatch.subjects.count == 0 {
@@ -890,7 +921,7 @@ machine collect_large(
                 refusal != 0 -> refusal,
                 literal != 0 && literal == first_boolean_in(@selectors[..], state.count) -> |lowered_program|::LOWER_REFUSAL_NONE,
                 literal == 0 && state.count == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
-                _ -> collect_large(tables, resolved, typed, dispatch, remaining - 1, selectors, state, matrix, budget)
+                _ -> collect_large(tables, resolved, typed, dispatch, remaining - 1, selectors, state, matrix, exclusions, budget)
             }
         }
     };

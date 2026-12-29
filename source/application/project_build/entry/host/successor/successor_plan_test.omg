@@ -2353,3 +2353,149 @@ public machine test_snapshot_checks_request_and_inventory_ranges()
     check(|closure|::snapshot(6, 4, empty) in |closure|::Snapshot::Invalid);
     check(|closure|::snapshot(6, 4, |children|::Member::Unavailable) in |closure|::Snapshot::Unavailable);
 }
+
+public machine test_leaf_package_with_zero_dependencies_closes_and_refuses_malformed_state(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies RegisteredPackageTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable planning: |product_plan|::Planning;
+    |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
+    buffers.host.receiver_type = 8;
+    buffers.host.registrations.owner.activation_id = 7;
+    buffers.host.registrations.count = 0;
+    buffers.host.registrations.product_count = 0;
+    buffers.host.registrations.awaiting.found = false;
+    buffers.host.used = 0;
+    buffers.work.pending = 0;
+    buffers.work.checked = false;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.activation_buffers.pending, 1u64));
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.provider_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
+    let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 3,
+        receiver_type: 8,
+        optimization_slots: |optimization|::initial_optimization_slots(),
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 4 },
+        settings: |returned_settings|::defaults()
+    };
+    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    request.base_directory_depth = 1;
+    // Positive twin: a 0-dependency Package manifest plans and closes cleanly.
+    let status: |product_plan|::PlanResult = |product_plan|::plan_test_package(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        request,
+        |targets|::PROFILE_LINUX_X64,
+        returned,
+        "leaf",
+        @buffers.host,
+        @buffers.host_bufs,
+        @mutable buffers.work,
+        @mutable planning,
+        @mutable buffers.manifest_buffers,
+        @mutable buffers.plan_buffers
+    );
+    check(status in |product_plan|::PlanResult::NeedsPackages && planning.validated.dependency_count == 0);
+    let closed: |closure|::Status = |closure|::finish_checked_package(
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
+        "/project",
+        @buffers.host,
+        @buffers.host_bufs,
+        @buffers.activation_buffers,
+        @buffers.work,
+        @mutable planning.validated,
+        @buffers.plan_buffers
+    );
+    check(closed in |closure|::Status::Closed && |closure|::readable(@buffers.packages, @buffers.closure_bufs));
+    check(buffers.packages.count == 1 && buffers.packages.length == 0 && buffers.packages.child_providers == 1);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("leaf", "/project");
+    check(|views|::view_bytes_equal(@planning.validated.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+
+    // Negative twin 1: non-zero committed roots still fail closed.
+    buffers.host.roots.committed = 1;
+    let committed_status: |product_plan|::PlanResult = |product_plan|::plan_test_package(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        request,
+        |targets|::PROFILE_LINUX_X64,
+        returned,
+        "leaf",
+        @buffers.host,
+        @buffers.host_bufs,
+        @mutable buffers.work,
+        @mutable planning,
+        @mutable buffers.manifest_buffers,
+        @mutable buffers.plan_buffers
+    );
+    check(committed_status in |product_plan|::PlanResult::Refused);
+    buffers.host.roots.committed = 0;
+
+    // Negative twin 2: non-Package product kind still fails closed.
+    let app_returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 3,
+        receiver_type: 8,
+        optimization_slots: |optimization|::initial_optimization_slots(),
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        settings: |returned_settings|::defaults()
+    };
+    let app_status: |product_plan|::PlanResult = |product_plan|::plan_test_package(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        request,
+        |targets|::PROFILE_LINUX_X64,
+        app_returned,
+        "leaf",
+        @buffers.host,
+        @buffers.host_bufs,
+        @mutable buffers.work,
+        @mutable planning,
+        @mutable buffers.manifest_buffers,
+        @mutable buffers.plan_buffers
+    );
+    check(app_status in |product_plan|::PlanResult::Refused);
+
+    // Negative twin 3: half-populated registrations (`product_count != 0` or `awaiting.found`) fail closed.
+    |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
+    buffers.host.registrations.product_count = 1;
+    let bad_products: |closure|::Status = |closure|::finish_checked_package(
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
+        "/project",
+        @buffers.host,
+        @buffers.host_bufs,
+        @buffers.activation_buffers,
+        @buffers.work,
+        @mutable planning.validated,
+        @buffers.plan_buffers
+    );
+    check(bad_products in |closure|::Status::Invalid && !|closure|::readable(@buffers.packages, @buffers.closure_bufs));
+    buffers.host.registrations.product_count = 0;
+
+    |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
+    buffers.host.registrations.awaiting.found = true;
+    let bad_awaiting: |closure|::Status = |closure|::finish_checked_package(
+        @mutable buffers.packages,
+        @mutable buffers.closure_bufs,
+        "/project",
+        @buffers.host,
+        @buffers.host_bufs,
+        @buffers.activation_buffers,
+        @buffers.work,
+        @mutable planning.validated,
+        @buffers.plan_buffers
+    );
+    check(bad_awaiting in |closure|::Status::Invalid && !|closure|::readable(@buffers.packages, @buffers.closure_bufs));
+    buffers.host.registrations.awaiting.found = false;
+}

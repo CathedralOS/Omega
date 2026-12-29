@@ -15906,3 +15906,264 @@ public machine test_signed_result_bounds_and_guarded_equality_twins()
     |machine_declarations|::clause_page_release(move clauses);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }
+
+public machine test_runtime_recursive_inductive_skips_erased_fields_and_catches_runtime_cycles()
+    satisfies InductiveFieldTests::run
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+
+    let tree: u32 = |support|::declare_data(@mutable resolved, "Tree", 0, 0u64, 0u64);
+    let fork_case: u32 = |support|::declare_variant(@mutable resolved, tree, "Fork", 0, 0u64, 0u64);
+    let left_payload: u32 = |support|::declare_field(@mutable resolved, fork_case, "left", 0, 0u64, 0u64);
+    let boxed: u32 = |support|::declare_data(@mutable resolved, "Boxed", 1, 0u64, 0u64);
+    let next_field: u32 = |support|::declare_field(@mutable resolved, boxed, "next", 0, 0u64, 0u64);
+
+    let tree_type: u32 = |support|::intern_data_type(@mutable typed, tree);
+    let boxed_type: u32 = |support|::intern_data_type(@mutable typed, boxed);
+    |support|::set_symbol_type(@mutable typed, left_payload, tree_type);
+    |support|::set_symbol_type(@mutable typed, next_field, boxed_type);
+
+    |syntax_trees|::tables_payload_fields_set(@mutable tables, 0u64, |declarations|::DataField { is_erased: true,.. });
+    tables.payload_field_count = 1u64;
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |declarations|::DataMember::Field { value: |declarations|::DataField { is_erased: true,.. } }
+    );
+    tables.data_member_count = 1u64;
+
+    // Positive twins: `[erased]` recursive fields occupy zero runtime storage.
+    |support|::require_ok(!|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, tree_type));
+    |support|::require_ok(!|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, boxed_type));
+
+    // Negative twin 1: non-erased recursive variant payload (like `Nat::Succ(prev: Nat)`) stays inductive.
+    |syntax_trees|::tables_payload_fields_set(@mutable tables, 0u64, |declarations|::DataField { is_erased: false,.. });
+    |support|::require_ok(|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, tree_type));
+
+    // Negative twin 2: non-erased recursive struct field stays inductive.
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |declarations|::DataMember::Field { value: |declarations|::DataField { is_erased: false,.. } }
+    );
+    |support|::require_ok(|syntax_lowerer|::is_runtime_recursive_inductive_type(@tables, @resolved, @typed, boxed_type));
+
+    |support|::release_resolved_typed(move resolved, move typed);
+    |syntax_trees|::syntax_tree_tables_release(move tables);
+}
+
+public machine test_case_type_equation_exclusions_cover_formed_and_contract_restricted_subjects()
+    satisfies GenericAssignTypeTests::run
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+
+    let owner: u32 = |support|::declare_data(@mutable resolved, "Value", 0, 0u64, 0u64);
+    let integer_case: u32 = |support|::declare_variant(@mutable resolved, owner, "Integer", 0, 0u64, 0u64);
+    let boolean_case: u32 = |support|::declare_variant(@mutable resolved, owner, "Boolean", 1, 0u64, 0u64);
+    let param_symbol: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "T", 0, 0u64, 0u64);
+    let subject_symbol: u32 = |support|::declare_parameter(@mutable resolved, owner, "entry_value", 0, 0u64, 0u64);
+
+    let owner_data_type: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_DATA, owner, 0u32, 0u32);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (integer_case -| 1u32) as u64, owner);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (boolean_case -| 1u32) as u64, owner);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (integer_case -| 1u32) as u64, owner_data_type);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (boolean_case -| 1u32) as u64, owner_data_type);
+
+    |lowered_program|::record_case_type_equation(@mutable program, owner, integer_case, 0u32, |typed_syntax_side_table|::TYPE_I32);
+    |lowered_program|::record_case_type_equation(@mutable program, owner, boolean_case, 0u32, |typed_syntax_side_table|::TYPE_BOOL);
+    _ = |lowered_program|::append_machine(@mutable program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+
+    let generic_param_type: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, param_symbol, 0u32, 0u32);
+    let i32_arg_start: u32 = typed.pool.args_count;
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, i32_arg_start as u64, |typed_syntax_side_table|::TYPE_I32);
+    typed.pool.args_count = i32_arg_start +| 1u32;
+    let value_i32: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, owner, i32_arg_start, 1u32);
+
+    let bool_arg_start: u32 = typed.pool.args_count;
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, bool_arg_start as u64, |typed_syntax_side_table|::TYPE_BOOL);
+    typed.pool.args_count = bool_arg_start +| 1u32;
+    let value_bool: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, owner, bool_arg_start, 1u32);
+
+    let param_arg_start: u32 = typed.pool.args_count;
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, param_arg_start as u64, generic_param_type);
+    typed.pool.args_count = param_arg_start +| 1u32;
+    let value_generic: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, owner, param_arg_start, 1u32);
+
+    // Build 1-subject, 1-arm dispatch matching only `Value::Integer`.
+    |support|::set_name_node(@mutable tables.expressions, 0u64, |support|::make_span(0, 1));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, subject_symbol);
+    |support|::set_name_node(@mutable tables.expressions, 1u64, |support|::make_span(0, 1));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, integer_case);
+    |support|::set_name_node(@mutable tables.expressions, 2u64, |support|::make_span(0, 1));
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_I32);
+    // Expressions for `requires T == i32` and `requires T == i32 || T == bool8`.
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, generic_param_type);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_I32);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 6u64, |expression_values|::BinaryOperator::Equal, 3u64, 4u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 7u64, |expression_values|::BinaryOperator::Equal, 3u64, 5u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_BOOL);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 8u64, |expression_values|::BinaryOperator::Or, 6u64, 7u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 8u64, |typed_syntax_side_table|::TYPE_BOOL);
+    tables.expressions.count = 9u64;
+
+    |expression_values|::expr_subjects_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::MatchSubjectCapture { subject: |support|::make_handle(0), .. }
+    );
+    tables.expressions.subject_count = 1u32;
+    |expression_values|::expr_patterns_set(@mutable tables.expressions, 0u64, |expression_values|::MatchPattern::Value { value: |support|::make_handle(1) });
+    tables.expressions.pattern_count = 1u32;
+    |expression_values|::expr_arms_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::TableMatchArm {
+            patterns: |support|::make_span(0, 1),
+            value: |support|::make_handle(2),
+            ..
+        }
+    );
+    tables.expressions.arm_count = 1u32;
+
+    let dispatch: |coverage_rows|::Dispatch = |coverage_rows|::Dispatch {
+        subjects: |support|::make_span(0, 1),
+        arms: |support|::make_span(0, 1),
+        terminal: false
+    };
+    let empty_clauses: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
+    |machine_declarations|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machine_declarations|::OperationalClause {
+            kind: |machine_declarations|::ClauseKind::Requires,
+            facts: |support|::make_span(0, 1),
+            ..
+        }
+    );
+    clauses.used = 1u32;
+    clauses.fact_count = 1u32;
+    let one_clause: |relocation|::PageHandleSpan = |support|::make_span(0, 1);
+
+    match |dynamic_buffer|::allocate::<|order|::Obligation>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created_pending } -> {
+            mutable pending: |dynamic_buffer|::DynamicBuffer<|order|::Obligation> = move created_pending;
+            // Positive twin A: concrete formed `Value<i32>` excludes `Boolean`.
+            |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, value_i32);
+            let deferred: u8 = |order|::check_final_row_with_equations(
+                @tables,
+                @resolved,
+                @typed,
+                dispatch,
+                true,
+                true,
+                |relocation|::SyntaxSpan { .. },
+                @mutable pending
+            );
+            |support|::require_ok(deferred == |lowered_program|::LOWER_REFUSAL_NONE && pending.length == 1u64);
+            |order|::discharge(
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @clauses,
+                empty_clauses,
+                |dynamic_buffer|::as_slice::<|order|::Obligation>(@pending),
+                0u64,
+                0u64,
+                0u64,
+                @mutable program
+            );
+            |support|::require_ok(|lowered_program|::is_ok(@program));
+
+            // Negative twin A: concrete formed `Value<bool8>` matching only `Integer` must refuse.
+            |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, value_bool);
+            |order|::discharge(
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @clauses,
+                empty_clauses,
+                |dynamic_buffer|::as_slice::<|order|::Obligation>(@pending),
+                0u64,
+                0u64,
+                0u64,
+                @mutable program
+            );
+            |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
+            program.refusal = |lowered_program|::LowerRefusal { .. };
+
+            // Positive twin B: generic `Value<T>` with conjunctive `requires T == i32` excludes `Boolean`.
+            |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, value_generic);
+            |machine_declarations|::clause_facts_set(@mutable clauses, 0u64, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(6) });
+            |typed_syntax_side_table|::fact_values_set(@mutable typed, 0u64, |support|::make_handle(6));
+            |order|::discharge(
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @clauses,
+                one_clause,
+                |dynamic_buffer|::as_slice::<|order|::Obligation>(@pending),
+                0u64,
+                0u64,
+                0u64,
+                @mutable program
+            );
+            |support|::require_ok(|lowered_program|::is_ok(@program));
+
+            // Negative twin B: generic `Value<T>` without `requires T == i32` must fail closed.
+            |order|::discharge(
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @clauses,
+                empty_clauses,
+                |dynamic_buffer|::as_slice::<|order|::Obligation>(@pending),
+                0u64,
+                0u64,
+                0u64,
+                @mutable program
+            );
+            |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
+            program.refusal = |lowered_program|::LowerRefusal { .. };
+
+            // Negative twin C: disjunctive `requires T == i32 || T == bool8` must not exclude `Boolean`.
+            |machine_declarations|::clause_facts_set(@mutable clauses, 0u64, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(8) });
+            |typed_syntax_side_table|::fact_values_set(@mutable typed, 0u64, |support|::make_handle(8));
+            |order|::discharge(
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @clauses,
+                one_clause,
+                |dynamic_buffer|::as_slice::<|order|::Obligation>(@pending),
+                0u64,
+                0u64,
+                0u64,
+                @mutable program
+            );
+            |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+            |dynamic_buffer|::release::<|order|::Obligation>(move pending);
+        }
+    };
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}

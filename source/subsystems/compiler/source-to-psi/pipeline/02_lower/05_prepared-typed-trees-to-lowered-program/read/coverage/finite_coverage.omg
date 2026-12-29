@@ -25,6 +25,11 @@ public data Constraint [copy] {
     field: u32;
 }
 
+public data CaseExclusion [copy] {
+    subject: u32;
+    variant: u32;
+}
+
 public const SMALL_SUBJECTS: u64 = 64u64;
 public const SMALL_TERMS: u64 = 256u64;
 public const RESULT_MATRIX_FULL: u8 = 255u8;
@@ -369,9 +374,27 @@ public machine end_row_small(
     end_row_in(@mutable matrix.terms[..], matrix.meta.count);
 }
 
+machine case_is_excluded(
+    exclusions: @[CaseExclusion],
+    subject: u32,
+    variant: u32,
+    index: u64
+) -> bool8
+    requires index <= exclusions.length
+    terminates by exclusions.length - index
+{
+    transition {
+        index == exclusions.length -> false,
+        exclusions[index].subject == subject && exclusions[index].variant == variant -> true,
+        _ -> case_is_excluded(exclusions, subject, variant, index + 1u64)
+    }
+}
+
 machine next_variant(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owners: @[u32],
+    exclusions: @[CaseExclusion],
+    subject: u32,
     owner: u32,
     current: u32,
     remaining: u64
@@ -385,8 +408,8 @@ machine next_variant(
             let slot: u64 = (child as u64) -| 1u64;
             match {
                 child == 0u32 -> 0u32,
-                slot < owners.length && owners[slot] == owner -> child,
-                _ -> next_variant(resolved, owners, owner, child, remaining - 1u64)
+                slot < owners.length && owners[slot] == owner && !case_is_excluded(exclusions, subject, child, 0u64) -> child,
+                _ -> next_variant(resolved, owners, exclusions, subject, owner, child, remaining - 1u64)
             }
         }
     };
@@ -396,6 +419,8 @@ machine next_variant(
 machine next_value(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owners: @[u32],
+    exclusions: @[CaseExclusion],
+    subject: u32,
     owner: u32,
     current: u64
 ) -> u32
@@ -415,7 +440,7 @@ machine next_value(
             }
         },
         current >= owners.length || current >= 4294967295 -> 0,
-        _ -> next_variant(resolved, owners, owner, current as u32, owners.length)
+        _ -> next_variant(resolved, owners, exclusions, subject, owner, current as u32, owners.length)
     };
     outcome
 }
@@ -462,7 +487,7 @@ machine classify_in(
     outcome
 }
 
-public machine complete_in(
+public machine complete_in_excluding(
     owners_map: @[u32],
     order: @[u32],
     assignment: @mutable [u32],
@@ -471,6 +496,7 @@ public machine complete_in(
     count: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    exclusions: @[CaseExclusion],
     budget: u64
 ) -> u8 {
     // Every axis ranges over at most the declared variants, two Boolean
@@ -496,6 +522,7 @@ public machine complete_in(
                 count,
                 resolved,
                 @|types|::variant_owner_slice(typed)[..symbol_count],
+                exclusions,
                 0,
                 false,
                 @mutable work,
@@ -519,13 +546,29 @@ public machine complete_in(
     }
 }
 
-public machine complete(
-    matrix: @mutable Matrix,
+public machine complete_in(
+    owners_map: @[u32],
+    order: @[u32],
+    assignment: @mutable [u32],
+    terms: @[Constraint],
+    axes: u64,
+    count: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     budget: u64
 ) -> u8 {
-    complete_in(
+    let empty_exclusions: [CaseExclusion; 1] = zero_value::<[CaseExclusion; 1]>();
+    complete_in_excluding(owners_map, order, assignment, terms, axes, count, resolved, typed, @empty_exclusions[..0u64], budget)
+}
+
+public machine complete_excluding(
+    matrix: @mutable Matrix,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    exclusions: @[CaseExclusion],
+    budget: u64
+) -> u8 {
+    complete_in_excluding(
         |dynamic_buffer|::as_slice::<u32>(@matrix.owners),
         |dynamic_buffer|::as_slice::<u32>(@matrix.order),
         |dynamic_buffer|::as_mut_slice::<u32>(@mutable matrix.assignment),
@@ -534,6 +577,38 @@ public machine complete(
         matrix.count,
         resolved,
         typed,
+        exclusions,
+        budget
+    )
+}
+
+public machine complete(
+    matrix: @mutable Matrix,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    budget: u64
+) -> u8 {
+    let empty_exclusions: [CaseExclusion; 1] = zero_value::<[CaseExclusion; 1]>();
+    complete_excluding(matrix, resolved, typed, @empty_exclusions[..0u64], budget)
+}
+
+public machine complete_small_excluding(
+    matrix: @mutable SmallMatrix,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    exclusions: @[CaseExclusion],
+    budget: u64
+) -> u8 {
+    complete_in_excluding(
+        @matrix.owners[..],
+        @matrix.order[..],
+        @mutable matrix.assignment[..],
+        @matrix.terms[..],
+        matrix.meta.axes,
+        matrix.meta.count,
+        resolved,
+        typed,
+        exclusions,
         budget
     )
 }
@@ -544,17 +619,8 @@ public machine complete_small(
     typed: @|types|::TypedSyntaxSideTable,
     budget: u64
 ) -> u8 {
-    complete_in(
-        @matrix.owners[..],
-        @matrix.order[..],
-        @mutable matrix.assignment[..],
-        @matrix.terms[..],
-        matrix.meta.axes,
-        matrix.meta.count,
-        resolved,
-        typed,
-        budget
-    )
+    let empty_exclusions: [CaseExclusion; 1] = zero_value::<[CaseExclusion; 1]>();
+    complete_small_excluding(matrix, resolved, typed, @empty_exclusions[..0u64], budget)
 }
 
 machine search_in(
@@ -566,6 +632,7 @@ machine search_in(
     count: u64,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owners: @[u32],
+    exclusions: @[CaseExclusion],
     depth: u64,
     advancing: bool8,
     work: @mutable u64,
@@ -594,18 +661,21 @@ machine search_in(
                 back && depth == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
                 index >= axes || index >= order.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                 _ -> {
-                    let subject_index: u64 = order[index] as u64;
+                    let subject_axis: u32 = order[index];
+                    let subject_index: u64 = subject_axis as u64;
                     match subject_index < owners_map.length && subject_index < assignment.length {
                         false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                         true -> {
                             let owner: u32 = owners_map[subject_index];
                             let previous: u64 = assignment[subject_index] as u64;
-                            let value: u32 = next_value(resolved, owners, owner, previous);
+                            let value: u32 = next_value(resolved, owners, exclusions, subject_axis, owner, previous);
                             assignment[subject_index] = value;
                             match {
                                 value == 0 && !back -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                                value == 0 -> search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, index, true, work, fuel - 1),
-                                _ -> search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, index + 1, false, work, fuel - 1)
+                                value == 0 ->
+                                    search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, exclusions, index, true, work, fuel - 1),
+                                _ ->
+                                    search_in(owners_map, order, assignment, terms, axes, count, resolved, owners, exclusions, index + 1, false, work, fuel - 1)
                             }
                         }
                     }

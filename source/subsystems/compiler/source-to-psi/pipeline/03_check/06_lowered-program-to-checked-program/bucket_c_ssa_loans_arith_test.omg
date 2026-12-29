@@ -20,6 +20,12 @@ public trait BucketCSsaLoansArithTests {
         crashes? Trap;
 }
 
+public trait BucketFiveCheckerTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
 machine make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
@@ -2156,6 +2162,292 @@ public machine test_indexed_domain_obligation_cast_twins()
     build_indexed_domain_cast_program(@mutable program, 4u8);
     check_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+// =========================================================================
+// 14. Closed byte-view callable alias (`valid_stored_contract` +
+//     `trace_byte_predicates`) & `only_feasible_case` `OP_FIELD_READ` twins.
+// =========================================================================
+public machine test_indirect_closed_byte_view_alias_twins()
+    satisfies BucketFiveCheckerTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Part A: `let chosen: PayloadWindow = First::window; classify(invoke chosen(accent, word))`
+    |fixture_types|::seed(@mutable program.types);
+    let byte_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let shared_bytes: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, byte_slice);
+    let win_arg_start: u32 = program.types.pool.args_count;
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, shared_bytes));
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, shared_bytes));
+    let window_sig: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_MACHINE, win_arg_start, 2u32, shared_bytes);
+    let alias_symbol: u32 = 10u32;
+    let utf8_domain: u32 = 11u32;
+    let chosen_binding_sym: u32 = 17u32;
+
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+    program.types.symbol_count = 24u64;
+    program.types.publication.symbol_count = 24u32;
+    _ = |types|::set_sym_type_at(@mutable program.types, 0u64, window_sig);
+    _ = |types|::set_sym_type_at(@mutable program.types, (alias_symbol - 1u32) as u64, window_sig);
+    _ = |types|::set_sym_type_at(@mutable program.types, (chosen_binding_sym - 1u32) as u64, window_sig);
+    _ = |types|::set_sym_type_at(@mutable program.types, (utf8_domain - 1u32) as u64, byte_slice);
+    _ = |types|::set_domain_predicate_mask(@mutable program.types, (utf8_domain - 1u32) as u64, 1u8);
+    _ = |types|::set_byte_field_domain(@mutable program.types, (alias_symbol - 1u32) as u64, utf8_domain);
+    _ = |types|::set_callable_contract(
+        @mutable program.types,
+        (alias_symbol - 1u32) as u64,
+        |types|::CallableContract {
+            plain_closed: true,
+            service_reach_is_explicit: true,
+            signature: alias_symbol,
+            ..
+        }
+    );
+    _ = |types|::set_callable_contract(
+        @mutable program.types,
+        (chosen_binding_sym - 1u32) as u64,
+        |types|::CallableContract {
+            plain_closed: true,
+            service_reach_is_explicit: true,
+            signature: alias_symbol,
+            ..
+        }
+    );
+
+    // Machine 0 (`window`, sym=1, spec=1): returns `first`
+    let win_first_local: u32 = |lpir|::append_local(@mutable program, 12u32, shared_bytes, true, false);
+    let win_second_local: u32 = |lpir|::append_local(@mutable program, 13u32, shared_bytes, true, false);
+    let win_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, win_blk);
+    let win_p0: u32 = |lpir|::append_inst(@mutable program, win_blk, |lpir|::OP_PARAM, shared_bytes, win_first_local, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, win_blk, |lpir|::OP_PARAM, shared_bytes, win_second_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, win_blk, |lpir|::TERM_RETURN, win_p0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`classify`, sym=2, spec=2): requires `bytes in Utf8`
+    let cls_bytes_local: u32 = |lpir|::append_local(@mutable program, 14u32, shared_bytes, true, false);
+    let cls_locals_mut: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable program);
+    match cls_bytes_local > 0u32 && ((cls_bytes_local - 1u32) as u64) < cls_locals_mut.length {
+        true -> {
+            cls_locals_mut[(cls_bytes_local - 1u32) as u64].entry_byte_mask = 1u8;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let cls_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, cls_blk);
+    _ = |lpir|::append_inst(@mutable program, cls_blk, |lpir|::OP_PARAM, shared_bytes, cls_bytes_local, 0u32, 0u64);
+    let cls_ret: u32 = |lpir|::append_inst(@mutable program, cls_blk, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, cls_blk, |lpir|::TERM_RETURN, cls_ret, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`main`, sym=3, spec=3): invokes stored `window` via `PayloadWindow` and passes result to `classify`
+    let accent_local: u32 = |lpir|::append_local(@mutable program, 15u32, shared_bytes, true, false);
+    let word_local: u32 = |lpir|::append_local(@mutable program, 16u32, shared_bytes, true, false);
+    let chosen_local: u32 = |lpir|::append_local(@mutable program, chosen_binding_sym, window_sig, false, false);
+    let main_locals_mut: @mutable [|lpir|::LoweredLocal] = |lpir|::locals_mut_slice(@mutable program);
+    match accent_local > 0u32 && ((accent_local - 1u32) as u64) < main_locals_mut.length {
+        true -> {
+            main_locals_mut[(accent_local - 1u32) as u64].entry_byte_mask = 1u8;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    match word_local > 0u32 && ((word_local - 1u32) as u64) < main_locals_mut.length {
+        true -> {
+            main_locals_mut[(word_local - 1u32) as u64].entry_byte_mask = 1u8;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let main_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, main_blk);
+    let p_accent: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_PARAM, shared_bytes, accent_local, 0u32, 0u64);
+    let p_word: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_PARAM, shared_bytes, word_local, 0u32, 0u64);
+    let fn_val: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_MACHINE_VALUE, window_sig, 1u32, 1u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_STORE_LOCAL, window_sig, chosen_local, fn_val, 0u64);
+    let loaded_fn: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_LOAD_LOCAL, window_sig, chosen_local, 0u32, 0u64);
+    let icall_arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, p_accent));
+    require_ok(|lpir|::append_arg(@mutable program, p_word));
+    let icall_res: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_INDIRECT_CALL, shared_bytes, loaded_fn, icall_arg_start, 2u64);
+    let cls_arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, icall_res));
+    let cls_res: u32 = |lpir|::append_inst(@mutable program, main_blk, |lpir|::OP_CALL, |types|::TYPE_U64, 2u32, cls_arg_start, 1u64);
+    |lpir|::set_block_terminator(@mutable program, main_blk, |lpir|::TERM_RETURN, cls_res, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            return_type: shared_bytes,
+            entry_block: win_blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lpir|::set_machine_result_lifetime(@mutable program, 0u64, true, 3u64);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 2u32,
+            param_start: 2u32,
+            param_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: cls_blk,
+            block_start: 1u32,
+            block_count: 1u32,
+            local_start: 2u32,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 3u32,
+            param_start: 3u32,
+            param_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: main_blk,
+            block_start: 2u32,
+            block_count: 1u32,
+            local_start: 3u32,
+            local_count: 3u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Positive twin: closed `PayloadWindow` returning `@[u8] in Utf8` is admitted.
+    check_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin A1: alias loses `Utf8` return domain (even though `window` has `Utf8`) -> refused.
+    _ = |types|::set_byte_field_domain(@mutable program.types, (alias_symbol - 1u32) as u64, 0u32);
+    _ = |types|::set_byte_field_domain(@mutable program.types, 0u64, utf8_domain);
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    _ = |types|::set_byte_field_domain(@mutable program.types, (alias_symbol - 1u32) as u64, utf8_domain);
+    _ = |types|::set_byte_field_domain(@mutable program.types, 0u64, 0u32);
+
+    // Negative twin A2: binding not marked `plain_closed` -> refused.
+    _ = |types|::set_callable_contract(
+        @mutable program.types,
+        (chosen_binding_sym - 1u32) as u64,
+        |types|::CallableContract {
+            plain_closed: false,
+            service_reach_is_explicit: true,
+            signature: alias_symbol,
+            ..
+        }
+    );
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    _ = |types|::set_callable_contract(
+        @mutable program.types,
+        (chosen_binding_sym - 1u32) as u64,
+        |types|::CallableContract {
+            plain_closed: true,
+            service_reach_is_explicit: true,
+            signature: alias_symbol,
+            ..
+        }
+    );
+
+    // Negative twin A3: stored machine carrying an extra guard -> refused.
+    _ = |lpir|::set_guards_at(@mutable program, 0u64, |lpir|::EntryGuard { machine_id: 1u32,.. });
+    program.guard_count = 1u64;
+    check_program(@program, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    program.guard_count = 0u64;
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_only_feasible_case_payload_read_twins()
+    satisfies BucketFiveCheckerTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Part B: `OP_FIELD_READ` proves payload case via `only_feasible_case` without an `OP_CASE_TEST` branch.
+    |fixture_types|::seed(@mutable program.types);
+    let value_owner: u32 = 20u32;
+    let integer_case: u32 = 21u32;
+    let boolean_case: u32 = 22u32;
+    let bool_arg_start: u32 = program.types.pool.args_count;
+    require_ok(|fixture_types|::append_type_arg(@mutable program.types.pool, |types|::TYPE_BOOL));
+    let value_bool: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_GENERIC_INSTANCE, value_owner, bool_arg_start, 1u32);
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(|types|::ensure_sym_types_capacity(@mutable program.types, 26u64));
+    program.types.symbol_count = 26u64;
+    program.types.publication.symbol_count = 26u32;
+    |lpir|::set_record_at(@mutable program, (value_owner - 1u32) as u64, |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_cases_at(@mutable program, 0u64, |lpir|::SourceCase { symbol: integer_case, first: 0u32, count: 1u32,.. });
+    _ = |lpir|::set_cases_at(@mutable program, 1u64, |lpir|::SourceCase { symbol: boolean_case, first: 1u32, count: 1u32,.. });
+    program.case_count = 2u64;
+    _ = |lpir|::set_fields_at(@mutable program, 0u64, |lpir|::SourceField { symbol: 23u32, type_id: |types|::TYPE_I32,.. });
+    _ = |lpir|::set_fields_at(@mutable program, 1u64, |lpir|::SourceField { symbol: 24u32, type_id: |types|::TYPE_BOOL,.. });
+    program.field_count = 2u64;
+    |lpir|::record_case_type_equation(@mutable program, value_owner, integer_case, 0u32, |types|::TYPE_I32);
+    |lpir|::record_case_type_equation(@mutable program, value_owner, boolean_case, 0u32, |types|::TYPE_BOOL);
+
+    let value_data_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, value_owner, 0u32, 0u32);
+    let shared_value_bool: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, value_bool);
+    _ = |types|::set_variant_owner(@mutable program.types, (integer_case - 1u32) as u64, value_owner);
+    _ = |types|::set_variant_owner(@mutable program.types, (boolean_case - 1u32) as u64, value_owner);
+    _ = |types|::set_sym_type_at(@mutable program.types, (integer_case - 1u32) as u64, value_data_type);
+    _ = |types|::set_sym_type_at(@mutable program.types, (boolean_case - 1u32) as u64, value_data_type);
+    _ = |types|::set_sym_type_at(@mutable program.types, 22u64, |types|::TYPE_I32);
+    _ = |types|::set_sym_type_at(@mutable program.types, 23u64, |types|::TYPE_BOOL);
+    _ = |types|::set_data_parameters(@mutable program.types, (value_owner - 1u32) as u64, |types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+    require_ok(|types|::push_field_application(
+        @mutable program.types,
+        |types|::FieldApplication {
+            receiver: value_bool,
+            symbol: 24u32,
+            type_id: |types|::TYPE_BOOL
+        }
+    ));
+    let formed_local: u32 = |lpir|::append_local(@mutable program, 25u32, shared_value_bool, true, false);
+    let read_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, read_blk);
+    let formed_val: u32 = |lpir|::append_inst(@mutable program, read_blk, |lpir|::OP_PARAM, shared_value_bool, formed_local, 0u32, 0u64);
+    let payload_val: u32 = |lpir|::append_inst(@mutable program, read_blk, |lpir|::OP_FIELD_READ, |types|::TYPE_BOOL, formed_val, 0u32, boolean_case as u64);
+    |lpir|::set_block_terminator(@mutable program, read_blk, |lpir|::TERM_RETURN, payload_val, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |fixture|::row(9150u32, |types|::TYPE_BOOL, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, read_blk, 1u32))
+    );
+
+    // Positive twin B: `Value<bool8>` proves `Boolean` is the only feasible case.
+    check_program(@program, @mutable verdict);
+    require_ok(payload_val > 0u32 && |checker|::is_admitted(@verdict) && |cverdict|::payload_case_at(@verdict, (payload_val -| 1u32) as u64) == boolean_case);
+
+    // Negative twin B: without case type equations, `Integer` remains feasible so payload case stays unproved.
+    program.case_type_equation_count = 0u64;
+    check_program(@program, @mutable verdict);
+    require_ok(payload_val > 0u32 && |cverdict|::payload_case_at(@verdict, (payload_val -| 1u32) as u64) == 0u32);
 
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);
