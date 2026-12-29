@@ -2935,3 +2935,190 @@ public machine test_wide_boolean_array_and_element_view_lowering_twins(
         @mutable bufs.ad_ops[..]
     ).ok);
 }
+
+public machine test_large_field_offset_and_2d_record_array_lowering_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+
+    mutable locals: |record_fields|::LocalFields;
+    locals.next_register = 20u64;
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.fields[0u64] = u64_type;
+    locals.layout.fields[1u64] = u64_type;
+    locals.layout.fields[2u64] = u64_type;
+    locals.layout.fields[3u64] = u64_type;
+    locals.layout.fields[4u64] = u64_type;
+    locals.layout.fields[5u64] = u64_type;
+    locals.layout.fields[6u64] = u64_type;
+    locals.layout.fields[7u64] = u64_type;
+    locals.layout.field_count = 8u64;
+
+    mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable empty_records: |record_inputs|::Table;
+    mutable empty_record_rows: [|record_inputs|::Input; 0];
+    let empty_arguments: [u64; 0] = [];
+
+    // Place 1: materialized record home with field 0 at byte offset 20000 (> old 16384 cap)
+    // and field 1 at u32-overflowing offset 0xfffffffc (with 8-byte width).
+    homes_buffer[0u64] = |record_fields|::RecordHome { address: 2u64, count: 8u64, slot: 0u32, alignment: 8u16, .. };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 20000u32, byte_size: 8u32 };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 4294967292u32, byte_size: 8u32 };
+
+    // Positive twin 1: store & load at offset 20000 lower cleanly.
+    let large_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1u64,
+        right: 3u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let step_large_store: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        large_store,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_large_store.ok && step_large_store.next_dest == 1u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[0u64].storage_byte_offset == 20000u32 && bufs.ad_ops[0u64].storage_access_bytes == 8u8);
+
+    // Negative twin 1: u32-overflowing field offset (0xfffffffc + 8 > u32::MAX) fails closed.
+    let overflow_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1u64,
+        right: 3u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        overflow_store,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        1u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Positive twin 2: 2D record-element indexed read `[RuntimeIndex(outer), Field, RuntimeIndex(inner)]`
+    // Layout: 2 rows * 4 fields/row (32-byte row stride), inner [u64; 3] starting at field 1 (offset 8).
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
+    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 8u32 };
+    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
+    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 40u32, byte_size: 8u32 };
+    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 48u32, byte_size: 8u32 };
+    fields_buffer[7u64] = |record_fields|::FieldBytes { byte_offset: 56u32, byte_size: 8u32 };
+
+    let nested_read_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 6u64,
+        obligation: 11u64,
+        outer_value: 5u64,
+        outer_obligation: 12u64,
+        field: 2u64,
+        element_fields: 4u64,
+        outer_extent: 2u64,
+        inner_extent: 3u64,
+        carrier: u64_type,
+        ..
+    };
+    let nested_read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 1u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: u64_type },
+        ..
+    };
+    let step_nested_read: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        nested_read_op,
+        nested_read_index,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        false,
+        1u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // Outer address: CONST(8)+ADD + CONST(32)+MUL+ADD (5 ops), inner: CONST(8)+MUL+ADD (3 ops), LOAD_FIELD (1 op) = 9 ops (1..10).
+    require_ok(step_nested_read.ok && step_nested_read.next_dest == 10u64);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[1u64].immediate_magnitude == 8u64);
+    require_ok(bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[3u64].immediate_magnitude == 32u64);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[6u64].immediate_magnitude == 8u64);
+    require_ok(bufs.ad_ops[7u64].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.ad_ops[8u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.ad_ops[9u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.ad_ops[9u64].storage_byte_offset == 0u32 && bufs.ad_ops[9u64].storage_access_bytes == 8u8);
+
+    // Negative twin 2: 2D record-element read with missing outer_obligation (0) fails closed.
+    let bad_nested_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 6u64,
+        obligation: 11u64,
+        outer_value: 5u64,
+        outer_obligation: 0u64,
+        field: 2u64,
+        element_fields: 4u64,
+        outer_extent: 2u64,
+        inner_extent: 3u64,
+        carrier: u64_type,
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        nested_read_op,
+        bad_nested_index,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        false,
+        8u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+}

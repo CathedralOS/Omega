@@ -4456,8 +4456,34 @@ machine bind_transfer_seals(
             _ -> {
                 let element: |inputs|::ElementBorrow = rows[slot].element;
                 let valid: bool8 = match element.index == 0 {
-                    true -> element.fixed_extent == 0,
+                    true -> element.fixed_extent == 0 && element.outer_index == 0,
                     false -> {
+                        let outer_ok: bool8 = match element.outer_index == 0 {
+                            true -> element.outer_fixed_extent == 0 && element.outer_obligation == 0,
+                            false -> {
+                                let outer_link: |evidence|::GoalLink = |evidence|::projection_goal(
+                                    keys,
+                                    goals,
+                                    owner,
+                                    operation,
+                                    element.outer_index,
+                                    element.outer_obligation,
+                                    work
+                                );
+                                let outer_idx: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                    value: element.outer_index,
+                                    obligation: element.outer_obligation,
+                                    extent: element.outer_fixed_extent,
+                                    carrier: |scalar|::unsigned_type(64),
+                                    ..
+                                };
+                                element.outer_fixed_extent != 0 && element.outer_obligation != 0 && operation != 0 && outer_link.psi_operation == operation
+                                    && outer_link.fingerprint_start <= section.length && section.length - outer_link.fingerprint_start >= 32 && |integer|::encode_index_goal(
+                                    expected,
+                                    outer_idx
+                                ) && |records|::goal_matches(section, outer_link, expected)
+                            }
+                        };
                         let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, operation, element.index, element.obligation, work);
                         let index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
                             value: element.index,
@@ -4466,7 +4492,7 @@ machine bind_transfer_seals(
                             carrier: |scalar|::unsigned_type(64),
                             ..
                         };
-                        element.fixed_extent != 0 && operation != 0 && link.psi_operation == operation && link.fingerprint_start <= section.length
+                        outer_ok && element.fixed_extent != 0 && operation != 0 && link.psi_operation == operation && link.fingerprint_start <= section.length
                             && section.length - link.fingerprint_start >= 32 && |integer|::encode_index_goal(expected, index) && |records|::goal_matches(
                             section,
                             link,
@@ -5141,7 +5167,7 @@ machine linked_heads_slices(
                                 remaining - 1
                             ),
                         index >= summary.count || index >= graph_rows.length || index >= machines.length -> false,
-                        (graph_rows[index].decl.may_block && (owner >= graph_rows.length || !graph_rows[owner].decl.may_block)) || (graph_rows[index].decl.envelope_terminates && !caller.body.has_ranked_scc) || !|components|::calls_back_in_slices(visits, owner, index) ->
+                        (graph_rows[index].decl.may_block && (owner >= graph_rows.length || !graph_rows[owner].decl.may_block)) || (graph_rows[index].decl.may_suspend && (owner >= graph_rows.length || !graph_rows[owner].decl.may_suspend)) || (graph_rows[index].decl.envelope_terminates && !caller.body.has_ranked_scc) || !|components|::calls_back_in_slices(visits, owner, index) ->
                             false,
                         _ -> {
                             let callee: MachineSummary = machines[index];
@@ -6036,7 +6062,7 @@ machine call_rows_slices(
                 match !runtime && !(ops[index].external in |scalar|::ExternalCall::None) {
                     true -> {
                         match ordinal < row.call_count && site < graph_sites.length && |scalar|::same_external(graph_sites[site].external, ops[index].external)
-                                && (!graph_sites[site].may_block || row.decl.may_block) {
+                                && (!graph_sites[site].may_block || row.decl.may_block) && (!graph_sites[site].may_suspend || row.decl.may_suspend) {
                             true -> calls(graph, graph_rows, graph_sites, formal, row, ops, descriptors, index + 1, ordinal +| 1),
                             false -> false
                         }
@@ -6057,7 +6083,15 @@ machine call_rows_slices(
                             row.decl.envelope_terminates && !graph_rows[target].decl.envelope_terminates -> false,
                             !runtime && (ordinal >= row.call_count || site >= graph_sites.length || graph_sites[site].callee != callee) -> false,
                             graph_rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
-                            !runtime && site < graph_sites.length && graph_sites[site].may_block != graph_rows[target].decl.may_block -> false,
+                            graph_rows[target].decl.may_suspend && (runtime || !row.decl.may_suspend) -> false,
+                            !runtime && site < graph_sites.length && graph_sites[site].boundary == 0 && graph_sites[site].may_block != graph_rows[target].decl.may_block ->
+                                false,
+                            !runtime && site < graph_sites.length && graph_sites[site].boundary != 0 && ((graph_rows[target].decl.may_block && !graph_sites[site].may_block) || (graph_sites[site].may_block && !row.decl.may_block)) ->
+                                false,
+                            !runtime && site < graph_sites.length && graph_sites[site].boundary == 0 && graph_sites[site].may_suspend != graph_rows[target].decl.may_suspend ->
+                                false,
+                            !runtime && site < graph_sites.length && graph_sites[site].boundary != 0 && ((graph_rows[target].decl.may_suspend && !graph_sites[site].may_suspend) || (graph_sites[site].may_suspend && !row.decl.may_suspend)) ->
+                                false,
                             _ -> {
                                 ops[index].callee = callee;
                                 calls(

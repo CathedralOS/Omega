@@ -2590,3 +2590,111 @@ public machine test_mutable_record_borrow_through_array_field_twins()
         |inputs|::Uses { .. }
     ));
 }
+
+public machine test_nested_record_array_runtime_borrow_twins()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1u64;
+    locals.total = 8u64;
+    locals.readable_parameters = |sets|::single(1u64);
+    locals.writable_parameters = |sets|::single(1u64);
+    locals.slots[0u64] = |homes|::Place {
+        live: true,
+        storage: 100u64,
+        record_element: 200u64,
+        extent: 2u64,
+        fields_per_element: 4u64,
+        first: 0u64,
+        count: 0u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.member_count = 1u64;
+    locals.first_member[0u64] = 0u64;
+    locals.members[0u64] = |homes|::Member {
+        id: 20u64,
+        identity: 20u64,
+        storage: 300u64,
+        element_storage: 301u64,
+        array_rank: 1u8,
+        array_dims: [3u16, 0u16, 0u16, 0u16],
+        first: 1u64,
+        width: 3u64,
+        next: 1u64,
+        ..
+    };
+    locals.scalars[1u64] = |places|::ScalarTypeWire { tag: 1u8, sub_tag: 1u8, width_bits: 64u16, .. };
+
+    // Wire encoding for StructuralArgument:
+    // place=1 (8B), access=MUTABLE_BORROW (1B), path_len=3 (4B),
+    // seg0: SEG_RUNTIME_INDEX (1B) + index=5 (8B) + obligation=11 (8B) = 17B,
+    // seg1: SEG_FIELD (1B) + field=20 (4B) = 5B,
+    // seg2: SEG_RUNTIME_INDEX (1B) + index=6 (8B) + obligation=12 (8B) = 17B.
+    // Total = 13 + 17 + 5 + 17 = 52B.
+    mutable nested_wire: [u8; 52];
+    nested_wire[0u64] = 1u8;
+    nested_wire[8u64] = |tags|::ACCESS_MUTABLE_BORROW;
+    nested_wire[9u64] = 3u8;
+    nested_wire[13u64] = |places|::SEG_RUNTIME_INDEX;
+    nested_wire[14u64] = 5u8;
+    nested_wire[22u64] = 11u8;
+    nested_wire[30u64] = |places|::SEG_FIELD;
+    nested_wire[31u64] = 20u8;
+    nested_wire[35u64] = |places|::SEG_RUNTIME_INDEX;
+    nested_wire[36u64] = 6u8;
+    nested_wire[44u64] = 12u8;
+
+    mutable records: |inputs|::Table;
+    mutable record_rows: [|inputs|::Input; 8];
+    mutable span: |inputs|::Span;
+    mutable cursor_position: |cursor|::Cursor;
+    |fixtures|::require_true(|call_operands|::read_record_arguments(
+        @nested_wire[..],
+        @mutable cursor_position,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+    |fixtures|::require_true(cursor_position.offset == nested_wire.length && span.count == 1u16);
+    |fixtures|::require_true(record_rows[0u64].element.outer_index == 5u64 && record_rows[0u64].element.outer_obligation == 11u64 && record_rows[0u64].element.outer_fixed_extent == 2u64
+        && record_rows[0u64].element.outer_element_fields == 4u64 && record_rows[0u64].element.index == 6u64 && record_rows[0u64].element.obligation == 12u64
+        && record_rows[0u64].element.fixed_extent == 3u64 && record_rows[0u64].projection.position == 2u64);
+
+    // Negative twin 1: duplicate outer and inner obligation IDs fail closed.
+    nested_wire[44u64] = 11u8;
+    records.count = 0u64;
+    span = |inputs|::Span { .. };
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @nested_wire[..],
+        @mutable cursor_position,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+
+    // Negative twin 2: shared-only root refuses mutable nested runtime-index borrow.
+    nested_wire[44u64] = 12u8;
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    records.count = 0u64;
+    span = |inputs|::Span { .. };
+    cursor_position.offset = 0u64;
+    |fixtures|::require_true(!|call_operands|::read_record_arguments(
+        @nested_wire[..],
+        @mutable cursor_position,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable span,
+        @mutable locals,
+        1u64,
+        |inputs|::Uses { .. }
+    ));
+}

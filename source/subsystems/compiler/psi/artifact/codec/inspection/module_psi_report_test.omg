@@ -1008,7 +1008,8 @@ public machine test_module_report_populated_and_fail_closed(
         @buffers.slices.callable_descriptors[..],
         @buffers.slices.machines[..]
     ));
-    // All three effects render as tag 121. Only MayBlock is reviewed.
+    // Both MayBlock and MaySuspend are reviewed by the synchronous call reader,
+    // while unconditional must-block / must-suspend contracts still fail closed.
     buffers.slices.machines[0].contract.published_may_block = true;
     |fixture|::require_ok(!is_sync_free(buffers, expanded_length, @summary));
     |fixture|::require_ok(matches_zero_obligations(buffers, expanded_length, @summary));
@@ -1016,7 +1017,10 @@ public machine test_module_report_populated_and_fail_closed(
     |fixture|::require_ok(!matches_zero_obligations(buffers, expanded_length, @summary));
     buffers.slices.machines[0].contract.declared_must_block = false;
     buffers.slices.machines[0].contract.published_may_suspend = true;
+    |fixture|::require_ok(matches_zero_obligations(buffers, expanded_length, @summary));
+    buffers.slices.machines[0].contract.declared_must_suspend = true;
     |fixture|::require_ok(!matches_zero_obligations(buffers, expanded_length, @summary));
+    buffers.slices.machines[0].contract.declared_must_suspend = false;
     buffers.slices.machines[0].contract.published_may_suspend = false;
     buffers.slices.machines[0].contract.published_may_block = false;
     mutable suspended: |module_inspection|::ModuleSummary = summary;

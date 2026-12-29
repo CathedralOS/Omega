@@ -272,6 +272,7 @@ public machine same_external(
 public data CallSite [copy] {
     boundary_crash_mask: u8;
     may_block: bool8;
+    may_suspend: bool8;
     boundary: u64;
     block: u64;
     location: |formation|::CallSiteRecord;
@@ -750,6 +751,7 @@ public data ScalarBodyResult [copy] {
     cyclic: bool8;
     has_ranked_scc: bool8;
     has_blocking_tail: bool8;
+    has_suspending_tail: bool8;
     termination_guaranteed: bool8;
     declared_must_crash: bool8;
     crash_mask: u8;
@@ -2192,6 +2194,7 @@ machine reset_body_result(
     body.cyclic = false;
     body.has_ranked_scc = false;
     body.has_blocking_tail = false;
+    body.has_suspending_tail = false;
     body.termination_guaranteed = false;
     body.declared_must_crash = false;
     body.crash_mask = 0u8;
@@ -2613,7 +2616,7 @@ machine read_body_after_formations(
     mutable tail_owner_edge: u64 = 0u64;
     mutable runtime_count: u64 = 0u64;
     match {
-        !|formations|::read_formations_with_exits_slices(bytes, cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
+        !|formations|::read_formations_with_exits_slices(bytes, cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, @mutable body.has_suspending_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
         !|row_fields|::empty_lists(bytes, cursor_position, 3) -> {},
         !|contracts|::entry_requirements(entry_rows, bytes, contract.requirements, locals, body) || !|array_guarantees|::bind_entry(@entry_rows[..], body, record_rows) -> {},
         _ -> {
@@ -3202,7 +3205,7 @@ machine read_with_arrival_facts(
     mutable runtime_count: u64 = 0u64;
     match {
         !read_machine_header_and_layout(bytes, qualifications, @mutable cursor_position, start, machine_id, declaration_start, declaration_end, argument_start, arguments.length, table, record_rows, native_admission, records, contract, locals, body) -> {},
-        !|formations|::read_formations_with_exits_slices(bytes, @mutable cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
+        !|formations|::read_formations_with_exits_slices(bytes, @mutable cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, @mutable body.has_suspending_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
         !|row_fields|::empty_lists(bytes, @mutable cursor_position, 3) -> {},
         !|contracts|::entry_requirements(entry_rows, bytes, contract.requirements, locals, body) || !|array_guarantees|::bind_entry(@entry_rows[..], body, record_rows) -> {},
         _ ->
@@ -3527,7 +3530,7 @@ machine read_body_blocks_core_with_flow(
     body: @mutable ScalarBodyResult
 ) {
     match {
-        !|block_rows|::read_blocks(qualifications, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_parameters, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
+        !|block_rows|::read_blocks(qualifications, records, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_parameters, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
         !|formations|::matches_external_exit_edges(@block_rows[..], body, exit_edges, 0) -> {},
         locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count -> {},
         !|sets|::empty(locals.roots) -> {},

@@ -595,6 +595,15 @@ machine read_non_leaf_operands(
                     false,
                 operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> |local_records|::mark_write(locals, operation.left, operation.constant),
                 index.field == 0 -> true,
+                index.element_fields != 0 && index.outer_extent != 0 ->
+                    index.inner_extent != 0 && |local_records|::mark_record_array_range(
+                        locals,
+                        operation.left,
+                        index.field - 1,
+                        index.element_fields,
+                        index.outer_extent,
+                        index.inner_extent
+                    ),
                 index.element_fields != 0 ->
                     index.extent != 0 && |local_records|::mark_elements(locals, operation.left, index.field - 1, index.element_fields, index.extent),
                 _ -> {
@@ -624,28 +633,31 @@ machine read_non_leaf_operands(
             ),
         operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE || operation.kind == |structural|::OP_BYTE_SEQUENCE_WRITE ->
             locals.open_reference == 0 && |element_views|::write_element_view(bytes, cursor_position, operation, locals, runtime_indices, rt_rows)
-                && (!|local_records|::has_open_views(locals) || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
+                && |local_records|::mark_view_write(locals, operation.left) && (!|local_records|::has_open_views(locals) || (|local_records|::is_open_view(
                 locals,
-                operation.left,
-                false
-            )) || !|local_records|::open_view_aliases(locals, operation.left, false)),
-        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
+                operation.left
+            ) && !|local_records|::has_child_view(locals, operation.left, false)) || !|local_records|::open_view_aliases(locals, operation.left, false)),
+        |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) -> {
+            let is_length_query: bool8 = operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
+                || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH;
             match {
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE ->
                     |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
                     |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
                 _ -> |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices, rt_rows)
-            } && (operation.left == 0 || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
+            }
+            && (operation.left == 0 || (|local_records|::is_open_view(locals, operation.left) && (is_length_query || !|local_records|::has_child_view(
                 locals,
                 operation.left,
                 true
-            )) || !|local_records|::open_view_aliases(locals, operation.left, true)) && (operation.kind != |structural|::OP_BYTE_SEQUENCE_EQUAL
+            ))) || !|local_records|::open_view_aliases(locals, operation.left, true)) && (operation.kind != |structural|::OP_BYTE_SEQUENCE_EQUAL
                 || operation.right == 0 || (|local_records|::is_open_view(locals, operation.right) && !|local_records|::has_child_view(
                 locals,
                 operation.right,
                 true
-            )) || !|local_records|::open_view_aliases(locals, operation.right, true)),
+            )) || !|local_records|::open_view_aliases(locals, operation.right, true))
+        },
         operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
             !|local_records|::has_open_views(locals) && |byte_views|::establish_reference(
                 bytes,
@@ -991,7 +1003,7 @@ machine read_non_leaf_operands(
                 _ -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
                     let start: u64 = operation.argument_start;
-                    count.ok && (count.value as u64) <= home.count && |initializers|::read_initializers(
+                    let ok_init: bool8 = count.ok && (count.value as u64) <= home.count && |initializers|::read_initializers(
                         bytes,
                         cursor_position,
                         locals,
@@ -1001,7 +1013,19 @@ machine read_non_leaf_operands(
                         home.first,
                         @mutable arguments[..start + home.count],
                         count.value as u64
-                    )
+                    );
+                    let first_slot: u64 = |local_records|::member_start(locals, home.first);
+                    match ok_init && operation.argument_count == 0 && operation.record_arguments.fields == 0 && home.count == 1 && first_slot < locals.member_count
+                            && first_slot < locals.members.length && locals.members[first_slot].width == 0 && locals.members[first_slot].array_rank == 1
+                            && locals.members[first_slot].array_dims[0] == 0 {
+                        true -> {
+                            operation.kind = |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+                            operation.constant = 1;
+                            operation.argument_count = 0;
+                        },
+                        false -> {}
+                    };
+                    ok_init
                 }
             }
         },
@@ -1083,7 +1107,7 @@ machine read_non_leaf_operands(
             match {
                 !place.ok || place_id == 0 || place_id > locals.slots.length || index >= locals.scalars.length -> false,
                 !locals.slots[place_id - 1].live || primitive != locals.slots[place_id - 1].primitive -> false,
-                store && ((!entry && locals.closed && !|local_records|::writable_after_split(locals, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
+                store && ((!entry && locals.closed && !|local_records|::writable_after_split(locals, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX && (locals.slots[place_id - 1].record_element == 0 || locals.slots[place_id - 1].extent == 0 || locals.slots[place_id - 1].requirements.end != 0)) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 indexed -> {
                     let row: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);

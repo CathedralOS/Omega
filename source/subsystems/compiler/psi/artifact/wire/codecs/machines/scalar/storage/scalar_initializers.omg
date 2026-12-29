@@ -46,15 +46,18 @@ public machine read_initializers(
     let slot: u64 = |local_records|::member_start(locals, first);
     let outcome: bool8 = match {
         index > values.length || skipped > values.length - index -> false,
-        remaining == 0 -> skipped == values.length - index,
+        remaining == 0 ->
+            skipped == values.length - index || (operation.argument_count == 0 && skipped == 0 && values.length - index == 1 && slot < locals.member_count
+                && slot < locals.members.length && locals.members[slot].width == 0 && locals.members[slot].array_rank == 1 && locals.members[slot].array_dims[0] == 0),
         slot >= locals.member_count || slot >= locals.members.length -> false,
         _ -> {
             let member: |local_records|::Member = locals.members[slot];
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let tagged: bool8 = operation.kind != |structural|::OP_ESTABLISH_SCALAR_CASE;
+            let zero_array: bool8 = member.width == 0 && member.storage != 0 && !member.nested && member.array_rank == 1 && member.array_dims[0] == 0;
             match {
                 !field.ok || field.value == 0 || member.id != field.value || member.first != first -> false,
-                member.width == 0 || member.width > values.length - index - skipped -> false,
+                (member.width == 0 && !zero_array) || member.width > values.length - index - skipped -> false,
                 member.storage == 0 && !scalar_value(bytes, cursor_position, tagged, values, index) -> false,
                 member.storage != 0 && (!tagged || !aggregate(bytes, cursor_position, locals, records, record_rows, operation, member, offset, values, index)) ->
                     false,
@@ -141,6 +144,12 @@ public machine read_initializers(
                                     row
                                 )
                             },
+                            member.width == 0 && !home.explicit_elements && home.element.tag != 0 && home.extent == 0 ->
+                                (!|local_records|::has_open_views(locals) || !|local_records|::open_view_aliases(locals, place, true)) && |local_records|::pass_record(
+                                    locals,
+                                    place,
+                                    source.access
+                                ),
                             !home.explicit_elements && home.element.tag != 0 && home.extent == member.width -> {
                                 let row: |inputs|::Input = |inputs|::Input {
                                     place: place,

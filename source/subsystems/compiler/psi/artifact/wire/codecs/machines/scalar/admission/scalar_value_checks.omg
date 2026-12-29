@@ -268,7 +268,13 @@ machine indices(
                 ) && match call {
                     true ->
                         element.fixed_extent != 0 && element.measurement == 0 && at < operations.length && operations[at].id != 0 && !operations[at].invoke_no_normal
-                            && operations[at].external in |scalar|::ExternalCall::None && !reserved_obligation(body, operations, element.obligation),
+                            && operations[at].external in |scalar|::ExternalCall::None && !reserved_obligation(body, operations, element.obligation)
+                            && (element.outer_index == 0 || (element.outer_operand < arguments.length && arguments[element.outer_operand] == element.outer_index
+                            && element.outer_fixed_extent != 0 && element.outer_obligation != 0 && element.outer_obligation != element.obligation
+                            && !reserved_obligation(body, operations, element.outer_obligation) && |scalar|::same_type(
+                            visible_type(blocks, block_parameters, block, parameters, body, operations, at, element.outer_index),
+                            expected
+                        ))),
                     false ->
                         element.fixed_extent == 0 && |scalar|::same_type(
                             visible_type(blocks, block_parameters, block, parameters, body, operations, at, element.measurement),
