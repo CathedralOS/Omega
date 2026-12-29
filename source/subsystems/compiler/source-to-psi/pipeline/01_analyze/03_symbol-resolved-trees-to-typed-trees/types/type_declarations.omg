@@ -2968,6 +2968,81 @@ public machine bind_callable(
     };
 }
 
+public machine bind_const_callable(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    reference: |relocation|::PageHandle,
+    ty: u32,
+    binding_symbol: u32,
+    span: |relocation|::SyntaxSpan,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let reference_index: u64 = reference.arena_index as u64;
+    let destination: u64 = binding_symbol as u64;
+    match {
+        !|typed_syntax_side_table|::is_ok(typed) || |typed_syntax_side_table|::type_kind(@typed.pool, ty) != |typed_syntax_side_table|::TY_KIND_MACHINE -> {},
+        reference_index == 0u64 || reference_index > resolved.type_syms.length ->
+            |typed_syntax_side_table|::record_refusal(
+                typed,
+                |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                span.start as u64,
+                span.end as u64,
+                0u32,
+                ty
+            ),
+        _ -> {
+            let source_id: u64 = |resolved_syntax_side_table|::type_syms_get(resolved, reference_index - 1u64) as u64;
+            let source: u64 = source_id -| 1u64;
+            let parent: u32 = match source_id != 0u64 && source < resolved.symbol_parent.length {
+                true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, source),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let is_trait_requirement: bool8 = source_id != 0u64 && source_id <= 4294967295u64 && source < typed.sym_types.length && source < typed.callable_contracts.length
+                && source < typed.waiting.length && lookup_symbol_kind(resolved, source_id as u32) == |resolved_syntax_side_table|::KIND_STATE
+                && parent != |resolved_syntax_side_table|::SYMBOL_NONE && lookup_symbol_kind(resolved, parent) == |resolved_syntax_side_table|::KIND_TRAIT;
+            match is_trait_requirement {
+                true -> {
+                    let declared_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, source);
+                    match {
+                        declared_type != ty ->
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                span.start as u64,
+                                span.end as u64,
+                                0u32,
+                                ty
+                            ),
+                        destination == 0u64 -> {},
+                        _ -> {
+                            let slot: u64 = destination - 1u64;
+                            match slot < typed.callable_contracts.length && slot < typed.waiting.length {
+                                false ->
+                                    |typed_syntax_side_table|::record_refusal(
+                                        typed,
+                                        |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                        span.start as u64,
+                                        span.end as u64,
+                                        0u32,
+                                        ty
+                                    ),
+                                true -> {
+                                    let contract: |typed_syntax_side_table|::CallableContract = |typed_syntax_side_table|::callable_contracts_get(typed, source);
+                                    let waiting: |typed_syntax_side_table|::WaitingContract = |typed_syntax_side_table|::waiting_get(typed, source);
+                                    |typed_syntax_side_table|::callable_contracts_set(typed, slot, contract);
+                                    |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_CALLABLE_CONTRACTS, slot);
+                                    |typed_syntax_side_table|::waiting_set(typed, slot, waiting);
+                                    |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_WAITING, slot);
+                                }
+                            }
+                        }
+                    };
+                },
+                false -> bind_callable(resolved, reference, ty, binding_symbol, false, span, typed)
+            }
+        }
+    };
+}
+
 // For a one-index array alias, retain the closed addend at the alias
 // symbol while the declaring page is resident. Its expression handle
 // remains on the array type. Caller-local names never participate.
@@ -3561,12 +3636,11 @@ machine bind_const_parameters(
                             match binder != 0 && value_type != 0 {
                                 true -> {
                                     set_sym_type(typed, binder, value_type);
-                                    bind_callable(
+                                    bind_const_callable(
                                         resolved,
                                         type_reference,
                                         value_type,
                                         binder,
-                                        false,
                                         |declarations|::gen_types_get(@tables.generics, slot).name.source_span.span,
                                         typed
                                     );

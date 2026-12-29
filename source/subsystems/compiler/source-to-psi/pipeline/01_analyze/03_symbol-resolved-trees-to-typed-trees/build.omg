@@ -82,4 +82,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::RequirementBindingAndNanTests::run>();
     _ = builder.tests.group::<|type_tests|::ViewRecastTests::run>();
     _ = builder.tests.group::<|semantic_fixes|::SemanticFixesTests::run>();
+    _ = builder.tests.group::<|semantic_fixes|::ConstTraitRequirementTests::run>();
 }
