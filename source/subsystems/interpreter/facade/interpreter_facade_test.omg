@@ -1,1409 +1,634 @@
-use interpreter.omg as interp;
-use host_boundary.omg;
+use admission_and_funding.omg as admission;
 use components.omg;
-use admission_and_funding.omg as admit;
-use dispatch_and_frames.omg as disp;
+use dispatch_and_frames.omg as dispatch;
 use facade.omg;
-use memory_and_records.omg as memrec;
-use {interpreter_original_homes}/original_homes.omg;
-use {native_worker}/runtime/ipc_wire.omg as worker_wire;
-use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
-use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg;
-use {interpreter_embedding_instance_and_program}/program_execution.omg;
-use {interpreter_embedding_instance_and_program}/instance_errors.omg;
-use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
-use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
-use {interpreter_embedding_boundary_inputs}/reference_outputs_and_storage_buffers.omg as binputs_rosb;
-use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
-use {interpreter_embedding_boundary_values}/aggregate_plans.omg as bvalues_ap;
-use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as bvalues_mol;
-use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
-use {interpreter_embedding_boundary_effects}/boundary_results.omg;
-use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as beffects_cal;
+use host_boundary.omg;
+use interpreter.omg;
+use interpreter_facade_support_test.omg as support;
+use memory_and_records.omg as memory_records;
+use {interpreter_block_bindings}/block_cleanup.omg;
+use {interpreter_calls_and_components}/call_dispatch.omg;
+use {interpreter_embedding_boundary_effects}/crash_and_loans.omg;
 use {interpreter_embedding_boundary_effects}/original_storage.omg;
-use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
-use {interpreter_activation_funding}/activation_funding.omg as funding;
-use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
-use {interpreter_activation_funding}/step_control_and_spills.omg as funding_step;
-use {interpreter_execution_capabilities}/execution_capabilities.omg as caps;
-use {interpreter_host_filesystem}/model.omg as hfs_core;
-use {interpreter_host_imports}/hosted_entry_and_execution.omg as hhi_hee;
-use {interpreter_execution_capabilities}/execution_state_and_loop.omg;
-use {interpreter_vm_and_processor}/vm_dispatch.omg;
-use {interpreter_call_frames}/call_frames.omg as cframes;
-use {interpreter_call_frames}/owned_cleanup_and_opened_contracts.omg as ccleanup;
-use {interpreter_frame_and_cleanup}/scalar_spills.omg as fspills;
-use {interpreter_block_bindings}/arrival_memberships.omg;
-use {interpreter_block_bindings}/block_cleanup.omg as bbind_clean;
-use {interpreter_terminators}/return_completion.omg;
-use {interpreter_calls_and_components}/call_dispatch.omg as calls_disp;
-use {interpreter_calls_and_components}/boundary_completion.omg as calls_comp;
-use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
-use {interpreter_calls_and_components}/component_arguments.omg;
-use {interpreter_memory_extents}/extent.omg as mext;
+use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as processor_state;
+use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as access_views;
+use {interpreter_embedding_boundary_inputs}/reference_outputs_and_storage_buffers.omg as storage_buffers;
+use {interpreter_embedding_boundary_values}/aggregate_plans.omg as aggregates;
+use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as memory_layouts;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as declarations;
+use {interpreter_embedding_instance_and_program}/instance_errors.omg;
+use {interpreter_host_filesystem}/model.omg as host_filesystem_model;
+use {interpreter_host_imports}/hosted_entry_and_execution.omg as hosted_entry;
+use {interpreter_memory_primitives}/storage/guest_memory.omg;
 use {interpreter_memory_primitives}/storage/storage_access.omg;
-use {interpreter_memory_primitives}/storage/guest_memory.omg as mprim_gm;
-use {interpreter_memory_providers}/lifecycle/entry_supply.omg as mprov_supply;
-use {interpreter_memory_providers}/backing/value_image_codec.omg as mprov_vi;
-use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
-use {interpreter_memory_references}/views/origin_backings.omg as mref_ob;
-use {interpreter_memory_references}/placed/placed.omg as mref_placed;
-use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
-use {interpreter_memory_storage}/arena/resident_custody.omg;
-use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
-use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
-use {interpreter_structural_copy_observe}/leaf_copy.omg as scopy_leaf;
-use {interpreter_structural_establish_mutate}/structural_establishment.omg as sestab;
-use {interpreter_structural_establish_mutate}/field_mutations.omg as smut_field;
-use {interpreter_structural_establish_mutate}/store_validation.omg as smut_store;
+use {interpreter_memory_providers}/backing/value_image_codec.omg;
+use {interpreter_memory_providers}/lifecycle/entry_supply.omg;
+use {interpreter_memory_references}/placed/placed.omg;
+use {interpreter_memory_references}/views/aggregate_views.omg;
+use {interpreter_memory_references}/views/origin_backings.omg;
+use {interpreter_original_homes}/original_homes.omg;
+use {interpreter_structural_copy_observe}/leaf_copy.omg;
+use {interpreter_structural_establish_mutate}/field_mutations.omg;
+use {interpreter_vm_and_processor}/vm_dispatch.omg;
+use {native_worker}/runtime/ipc_wire.omg;
 
 public trait InterpreterFacadeTests {
     machine run()
         crashes? Trap;
 }
 
-machine assert_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    transition condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    }
-}
-
-machine valid_instance_admission_request(
-) -> |admit|::InstanceAdmissionRequest {
-    |admit|::InstanceAdmissionRequest {
-        entry_input: |prog_facade|::EntryResolutionInput {
-            has_installation: true,
-            installation_identity_matches: true,
-            has_folded_constant_target: false,
-            folded_constant_target_id: 0u64,
-            installation_folded_target_matches: true,
-            has_target_machines: false,
-            target_machines_target_id: 0u64,
-            has_installation_entry: true,
-            installation_entry_machine: 10u64,
-            has_module_entry: true,
-            module_entry_machine: 10u64,
-            target_context_resolved: true,
-            target_context_missing_machine: false,
-            resolved_machine_id: 10u64,
-            resolved_machine_exists: true
-        },
-        supply_check: |program_execution|::RuntimeSupplyRequestCheck {
-            has_installation: true,
-            installation_identity_matches: true,
-            has_target_machines: false,
-            target_machines_identity_matches: true,
-            has_x86_flags: false,
-            target_accepts_x86_64: true,
-            has_memory_ordering: false,
-            target_accepts_memory_ordering: true,
-            has_native_code_layouts: false,
-            layouts_accept_program_and_target: true,
-            all_layout_machines_exist: true
-        },
-        layout_input: |prog_facade|::LayoutSelectionValidationInput {
-            has_target_layouts: true,
-            layouts_semantic_matches: true,
-            has_target_machines: true,
-            machines_semantic_matches: true,
-            machines_target_matches_layouts: true,
-            has_target_layout_application: false,
-            first_missing_application_id: 0u64,
-            has_targeted_access_lifecycle_plan: false
-        },
-        import_binding: |declarations_and_instance|::InstanceImportBindingCheck {
-            instance_closed_or_discarded: false,
-            declaration_exists: true,
-            declaration_is_external_completion: false,
-            supply_is_component_or_deferred: false,
-            slot_is_required_import: true,
-            supply_is_checked_provider: false,
-            slot_already_bound: false,
-            signature_matches: true,
-            adapter_serves_contained: true,
-            program_is_contained: false
-        },
-        active_invocations: 0u64,
-        instance_error_kind: |instance_errors|::INST_ERR_EXECUTION,
-        has_exhaustion_chain: false,
-        exhaustion_chain_node: |instance_errors|::ExecutionErrorChainNode {
-            node_kind: |instance_errors|::CHAIN_EXECUTION_SITE,
-            has_exhaustion: false,
-            exhaustion_code: 0u32,
-            has_next: false,
-            next_index: 0u64
-        }
-    }
-}
-
-machine valid_activation_funding_request(
-) -> |admit|::ActivationFundingRequest {
-    |admit|::ActivationFundingRequest {
-        storage_mode: |funding|::STORAGE_FIXED,
-        root_machine_id: 10u64,
-        backing_bytes: 256u64,
-        backing_alignment: 8u64,
-        entry_scalar_bits: 64u64,
-        frame_may_suspend: false,
-        frame_resident_size: 32u64,
-        step_activation: |funding_driver|::StepActivationInput {
-            argument_count: 1u64,
-            parked_control_state: |funding_driver|::DRIVER_STEP_RUNNING,
-            shape_has_rejected_case: false,
-            shape_has_execution_carrier: false,
-            execution_backing_supported: true,
-            resumed_operation_position: 0u64,
-            answered_operation_matches: true
-        },
-        suspension_identity: 101u64,
-        publication_slot_identity: 202u64,
-        reply_type_identity: 303u64,
-        spill_scalar_kind: |funding_step|::SPILL_SCALAR_UNSIGNED_INT,
-        spill_bit_width: 32u64,
-        spill_raw_bits: 987654u64
-    }
-}
-
-machine valid_capability_request(
-) -> |admit|::ExecutionCapabilityRequest {
-    |admit|::ExecutionCapabilityRequest {
-        operation_kind: |caps|::OP_KIND_SYSTEM_REG_WRITE,
-        installed_capabilities: |caps|::InstalledCapabilityFlags {
-            has_native_code_layout_for_machine: true,
-            has_x86_flags: true,
-            memory_ordering_supports_fence: true,
-            processor_supports_system_read: true,
-            processor_supports_system_write: true,
-            processor_supports_interrupt_control: true,
-            processor_supports_msrs: true,
-            processor_supports_port_read: true,
-            processor_supports_descriptor_tables: true,
-            processor_supports_cr4_read: true
-        },
-        interpreter_owns_execution: true,
-        completion_is_external: false,
-        supply_kind: |caps|::SUPPLY_CHECKED_PROVIDER,
-        service_reach_installation_bound: true,
-        program_has_provider: true,
-        step_precheck: |execution_state_and_loop|::OperationStepPrecheck {
-            has_pending_component: false,
-            has_pending_effect: false,
-            has_pending_reply: false,
-            pending_reply_site_matches: false,
-            meter_charge_succeeded: true,
-            has_compiled_operation: true,
-            has_call_observations: false,
-            has_awaiting_effect: false,
-            has_owned_step: false
-        },
-        has_sticky_failure: false,
-        has_external_completion: false,
-        has_result: false,
-        has_crash: false,
-        unbound_external_demands: 0u64,
-        rflags_image: |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
-        environment_target: |beffects_proc|::TARGET_X86_64,
-        register_target: |beffects_proc|::TARGET_X86_64,
-        is_rflags_register: false
-    }
-}
-
-machine valid_boundary_marshaling_request(
-) -> |admit|::BoundaryMarshalingRequest {
-    |admit|::BoundaryMarshalingRequest {
-        adapter: |bvalues_adapt|::ImportAdapterDescriptor {
-            completion_kind: |bvalues_adapt|::COMPLETION_NORMAL_RETURN,
-            structural_parameter_count: 0u64,
-            result_kind: |bvalues_adapt|::IMPORT_RESULT_SCALAR,
-            result_scalar_carrier: 7u32,
-            serves_contained: true
-        },
-        expected_scalar_carrier: 7u32,
-        actual_scalar_carrier: 7u32,
-        access_view_row: |binputs_views|::AccessViewEstablishmentRow {
-            input_key: 42u64,
-            access: |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
-            view_place: |binputs_views|::PathSliceRange {
-                opaque_identity: 10u64,
-                segment_start_index: 0u64,
-                segment_length: 1u64
-            },
-            referent_place: |binputs_views|::PathSliceRange {
-                opaque_identity: 20u64,
-                segment_start_index: 2u64,
-                segment_length: 1u64
-            },
-            metadata_fingerprint: 1u64
-        },
-        expected_access_view_key: 42u64,
-        byte_view_capture: |binputs_bytes|::ByteViewCaptureSpec {
-            parameter_type_matches_referent: true,
-            declared_access: |binputs_bytes|::BUFFER_ACCESS_SHARED_BORROW,
-            source_access: |binputs_bytes|::BUFFER_ACCESS_SHARED_BORROW,
-            parameter_projected_qualifications_empty: true,
-            parameter_qualifications_empty: true,
-            referent_qualifications_empty: true,
-            referent_projected_qualifications_empty: true
-        },
-        original_byte_head: 11u8,
-        current_byte_head: 11u8,
-        scalar_param_tag: 7u64,
-        scalar_argument: |beffects_pred|::ScalarArgumentSummary {
-            value_kind: |beffects_pred|::SCALAR_VALUE_INTEGER,
-            type_tag: 7u64,
-            raw_bits: 55u64,
-            literal_valid: true
-        },
-        crash_request: |boundary_results|::BoundaryCrashAdmissionRequest {
-            effect_is_boundary_call: true,
-            program_matches: true,
-            machine_matches: true,
-            block_matches: true,
-            boundary_matches: true,
-            scalar_arguments_valid: true,
-            crash_outcome_permitted: true
-        },
-        backing_identity: 800u64,
-        retained_payload_bytes: 64u64,
-        entry_value_id: 9u32,
-        entry_carrier_tag: 7u32,
-        observed_value_word: 12345u64
-    }
-}
-
-machine valid_vm_dispatch_request(
-) -> |disp|::VmScalarDispatchRequest {
-    |disp|::VmScalarDispatchRequest {
-        registered_machine_id: 1u64,
-        lookup_machine_id: 1u64,
-        left_operand: 19u64,
-        right_operand: 23u64,
-        binop_kind: |vm_dispatch|::BINOP_EXACT_ADD,
-        has_arithmetic_obligation: true,
-        cmp_kind: |vm_dispatch|::CMP_LT,
-        has_live_frontier_or_claims: false,
-        supports_interrupt_control: true,
-        enable_interrupts: true,
-        cr0_value: 33u64
-    }
-}
-
-machine valid_call_frame_request(
-) -> |disp|::CallFrameLifecycleRequest {
-    |disp|::CallFrameLifecycleRequest {
-        push_count: 3u64,
-        pop_after_push: true,
-        caller_tag: 700u64,
-        cleanup_place_id: 5u64,
-        arg_binding: |cframes|::CallArgBinding {
-            source_place: 12u64,
-            arg_access: |cframes|::ACCESS_OWNED,
-            param_multiplicity: |cframes|::MULT_AFFINE,
-            path_empty: true,
-            source_live: true
-        },
-        result_type: 99u64,
-        callee_type: 99u64,
-        result_multiplicity: |cframes|::MULT_AFFINE,
-        callee_multiplicity: |cframes|::MULT_AFFINE,
-        dest_occupied: false,
-        cleanup_target: |ccleanup|::OwnedCleanupTargetCheck {
-            selection_cleanup_machine_id: 50u64,
-            invocation_cleanup_machine_id: 50u64,
-            selection_declaration_identity: 88u64,
-            declaration_identity: 88u64,
-            declaration_type_id: 99u64,
-            target_scalar_parameter_count: 0u64,
-            target_structural_parameter_count: 1u64,
-            target_parameter_position: 0u64,
-            target_parameter_type_id: 99u64,
-            has_nominal_cleanup_selection: true,
-            subject_access: |ccleanup|::ACCESS_OWNED,
-            declaration_multiplicity: |ccleanup|::MULT_AFFINE,
-            target_result_is_unit: true,
-            target_parameter_access: |ccleanup|::ACCESS_OWNED,
-            target_parameter_multiplicity: |ccleanup|::MULT_AFFINE
-        },
-        spill_kind: |fspills|::SPILL_UINT,
-        spill_width_bits: 32u64,
-        spill_raw_bits: 4096u64
-    }
-}
-
-machine valid_block_terminator_request(
-) -> |disp|::BlockAndTerminatorRequest {
-    let empty_frontier: |bbind_clean|::FrontierEntry = |bbind_clean|::FrontierEntry { place: 0u64, path_len: 0u64 };
-    let empty_claim: |bbind_clean|::ClaimEntry = |bbind_clean|::ClaimEntry {
-        claim_id: 0u64,
-        place: 0u64,
-        path_tag: 0u64,
-        multiplicity: 0u64,
-        kept: false
-    };
-    |disp|::BlockAndTerminatorRequest {
-        source_access: |arrival_memberships|::ACCESS_OWNED,
-        source_multiplicity: |arrival_memberships|::MULT_UNRESTRICTED,
-        requested_access: |arrival_memberships|::ACCESS_SHARED,
-        has_frontier_at_place: false,
-        carrier_access_valid: true,
-        carrier_access: |arrival_memberships|::ACCESS_OWNED,
-        value_membership_mask: 3u64,
-        param_membership_mask: 3u64,
-        exit_kind: |bbind_clean|::EXIT_RETURN,
-        returned_place: 10u64,
-        frontier_len: 0u64,
-        frontier_entries: [
-            empty_frontier,
-            empty_frontier,
-            empty_frontier,
-            empty_frontier,
-            empty_frontier,
-            empty_frontier,
-            empty_frontier,
-            empty_frontier
-        ],
-        claim_len: 0u64,
-        claim_entries: [
-            empty_claim,
-            empty_claim,
-            empty_claim,
-            empty_claim,
-            empty_claim,
-            empty_claim,
-            empty_claim,
-            empty_claim
-        ],
-        caller_kind: |return_completion|::CALLER_STRUCTURAL,
-        returned_kind: |return_completion|::RET_VAL_STRUCTURAL,
-        live_affine_count: 0u64,
-        live_claims_count: 0u64,
-        concrete_type: 77u64,
-        public_owner_type: 77u64,
-        dest_already_occupied: false,
-        linear_place_id: 10u64,
-        structural_place_id: 20u64
-    }
-}
-
-machine expected_layout(
-) -> |original_homes|::OriginalHomeLayout {
-    |original_homes|::OriginalHomeLayout { structural_type_id: 4u64, extent: 128u64, alignment: 8u64 }
-}
-
-machine retained_home(
-) -> |original_homes|::OriginalHomeEntry {
-    |original_homes|::OriginalHomeEntry {
-        binding: |original_homes|::OriginalHomeRequest {
-            artifact_identity: 7777u64,
-            namespace_id: 1u64,
-            allocation_id: 2u64,
-            layout: expected_layout()
-        },
-        home_id: 19u64
-    }
-}
-
-machine valid_extent_and_home_request(
-) -> |memrec|::MemoryExtentAndHomeRequest {
-    mutable ram_ref: |mref_placed|::AccessReference = |mref_placed|::empty_access_reference();
-    ram_ref.carrier = 10u64;
-    ram_ref.byte_offset = 0u64;
-    ram_ref.source_byte_length = 32u64;
-    ram_ref.home_machine_id = 1u64;
-    ram_ref.home_place_id = 7u64;
-    ram_ref.allocation_identity = 42u64;
-    ram_ref.storage_kind = |mref_placed|::ACCESS_STORAGE_RAM;
-    ram_ref.ram_home_kind = |mref_placed|::RAM_HOME_FRAME;
-
-    mutable ram_slot: |mref_placed|::AccessViewPlanSlot = |mref_placed|::empty_plan_slot();
-    ram_slot.carrier = 10u64;
-    ram_slot.field_byte_offset = 8u64;
-    ram_slot.expected_width_bits = 64u16;
-    ram_slot.accessor_kind = |mref_placed|::ACCESSOR_READ;
-
-    |memrec|::MemoryExtentAndHomeRequest {
-        root_base: 4096u64,
-        root_length: 256u64,
-        split_offset: 128u64,
-        loan_offset: 16u64,
-        loan_length: 32u64,
-        loan_polarity: |mext|::POLARITY_SHARED,
-        claim_bound: 64u64,
-        claim_alignment: 8u64,
-        claim_committed: 32u64,
-        mapping_established: true,
-        native_fd: 5i32,
-        translate_guest_fd: 3i32,
-        home_root: |original_storage|::TerminalOriginalStorageRoot {
-            artifact_identity: 7777u64,
-            namespace_id: 1u64,
-            allocation_id: 2u64
-        },
-        home_layout: expected_layout(),
-        ram_reference: ram_ref,
-        ram_slot: ram_slot,
-        ram_accessor_kind: |mref_placed|::ACCESSOR_READ,
-        ram_offset: 8u64,
-        ram_width_bits: 64u16,
-        backing: |mref_placed|::AccessBacking::Frame {
-            depth: 0u64,
-            machine_id: 1u64,
-            place_id: 7u64,
-            allocation_identity: 42u64
-        }
-    }
-}
-
-machine valid_memory_custody_request(
-) -> |memrec|::MemoryCustodyAndSlotsRequest {
-    |memrec|::MemoryCustodyAndSlotsRequest {
-        scalar_param_type: 1u32,
-        scalar_arg_type: 1u32,
-        scalar_arg_value: 777u64,
-        slot_index: 2u64,
-        slot_cell_limit: 8u64,
-        first_loan: |mstor_scalar|::ScalarLoanAccess {
-            borrow: |mstor_scalar|::ACCESS_SHARED,
-            has_atomic: false,
-            atomic_carrier: 0u64,
-            has_bounds: false,
-            min_val: 0u64,
-            max_val: 0u64
-        },
-        second_loan: |mstor_scalar|::ScalarLoanAccess {
-            borrow: |mstor_scalar|::ACCESS_SHARED,
-            has_atomic: false,
-            atomic_carrier: 0u64,
-            has_bounds: false,
-            min_val: 0u64,
-            max_val: 0u64
-        },
-        host_identity: 105u64,
-        resident_transfer: |resident_custody|::ResidentTransferInput {
-            accessor_kind: |resident_custody|::ACCESSOR_KIND_READ,
-            argument_count: 1u64,
-            second_argument_access: |resident_custody|::CUSTODY_ACCESS_OWNED,
-            projection_is_active: true,
-            selected_type_matches_value_type: true,
-            declaration_is_copyable: true,
-            expected_claim_count: 0u64,
-            field_is_vacant: false,
-            store_value_discardable: true,
-            operation_result_kind: |resident_custody|::RESIDENT_RESULT_STRUCTURAL,
-            has_decoded_value: true,
-            result_place_in_use: false,
-            result_type_matches: true,
-            decoded_type_matches: true,
-            result_multiplicity_matches: true,
-            result_establishments_empty: true,
-            result_qualifications_covered: true
-        }
-    }
-}
-
-machine valid_record_construction_request(
-) -> |memrec|::RecordConstructionRequest {
-    |memrec|::RecordConstructionRequest {
-        source_access: |rcons_stage|::ACCESS_OWNED,
-        has_live_loan: false,
-        multiplicity: |rcons_stage|::MULT_UNRESTRICTED,
-        has_claims: false,
-        source_place: 1u64,
-        dest_occupied: false,
-        expected_field_type: 11u64,
-        actual_field_type: 11u64,
-        array_declared_length: 1u64,
-        array_element_type: 11u64,
-        byte_field_bit_width: 32u64,
-        byte_field_offset: 0u64,
-        byte_layout_size: 8u64,
-        byte_field_input: |rbytes_field|::ByteFieldCheckInput {
-            carrier_kind: |rbytes_field|::CARRIER_NONE,
-            carrier_capacity: 0u64,
-            field_predicates: 0u64,
-            arg_access: |rbytes_field|::ACCESS_OWNED,
-            arg_path_len: 0u64,
-            child_path_len: 0u64,
-            binding_kind: |rbytes_field|::BINDING_IMMUTABLE,
-            actual_predicates: 0u64,
-            byte_length: 0u64,
-            is_access_child: false,
-            child_has_projected_quals: false,
-            actual_shape_matches: true,
-            snapshot_holds_quals: true,
-            snapshot_holds_field_preds: true,
-            has_live_affine_discard: false,
-            descriptor_transfer_matches: true,
-            mutable_referent_valid: true,
-            operand_staged_affine: false
-        },
-        leaf_ordinal: 5u64
-    }
-}
-
-machine valid_structural_storage_request(
-) -> |memrec|::StructuralStorageAndMutateRequest {
-    |memrec|::StructuralStorageAndMutateRequest {
-        establish_place: 0u64,
-        establish_multiplicity: |sestab|::MULT_AFFINE,
-        second_establish_same_place: false,
-        lent_host_identity: 90u64,
-        mutated_identity: 91u64,
-        byte_record_byte_0: 52u64,
-        byte_record_byte_1: 18u64,
-        byte_record_max_value: 65535u64,
-        leaf_copy_is_case: false,
-        leaf_copy_multiplicity: |scopy_leaf|::MULT_UNRESTRICTED,
-        byte_read_index: 1u64,
-        byte_read_length: 2u64,
-        scalar_store_check: |smut_store|::ScalarFieldStoreCheck {
-            member_is_erased: false,
-            has_package_stored_field_type: false,
-            member_is_callable_scalar: false,
-            source_is_callable_scalar: false,
-            callable_selected_and_admitted: false,
-            scalar_types_equal: true,
-            callable_structurally_widens: false,
-            scalar_belongs_to_type: true
-        },
-        move_source_access: |smut_field|::ACCESS_OWNED,
-        move_dest_in_use: false
-    }
-}
-
-machine fill_component_arguments(
-    parameters: @mutable [|component_arguments|::ComponentParameterSpec],
-    arguments: @mutable [|component_arguments|::ComponentArgumentInput],
-    index: u64
-)
-    requires index <= arguments.length
-    requires parameters.length == arguments.length
-    requires arguments.length == 9u64
-    terminates by arguments.length - index
-{
-    match index < arguments.length {
-        false -> {},
-        true -> {
-            mutable parameter: |component_arguments|::ComponentParameterSpec;
-            parameter.place_id = index + 1u64;
-            parameter.structural_type_id = 1u64;
-            parameter.identity_hash = 7u64;
-            parameter.no_code_affine_cleanup = true;
-            parameter.access = |component_arguments|::ACCESS_SHARED_BORROW;
-            parameters[index] = parameter;
-            mutable argument: |component_arguments|::ComponentArgumentInput;
-            argument.place_id = index + 11u64;
-            argument.access = parameter.access;
-            argument.is_empty_record = true;
-            arguments[index] = argument;
-            fill_component_arguments(parameters, arguments, index + 1u64)
-        }
-    };
-}
-
-machine stage_component_arguments(
-    invalid_last: bool8
-) -> |component_arguments|::PreparedComponentArguments {
-    mutable parameters: [|component_arguments|::ComponentParameterSpec; 9];
-    mutable arguments: [|component_arguments|::ComponentArgumentInput; 9];
-    fill_component_arguments(@mutable parameters[..], @mutable arguments[..], 0u64);
-    arguments[8u64].has_materialized_carrier = invalid_last;
-    mutable claims: [|component_arguments|::EntryClaimRecord; 1];
-    mutable receipts: [|component_arguments|::CompletionReceiptRecord; 1];
-    mutable live: [|component_arguments|::LiveClaimRecord; 1];
-    mutable maps: [|component_arguments|::QualificationMembershipMap; 1];
-    mutable none: [u64; 1];
-    mutable prepared: [|component_arguments|::PreparedComponentArgument; 9];
-    mutable qualifications: [u64; 1];
-    mutable bytes: [|component_arguments|::ComponentByteInputRecord; 1];
-    mutable opaque: [u64; 1];
-    mutable scalar: [u64; 1];
-    mutable empty: [u64; 9];
-    mutable contents: [u64; 1];
-    mutable mutations: [u64; 1];
-    mutable remaining: [u64; 1];
-    |component_arguments|::prepare_component_arguments(
-        @parameters[..],
-        @parameters[..],
-        @parameters[..],
-        @arguments[..],
-        @none[..0u64],
-        0u64,
-        @claims[..0u64],
-        @receipts[..0u64],
-        @live[..0u64],
-        @maps[..0u64],
-        @none[..0u64],
-        @mutable prepared[..],
-        @mutable qualifications[..0u64],
-        @mutable bytes[..0u64],
-        @mutable opaque[..0u64],
-        @mutable scalar[..0u64],
-        @mutable empty[..],
-        @mutable contents[..0u64],
-        @mutable mutations[..0u64],
-        @mutable remaining[..0u64]
-    )
-}
-
-machine valid_call_and_component_request(
-) -> |disp|::CallAndComponentDispatchRequest {
-    |disp|::CallAndComponentDispatchRequest {
-        call_role: |calls_disp|::ROLE_SCALAR,
-        operation_result_role: |calls_disp|::ROLE_SCALAR,
-        wait_ready: true,
-        wait_computed: true,
-        has_suspension_crossing: false,
-        completion_input: |calls_comp|::BoundaryCompletionInput {
-            returned_kind: |calls_comp|::RETURNED_EFFECT_NORMAL,
-            is_provider_reference: false,
-            has_invocation_owned_region: false,
-            has_capture_candidate: false,
-            reference_result_expected: false
-        },
-        component_result: |comp_disp|::ComponentResultInput {
-            provider_matches: true,
-            candidate_matches: true,
-            same_instance_namespace: false,
-            type_and_identity_match: true,
-            owns_linear_claim: false,
-            receiver_is_linear: false,
-            provider_owns_linear: false,
-            both_no_code_affine_cleanup: true,
-            result_place_occupied: false,
-            result_place_claimed: false,
-            result_place_in_affine_frontier: false,
-            returned_claim_count: 0u64,
-            returned_claim_is_whole: false,
-            returned_claim_matches_value: false,
-            op_result_claim_count: 0u64,
-            op_result_claim_is_whole: false
-        },
-        prepared_arguments: stage_component_arguments(false)
-    }
-}
-
-machine valid_component_return_check(
-) -> |declarations_and_instance|::ComponentReturnCheckInput {
-    |declarations_and_instance|::ComponentReturnCheckInput {
-        instance_closed: false,
-        instance_invoked: true,
-        provider_matches: true,
-        entry_matches: true,
-        call_stack_empty: true,
-        live_claims_empty: true,
-        affine_frontier_empty: true,
-        has_normal_result: true,
-        result_kind: |declarations_and_instance|::RETURN_KIND_UNIT_OR_SCALAR,
-        all_qualifications_admitted: true,
-        projected_qualifications_empty: true,
-        result_path_empty: true,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        returned_claim_count: 0u64,
-        returned_claim_matches_whole_root: false,
-        result_has_reference_sources: false,
-        has_matching_host_atom: false,
-        has_exposure_namespace: true
-    }
-}
-
 public machine test_interpreter_start_artifact_and_work_bounded_stepping()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(9001u64, 10u64, 2u64, 1u64, 12u64);
-    let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
+    let produced: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(9001u64, 10u64, 2u64, 1u64, 12u64);
+    let reopened: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_reopened_from_bytes(produced);
 
     // Unauthorized/reopened bytes are refused by start_artifact.
-    let refused_unauth: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@reopened, 2u64, 1u64, 100u64);
-    assert_true(refused_unauth.status == |interp|::STATUS_ABORTED && refused_unauth.artifact_error == |interp|::ARTIFACT_ERR_UNAUTHORIZED);
+    let refused_unauthorized: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@reopened, 2u64, 1u64, 100u64);
+    |support|::expect(refused_unauthorized.status == |interpreter|::STATUS_ABORTED && refused_unauthorized.artifact_error == |interpreter|::ARTIFACT_ERR_UNAUTHORIZED);
 
     // Arity mismatches rejected before execution starts.
-    let bad_scalar: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 1u64, 1u64, 100u64);
-    assert_true(bad_scalar.artifact_error == |interp|::ARTIFACT_ERR_SCALAR_ARITY);
-    let bad_struct: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 0u64, 100u64);
-    assert_true(bad_struct.artifact_error == |interp|::ARTIFACT_ERR_STRUCTURAL_ARITY);
+    let bad_scalar: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@produced, 1u64, 1u64, 100u64);
+    |support|::expect(bad_scalar.artifact_error == |interpreter|::ARTIFACT_ERR_SCALAR_ARITY);
+    let bad_structural: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@produced, 2u64, 0u64, 100u64);
+    |support|::expect(bad_structural.artifact_error == |interpreter|::ARTIFACT_ERR_STRUCTURAL_ARITY);
 
     // Work-bounded sliced stepping completes cleanly.
-    mutable session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 20u64);
-    assert_true(session.status == |interp|::STATUS_RUNNING);
+    mutable session: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 20u64);
+    |support|::expect(session.status == |interpreter|::STATUS_RUNNING);
 
-    let zero_quantum: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 0u64);
-    assert_true(zero_quantum.error_code == |interp|::ARTIFACT_ERR_INVALID_QUANTUM);
+    let zero_quantum: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable session, 0u64);
+    |support|::expect(zero_quantum.error_code == |interpreter|::ARTIFACT_ERR_INVALID_QUANTUM);
 
-    let slice1: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 5u64);
-    assert_true(slice1.status == |interp|::STATUS_RUNNING && slice1.steps_consumed == 5u64 && slice1.total_steps_executed == 5u64);
+    let first_slice: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable session, 5u64);
+    |support|::expect(first_slice.status == |interpreter|::STATUS_RUNNING && first_slice.steps_consumed == 5u64 && first_slice.total_steps_executed == 5u64);
 
-    let slice2: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable session, 10u64);
-    assert_true(slice2.status == |interp|::STATUS_COMPLETED && slice2.steps_consumed == 7u64 && slice2.total_steps_executed == 12u64);
+    let second_slice: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable session, 10u64);
+    |support|::expect(second_slice.status == |interpreter|::STATUS_COMPLETED && second_slice.steps_consumed == 7u64 && second_slice.total_steps_executed == 12u64);
 
     // Work budget exhaustion halts before completion.
-    mutable tight_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 4u64);
-    let exhausted: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable tight_session, 10u64);
-    assert_true(exhausted.status == |interp|::STATUS_WORK_EXHAUSTED && exhausted.total_steps_executed == 4u64);
+    mutable tight_session: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@produced, 2u64, 1u64, 4u64);
+    let exhausted: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable tight_session, 10u64);
+    |support|::expect(exhausted.status == |interpreter|::STATUS_WORK_EXHAUSTED && exhausted.total_steps_executed == 4u64);
 
     // Effect suspension and crash site observation.
-    mutable effect_artifact: |interp|::CanonicalTerminalArtifactView = produced;
+    mutable effect_artifact: |interpreter|::CanonicalTerminalArtifactView = produced;
     effect_artifact.has_effect_request = true;
     effect_artifact.requests_effect_at_step = 3u64;
-    mutable effect_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@effect_artifact, 2u64, 1u64, 20u64);
-    let wait_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable effect_session, 10u64);
-    assert_true(wait_outcome.status == |interp|::STATUS_AWAITING_EFFECT && wait_outcome.total_steps_executed == 3u64 && effect_session.suspended_effect_count == 1u64);
+    mutable effect_session: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@effect_artifact, 2u64, 1u64, 20u64);
+    let wait_outcome: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable effect_session, 10u64);
+    |support|::expect(wait_outcome.status == |interpreter|::STATUS_AWAITING_EFFECT && wait_outcome.total_steps_executed == 3u64 && effect_session.suspended_effect_count == 1u64);
 
-    mutable crash_artifact: |interp|::CanonicalTerminalArtifactView = produced;
+    mutable crash_artifact: |interpreter|::CanonicalTerminalArtifactView = produced;
     crash_artifact.has_crash_site = true;
     crash_artifact.crashes_at_step = 6u64;
-    mutable crash_session: |interp|::TerminalExecutionSession = |interp|::terminal_execution_start_artifact(@crash_artifact, 2u64, 1u64, 20u64);
-    let crash_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(@mutable crash_session, 10u64);
-    assert_true(crash_outcome.status == |interp|::STATUS_CRASHED && crash_outcome.total_steps_executed == 6u64);
+    mutable crash_session: |interpreter|::TerminalExecutionSession = |interpreter|::terminal_execution_start_artifact(@crash_artifact, 2u64, 1u64, 20u64);
+    let crash_outcome: |interpreter|::TerminalExecutionStepOutcome = |interpreter|::terminal_execution_step_quantum(@mutable crash_session, 10u64);
+    |support|::expect(crash_outcome.status == |interpreter|::STATUS_CRASHED && crash_outcome.total_steps_executed == 6u64);
 }
 
 public machine test_runtime_borrows_the_produced_terminal_storage()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(4242u64, 1u64, 0u64, 0u64, 15u64);
-    let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
+    let produced: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(4242u64, 1u64, 0u64, 0u64, 15u64);
+    let reopened: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_reopened_from_bytes(produced);
 
     let reopened_request: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(reopened);
-    let refused: |host_boundary|::HostedTerminalProgram = |host_boundary|::hosted_terminal_program_prepare(@reopened_request);
-    assert_true(refused.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+    |support|::assert_prepare_error(@reopened_request, |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
 
     let produced_request: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(produced);
     let prepared: |host_boundary|::HostedTerminalProgram = |host_boundary|::hosted_terminal_program_prepare(@produced_request);
-    assert_true(prepared.error_code == |host_boundary|::RUNTIME_ERR_OK);
-    assert_true(prepared.program.terminal_psi_identity == produced.artifact_identity);
-    assert_true(prepared.effective_timeout_ms == |host_boundary|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
+    |support|::expect(prepared.error_code == |host_boundary|::RUNTIME_ERR_OK);
+    |support|::expect(prepared.program.terminal_psi_identity == produced.artifact_identity);
+    |support|::expect(prepared.effective_timeout_ms == |host_boundary|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
 
     mutable bad_timeout_request: |host_boundary|::TerminalRuntimeRequest = produced_request;
     bad_timeout_request.timeout_ms = |host_boundary|::RUNTIME_PROGRAM_TIMEOUT_MS_LIMIT + 1u64;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@bad_timeout_request).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@bad_timeout_request, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
-    let full_obs: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute(@produced_request);
-    assert_true(full_obs.error_code == |host_boundary|::RUNTIME_ERR_OK && full_obs.execution_status == |interp|::STATUS_COMPLETED && full_obs.steps_executed == 15u64
-        && !full_obs.streamed_output);
+    let full_observation: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute(@produced_request);
+    |support|::expect(full_observation.error_code == |host_boundary|::RUNTIME_ERR_OK && full_observation.execution_status == |interpreter|::STATUS_COMPLETED
+        && full_observation.steps_executed == 15u64 && !full_observation.streamed_output);
 
-    let sliced_obs: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_sliced(@produced_request, 5u64);
-    assert_true(sliced_obs.error_code == |host_boundary|::RUNTIME_ERR_OK && sliced_obs.execution_status == |interp|::STATUS_COMPLETED && sliced_obs.quantum_slices_run == 3u64);
+    let sliced_observation: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_sliced(@produced_request, 5u64);
+    |support|::expect(sliced_observation.error_code == |host_boundary|::RUNTIME_ERR_OK && sliced_observation.execution_status == |interpreter|::STATUS_COMPLETED
+        && sliced_observation.quantum_slices_run == 3u64);
 
-    let streaming_obs: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_streaming(@produced_request);
-    assert_true(streaming_obs.error_code == |host_boundary|::RUNTIME_ERR_OK && streaming_obs.execution_status == |interp|::STATUS_COMPLETED && streaming_obs.streamed_output);
+    let streaming_observation: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_streaming(@produced_request);
+    |support|::expect(streaming_observation.error_code == |host_boundary|::RUNTIME_ERR_OK && streaming_observation.execution_status == |interpreter|::STATUS_COMPLETED
+        && streaming_observation.streamed_output);
 
-    let bad_quantum_obs: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_sliced(@produced_request, 0u64);
-    assert_true(bad_quantum_obs.error_code == |host_boundary|::RUNTIME_ERR_INVALID_QUANTUM);
+    let bad_quantum_observation: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute_sliced(@produced_request, 0u64);
+    |support|::expect(bad_quantum_observation.error_code == |host_boundary|::RUNTIME_ERR_INVALID_QUANTUM);
 }
 
 public machine test_component_preparation_companions_and_transitive_children()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let root_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(100u64, 1u64, 0u64, 0u64, 5u64);
-    let child_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(200u64, 2u64, 0u64, 0u64, 3u64);
+    let root_artifact: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(100u64, 1u64, 0u64, 0u64, 5u64);
+    let child_artifact: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(200u64, 2u64, 0u64, 0u64, 3u64);
 
-    mutable child_comp: |components|::RuntimeComponentRecord;
-    child_comp.component_id = 20u64;
-    child_comp.artifact = child_artifact;
-    child_comp.runtime_identity = 200u64;
-    child_comp.runtime_entry = 2u64;
-    child_comp.selection_candidate = 2u64;
-    child_comp.authority_subject = 200u64;
-    child_comp.target_layout_supported = true;
-    child_comp.has_scalar_applications = false;
-    child_comp.host_provision_provider_id = 77u64;
-    child_comp.cpu_features_admitted = true;
-    child_comp.required_import_count = 2u64;
-    child_comp.host_satisfied_import_count = 2u64;
+    mutable child_component: |components|::RuntimeComponentRecord;
+    child_component.component_id = 20u64;
+    child_component.artifact = child_artifact;
+    child_component.runtime_identity = 200u64;
+    child_component.runtime_entry = 2u64;
+    child_component.selection_candidate = 2u64;
+    child_component.authority_subject = 200u64;
+    child_component.target_layout_supported = true;
+    child_component.host_provision_provider_id = 77u64;
+    child_component.cpu_features_admitted = true;
+    child_component.required_import_count = 2u64;
+    child_component.host_satisfied_import_count = 2u64;
 
-    mutable root_comp: |components|::RuntimeComponentRecord;
-    root_comp.component_id = 10u64;
-    root_comp.artifact = root_artifact;
-    root_comp.runtime_identity = 100u64;
-    root_comp.runtime_entry = 1u64;
-    root_comp.selection_candidate = 1u64;
-    root_comp.authority_subject = 100u64;
-    root_comp.target_layout_supported = true;
-    root_comp.has_scalar_applications = true;
-    root_comp.primary_provider_id = 55u64;
-    root_comp.host_provision_provider_id = 99u64;
-    root_comp.cpu_features_admitted = true;
+    mutable root_component: |components|::RuntimeComponentRecord;
+    root_component.component_id = 10u64;
+    root_component.artifact = root_artifact;
+    root_component.runtime_identity = 100u64;
+    root_component.runtime_entry = 1u64;
+    root_component.selection_candidate = 1u64;
+    root_component.authority_subject = 100u64;
+    root_component.target_layout_supported = true;
+    root_component.has_scalar_applications = true;
+    root_component.primary_provider_id = 55u64;
+    root_component.host_provision_provider_id = 99u64;
+    root_component.cpu_features_admitted = true;
     let children: [u64; 1] = [20u64];
-    root_comp.child_count = 1u64;
-    root_comp.required_import_count = 3u64;
-    root_comp.host_satisfied_import_count = 4u64;
+    root_component.child_count = 1u64;
+    root_component.required_import_count = 3u64;
+    root_component.host_satisfied_import_count = 4u64;
 
     mutable roster: [|components|::RuntimeComponentRecord; 2];
     mutable slots: [|components|::ComponentSlot; 2];
-    roster[0] = root_comp;
-    roster[1] = child_comp;
+    roster[0u64] = root_component;
+    roster[1u64] = child_component;
 
     let ok_outcome: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
         @roster[..],
         @children[..],
         10u64,
         true,
-        1,
-        3,
+        1u64,
+        3u64,
         @mutable slots[..]
     );
-    assert_true(ok_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK);
-    assert_true(ok_outcome.binding.program_identity == 100u64 && ok_outcome.binding.installed_provider_id == 55u64);
-    assert_true(ok_outcome.binding.bound_child_count == 1u64 && ok_outcome.binding.child_start == 0);
-    assert_true(ok_outcome.binding.bound_import_count == 3u64 && ok_outcome.binding.unbound_import_count == 0u64);
+    |support|::expect(ok_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK);
+    |support|::expect(ok_outcome.binding.program_identity == 100u64 && ok_outcome.binding.installed_provider_id == 55u64);
+    |support|::expect(ok_outcome.binding.bound_child_count == 1u64 && ok_outcome.binding.child_start == 0u64);
+    |support|::expect(ok_outcome.binding.bound_import_count == 3u64 && ok_outcome.binding.unbound_import_count == 0u64);
 
-    mutable bad_companion: |components|::RuntimeComponentRecord = root_comp;
+    mutable bad_companion: |components|::RuntimeComponentRecord = root_component;
     bad_companion.component_id = 11u64;
     bad_companion.authority_subject = 999u64;
-    roster[0] = bad_companion;
-    assert_true(|components|::prepare_component_binding(@roster[..], @children[..], 11u64, false, 1, 3, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
+    roster[0u64] = bad_companion;
+    |support|::expect(|components|::prepare_component_binding(@roster[..], @children[..], 11u64, false, 1u64, 3u64, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 
-    mutable untrusted_comp: |components|::RuntimeComponentRecord = child_comp;
-    untrusted_comp.component_id = 12u64;
-    untrusted_comp.artifact = |interp|::canonical_artifact_reopened_from_bytes(child_artifact);
-    roster[0] = untrusted_comp;
-    assert_true(|components|::prepare_component_binding(@roster[..], @children[..], 12u64, false, 1, 3, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+    mutable untrusted_component: |components|::RuntimeComponentRecord = child_component;
+    untrusted_component.component_id = 12u64;
+    untrusted_component.artifact = |interpreter|::canonical_artifact_reopened_from_bytes(child_artifact);
+    roster[0u64] = untrusted_component;
+    |support|::expect(|components|::prepare_component_binding(@roster[..], @children[..], 12u64, false, 1u64, 3u64, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
 
-    mutable unbound_comp: |components|::RuntimeComponentRecord = child_comp;
-    unbound_comp.component_id = 13u64;
-    unbound_comp.required_import_count = 5u64;
-    unbound_comp.host_satisfied_import_count = 2u64;
-    roster[0] = unbound_comp;
-    assert_true(|components|::prepare_component_binding(@roster[..], @children[..], 13u64, false, 1, 3, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+    mutable unbound_component: |components|::RuntimeComponentRecord = child_component;
+    unbound_component.component_id = 13u64;
+    unbound_component.required_import_count = 5u64;
+    unbound_component.host_satisfied_import_count = 2u64;
+    roster[0u64] = unbound_component;
+    |support|::expect(|components|::prepare_component_binding(@roster[..], @children[..], 13u64, false, 1u64, 3u64, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
 
-    mutable bad_cpu_comp: |components|::RuntimeComponentRecord = child_comp;
-    bad_cpu_comp.component_id = 14u64;
-    bad_cpu_comp.cpu_features_admitted = false;
-    roster[0] = bad_cpu_comp;
-    assert_true(|components|::prepare_component_binding(@roster[..], @children[..], 14u64, true, 1, 3, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_REQUIREMENTS);
-    assert_true(|components|::prepare_component_binding(@roster[..], @children[..], 14u64, false, 1, 3, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_OK);
+    mutable bad_cpu_component: |components|::RuntimeComponentRecord = child_component;
+    bad_cpu_component.component_id = 14u64;
+    bad_cpu_component.cpu_features_admitted = false;
+    roster[0u64] = bad_cpu_component;
+    |support|::expect(|components|::prepare_component_binding(@roster[..], @children[..], 14u64, true, 1u64, 3u64, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_REQUIREMENTS);
+    |support|::expect(|components|::prepare_component_binding(@roster[..], @children[..], 14u64, false, 1u64, 3u64, @mutable slots[..]).error_code == |host_boundary|::RUNTIME_ERR_OK);
 }
 
 public machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // Positive twins across Layer 1 (instance admission, activation funding, capabilities, boundary marshaling).
-    let instruction_request: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
-    let instruction_ok: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(@instruction_request);
-    assert_true(instruction_ok.status == |admit|::ADMISSION_OK && instruction_ok.resolved_machine_id == 10u64);
+    let instance_request: |admission|::InstanceAdmissionRequest = |support|::valid_instance_admission_request();
+    let instance_outcome: |admission|::InstanceAdmissionOutcome = |admission|::admit_embedded_instance_entry(@instance_request);
+    |support|::expect(instance_outcome.status == |admission|::ADMISSION_OK && instance_outcome.resolved_machine_id == 10u64);
 
-    let fund_request: |admit|::ActivationFundingRequest = valid_activation_funding_request();
-    let fund_ok: |admit|::ActivationFundingOutcome = |admit|::fund_and_admit_activation(@fund_request);
-    assert_true(fund_ok.status == |admit|::ADMISSION_OK && fund_ok.retained_admitted && fund_ok.spill_roundtrip_bits == 987654u64);
+    let funding_request: |admission|::ActivationFundingRequest = |support|::valid_activation_funding_request();
+    let funding_outcome: |admission|::ActivationFundingOutcome = |admission|::fund_and_admit_activation(@funding_request);
+    |support|::expect(funding_outcome.status == |admission|::ADMISSION_OK && funding_outcome.retained_admitted && funding_outcome.spill_roundtrip_bits == 987654u64);
 
-    let capacity_request: |admit|::ExecutionCapabilityRequest = valid_capability_request();
-    let capacity_ok: |admit|::ExecutionCapabilityOutcome = |admit|::authorize_execution_operation(@capacity_request);
-    assert_true(capacity_ok.status == |admit|::ADMISSION_OK && capacity_ok.admitted_rflags == |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT);
+    let capability_request: |admission|::ExecutionCapabilityRequest = |support|::valid_capability_request();
+    let capability_outcome: |admission|::ExecutionCapabilityOutcome = |admission|::authorize_execution_operation(@capability_request);
+    |support|::expect(capability_outcome.status == |admission|::ADMISSION_OK && capability_outcome.admitted_rflags == |processor_state|::RFLAGS_ALWAYS_ONE_BIT);
 
-    let bound_request: |admit|::BoundaryMarshalingRequest = valid_boundary_marshaling_request();
-    let bound_ok: |admit|::BoundaryMarshalingOutcome = |admit|::admit_boundary_marshaling_and_effect(@bound_request);
-    assert_true(bound_ok.status == |admit|::ADMISSION_OK && bound_ok.custody_payload_bytes == 64u64 && bound_ok.entry_result_observed && bound_ok.observed_word == 12345u64);
+    let boundary_request: |admission|::BoundaryMarshalingRequest = |support|::valid_boundary_marshaling_request();
+    let boundary_outcome: |admission|::BoundaryMarshalingOutcome = |admission|::admit_boundary_marshaling_and_effect(@boundary_request);
+    |support|::expect(boundary_outcome.status == |admission|::ADMISSION_OK && boundary_outcome.custody_payload_bytes == 64u64 && boundary_outcome.entry_result_observed
+        && boundary_outcome.observed_word == 12345u64);
 
-    // Negative twin 1: sponsor exhaustion chain fails closed.
-    mutable sponsor_bad: |admit|::InstanceAdmissionRequest = instruction_request;
-    sponsor_bad.has_exhaustion_chain = true;
-    sponsor_bad.exhaustion_chain_node.node_kind = |instance_errors|::CHAIN_EFFECT_REJECTED;
-    sponsor_bad.exhaustion_chain_node.has_exhaustion = true;
-    sponsor_bad.exhaustion_chain_node.exhaustion_code = 77u32;
-    let sponsor_output: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(@sponsor_bad);
-    assert_true(sponsor_output.status == |admit|::ADMISSION_ERR_SPONSOR_EXHAUSTED && sponsor_output.sponsor_exhaustion_code == 77u32);
+    // Negative twins across Layer 1.
+    mutable exhausted_sponsor: |admission|::InstanceAdmissionRequest = instance_request;
+    exhausted_sponsor.has_exhaustion_chain = true;
+    exhausted_sponsor.exhaustion_chain_node.node_kind = |instance_errors|::CHAIN_EFFECT_REJECTED;
+    exhausted_sponsor.exhaustion_chain_node.has_exhaustion = true;
+    exhausted_sponsor.exhaustion_chain_node.exhaustion_code = 77u32;
+    let sponsor_outcome: |admission|::InstanceAdmissionOutcome = |admission|::admit_embedded_instance_entry(@exhausted_sponsor);
+    |support|::expect(sponsor_outcome.status == |admission|::ADMISSION_ERR_SPONSOR_EXHAUSTED && sponsor_outcome.sponsor_exhaustion_code == 77u32);
 
-    // Negative twin 2: activation funding backing exhaustion fails closed.
-    mutable fund_bad: |admit|::ActivationFundingRequest = fund_request;
-    fund_bad.backing_bytes = 8u64;
-    assert_true(|admit|::fund_and_admit_activation(@fund_bad).status == |admit|::ADMISSION_ERR_FUNDING_EXHAUSTED);
+    mutable exhausted_funding: |admission|::ActivationFundingRequest = funding_request;
+    exhausted_funding.backing_bytes = 8u64;
+    |support|::expect(|admission|::fund_and_admit_activation(@exhausted_funding).status == |admission|::ADMISSION_ERR_FUNDING_EXHAUSTED);
 
-    // Negative twin 3: ungranted capability fails closed.
-    mutable capacity_bad: |admit|::ExecutionCapabilityRequest = capacity_request;
-    capacity_bad.installed_capabilities.processor_supports_system_write = false;
-    assert_true(|admit|::authorize_execution_operation(@capacity_bad).status == |admit|::ADMISSION_ERR_CAPABILITY_DENIED);
+    mutable denied_capability: |admission|::ExecutionCapabilityRequest = capability_request;
+    denied_capability.installed_capabilities.processor_supports_system_write = false;
+    |support|::expect(|admission|::authorize_execution_operation(@denied_capability).status == |admission|::ADMISSION_ERR_CAPABILITY_DENIED);
 
-    // Negative twin 4: reserved RFLAGS bit fails closed.
-    mutable rflags_bad: |admit|::ExecutionCapabilityRequest = capacity_request;
-    rflags_bad.rflags_image = 0u64;
-    assert_true(|admit|::authorize_execution_operation(@rflags_bad).status == |admit|::ADMISSION_ERR_PROCESSOR_STATE_REJECTED);
+    mutable bad_rflags: |admission|::ExecutionCapabilityRequest = capability_request;
+    bad_rflags.rflags_image = 0u64;
+    |support|::expect(|admission|::authorize_execution_operation(@bad_rflags).status == |admission|::ADMISSION_ERR_PROCESSOR_STATE_REJECTED);
 
-    // Negative twin 5: mutated shared byte-view fails closed.
-    mutable byte_bad: |admit|::BoundaryMarshalingRequest = bound_request;
-    byte_bad.current_byte_head = 99u8;
-    assert_true(|admit|::admit_boundary_marshaling_and_effect(@byte_bad).status == |admit|::ADMISSION_ERR_BYTE_VIEW_REJECTED);
+    mutable mutated_byte_view: |admission|::BoundaryMarshalingRequest = boundary_request;
+    mutated_byte_view.current_byte_head = 99u8;
+    |support|::expect(|admission|::admit_boundary_marshaling_and_effect(@mutated_byte_view).status == |admission|::ADMISSION_ERR_BYTE_VIEW_REJECTED);
 
-    // Negative twin 6: unpermitted boundary crash fails closed.
-    mutable crash_bad: |admit|::BoundaryMarshalingRequest = bound_request;
-    crash_bad.crash_request.crash_outcome_permitted = false;
-    assert_true(|admit|::admit_boundary_marshaling_and_effect(@crash_bad).status == |admit|::ADMISSION_ERR_BOUNDARY_CRASH_REJECTED);
+    mutable forbidden_crash: |admission|::BoundaryMarshalingRequest = boundary_request;
+    forbidden_crash.crash_request.crash_outcome_permitted = false;
+    |support|::expect(|admission|::admit_boundary_marshaling_and_effect(@forbidden_crash).status == |admission|::ADMISSION_ERR_BOUNDARY_CRASH_REJECTED);
 }
 
 public machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // Positive twins across Layer 2 (VM/processor, call frames, block bindings, terminators).
-    let vm_request: |disp|::VmScalarDispatchRequest = valid_vm_dispatch_request();
-    let vm_ok: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(@vm_request);
-    assert_true(vm_ok.status == |disp|::DISPATCH_OK && vm_ok.arithmetic_result == 42u64 && vm_ok.comparison_result == 1u64 && vm_ok.edge_rebound_value == 42u64
-        && vm_ok.cr0_readback == 33u64);
+    let vm_request: |dispatch|::VmScalarDispatchRequest = |support|::valid_vm_dispatch_request();
+    let vm_outcome: |dispatch|::VmScalarDispatchOutcome = |dispatch|::execute_vm_scalar_step_and_edge(@vm_request);
+    |support|::expect(vm_outcome.status == |dispatch|::DISPATCH_OK && vm_outcome.arithmetic_result == 42u64 && vm_outcome.comparison_result == 1u64
+        && vm_outcome.edge_rebound_value == 42u64 && vm_outcome.cr0_readback == 33u64);
 
-    let frame_request: |disp|::CallFrameLifecycleRequest = valid_call_frame_request();
-    let frame_ok: |disp|::CallFrameLifecycleOutcome = |disp|::push_and_validate_call_frame(@frame_request);
-    assert_true(frame_ok.status == |disp|::DISPATCH_OK && frame_ok.frame_depth_after == 2u64 && frame_ok.cleanup_delta_active && frame_ok.retired_argument_count == 1u64
-        && frame_ok.spill_decoded_bits == 4096u64);
+    let frame_request: |dispatch|::CallFrameLifecycleRequest = |support|::valid_call_frame_request();
+    let frame_outcome: |dispatch|::CallFrameLifecycleOutcome = |dispatch|::push_and_validate_call_frame(@frame_request);
+    |support|::expect(frame_outcome.status == |dispatch|::DISPATCH_OK && frame_outcome.frame_depth_after == 2u64 && frame_outcome.cleanup_delta_active
+        && frame_outcome.retired_argument_count == 1u64 && frame_outcome.spill_decoded_bits == 4096u64);
 
-    let term_request: |disp|::BlockAndTerminatorRequest = valid_block_terminator_request();
-    let term_ok: |disp|::BlockAndTerminatorOutcome = |disp|::transition_block_and_terminate(@term_request);
-    assert_true(term_ok.status == |disp|::DISPATCH_OK && term_ok.installed_type == 77u64 && term_ok.homes_disjoint);
+    let terminator_request: |dispatch|::BlockAndTerminatorRequest = |support|::valid_block_terminator_request();
+    let terminator_outcome: |dispatch|::BlockAndTerminatorOutcome = |dispatch|::transition_block_and_terminate(@terminator_request);
+    |support|::expect(terminator_outcome.status == |dispatch|::DISPATCH_OK && terminator_outcome.installed_type == 77u64 && terminator_outcome.homes_disjoint);
 
-    // Negative twin 1: unregistered machine lookup fails closed.
-    mutable vm_missing: |disp|::VmScalarDispatchRequest = vm_request;
-    vm_missing.lookup_machine_id = 99u64;
-    assert_true(|disp|::execute_vm_scalar_step_and_edge(@vm_missing).status == |disp|::DISPATCH_ERR_MACHINE_UNREGISTERED);
+    // Negative twins across Layer 2.
+    mutable missing_machine: |dispatch|::VmScalarDispatchRequest = vm_request;
+    missing_machine.lookup_machine_id = 99u64;
+    |support|::expect(|dispatch|::execute_vm_scalar_step_and_edge(@missing_machine).status == |dispatch|::DISPATCH_ERR_MACHINE_UNREGISTERED);
 
-    // Negative twin 2: checked u64 addition overflow fails closed with obligation violation.
-    mutable vm_overflow: |disp|::VmScalarDispatchRequest = vm_request;
-    vm_overflow.left_operand = 18446744073709551615u64;
-    vm_overflow.right_operand = 1u64;
-    let vm_ov_output: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(@vm_overflow);
-    assert_true(vm_ov_output.status == |disp|::DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT && vm_ov_output.vm_flow == |vm_dispatch|::FLOW_OBLIGATION_VIOLATED);
+    mutable overflow_request: |dispatch|::VmScalarDispatchRequest = vm_request;
+    overflow_request.left_operand = 18446744073709551615u64;
+    overflow_request.right_operand = 1u64;
+    let overflow_outcome: |dispatch|::VmScalarDispatchOutcome = |dispatch|::execute_vm_scalar_step_and_edge(@overflow_request);
+    |support|::expect(overflow_outcome.status == |dispatch|::DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT && overflow_outcome.vm_flow == |vm_dispatch|::FLOW_OBLIGATION_VIOLATED);
 
-    // Negative twin 3: call-frame depth overflow fails closed.
-    mutable frame_overflow: |disp|::CallFrameLifecycleRequest = frame_request;
+    mutable frame_overflow: |dispatch|::CallFrameLifecycleRequest = frame_request;
     frame_overflow.push_count = 9u64;
-    assert_true(|disp|::push_and_validate_call_frame(@frame_overflow).status == |disp|::DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY);
+    |support|::expect(|dispatch|::push_and_validate_call_frame(@frame_overflow).status == |dispatch|::DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY);
 
-    // Negative twin 4: invalid owned cleanup target signature fails closed.
-    mutable cleanup_bad: |disp|::CallFrameLifecycleRequest = frame_request;
-    cleanup_bad.cleanup_target.target_result_is_unit = false;
-    assert_true(|disp|::push_and_validate_call_frame(@cleanup_bad).status == |disp|::DISPATCH_ERR_OWNED_CLEANUP_CONTRACT);
+    mutable bad_cleanup: |dispatch|::CallFrameLifecycleRequest = frame_request;
+    bad_cleanup.cleanup_target.target_result_is_unit = false;
+    |support|::expect(|dispatch|::push_and_validate_call_frame(@bad_cleanup).status == |dispatch|::DISPATCH_ERR_OWNED_CLEANUP_CONTRACT);
 
-    // Negative twin 5: unsettled block cleanup frontier fails closed.
-    mutable unsettled: |disp|::BlockAndTerminatorRequest = term_request;
-    unsettled.frontier_len = 1u64;
-    unsettled.frontier_entries[0u64] = |bbind_clean|::FrontierEntry { place: 99u64, path_len: 0u64 };
-    assert_true(|disp|::transition_block_and_terminate(@unsettled).status == |disp|::DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED);
+    mutable unsettled_frontier: |dispatch|::BlockAndTerminatorRequest = terminator_request;
+    unsettled_frontier.frontier_len = 1u64;
+    unsettled_frontier.frontier_entries[0u64] = |block_cleanup|::FrontierEntry { place: 99u64, path_len: 0u64 };
+    |support|::expect(|dispatch|::transition_block_and_terminate(@unsettled_frontier).status == |dispatch|::DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED);
 
-    // Negative twin 6: overlapping linear and structural homes fail closed.
-    mutable overlap_homes: |disp|::BlockAndTerminatorRequest = term_request;
-    overlap_homes.structural_place_id = overlap_homes.linear_place_id;
-    assert_true(|disp|::transition_block_and_terminate(@overlap_homes).status == |disp|::DISPATCH_ERR_TERMINATOR_REJECTED);
+    mutable overlapping_homes: |dispatch|::BlockAndTerminatorRequest = terminator_request;
+    overlapping_homes.structural_place_id = overlapping_homes.linear_place_id;
+    |support|::expect(|dispatch|::transition_block_and_terminate(@overlapping_homes).status == |dispatch|::DISPATCH_ERR_TERMINATOR_REJECTED);
 
-    // Negative twin 7: occupied return destination fails closed.
-    mutable occupied_return: |disp|::BlockAndTerminatorRequest = term_request;
+    mutable occupied_return: |dispatch|::BlockAndTerminatorRequest = terminator_request;
     occupied_return.dest_already_occupied = true;
-    assert_true(|disp|::transition_block_and_terminate(@occupied_return).status == |disp|::DISPATCH_ERR_RETURN_CONTRACT_REJECTED);
-}
-
-machine assert_invalid_backing(
-    request: @|memrec|::MemoryExtentAndHomeRequest,
-    entries: @[|mref_placed|::PrivateEntryRecord]
-)
-    crashes? Trap
-{
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    let outcome: |memrec|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(request, entries, 7777u64, @homes[..]);
-    assert_true(outcome.status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS && outcome.detail_code == |mref_placed|::PLACED_ERR_MALFORMED);
-}
-
-machine assert_home_refused(
-    request: @|memrec|::MemoryExtentAndHomeRequest,
-    homes: @[|original_homes|::OriginalHomeEntry]
-)
-    crashes? Trap
-{
-    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let refused: |memrec|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(request, @no_entries[..], 7777u64, homes);
-    assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::HOME_NOT_AUTHENTICATED);
-    assert_true(refused.translated_native_fd == -1i32);
+    |support|::expect(|dispatch|::transition_block_and_terminate(@occupied_return).status == |dispatch|::DISPATCH_ERR_RETURN_CONTRACT_REJECTED);
 }
 
 public machine test_extent_requires_retained_original_storage()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    mutable homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    assert_home_refused(@request, @homes[0u64..0u64]);
+    let request: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
+    mutable homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    |support|::assert_home_refused(@request, @homes[0u64..0u64]);
     homes[0u64].home_id = 0u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.artifact_identity = 8888u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.namespace_id = 3u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.allocation_id = 3u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.layout.structural_type_id = 6u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.layout.extent = 64u64;
-    assert_home_refused(@request, @homes[..]);
-    homes[0u64] = retained_home();
-    mutable oversized: |memrec|::MemoryExtentAndHomeRequest = request;
-    oversized.home_layout.extent = |worker_wire|::MAXIMUM_PACKET_BYTES + 1u64;
+    |support|::assert_home_refused(@request, @homes[..]);
+    homes[0u64] = |support|::retained_home();
+    mutable oversized: |memory_records|::MemoryExtentAndHomeRequest = request;
+    oversized.home_layout.extent = |ipc_wire|::MAXIMUM_PACKET_BYTES + 1u64;
     homes[0u64].binding.layout.extent = oversized.home_layout.extent;
-    assert_home_refused(@oversized, @homes[..]);
-    homes[0u64] = retained_home();
+    |support|::assert_home_refused(@oversized, @homes[..]);
+    homes[0u64] = |support|::retained_home();
     homes[0u64].binding.layout.alignment = 4u64;
-    assert_home_refused(@request, @homes[..]);
+    |support|::assert_home_refused(@request, @homes[..]);
 }
 
 public machine test_extent_rejects_failed_native_descriptor()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    mutable request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
+    let no_entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    mutable request: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
     request.native_fd = -1i32;
-    let refused: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
-    assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::FD_ACQUIRE_FAILED && refused.translated_native_fd == -1i32);
+    let refused: |memory_records|::MemoryExtentAndHomeOutcome = |memory_records|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
+    |support|::expect(refused.status == |memory_records|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memory_records|::FD_ACQUIRE_FAILED
+        && refused.translated_native_fd == -1i32);
     request.native_fd = 0i32;
-    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
-    assert_true(accepted.status == |memrec|::MEMORY_OK && accepted.translated_native_fd == 0i32);
+    let accepted: |memory_records|::MemoryExtentAndHomeOutcome = |memory_records|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
+    |support|::expect(accepted.status == |memory_records|::MEMORY_OK && accepted.translated_native_fd == 0i32);
     request.translate_guest_fd = 0i32;
-    let standard: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
-    assert_true(standard.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && standard.detail_code == |memrec|::FD_STANDARD_STREAM);
+    let standard: |memory_records|::MemoryExtentAndHomeOutcome = |memory_records|::admit_memory_extent_and_home(@request, @no_entries[..], 7777u64, @homes[..]);
+    |support|::expect(standard.status == |memory_records|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && standard.detail_code == |memory_records|::FD_STANDARD_STREAM);
 }
 
 public machine test_memory_extent_rejects_stale_frame()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let original: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    mutable request: |memrec|::MemoryExtentAndHomeRequest = original;
+    let entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let original: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
+    mutable request: |memory_records|::MemoryExtentAndHomeRequest = original;
     request.ram_reference.home_machine_id = 2u64;
-    assert_invalid_backing(@request, @entries[..]);
+    |support|::assert_invalid_backing(@request, @entries[..]);
     request = original;
     request.ram_reference.home_place_id = 8u64;
-    assert_invalid_backing(@request, @entries[..]);
+    |support|::assert_invalid_backing(@request, @entries[..]);
     request = original;
     request.ram_reference.home_depth = 1u64;
-    assert_invalid_backing(@request, @entries[..]);
+    |support|::assert_invalid_backing(@request, @entries[..]);
     request = original;
     request.ram_reference.allocation_identity = 43u64;
-    assert_invalid_backing(@request, @entries[..]);
+    |support|::assert_invalid_backing(@request, @entries[..]);
 }
 
 public machine test_memory_extent_requires_live_private_entry()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let entries: [|mref_placed|::PrivateEntryRecord; 2] = [
-        |mref_placed|::PrivateEntryRecord {
+    let entries: [|placed|::PrivateEntryRecord; 2] = [
+        |placed|::PrivateEntryRecord {
             recipe_id: 5u64,
             allocation_identity: 41u64,
             input_position: 0u32,
             contents_byte_length: 32u64
         },
-        |mref_placed|::PrivateEntryRecord {
+        |placed|::PrivateEntryRecord {
             recipe_id: 6u64,
             allocation_identity: 42u64,
             input_position: 1u32,
             contents_byte_length: 32u64
         }
     ];
-    mutable request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    request.ram_reference.ram_home_kind = |mref_placed|::RAM_HOME_PRIVATE_ENTRY;
+    mutable request: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
+    request.ram_reference.ram_home_kind = |placed|::RAM_HOME_PRIVATE_ENTRY;
     request.ram_reference.recipe_id = 6u64;
-    assert_invalid_backing(@request, @entries[..]);
-    request.backing = |mref_placed|::AccessBacking::PrivateEntry { execution_finished: false };
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    let accepted: |memrec|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(@request, @entries[..], 7777u64, @homes[..]);
-    assert_true(accepted.status == |memrec|::MEMORY_OK);
-    assert_invalid_backing(@request, @entries[0u64..1u64]);
-    // Both identifiers exist, but on different rows.
+    |support|::assert_invalid_backing(@request, @entries[..]);
+    request.backing = |placed|::AccessBacking::PrivateEntry { execution_finished: false };
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    let accepted: |memory_records|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(@request, @entries[..], 7777u64, @homes[..]);
+    |support|::expect(accepted.status == |memory_records|::MEMORY_OK);
+    |support|::assert_invalid_backing(@request, @entries[0u64..1u64]);
     request.ram_reference.recipe_id = 5u64;
-    assert_invalid_backing(@request, @entries[..]);
+    |support|::assert_invalid_backing(@request, @entries[..]);
     request.ram_reference.recipe_id = 6u64;
-    request.backing = |mref_placed|::AccessBacking::PrivateEntry { execution_finished: true };
-    assert_invalid_backing(@request, @entries[..]);
+    request.backing = |placed|::AccessBacking::PrivateEntry { execution_finished: true };
+    |support|::assert_invalid_backing(@request, @entries[..]);
 }
 
 public machine test_memory_extents_custody_homes_references_and_slots_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // Positive twins across Layer 3A (extents, claims, mappings, original homes, references, custody, slots).
-    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    let ext_request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    let ext_ok: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@ext_request, @no_entries[..], 7777u64, @homes[..]);
-    assert_true(ext_ok.status == |memrec|::MEMORY_OK && ext_ok.lower_extent_length == 128u64 && ext_ok.active_claim_count == 1u64 && ext_ok.translated_native_fd == 5i32);
+    let no_entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    let extent_request: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
+    let extent_outcome: |memory_records|::MemoryExtentAndHomeOutcome = |memory_records|::admit_memory_extent_and_home(
+        @extent_request,
+        @no_entries[..],
+        7777u64,
+        @homes[..]
+    );
+    |support|::expect(extent_outcome.status == |memory_records|::MEMORY_OK && extent_outcome.lower_extent_length == 128u64 && extent_outcome.active_claim_count == 1u64
+        && extent_outcome.translated_native_fd == 5i32);
 
-    let cust_request: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
-    let cust_ok: |memrec|::MemoryCustodyAndSlotsOutcome = |memrec|::execute_memory_custody_and_slots(@cust_request);
-    assert_true(cust_ok.status == |memrec|::MEMORY_OK && cust_ok.stored_slot_value == 777u64 && cust_ok.loans_alias);
+    let custody_request: |memory_records|::MemoryCustodyAndSlotsRequest = |support|::valid_memory_custody_request();
+    let custody_outcome: |memory_records|::MemoryCustodyAndSlotsOutcome = |memory_records|::execute_memory_custody_and_slots(@custody_request);
+    |support|::expect(custody_outcome.status == |memory_records|::MEMORY_OK && custody_outcome.stored_slot_value == 777u64 && custody_outcome.loans_alias);
 
-    // Negative twin 1: out-of-bounds extent loan fails closed.
-    mutable ext_oob: |memrec|::MemoryExtentAndHomeRequest = ext_request;
-    ext_oob.loan_offset = 120u64;
-    ext_oob.loan_length = 32u64;
-    assert_true(|memrec|::admit_memory_extent_and_home(@ext_oob, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_EXTENT_SPLIT_OR_LOAN);
+    // Negative twins across Layer 3A.
+    mutable extent_out_of_bounds: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
+    extent_out_of_bounds.loan_offset = 120u64;
+    extent_out_of_bounds.loan_length = 32u64;
+    |support|::expect(|memory_records|::admit_memory_extent_and_home(@extent_out_of_bounds, @no_entries[..], 7777u64, @homes[..]).status == |memory_records|::MEMORY_ERR_EXTENT_SPLIT_OR_LOAN);
 
-    // Negative twin 2: committed bytes exceeding claim bound fails closed.
-    mutable claim_bad: |memrec|::MemoryExtentAndHomeRequest = ext_request;
-    claim_bad.claim_committed = 128u64;
-    assert_true(|memrec|::admit_memory_extent_and_home(@claim_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_CLAIM_LEDGER);
+    mutable bad_claim: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
+    bad_claim.claim_committed = 128u64;
+    |support|::expect(|memory_records|::admit_memory_extent_and_home(@bad_claim, @no_entries[..], 7777u64, @homes[..]).status == |memory_records|::MEMORY_ERR_CLAIM_LEDGER);
 
-    // Negative twin 3: unestablished mapping receipt fails closed.
-    mutable map_bad: |memrec|::MemoryExtentAndHomeRequest = ext_request;
-    map_bad.mapping_established = false;
-    assert_true(|memrec|::admit_memory_extent_and_home(@map_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_MAPPING_CONTRACT);
+    mutable bad_mapping: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
+    bad_mapping.mapping_established = false;
+    |support|::expect(|memory_records|::admit_memory_extent_and_home(@bad_mapping, @no_entries[..], 7777u64, @homes[..]).status == |memory_records|::MEMORY_ERR_MAPPING_CONTRACT);
 
-    // Negative twin 4: out-of-bounds guest descriptor fails closed.
-    mutable file_descriptor_bad: |memrec|::MemoryExtentAndHomeRequest = ext_request;
-    file_descriptor_bad.translate_guest_fd = 99i32;
-    assert_true(|memrec|::admit_memory_extent_and_home(@file_descriptor_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD);
+    mutable bad_descriptor: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
+    bad_descriptor.translate_guest_fd = 99i32;
+    |support|::expect(|memory_records|::admit_memory_extent_and_home(@bad_descriptor, @no_entries[..], 7777u64, @homes[..]).status == |memory_records|::MEMORY_ERR_ORIGINAL_HOME_OR_FD);
 
-    // Negative twin 5: dangling/dead RAM backing fails closed.
-    mutable backing_bad: |memrec|::MemoryExtentAndHomeRequest = ext_request;
-    backing_bad.backing = |mref_placed|::AccessBacking::Missing;
-    assert_true(|memrec|::admit_memory_extent_and_home(@backing_bad, @no_entries[..], 7777u64, @homes[..]).status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS);
+    mutable bad_backing: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
+    bad_backing.backing = |placed|::AccessBacking::Missing;
+    |support|::expect(|memory_records|::admit_memory_extent_and_home(@bad_backing, @no_entries[..], 7777u64, @homes[..]).status == |memory_records|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS);
 
-    // Negative twin 6: scalar argument type mismatch fails closed.
-    mutable bind_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_request;
-    bind_bad.scalar_arg_type = 99u32;
-    assert_true(|memrec|::execute_memory_custody_and_slots(@bind_bad).status == |memrec|::MEMORY_ERR_ARGUMENT_BINDING);
+    mutable bad_binding: |memory_records|::MemoryCustodyAndSlotsRequest = custody_request;
+    bad_binding.scalar_arg_type = 99u32;
+    |support|::expect(|memory_records|::execute_memory_custody_and_slots(@bad_binding).status == |memory_records|::MEMORY_ERR_ARGUMENT_BINDING);
 
-    // Negative twin 7: scalar slot cell limit exhaustion fails closed.
-    mutable slot_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_request;
-    slot_bad.slot_cell_limit = 0u64;
-    assert_true(|memrec|::execute_memory_custody_and_slots(@slot_bad).status == |memrec|::MEMORY_ERR_SCALAR_SLOT_OR_LOAN);
+    mutable exhausted_slot: |memory_records|::MemoryCustodyAndSlotsRequest = custody_request;
+    exhausted_slot.slot_cell_limit = 0u64;
+    |support|::expect(|memory_records|::execute_memory_custody_and_slots(@exhausted_slot).status == |memory_records|::MEMORY_ERR_SCALAR_SLOT_OR_LOAN);
 
-    // Negative twin 8: aliasing host identity reservation fails closed.
-    mutable id_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_request;
-    id_bad.host_identity = 50u64;
-    assert_true(|memrec|::execute_memory_custody_and_slots(@id_bad).status == |memrec|::MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY);
+    mutable aliasing_identity: |memory_records|::MemoryCustodyAndSlotsRequest = custody_request;
+    aliasing_identity.host_identity = 50u64;
+    |support|::expect(|memory_records|::execute_memory_custody_and_slots(@aliasing_identity).status == |memory_records|::MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY);
 }
 
 public machine test_record_constructors_bytes_and_structural_storage_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // Positive twins across Layer 3B (record constructors, byte layouts, structural storage/copy/observe/mutate).
-    let record_request: |memrec|::RecordConstructionRequest = valid_record_construction_request();
-    let record_ok: |memrec|::RecordConstructionOutcome = |memrec|::construct_and_verify_record(@record_request);
-    assert_true(record_ok.status == |memrec|::MEMORY_OK && record_ok.staged_scalars == 1u64 && record_ok.array_elements_validated == 1u64 && record_ok.leaf_coord_0 == 1u64);
+    let record_request: |memory_records|::RecordConstructionRequest = |support|::valid_record_construction_request();
+    let record_outcome: |memory_records|::RecordConstructionOutcome = |memory_records|::construct_and_verify_record(@record_request);
+    |support|::expect(record_outcome.status == |memory_records|::MEMORY_OK && record_outcome.staged_scalars == 1u64 && record_outcome.array_elements_validated == 1u64
+        && record_outcome.leaf_coord_0 == 1u64);
 
-    let struct_request: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
-    let struct_ok: |memrec|::StructuralStorageAndMutateOutcome = |memrec|::execute_structural_storage_copy_observe_mutate(@struct_request);
-    assert_true(struct_ok.status == |memrec|::MEMORY_OK && struct_ok.decoded_field_value == 4660u64 && struct_ok.observed_byte_value == 18u64
-        && struct_ok.mutation_route == |smut_field|::STORE_ROUTE_DIRECT_FIELD);
+    let structural_request: |memory_records|::StructuralStorageAndMutateRequest = |support|::valid_structural_storage_request();
+    let structural_outcome: |memory_records|::StructuralStorageAndMutateOutcome = |memory_records|::execute_structural_storage_copy_observe_mutate(@structural_request);
+    |support|::expect(structural_outcome.status == |memory_records|::MEMORY_OK && structural_outcome.decoded_field_value == 4660u64 && structural_outcome.observed_byte_value == 18u64
+        && structural_outcome.mutation_route == |field_mutations|::STORE_ROUTE_DIRECT_FIELD);
 
-    // Negative twin 1: live loan on owned staging fails closed.
-    mutable stage_bad: |memrec|::RecordConstructionRequest = record_request;
-    stage_bad.has_live_loan = true;
-    assert_true(|memrec|::construct_and_verify_record(@stage_bad).status == |memrec|::MEMORY_ERR_RECORD_STAGING);
+    // Negative twins across Layer 3B.
+    mutable live_loan_stage: |memory_records|::RecordConstructionRequest = record_request;
+    live_loan_stage.has_live_loan = true;
+    |support|::expect(|memory_records|::construct_and_verify_record(@live_loan_stage).status == |memory_records|::MEMORY_ERR_RECORD_STAGING);
 
-    // Negative twin 2: record field type mismatch fails closed.
-    mutable field_bad: |memrec|::RecordConstructionRequest = record_request;
-    field_bad.actual_field_type = 999u64;
-    assert_true(|memrec|::construct_and_verify_record(@field_bad).status == |memrec|::MEMORY_ERR_RECORD_ESTABLISH);
+    mutable mismatched_field: |memory_records|::RecordConstructionRequest = record_request;
+    mismatched_field.actual_field_type = 999u64;
+    |support|::expect(|memory_records|::construct_and_verify_record(@mismatched_field).status == |memory_records|::MEMORY_ERR_RECORD_ESTABLISH);
 
-    // Negative twin 3: byte-carrier field offset out of layout bounds fails closed.
-    mutable layout_bad: |memrec|::RecordConstructionRequest = record_request;
-    layout_bad.byte_field_offset = 6u64;
-    layout_bad.byte_layout_size = 8u64;
-    assert_true(|memrec|::construct_and_verify_record(@layout_bad).status == |memrec|::MEMORY_ERR_RECORD_BYTE_LAYOUT);
+    mutable out_of_bounds_layout: |memory_records|::RecordConstructionRequest = record_request;
+    out_of_bounds_layout.byte_field_offset = 6u64;
+    out_of_bounds_layout.byte_layout_size = 8u64;
+    |support|::expect(|memory_records|::construct_and_verify_record(@out_of_bounds_layout).status == |memory_records|::MEMORY_ERR_RECORD_BYTE_LAYOUT);
 
-    // Negative twin 4: duplicate structural establishment on occupied place fails closed.
-    mutable est_bad: |memrec|::StructuralStorageAndMutateRequest = struct_request;
-    est_bad.second_establish_same_place = true;
-    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@est_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_ESTABLISH);
+    mutable duplicate_establish: |memory_records|::StructuralStorageAndMutateRequest = structural_request;
+    duplicate_establish.second_establish_same_place = true;
+    |support|::expect(|memory_records|::execute_structural_storage_copy_observe_mutate(@duplicate_establish).status == |memory_records|::MEMORY_ERR_STRUCTURAL_ESTABLISH);
 
-    // Negative twin 5: guest mutation of lent opaque host atom fails closed.
-    mutable host_mut_bad: |memrec|::StructuralStorageAndMutateRequest = struct_request;
-    host_mut_bad.mutated_identity = host_mut_bad.lent_host_identity;
-    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@host_mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_STORAGE_GUARD);
+    mutable mutated_lent_host: |memory_records|::StructuralStorageAndMutateRequest = structural_request;
+    mutated_lent_host.mutated_identity = mutated_lent_host.lent_host_identity;
+    |support|::expect(|memory_records|::execute_structural_storage_copy_observe_mutate(@mutated_lent_host).status == |memory_records|::MEMORY_ERR_STRUCTURAL_STORAGE_GUARD);
 
-    // Negative twin 6: affine case leaf copy forbidden fails closed.
-    mutable padded: |memrec|::StructuralStorageAndMutateRequest = struct_request;
-    padded.byte_read_length = 3;
-    padded.byte_read_index = 2;
-    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@padded).status == |memrec|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
+    mutable padded_byte_read: |memory_records|::StructuralStorageAndMutateRequest = structural_request;
+    padded_byte_read.byte_read_length = 3u64;
+    padded_byte_read.byte_read_index = 2u64;
+    |support|::expect(|memory_records|::execute_structural_storage_copy_observe_mutate(@padded_byte_read).status == |memory_records|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
 
-    mutable copy_bad: |memrec|::StructuralStorageAndMutateRequest = struct_request;
-    copy_bad.leaf_copy_is_case = true;
-    copy_bad.leaf_copy_multiplicity = |scopy_leaf|::MULT_AFFINE;
-    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@copy_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
+    mutable affine_case_copy: |memory_records|::StructuralStorageAndMutateRequest = structural_request;
+    affine_case_copy.leaf_copy_is_case = true;
+    affine_case_copy.leaf_copy_multiplicity = |leaf_copy|::MULT_AFFINE;
+    |support|::expect(|memory_records|::execute_structural_storage_copy_observe_mutate(@affine_case_copy).status == |memory_records|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
 
-    // Negative twin 7: structural move into occupied destination fails closed.
-    mutable mut_bad: |memrec|::StructuralStorageAndMutateRequest = struct_request;
-    mut_bad.move_dest_in_use = true;
-    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_MUTATE);
+    mutable occupied_destination_move: |memory_records|::StructuralStorageAndMutateRequest = structural_request;
+    occupied_destination_move.move_dest_in_use = true;
+    |support|::expect(|memory_records|::execute_structural_storage_copy_observe_mutate(@occupied_destination_move).status == |memory_records|::MEMORY_ERR_STRUCTURAL_MUTATE);
 }
 
 public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_twins()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(7777u64, 10u64, 1u64, 1u64, 8u64);
-    let instruction_request: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
-    let fund_request: |admit|::ActivationFundingRequest = valid_activation_funding_request();
-    let capacity_request: |admit|::ExecutionCapabilityRequest = valid_capability_request();
-    let bound_request: |admit|::BoundaryMarshalingRequest = valid_boundary_marshaling_request();
-    let vm_request: |disp|::VmScalarDispatchRequest = valid_vm_dispatch_request();
-    let frame_request: |disp|::CallFrameLifecycleRequest = valid_call_frame_request();
-    let term_request: |disp|::BlockAndTerminatorRequest = valid_block_terminator_request();
-    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    let ext_request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
-    let cust_request: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
-    let record_request: |memrec|::RecordConstructionRequest = valid_record_construction_request();
-    let struct_request: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
+    let artifact: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(7777u64, 10u64, 1u64, 1u64, 8u64);
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    let extent_request: |memory_records|::MemoryExtentAndHomeRequest = |support|::valid_extent_and_home_request();
 
-    // Positive twin: full hosted embedded runtime execution across all 23 canonical subpackages completes cleanly.
+    // Positive twin: full hosted embedded runtime execution completes cleanly.
     let host_request: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(artifact);
-    let hosted_ok: |host_boundary|::EmbeddedHostedExecutionOutcome = |host_boundary|::execute_embedded_hosted_request(
-        @host_request,
-        4u64,
-        @instruction_request,
-        @fund_request,
-        @capacity_request,
-        @bound_request,
-        @vm_request,
-        @frame_request,
-        @term_request,
-        @ext_request,
-        @no_entries[..],
-        @homes[..],
-        @cust_request,
-        @record_request,
-        @struct_request
-    );
-    assert_true(hosted_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && hosted_ok.runtime_error == |interp|::EMBEDDED_OK && hosted_ok.execution_status == |interp|::STATUS_COMPLETED
-        && hosted_ok.steps_executed == 8u64 && hosted_ok.vm_result == 42u64 && hosted_ok.decoded_record_value == 4660u64 && hosted_ok.observed_entry_word == 12345u64);
+    let hosted_outcome: |host_boundary|::EmbeddedHostedExecutionOutcome = |support|::execute_default_embedded_hosted(@host_request, @extent_request, @homes[..]);
+    |support|::expect(hosted_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK && hosted_outcome.runtime_error == |interpreter|::EMBEDDED_OK
+        && hosted_outcome.execution_status == |interpreter|::STATUS_COMPLETED && hosted_outcome.steps_executed == 8u64 && hosted_outcome.vm_result == 42u64
+        && hosted_outcome.decoded_record_value == 4660u64 && hosted_outcome.observed_entry_word == 12345u64);
 
     // Matching the request to its home is insufficient when both belong to another program.
-    mutable foreign_extent: |memrec|::MemoryExtentAndHomeRequest = ext_request;
+    mutable foreign_extent: |memory_records|::MemoryExtentAndHomeRequest = extent_request;
     foreign_extent.home_root.artifact_identity = 8888u64;
-    mutable foreign_homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
+    mutable foreign_homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
     foreign_homes[0u64].binding.artifact_identity = 8888u64;
-    let foreign_result: |host_boundary|::EmbeddedHostedExecutionOutcome = |host_boundary|::execute_embedded_hosted_request(
+    let foreign_outcome: |host_boundary|::EmbeddedHostedExecutionOutcome = |support|::execute_default_embedded_hosted(
         @host_request,
-        4u64,
-        @instruction_request,
-        @fund_request,
-        @capacity_request,
-        @bound_request,
-        @vm_request,
-        @frame_request,
-        @term_request,
         @foreign_extent,
-        @no_entries[..],
-        @foreign_homes[..],
-        @cust_request,
-        @record_request,
-        @struct_request
+        @foreign_homes[..]
     );
-    assert_true(foreign_result.runtime_error == |interp|::EMBEDDED_ERR_MEMORY_OR_EXTENT && foreign_result.execution_status == |interp|::STATUS_ABORTED);
-    assert_true(foreign_result.decoded_record_value == 0u64);
+    |support|::expect(foreign_outcome.runtime_error == |interpreter|::EMBEDDED_ERR_MEMORY_OR_EXTENT && foreign_outcome.execution_status == |interpreter|::STATUS_ABORTED);
+    |support|::expect(foreign_outcome.decoded_record_value == 0u64);
 
     // Negative twin 1: reopened untrusted artifact refused before execution.
-    let reopened_request: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(|interp|::canonical_artifact_reopened_from_bytes(artifact));
-    let hosted_untrusted: |host_boundary|::EmbeddedHostedExecutionOutcome = |host_boundary|::execute_embedded_hosted_request(
+    let reopened_request: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(|interpreter|::canonical_artifact_reopened_from_bytes(artifact));
+    let untrusted_outcome: |host_boundary|::EmbeddedHostedExecutionOutcome = |support|::execute_default_embedded_hosted(
         @reopened_request,
-        4u64,
-        @instruction_request,
-        @fund_request,
-        @capacity_request,
-        @bound_request,
-        @vm_request,
-        @frame_request,
-        @term_request,
-        @ext_request,
-        @no_entries[..],
-        @homes[..],
-        @cust_request,
-        @record_request,
-        @struct_request
+        @extent_request,
+        @homes[..]
     );
-    assert_true(hosted_untrusted.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED && hosted_untrusted.execution_status == |interp|::STATUS_ABORTED);
+    |support|::expect(untrusted_outcome.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED && untrusted_outcome.execution_status == |interpreter|::STATUS_ABORTED);
 
     // Negative twin 2: work budget exhaustion halts after step 1 without running step 2.
     mutable tight_request: |host_boundary|::TerminalRuntimeRequest = host_request;
     tight_request.work_budget = 3u64;
-    let hosted_budget: |host_boundary|::EmbeddedHostedExecutionOutcome = |host_boundary|::execute_embedded_hosted_request(
+    let budget_outcome: |host_boundary|::EmbeddedHostedExecutionOutcome = |support|::execute_default_embedded_hosted(
         @tight_request,
-        4u64,
-        @instruction_request,
-        @fund_request,
-        @capacity_request,
-        @bound_request,
-        @vm_request,
-        @frame_request,
-        @term_request,
-        @ext_request,
-        @no_entries[..],
-        @homes[..],
-        @cust_request,
-        @record_request,
-        @struct_request
+        @extent_request,
+        @homes[..]
     );
-    assert_true(hosted_budget.error_code == |host_boundary|::RUNTIME_ERR_OK && hosted_budget.execution_status == |interp|::STATUS_WORK_EXHAUSTED
-        && hosted_budget.steps_executed == 3u64 && hosted_budget.decoded_record_value == 0u64);
+    |support|::expect(budget_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK && budget_outcome.execution_status == |interpreter|::STATUS_WORK_EXHAUSTED
+        && budget_outcome.steps_executed == 3u64 && budget_outcome.decoded_record_value == 0u64);
 
-    // Component preparation + canonical call/component boundary dispatch + return contract positive & negative twins.
-    mutable comp_record: |components|::RuntimeComponentRecord;
-    comp_record.component_id = 30u64;
-    comp_record.artifact = artifact;
-    comp_record.runtime_identity = 7777u64;
-    comp_record.runtime_entry = 10u64;
-    comp_record.selection_candidate = 10u64;
-    comp_record.authority_subject = 7777u64;
-    comp_record.target_layout_supported = true;
-    comp_record.has_scalar_applications = true;
-    comp_record.primary_provider_id = 88u64;
-    comp_record.cpu_features_admitted = true;
-    comp_record.required_import_count = 1u64;
-    comp_record.host_satisfied_import_count = 1u64;
+    // Component preparation + canonical call/component boundary dispatch + return contract twins.
+    mutable component_entry: |components|::RuntimeComponentRecord;
+    component_entry.component_id = 30u64;
+    component_entry.artifact = artifact;
+    component_entry.runtime_identity = 7777u64;
+    component_entry.runtime_entry = 10u64;
+    component_entry.selection_candidate = 10u64;
+    component_entry.authority_subject = 7777u64;
+    component_entry.target_layout_supported = true;
+    component_entry.has_scalar_applications = true;
+    component_entry.primary_provider_id = 88u64;
+    component_entry.cpu_features_admitted = true;
+    component_entry.required_import_count = 1u64;
+    component_entry.host_satisfied_import_count = 1u64;
 
-    let roster: [|components|::RuntimeComponentRecord; 1] = [comp_record];
+    let roster: [|components|::RuntimeComponentRecord; 1] = [component_entry];
     mutable slots: [|components|::ComponentSlot; 1];
     mutable children: [u64; 1];
-    let prepared: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
+    let prepared: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
         @roster[..],
-        @children[..0],
-        30,
-        true,
-        0,
-        1,
+        @children[..0u64],
+        30u64,
+        0u64,
+        1u64,
         @mutable slots[..]
     );
 
-    let call_comp_request: |disp|::CallAndComponentDispatchRequest = valid_call_and_component_request();
-    let return_check: |declarations_and_instance|::ComponentReturnCheckInput = valid_component_return_check();
-    let comp_ok: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prepared, @call_comp_request, return_check);
-    assert_true(comp_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && comp_ok.dispatch_status == |disp|::DISPATCH_OK && comp_ok.return_contract_status == |declarations_and_instance|::COMPONENT_RETURN_OK);
+    let call_component_request: |dispatch|::CallAndComponentDispatchRequest = |support|::valid_call_and_component_request();
+    let return_check: |declarations|::ComponentReturnCheckInput = |support|::valid_component_return_check();
+    let component_outcome: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(
+        prepared,
+        @call_component_request,
+        return_check
+    );
+    |support|::expect(component_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK && component_outcome.dispatch_status == |dispatch|::DISPATCH_OK
+        && component_outcome.return_contract_status == |declarations|::COMPONENT_RETURN_OK);
 
-    assert_true(comp_ok.prepared_argument_count == 9u64);
-    mutable failed_stage: |disp|::CallAndComponentDispatchRequest = call_comp_request;
-    failed_stage.prepared_arguments = stage_component_arguments(true);
-    assert_true(failed_stage.prepared_arguments.failing_argument_index == 8u64);
-    let refused: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(@failed_stage);
-    assert_true(refused.status == |disp|::DISPATCH_ERR_COMPONENT_ARGS_REJECTED && refused.prepared_argument_count == 8u64);
+    |support|::expect(component_outcome.prepared_argument_count == 9u64);
+    mutable failed_stage: |dispatch|::CallAndComponentDispatchRequest = call_component_request;
+    failed_stage.prepared_arguments = |support|::stage_component_arguments(true);
+    |support|::expect(failed_stage.prepared_arguments.failing_argument_index == 8u64);
+    let refused: |dispatch|::CallAndComponentDispatchOutcome = |dispatch|::dispatch_call_and_component_boundary(@failed_stage);
+    |support|::expect(refused.status == |dispatch|::DISPATCH_ERR_COMPONENT_ARGS_REJECTED && refused.prepared_argument_count == 8u64);
 
     // Negative twin 3: call role mismatch fails closed in component dispatch.
-    mutable bad_role_request: |disp|::CallAndComponentDispatchRequest = call_comp_request;
-    bad_role_request.operation_result_role = |calls_disp|::ROLE_STRUCTURAL;
-    let comp_bad_role: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prepared, @bad_role_request, return_check);
-    assert_true(comp_bad_role.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && comp_bad_role.dispatch_status == |disp|::DISPATCH_ERR_CALL_ROLE_MISMATCH);
+    mutable bad_role_request: |dispatch|::CallAndComponentDispatchRequest = call_component_request;
+    bad_role_request.operation_result_role = |call_dispatch|::ROLE_STRUCTURAL;
+    let bad_role_outcome: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prepared, @bad_role_request, return_check);
+    |support|::expect(bad_role_outcome.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && bad_role_outcome.dispatch_status == |dispatch|::DISPATCH_ERR_CALL_ROLE_MISMATCH);
 
     // Negative twin 4: unfinished custody at component return fails closed.
-    mutable bad_return: |declarations_and_instance|::ComponentReturnCheckInput = return_check;
+    mutable bad_return: |declarations|::ComponentReturnCheckInput = return_check;
     bad_return.live_claims_empty = false;
-    let comp_bad_return: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prepared, @call_comp_request, bad_return);
-    assert_true(comp_bad_return.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && comp_bad_return.return_contract_status == |declarations_and_instance|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
+    let bad_return_outcome: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(
+        prepared,
+        @call_component_request,
+        bad_return
+    );
+    |support|::expect(bad_return_outcome.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && bad_return_outcome.return_contract_status == |declarations|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
 }
 
 public machine test_embedding_boundary_subsystem_entrypoints_wiring()
@@ -1415,194 +640,128 @@ public machine test_embedding_boundary_subsystem_entrypoints_wiring()
         namespace_id: 2u64,
         allocation_id: 33u64
     };
-    let element: |bvalues_ap|::IndexedNodeSummary = |bvalues_ap|::IndexedNodeSummary {
+    let element: |aggregates|::IndexedNodeSummary = |aggregates|::IndexedNodeSummary {
         structural_type_id: 1u64,
         has_count: true,
         leaf_count: 2u64,
         requires_erased_establishment: false,
         is_scalar_only: true
     };
-    let ok: |admit|::EmbeddingBoundarySubsystemSummary = |admit|::verify_embedding_boundary_subsystems(
-        |binputs_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
-        |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
-        |binputs_rosb|::STORAGE_BUFFER_STRUCTURAL,
-        |beffects_cal|::BYTE_WRITE_SCOPE_OWNER,
+    let ok_summary: |admission|::EmbeddingBoundarySubsystemSummary = |admission|::verify_embedding_boundary_subsystems(
+        |access_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |access_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        |storage_buffers|::STORAGE_BUFFER_STRUCTURAL,
+        |crash_and_loans|::BYTE_WRITE_SCOPE_OWNER,
         32u64,
         16u64,
-        |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
+        |processor_state|::RFLAGS_ALWAYS_ONE_BIT,
         root,
         element,
         4u64,
-        |bvalues_mol|::TARGET_ARCH_AARCH64,
+        |memory_layouts|::TARGET_ARCH_AARCH64,
         128u64
     );
-    assert_true(ok.status == |admit|::ADMISSION_OK && ok.root_allocation_id == 33u64 && ok.fixed_array_leaves == 8u64 && ok.custody_payload_bytes == 128u64
-        && ok.ordering_target_arch == |bvalues_mol|::TARGET_ARCH_AARCH64);
+    |support|::expect(ok_summary.status == |admission|::ADMISSION_OK && ok_summary.root_allocation_id == 33u64 && ok_summary.fixed_array_leaves == 8u64
+        && ok_summary.custody_payload_bytes == 128u64 && ok_summary.ordering_target_arch == |memory_layouts|::TARGET_ARCH_AARCH64);
 
     // Negative twin: byte-view buffer reference selection disallowed fails closed.
-    let bad: |admit|::EmbeddingBoundarySubsystemSummary = |admit|::verify_embedding_boundary_subsystems(
-        |binputs_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
-        |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
-        |binputs_rosb|::STORAGE_BUFFER_BYTE_VIEW,
-        |beffects_cal|::BYTE_WRITE_SCOPE_OWNER,
+    let rejected_summary: |admission|::EmbeddingBoundarySubsystemSummary = |admission|::verify_embedding_boundary_subsystems(
+        |access_views|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |access_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        |storage_buffers|::STORAGE_BUFFER_BYTE_VIEW,
+        |crash_and_loans|::BYTE_WRITE_SCOPE_OWNER,
         32u64,
         16u64,
-        |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
+        |processor_state|::RFLAGS_ALWAYS_ONE_BIT,
         root,
         element,
         4u64,
-        |bvalues_mol|::TARGET_ARCH_AARCH64,
+        |memory_layouts|::TARGET_ARCH_AARCH64,
         128u64
     );
-    assert_true(bad.status == |admit|::ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM);
+    |support|::expect(rejected_summary.status == |admission|::ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM);
 }
 
 public machine test_memory_primitives_providers_and_references_wiring()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let aligned: u64 = |mprim_gm|::align_up_u64(13u64, 8u64);
-    assert_true(aligned == 16u64 && |storage_access|::ordering_valid_for_load(|storage_access|::ORD_ACQUIRE));
-    assert_true(!|storage_access|::ordering_valid_for_load(|storage_access|::ORD_RELEASE));
-    let view: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
-    assert_true(|mref_ob|::access_covers(|mref_ob|::ACCESS_MUTABLE_BORROW, |mref_ob|::ACCESS_SHARED_BORROW));
-    assert_true(|mref_av|::region_fits(view, 8u64, aligned));
-    assert_true(|mprov_supply|::ranges_overlap(0u64, view.byte_length, 4u64, 12u64));
+    let aligned: u64 = |guest_memory|::align_up_u64(13u64, 8u64);
+    |support|::expect(aligned == 16u64 && |storage_access|::ordering_valid_for_load(|storage_access|::ORD_ACQUIRE));
+    |support|::expect(!|storage_access|::ordering_valid_for_load(|storage_access|::ORD_RELEASE));
+    let view: |aggregate_views|::AggregateViewRegion = |aggregate_views|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
+    |support|::expect(|origin_backings|::access_covers(|origin_backings|::ACCESS_MUTABLE_BORROW, |origin_backings|::ACCESS_SHARED_BORROW));
+    |support|::expect(|aggregate_views|::region_fits(view, 8u64, aligned));
+    |support|::expect(|entry_supply|::ranges_overlap(0u64, view.byte_length, 4u64, 12u64));
     mutable image: [u8; 2] = [0u8, 0u8];
-    assert_true(|mprov_vi|::encode_scalar_bytes(4660u128, 2u64, true, @mutable image[..]));
-    assert_true(image[0u64] == 52u8 && image[1u64] == 18u8);
+    |support|::expect(|value_image_codec|::encode_scalar_bytes(4660u128, 2u64, true, @mutable image[..]));
+    |support|::expect(image[0u64] == 52u8 && image[1u64] == 18u8);
 }
 
 public machine test_wired_host_subsystems_readiness()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let ok: |host_boundary|::HostSubsystemsReadinessOutcome = |host_boundary|::verify_host_subsystems_readiness(
-        |hfs_core|::DELEGATION_MAPPED,
+    let ok_readiness: |host_boundary|::HostSubsystemsReadinessOutcome = |host_boundary|::verify_host_subsystems_readiness(
+        |host_filesystem_model|::DELEGATION_MAPPED,
         257i64,
         19i64,
         4i64,
         228u64,
-        |hhi_hee|::ENTRY_SCHEMA_NONE
+        |hosted_entry|::ENTRY_SCHEMA_NONE
     );
-    assert_true(ok.error_code == |host_boundary|::RUNTIME_ERR_OK && ok.filesystem_confined && ok.linux_openat_resolved && ok.division_quotient == 4i64
-        && ok.clock_matched);
+    |support|::expect(ok_readiness.error_code == |host_boundary|::RUNTIME_ERR_OK && ok_readiness.filesystem_confined && ok_readiness.linux_openat_resolved
+        && ok_readiness.division_quotient == 4i64 && ok_readiness.clock_matched);
 
     // Negative twin: division by zero fails closed.
-    let bad: |host_boundary|::HostSubsystemsReadinessOutcome = |host_boundary|::verify_host_subsystems_readiness(
-        |hfs_core|::DELEGATION_MAPPED,
+    let bad_readiness: |host_boundary|::HostSubsystemsReadinessOutcome = |host_boundary|::verify_host_subsystems_readiness(
+        |host_filesystem_model|::DELEGATION_MAPPED,
         257i64,
         19i64,
         0i64,
         228u64,
-        |hhi_hee|::ENTRY_SCHEMA_NONE
+        |hosted_entry|::ENTRY_SCHEMA_NONE
     );
-    assert_true(bad.error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+    |support|::expect(bad_readiness.error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
 }
 
 public machine test_wired_all_interpreter_facade_entrypoints()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // 1. admission_and_funding.omg (fail-closed zeroed admission request)
-    mutable adm_request: |admit|::InstanceAdmissionRequest;
-    let adm_output: |admit|::InstanceAdmissionOutcome = |facade|::facade_admit_embedded_instance_entry(@adm_request);
-    assert_true(adm_output.status != |admit|::ADMISSION_OK);
+    mutable admission_request: |admission|::InstanceAdmissionRequest;
+    let admission_outcome: |admission|::InstanceAdmissionOutcome = |facade|::facade_admit_embedded_instance_entry(@admission_request);
+    |support|::expect(admission_outcome.status != |admission|::ADMISSION_OK);
 
-    // 3. dispatch_and_frames.omg (fail-closed zeroed scalar dispatch request)
-    mutable vm_request: |disp|::VmScalarDispatchRequest;
-    let vm_output: |disp|::VmScalarDispatchOutcome = |facade|::facade_execute_vm_scalar_step_and_edge(@vm_request);
-    assert_true(vm_output.status != |disp|::DISPATCH_OK);
+    mutable vm_request: |dispatch|::VmScalarDispatchRequest;
+    let vm_outcome: |dispatch|::VmScalarDispatchOutcome = |facade|::facade_execute_vm_scalar_step_and_edge(@vm_request);
+    |support|::expect(vm_outcome.status != |dispatch|::DISPATCH_OK);
 
-    // 4. host_boundary.omg
-    let hp_ok: |host_boundary|::HostedTerminalProgram = |facade|::facade_empty_hosted_program(|host_boundary|::RUNTIME_ERR_OK);
-    let hp_error: |host_boundary|::HostedTerminalProgram = |facade|::facade_empty_hosted_program(|host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
-    assert_true(hp_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && hp_ok.selected_entry_machine == 0u64);
-    assert_true(hp_error.error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND && hp_error.selected_entry_machine == 0u64);
+    let hosted_ok: |host_boundary|::HostedTerminalProgram = |facade|::facade_empty_hosted_program(|host_boundary|::RUNTIME_ERR_OK);
+    let hosted_error: |host_boundary|::HostedTerminalProgram = |facade|::facade_empty_hosted_program(|host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
+    |support|::expect(hosted_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && hosted_ok.selected_entry_machine == 0u64);
+    |support|::expect(hosted_error.error_code == |host_boundary|::RUNTIME_ERR_HOST_IMPORT_UNBOUND && hosted_error.selected_entry_machine == 0u64);
 
-    // 5. interpreter.omg
-    let ph: |interp|::TerminalProgramHandle = |facade|::facade_empty_program_handle(|interp|::ARTIFACT_ERR_UNAUTHORIZED);
-    assert_true(ph.status == |interp|::ARTIFACT_ERR_UNAUTHORIZED && ph.terminal_psi_identity == 0u64);
+    let program_handle: |interpreter|::TerminalProgramHandle = |facade|::facade_empty_program_handle(|interpreter|::ARTIFACT_ERR_UNAUTHORIZED);
+    |support|::expect(program_handle.status == |interpreter|::ARTIFACT_ERR_UNAUTHORIZED && program_handle.terminal_psi_identity == 0u64);
 
-    // 6. memory_and_records.omg (fail-closed zeroed memory extent request)
-    let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
-    let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
-    mutable memory_request: |memrec|::MemoryExtentAndHomeRequest;
-    let memory_output: |memrec|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(
+    let no_entries: [|placed|::PrivateEntryRecord; 0] = [];
+    let homes: [|original_homes|::OriginalHomeEntry; 1] = [|support|::retained_home()];
+    mutable memory_request: |memory_records|::MemoryExtentAndHomeRequest;
+    let memory_outcome: |memory_records|::MemoryExtentAndHomeOutcome = |facade|::facade_admit_memory_extent_and_home(
         @memory_request,
         @no_entries[..],
         7777u64,
         @homes[..]
     );
-    assert_true(memory_output.status != |memrec|::MEMORY_OK);
-}
-
-machine component_record(
-    component_id: u64,
-    identity: u64,
-    child_start: u64,
-    child_count: u64
-) -> |components|::RuntimeComponentRecord
-    requires component_id <= 10000u64
-{
-    let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(identity, 1u64, 0u64, 0u64, 3u64);
-    |components|::RuntimeComponentRecord {
-        component_id: component_id,
-        artifact: artifact,
-        runtime_identity: identity,
-        runtime_entry: 1u64,
-        selection_candidate: 1u64,
-        authority_subject: identity,
-        target_layout_supported: true,
-        has_scalar_applications: true,
-        primary_provider_id: 500u64 + component_id,
-        host_provision_provider_id: 900u64,
-        cpu_features_admitted: true,
-        child_start: child_start,
-        child_count: child_count,
-        required_import_count: 2u64,
-        host_satisfied_import_count: 2u64
-    }
-}
-
-machine populate_chain_components(
-    components: @mutable [|components|::RuntimeComponentRecord],
-    child_ids: @mutable [u64],
-    step_index: u64,
-    chain_count: u64
-)
-    requires step_index <= chain_count
-    requires chain_count == 8u64
-    requires components.length >= 15u64
-    requires child_ids.length >= 14u64
-    terminates by chain_count - step_index
-{
-    match step_index < chain_count {
-        false -> {},
-        true -> {
-            let component_slot: u64 = 6u64 + step_index;
-            let component_id: u64 = 106u64 + step_index;
-            let child_slot: u64 = 6u64 + step_index;
-            let has_next: bool8 = step_index + 1u64 < chain_count;
-            let child_count: u64 = match has_next {
-                true -> 1u64,
-                false -> 0u64
-            };
-            child_ids[child_slot] = component_id + 1u64;
-            components[component_slot] = component_record(component_id, 2000u64 + component_id, child_slot, child_count);
-            populate_chain_components(components, child_ids, step_index + 1u64, chain_count)
-        }
-    };
+    |support|::expect(memory_outcome.status != |memory_records|::MEMORY_OK);
 }
 
 public machine test_component_depth_and_child_ranges()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // 15 components:
-    // Root 100 has 6 direct children: 101..106.
-    // Child 106 extends into a chain 106 -> 107 -> ... -> 114 (depth 9).
-    mutable components: [|components|::RuntimeComponentRecord; 15];
+    mutable component_rows: [|components|::RuntimeComponentRecord; 15];
     mutable child_ids: [u64; 14];
     child_ids[0u64] = 101u64;
     child_ids[1u64] = 102u64;
@@ -1610,311 +769,226 @@ public machine test_component_depth_and_child_ranges()
     child_ids[3u64] = 104u64;
     child_ids[4u64] = 105u64;
     child_ids[5u64] = 106u64;
-    components[0u64] = component_record(100u64, 2100u64, 0u64, 6u64);
-    components[1u64] = component_record(101u64, 2101u64, 0u64, 0u64);
-    components[2u64] = component_record(102u64, 2102u64, 0u64, 0u64);
-    components[3u64] = component_record(103u64, 2103u64, 0u64, 0u64);
-    components[4u64] = component_record(104u64, 2104u64, 0u64, 0u64);
-    components[5u64] = component_record(105u64, 2105u64, 0u64, 0u64);
-    populate_chain_components(@mutable components[..], @mutable child_ids[..], 0u64, 8u64);
-    // Attach final hop 113 -> 114 so chain reaches depth 9 (100 -> 106 -> 107 -> ... -> 114).
+    component_rows[0u64] = |support|::component_record(100u64, 2100u64, 0u64, 6u64);
+    component_rows[1u64] = |support|::component_record(101u64, 2101u64, 0u64, 0u64);
+    component_rows[2u64] = |support|::component_record(102u64, 2102u64, 0u64, 0u64);
+    component_rows[3u64] = |support|::component_record(103u64, 2103u64, 0u64, 0u64);
+    component_rows[4u64] = |support|::component_record(104u64, 2104u64, 0u64, 0u64);
+    component_rows[5u64] = |support|::component_record(105u64, 2105u64, 0u64, 0u64);
+    |support|::populate_chain_components(@mutable component_rows[..], @mutable child_ids[..], 0u64, 8u64);
     child_ids[13u64] = 114u64;
-    components[13u64] = component_record(113u64, 2113u64, 13u64, 1u64);
-    components[14u64] = component_record(114u64, 2114u64, 0u64, 0u64);
+    component_rows[13u64] = |support|::component_record(113u64, 2113u64, 13u64, 1u64);
+    component_rows[14u64] = |support|::component_record(114u64, 2114u64, 0u64, 0u64);
 
     mutable slots: [|components|::ComponentSlot; 15];
-    let ok: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[..],
+    let ok_outcome: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
+        @component_rows[..],
         @child_ids[..],
         100u64,
-        true,
         12u64,
         32u64,
         @mutable slots[..]
     );
-    assert_true(ok.error_code == |host_boundary|::RUNTIME_ERR_OK);
-    assert_true(ok.visited_component_count == 15u64);
-    assert_true(ok.binding.bound_child_count == 6u64 && ok.binding.installed_provider_id == 600u64);
-    assert_true(ok.binding.child_start == 0 && child_ids[0] == 101 && child_ids[5] == 106);
+    |support|::expect(ok_outcome.error_code == |host_boundary|::RUNTIME_ERR_OK && ok_outcome.visited_component_count == 15u64);
+    |support|::expect(ok_outcome.binding.bound_child_count == 6u64 && ok_outcome.binding.installed_provider_id == 600u64);
+    |support|::expect(ok_outcome.binding.child_start == 0u64 && child_ids[0u64] == 101u64 && child_ids[5u64] == 106u64);
 
     // Negative twin 1: depth cap 8 rejects depth-9 leaf 114.
-    let too_deep: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[..],
+    |support|::assert_prepare_component_error(
+        @component_rows[..],
         @child_ids[..],
         100u64,
-        true,
         8u64,
         32u64,
-        @mutable slots[..]
+        @mutable slots[..],
+        |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING
     );
-    assert_true(too_deep.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING);
 
     // The supplied edge list is shorter than the declared interval.
-    let short_bound: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[..],
+    |support|::assert_prepare_component_error(
+        @component_rows[..],
         @child_ids[..4u64],
         100u64,
-        true,
         12u64,
         32u64,
-        @mutable slots[..]
+        @mutable slots[..],
+        |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING
     );
-    assert_true(short_bound.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING);
 
     // Negative twin 3: companion mismatch at depth-9 leaf 114 is caught during traversal.
-    components[14u64].authority_subject = 999999u64;
-    let bad_leaf: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[..],
+    component_rows[14u64].authority_subject = 999999u64;
+    |support|::assert_prepare_component_error(
+        @component_rows[..],
         @child_ids[..],
         100u64,
-        true,
         12u64,
         32u64,
-        @mutable slots[..]
+        @mutable slots[..],
+        |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION
     );
-    assert_true(bad_leaf.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 }
 
 public machine test_prepare_component_binding_and_dispatch_indexed()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    mutable components: [|components|::RuntimeComponentRecord; 122];
+    mutable component_rows: [|components|::RuntimeComponentRecord; 122];
     mutable child_ids: [u64; 119];
-    fill_component_tree120(@mutable components[..], @mutable child_ids[..], 0u64);
+    |support|::fill_component_tree_120(@mutable component_rows[..], @mutable child_ids[..], 0u64);
 
     // Indexed path on dirty prime-sized hash table (131 slots).
     mutable prime_slots: [|components|::ComponentSlot; 131];
-    dirty_slots(@mutable prime_slots[..], 0u64);
-    let prime_ok: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1u64..121u64],
+    |support|::mark_dirty_component_slots(@mutable prime_slots[..], 0u64);
+    let prime_ok: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
+        @component_rows[1u64..121u64],
         @child_ids[..],
         1000u64,
-        true,
         24u64,
         256u64,
         @mutable prime_slots[..]
     );
-    assert_true(prime_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && prime_ok.visited_component_count == 120u64);
-    assert_true(prime_ok.binding.component_id == 1000 && prime_ok.binding.installed_provider_id == 1500);
-    assert_true(prime_ok.binding.child_start == 0 && prime_ok.binding.bound_child_count == 8);
-    // Each adjacent row just outside the active slice duplicates the root.
-    let duplicate: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1..],
+    |support|::expect(prime_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && prime_ok.visited_component_count == 120u64);
+    |support|::expect(prime_ok.binding.component_id == 1000u64 && prime_ok.binding.installed_provider_id == 1500u64);
+    |support|::expect(prime_ok.binding.child_start == 0u64 && prime_ok.binding.bound_child_count == 8u64);
+
+    let duplicate: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
+        @component_rows[1u64..],
         @child_ids[..],
-        1000,
-        true,
-        24,
-        256,
+        1000u64,
+        24u64,
+        256u64,
         @mutable prime_slots[..]
     );
-    assert_true(duplicate.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && duplicate.binding.component_id == 0);
+    |support|::expect(duplicate.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && duplicate.binding.component_id == 0u64);
 
     // Indexed path at 100% load (120 slots for 120 records) on dirty scratch.
     mutable full_slots: [|components|::ComponentSlot; 120];
-    dirty_slots(@mutable full_slots[..], 0u64);
-    let full_ok: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1u64..121u64],
+    |support|::mark_dirty_component_slots(@mutable full_slots[..], 0u64);
+    let full_ok: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
+        @component_rows[1u64..121u64],
         @child_ids[..],
         1000u64,
-        true,
         24u64,
         256u64,
         @mutable full_slots[..]
     );
-    assert_true(full_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && full_ok.visited_component_count == 120u64);
+    |support|::expect(full_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && full_ok.visited_component_count == 120u64);
+    |support|::expect(full_ok.binding.component_id == prime_ok.binding.component_id && full_ok.binding.bound_child_count == prime_ok.binding.bound_child_count);
 
-    assert_true(full_ok.binding.component_id == prime_ok.binding.component_id && full_ok.binding.bound_child_count == prime_ok.binding.bound_child_count);
-    let call_request: |disp|::CallAndComponentDispatchRequest = valid_call_and_component_request();
-    let return_check: |declarations_and_instance|::ComponentReturnCheckInput = valid_component_return_check();
-    let disp_ok: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prime_ok, @call_request, return_check);
-    assert_true(disp_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && disp_ok.dispatch_status == |disp|::DISPATCH_OK && disp_ok.return_contract_status == |declarations_and_instance|::COMPONENT_RETURN_OK
-        && disp_ok.visited_component_count == 120u64);
+    let call_request: |dispatch|::CallAndComponentDispatchRequest = |support|::valid_call_and_component_request();
+    let return_check: |declarations|::ComponentReturnCheckInput = |support|::valid_component_return_check();
+    let dispatch_ok: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prime_ok, @call_request, return_check);
+    |support|::expect(dispatch_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && dispatch_ok.dispatch_status == |dispatch|::DISPATCH_OK && dispatch_ok.return_contract_status == |declarations|::COMPONENT_RETURN_OK
+        && dispatch_ok.visited_component_count == 120u64);
 
     // Negative twin 1: rejected return contract fails closed after indexed preparation.
-    mutable bad_return: |declarations_and_instance|::ComponentReturnCheckInput = return_check;
+    mutable bad_return: |declarations|::ComponentReturnCheckInput = return_check;
     bad_return.live_claims_empty = false;
-    let disp_bad_return: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prime_ok, @call_request, bad_return);
-    assert_true(disp_bad_return.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && disp_bad_return.return_contract_status == |declarations_and_instance|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
+    let bad_return_outcome: |components|::ComponentCallDispatchOutcome = |components|::dispatch_prepared_component_call(prime_ok, @call_request, bad_return);
+    |support|::expect(bad_return_outcome.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && bad_return_outcome.return_contract_status == |declarations|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
 
-    // Negative twin 2: undersized component_slots (119 < 120) fails closed with RUNTIME_ERR_COMPONENT_BINDING.
-    let short_slots: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1u64..121u64],
+    // Negative twin 2: undersized component_slots (119 < 120) fails closed.
+    |support|::assert_prepare_component_error(
+        @component_rows[1u64..121u64],
         @child_ids[..],
         1000u64,
-        true,
         24u64,
         256u64,
-        @mutable full_slots[..119u64]
+        @mutable full_slots[..119u64],
+        |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING
     );
-    assert_true(short_slots.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING);
 
-    // Negative twin 3: missing root ID fails closed with RUNTIME_ERR_INVALID_PROVISION_COMPANION.
-    let missing_root: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1u64..121u64],
+    // Negative twin 3: missing root ID fails closed.
+    |support|::assert_prepare_component_error(
+        @component_rows[1u64..121u64],
         @child_ids[..],
         99999u64,
-        true,
         24u64,
         256u64,
-        @mutable prime_slots[..]
+        @mutable prime_slots[..],
+        |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION
     );
-    assert_true(missing_root.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 
     // Negative twin 4: empty component list with empty slots fails closed cleanly.
-    let empty_comp: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[..0u64],
+    |support|::assert_prepare_component_error(
+        @component_rows[..0u64],
         @child_ids[..],
         1000u64,
-        true,
         24u64,
         256u64,
-        @mutable full_slots[0u64..0u64]
+        @mutable full_slots[0u64..0u64],
+        |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION
     );
-    assert_true(empty_comp.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 
     // Negative twin 5: deep leaf companion mismatch (slot 120) is caught by indexed traversal.
-    components[120u64].authority_subject = 888888u64;
-    let bad_deep_leaf: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(
-        @components[1u64..121u64],
+    component_rows[120u64].authority_subject = 888888u64;
+    |support|::assert_prepare_component_error(
+        @component_rows[1u64..121u64],
         @child_ids[..],
         1000u64,
-        true,
         24u64,
         256u64,
-        @mutable prime_slots[..]
+        @mutable prime_slots[..],
+        |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION
     );
-    assert_true(bad_deep_leaf.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
-
-    machine fill_component_tree120(
-        comps: @mutable [|components|::RuntimeComponentRecord],
-        children: @mutable [u64],
-        index: u64
-    )
-        requires comps.length == 122u64 && children.length == 119u64 && index <= 122u64
-        terminates by 122u64 - index
-    {
-        match index < 122u64 {
-            false -> {},
-            true -> {
-                match index == 0u64 {
-                    true -> {
-                        mutable outside: |components|::RuntimeComponentRecord = component_record(1000u64, 5000u64, 0u64, 0u64);
-                        outside.authority_subject = 777777u64;
-                        comps[0u64] = outside;
-                    },
-                    false ->
-                        match index == 1u64 {
-                            true -> {
-                                comps[1u64] = component_record(1000u64, 5000u64, 0u64, 8u64);
-                            },
-                            false ->
-                                match index == 121u64 {
-                                    true -> {
-                                        mutable bad_dup: |components|::RuntimeComponentRecord = component_record(1000u64, 5000u64, 0u64, 0u64);
-                                        bad_dup.authority_subject = 666666u64;
-                                        comps[121u64] = bad_dup;
-                                    },
-                                    false -> {
-                                        // idx in 2..120 represents node k = idx - 1 (k in 1..119), id = 1000 + k.
-                                        // Parent edges:
-                                        //   root (k=0) has 8 children: k=1..8 at children[0..8].
-                                        //   each k in 1..111 has 1 child (k + 8) at children[k + 7].
-                                        //   leaves k in 112..119 have 0 children.
-                                        let key: u64 = index - 1u64;
-                                        match key <= 8u64 {
-                                            true -> {
-                                                children[key - 1u64] = 1000u64 + key;
-                                            },
-                                            false -> {}
-                                        };
-                                        match key <= 111u64 {
-                                            true -> {
-                                                let edge_position: u64 = key + 7u64;
-                                                children[edge_position] = 1000u64 + key + 8u64;
-                                                comps[index] = component_record(1000u64 + key, 5000u64 + key, edge_position, 1u64);
-                                            },
-                                            false -> {
-                                                comps[index] = component_record(1000u64 + key, 5000u64 + key, 0u64, 0u64);
-                                            }
-                                        };
-                                    }
-                                }
-                        }
-                };
-                fill_component_tree120(comps, children, index + 1u64)
-            }
-        };
-    }
-
-    machine dirty_slots(
-        slots: @mutable [|components|::ComponentSlot],
-        index: u64
-    )
-        requires index <= slots.length
-        terminates by slots.length - index
-    {
-        match index < slots.length {
-            false -> {},
-            true -> {
-                slots[index].id = 1000;
-                slots[index].visiting = true;
-                dirty_slots(slots, index + 1u64)
-            }
-        };
-    }
 }
 
 public machine test_component_roster_sharing_cycles_and_duplicate_selections()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // 1 -> [2, 3], 2 -> [4], 3 -> [2]. The second path to 4 is longer.
     mutable rows: [|components|::RuntimeComponentRecord; 4];
-    rows[0] = component_record(1, 101, 0, 2);
-    rows[1] = component_record(2, 102, 2, 1);
-    rows[2] = component_record(3, 103, 3, 1);
-    rows[3] = component_record(4, 104, 4, 0);
-    mutable children: [u64; 4] = [2, 3, 4, 2];
+    rows[0u64] = |support|::component_record(1u64, 101u64, 0u64, 2u64);
+    rows[1u64] = |support|::component_record(2u64, 102u64, 2u64, 1u64);
+    rows[2u64] = |support|::component_record(3u64, 103u64, 3u64, 1u64);
+    rows[3u64] = |support|::component_record(4u64, 104u64, 4u64, 0u64);
+    mutable children: [u64; 4] = [2u64, 3u64, 4u64, 2u64];
     mutable slots: [|components|::ComponentSlot; 4];
-    let shared: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 3, 8, @mutable slots[..]);
-    assert_true(shared.error_code == |host_boundary|::RUNTIME_ERR_OK && shared.visited_component_count == 4);
-    assert_true(shared.binding.bound_child_count == 2 && shared.binding.component_id == 1);
-    let deep: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 2, 8, @mutable slots[..]);
-    assert_true(deep.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && deep.binding.component_id == 0);
-    let short: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 3, 7, @mutable slots[..]);
-    assert_true(short.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && short.binding.component_id == 0);
+    let shared: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 3u64, 8u64, @mutable slots[..]);
+    |support|::expect(shared.error_code == |host_boundary|::RUNTIME_ERR_OK && shared.visited_component_count == 4u64);
+    |support|::expect(shared.binding.bound_child_count == 2u64 && shared.binding.component_id == 1u64);
+    let too_deep: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 2u64, 8u64, @mutable slots[..]);
+    |support|::expect(too_deep.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && too_deep.binding.component_id == 0u64);
+    let short_budget: |components|::PrepareComponentOutcome = |support|::prepare_component_default(
+        @rows[..],
+        @children[..],
+        1u64,
+        3u64,
+        7u64,
+        @mutable slots[..]
+    );
+    |support|::expect(short_budget.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && short_budget.binding.component_id == 0u64);
 
-    children[3] = 1;
-    let cycle: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 99, 99, @mutable slots[..]);
-    assert_true(cycle.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && cycle.visited_component_count == 4);
-    children[3] = 5;
-    let absent: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 99, 99, @mutable slots[..]);
-    assert_true(absent.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && absent.binding.component_id == 0);
+    children[3u64] = 1u64;
+    let cycle: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 99u64, 99u64, @mutable slots[..]);
+    |support|::expect(cycle.error_code == |host_boundary|::RUNTIME_ERR_COMPONENT_BINDING && cycle.visited_component_count == 4u64);
+    children[3u64] = 5u64;
+    let absent: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 99u64, 99u64, @mutable slots[..]);
+    |support|::expect(absent.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && absent.binding.component_id == 0u64);
 
-    children[3] = 2;
-    children[1] = 2;
-    let repeated: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 99, 99, @mutable slots[..]);
-    assert_true(repeated.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && repeated.visited_component_count == 1);
-    children[1] = 3;
-    rows[3].component_id = 0;
-    let zero: |components|::PrepareComponentOutcome = |components|::prepare_component_binding(@rows[..], @children[..], 1, true, 99, 99, @mutable slots[..]);
-    assert_true(zero.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && zero.visited_component_count == 0);
+    children[3u64] = 2u64;
+    children[1u64] = 2u64;
+    let repeated: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 99u64, 99u64, @mutable slots[..]);
+    |support|::expect(repeated.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && repeated.visited_component_count == 1u64);
+    children[1u64] = 3u64;
+    rows[3u64].component_id = 0u64;
+    let zero_id: |components|::PrepareComponentOutcome = |support|::prepare_component_default(@rows[..], @children[..], 1u64, 99u64, 99u64, @mutable slots[..]);
+    |support|::expect(zero_id.error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_COMPANION && zero_id.visited_component_count == 0u64);
 }
 
 public machine test_untrusted_artifact_requires_containable_grants()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(8888u64, 1u64, 0u64, 0u64, 10u64);
-    let received: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
-    let contained: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_admit_contained(received);
+    let produced: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_from_parts(8888u64, 1u64, 0u64, 0u64, 10u64);
+    let received: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_reopened_from_bytes(produced);
+    let contained: |interpreter|::CanonicalTerminalArtifactView = |interpreter|::canonical_artifact_admit_contained(received);
 
     // Untrusted received or contained-admitted artifact cannot run on the trusted route.
     let trusted_received: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(received);
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@trusted_received).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+    |support|::assert_prepare_error(@trusted_received, |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
     let trusted_contained: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(contained);
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@trusted_contained).error_code == |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
+    |support|::assert_prepare_error(@trusted_contained, |host_boundary|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
 
     // Contained route requires containment admission matching the exact artifact.
     mutable base_contained: |host_boundary|::TerminalRuntimeRequest = |host_boundary|::bare_runtime_request(contained);
@@ -1924,50 +998,49 @@ public machine test_untrusted_artifact_requires_containable_grants()
     base_contained.output_limit_bytes = 2048u64;
     base_contained.work_budget = 1000u64;
     let prepared_ok: |host_boundary|::HostedTerminalProgram = |host_boundary|::hosted_terminal_program_prepare(@base_contained);
-    assert_true(prepared_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && prepared_ok.has_containment && prepared_ok.program.is_contained);
-    let obs_ok: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute(@base_contained);
-    assert_true(obs_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && obs_ok.execution_status == |interp|::STATUS_COMPLETED);
+    |support|::expect(prepared_ok.error_code == |host_boundary|::RUNTIME_ERR_OK && prepared_ok.has_containment && prepared_ok.program.is_contained);
+    let execution_observation: |host_boundary|::TerminalRuntimeObservation = |host_boundary|::execute(@base_contained);
+    |support|::expect(execution_observation.error_code == |host_boundary|::RUNTIME_ERR_OK && execution_observation.execution_status == |interpreter|::STATUS_COMPLETED);
 
-    // Negative twins: mismatched containment artifact, un-admitted bytes, native provider/services,
-    // host-namespace filesystem, missing output limits, zero work budget, or program launch must fail closed.
-    mutable wrong_id: |host_boundary|::TerminalRuntimeRequest = base_contained;
-    wrong_id.containment_artifact_identity = 9999u64;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@wrong_id).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    // Negative twins fail closed.
+    mutable wrong_identity: |host_boundary|::TerminalRuntimeRequest = base_contained;
+    wrong_identity.containment_artifact_identity = 9999u64;
+    |support|::assert_prepare_error(@wrong_identity, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable raw_received_contained: |host_boundary|::TerminalRuntimeRequest = base_contained;
     raw_received_contained.artifact = received;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@raw_received_contained).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@raw_received_contained, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable with_native_provider: |host_boundary|::TerminalRuntimeRequest = base_contained;
     with_native_provider.has_native_provider = true;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@with_native_provider).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@with_native_provider, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable with_native_services: |host_boundary|::TerminalRuntimeRequest = base_contained;
     with_native_services.native_services = |host_boundary|::DELEGATION_PROVIDED;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@with_native_services).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@with_native_services, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable with_host_filesystem: |host_boundary|::TerminalRuntimeRequest = base_contained;
     with_host_filesystem.filesystem = |host_boundary|::DELEGATION_PROVIDED;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@with_host_filesystem).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@with_host_filesystem, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable without_output_limits: |host_boundary|::TerminalRuntimeRequest = base_contained;
     without_output_limits.has_output_limits = false;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@without_output_limits).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@without_output_limits, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable without_work_budget: |host_boundary|::TerminalRuntimeRequest = base_contained;
     without_work_budget.work_budget = 0u64;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@without_work_budget).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@without_work_budget, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     mutable with_launch: |host_boundary|::TerminalRuntimeRequest = base_contained;
     with_launch.program_launch = |host_boundary|::DELEGATION_PROVIDED;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@with_launch).error_code == |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
+    |support|::assert_prepare_error(@with_launch, |host_boundary|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
     // Positive twins: standard streams only and mapped directories are containable.
     mutable stdio_filesystem: |host_boundary|::TerminalRuntimeRequest = base_contained;
     stdio_filesystem.filesystem = |host_boundary|::FILESYSTEM_STANDARD_STREAMS_ONLY;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@stdio_filesystem).error_code == |host_boundary|::RUNTIME_ERR_OK);
+    |support|::assert_prepare_error(@stdio_filesystem, |host_boundary|::RUNTIME_ERR_OK);
 
     mutable mapped_filesystem: |host_boundary|::TerminalRuntimeRequest = base_contained;
     mapped_filesystem.filesystem = |host_boundary|::FILESYSTEM_MAPPED;
-    assert_true(|host_boundary|::hosted_terminal_program_prepare(@mapped_filesystem).error_code == |host_boundary|::RUNTIME_ERR_OK);
+    |support|::assert_prepare_error(@mapped_filesystem, |host_boundary|::RUNTIME_ERR_OK);
 }

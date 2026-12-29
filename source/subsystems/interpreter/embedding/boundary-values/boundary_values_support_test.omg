@@ -1,0 +1,777 @@
+// Package-private test support for boundary_values_test.omg.
+
+use adapters_and_observations.omg as adapters;
+use aggregate_plans.omg as aggregates;
+use memory_ordering_and_layouts.omg as memory_layouts;
+use result_custody_and_entry_results.omg as entry_results;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_code_region(
+    base_address: u64,
+    byte_length: u64
+) -> |memory_layouts|::NativeCodeRegion {
+    |memory_layouts|::NativeCodeRegion { base_address: base_address, byte_length: byte_length }
+}
+
+machine make_layout_descriptor(
+    machine_id: u32,
+    entry_address: u64,
+    region_start_index: u64,
+    region_count: u64
+) -> |memory_layouts|::NativeCodeLayoutDescriptor {
+    |memory_layouts|::NativeCodeLayoutDescriptor {
+        machine_id: machine_id,
+        entry_address: entry_address,
+        region_start_index: region_start_index,
+        region_count: region_count
+    }
+}
+
+machine make_byte_binding(
+    backing_identity: u64,
+    retained_payload_bytes: u64,
+    has_retained_backing: bool8
+) -> |entry_results|::ByteBindingRow {
+    |entry_results|::ByteBindingRow {
+        backing_identity: backing_identity,
+        retained_payload_bytes: retained_payload_bytes,
+        has_retained_backing: has_retained_backing
+    }
+}
+
+machine make_entry_carrier(
+    value_id: u32,
+    scalar_carrier_tag: u32
+) -> |entry_results|::EntryResultCarrier {
+    |entry_results|::EntryResultCarrier { value_id: value_id, scalar_carrier_tag: scalar_carrier_tag }
+}
+
+machine build_root_entry_result_table(
+    explicit_requests: @[|entry_results|::EntryResultCarrier],
+    explicit_count: u64,
+    check_requests: @[|entry_results|::EntryResultCarrier],
+    check_count: u64,
+    machine_operations: @[|entry_results|::EntryResultCarrier],
+    operation_count: u64,
+    slots: @mutable [|entry_results|::EntryResultSlot],
+    matched_flags: @mutable [bool8]
+) -> |entry_results|::EntryTableBuildResult
+    requires explicit_count <= explicit_requests.length
+    requires check_count <= check_requests.length
+    requires operation_count <= machine_operations.length
+    requires slots.length == matched_flags.length
+{
+    |entry_results|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        explicit_requests,
+        explicit_count,
+        check_requests,
+        check_count,
+        machine_operations,
+        operation_count,
+        slots,
+        matched_flags
+    )
+}
+
+machine make_call_selector(
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64,
+    argument_position: u32,
+    parameter_kind: u8,
+    carrier_index: u64
+) -> |adapters|::CallObservationSelector {
+    |adapters|::CallObservationSelector {
+        caller_machine_id: caller_machine_id,
+        operation_id: operation_id,
+        callee_machine_id: callee_machine_id,
+        argument_position: argument_position,
+        parameter_kind: parameter_kind,
+        carrier_index: carrier_index
+    }
+}
+
+machine make_indexed_node(
+    structural_type_id: u64,
+    has_count: bool8,
+    leaf_count: u64,
+    requires_erased_establishment: bool8,
+    is_scalar_only: bool8
+) -> |aggregates|::IndexedNodeSummary {
+    |aggregates|::IndexedNodeSummary {
+        structural_type_id: structural_type_id,
+        has_count: has_count,
+        leaf_count: leaf_count,
+        requires_erased_establishment: requires_erased_establishment,
+        is_scalar_only: is_scalar_only
+    }
+}
+
+machine make_record_field_descriptor(
+    field_kind: u8,
+    child_structural_type_id: u64,
+    is_erased: bool8
+) -> |aggregates|::RecordFieldDescriptor {
+    |aggregates|::RecordFieldDescriptor {
+        field_kind: field_kind,
+        child_structural_type_id: child_structural_type_id,
+        is_erased: is_erased
+    }
+}
+
+machine new_identity_table(
+) -> |aggregates|::IdentityNodeTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |aggregates|::IdentityNodeTable = match |aggregates|::identity_node_table_empty() {
+        |aggregates|::IdentityTableAllocation::Failed -> {
+            crash Trap;
+        },
+        |aggregates|::IdentityTableAllocation::Ready { table } -> move table
+    };
+    outcome
+}
+
+machine fill_identity_nodes_loop(
+    table: @mutable |aggregates|::IdentityNodeTable,
+    step_index: u64,
+    total_count: u64
+)
+    requires step_index <= total_count && total_count <= 257u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates by total_count - step_index
+{
+    match step_index == total_count {
+        true -> {},
+        false -> {
+            let type_id: u64 = total_count - step_index;
+            expect(|aggregates|::identity_node_table_insert(table, type_id, type_id * 3u64));
+            fill_identity_nodes_loop(table, step_index + 1u64, total_count)
+        }
+    };
+}
+
+machine verify_identity_nodes_loop(
+    table: @|aggregates|::IdentityNodeTable,
+    step_index: u64,
+    total_count: u64
+)
+    requires step_index <= total_count && total_count <= 257u64
+    crashes? Trap
+    terminates by total_count - step_index
+{
+    match step_index == total_count {
+        true -> {},
+        false -> {
+            let type_id: u64 = total_count - step_index;
+            let lookup: |aggregates|::IdentityNodeLookup = |aggregates|::identity_node_table_get(table, type_id);
+            expect(lookup.found && lookup.node_index == type_id * 3u64);
+            verify_identity_nodes_loop(table, step_index + 1u64, total_count)
+        }
+    };
+}
+
+machine make_type_decl(
+    type_id: u64,
+    shape_kind: u8
+) -> |aggregates|::AggregateTypeDecl {
+    |aggregates|::AggregateTypeDecl {
+        structural_type_id: type_id,
+        shape_kind: shape_kind,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_record_decl(
+    type_id: u64,
+    field_start: u64,
+    field_count: u64
+) -> |aggregates|::AggregateTypeDecl {
+    |aggregates|::AggregateTypeDecl {
+        structural_type_id: type_id,
+        shape_kind: |aggregates|::AGGREGATE_SHAPE_RECORD,
+        field_start: field_start,
+        field_count: field_count,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_sum_decl(
+    type_id: u64,
+    shape_kind: u8,
+    case_start: u64,
+    case_count: u64
+) -> |aggregates|::AggregateTypeDecl {
+    |aggregates|::AggregateTypeDecl {
+        structural_type_id: type_id,
+        shape_kind: shape_kind,
+        case_start: case_start,
+        case_count: case_count,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_fixed_array_decl(
+    type_id: u64,
+    element_type_id: u64,
+    array_length: u64
+) -> |aggregates|::AggregateTypeDecl {
+    |aggregates|::AggregateTypeDecl {
+        structural_type_id: type_id,
+        shape_kind: |aggregates|::AGGREGATE_SHAPE_FIXED_ARRAY,
+        element_type_id: element_type_id,
+        array_extent_is_literal: true,
+        array_length: array_length,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_primitive_decl(
+    type_id: u64,
+    scalar_type_tag: u32
+) -> |aggregates|::AggregateTypeDecl {
+    |aggregates|::AggregateTypeDecl {
+        structural_type_id: type_id,
+        shape_kind: |aggregates|::AGGREGATE_SHAPE_PRIMITIVE_SCALAR,
+        scalar_type_tag: scalar_type_tag,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_scalar_field(
+    field_id: u64,
+    scalar_tag: u32
+) -> |aggregates|::AggregateFieldDecl {
+    |aggregates|::AggregateFieldDecl {
+        field_id: field_id,
+        field_kind: |aggregates|::AGGREGATE_FIELD_SCALAR,
+        scalar_type_tag: scalar_tag,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_stored_scalar_field(
+    field_id: u64,
+    logical_scalar_tag: u32,
+    stored_scalar_tag: u32
+) -> |aggregates|::AggregateFieldDecl {
+    |aggregates|::AggregateFieldDecl {
+        field_id: field_id,
+        field_kind: |aggregates|::AGGREGATE_FIELD_SCALAR,
+        scalar_type_tag: logical_scalar_tag,
+        has_stored_scalar: true,
+        stored_scalar_type_tag: stored_scalar_tag,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_structural_field(
+    field_id: u64,
+    child_type_id: u64
+) -> |aggregates|::AggregateFieldDecl {
+    |aggregates|::AggregateFieldDecl {
+        field_id: field_id,
+        field_kind: |aggregates|::AGGREGATE_FIELD_STRUCTURAL,
+        child_structural_type_id: child_type_id,
+        restriction_kind: |aggregates|::SCALAR_RESTRICTION_NONE,
+        ..
+    }
+}
+
+machine make_case_decl(
+    case_id: u64,
+    field_start: u64,
+    field_count: u64
+) -> |aggregates|::AggregateCaseDecl {
+    |aggregates|::AggregateCaseDecl {
+        case_id: case_id,
+        field_start: field_start,
+        field_count: field_count
+    }
+}
+
+machine make_field_segment(
+    field_id: u64
+) -> |aggregates|::CanonicalPathSegment {
+    |aggregates|::CanonicalPathSegment { kind: |aggregates|::AGGREGATE_PATH_FIELD, value: field_id }
+}
+
+machine make_supplied_unsigned(
+    path_start: u64,
+    path_len: u64,
+    logical_tag: u32,
+    stored_tag: u32,
+    unsigned_value: u64
+) -> |aggregates|::SuppliedScalarField {
+    |aggregates|::SuppliedScalarField {
+        path_start: path_start,
+        path_len: path_len,
+        is_scalar_contents: true,
+        logical_scalar_type_tag: logical_tag,
+        stored_scalar_type_tag: stored_tag,
+        unsigned_value: unsigned_value,
+        ..
+    }
+}
+
+machine make_supplied_signed(
+    path_start: u64,
+    path_len: u64,
+    logical_tag: u32,
+    stored_tag: u32,
+    signed_value: i64
+) -> |aggregates|::SuppliedScalarField {
+    |aggregates|::SuppliedScalarField {
+        path_start: path_start,
+        path_len: path_len,
+        is_scalar_contents: true,
+        logical_scalar_type_tag: logical_tag,
+        stored_scalar_type_tag: stored_tag,
+        is_signed: true,
+        signed_value: signed_value,
+        ..
+    }
+}
+
+machine build_aggregate_plan_local(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    declaration_count: u64,
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    allow_cases: bool8,
+    output_nodes: @mutable [|aggregates|::AggregatePlanNode],
+    output_identity_table: @mutable |aggregates|::IdentityNodeTable
+) -> |aggregates|::AggregatePlanResult
+    requires declaration_count <= declarations.length
+    requires root_declaration_index < declaration_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable pending_declaration: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    |aggregates|::build_aggregate_plan_with_scratch(
+        declarations,
+        declaration_count,
+        fields,
+        cases,
+        root_declaration_index,
+        allow_cases,
+        output_nodes,
+        output_identity_table,
+        @mutable pending_declaration[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        1024u64
+    )
+}
+
+machine aggregate_supports_host_result_local(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    declaration_count: u64,
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64
+) -> bool8
+    requires declaration_count <= declarations.length
+    requires root_declaration_index < declaration_count
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scratch_nodes: [|aggregates|::AggregatePlanNode; 64];
+    mutable scratch_table: |aggregates|::IdentityNodeTable = new_identity_table();
+    let valid: bool8 = build_aggregate_plan_local(
+        declarations,
+        declaration_count,
+        fields,
+        cases,
+        root_declaration_index,
+        true,
+        @mutable scratch_nodes[..],
+        @mutable scratch_table
+    ).is_valid;
+    |aggregates|::release_identity_table(move scratch_table);
+    valid
+}
+
+machine expand_aggregate_scalar_fields_local(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    fields: @[|aggregates|::AggregateFieldDecl],
+    nodes: @[|aggregates|::AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @|aggregates|::IdentityNodeTable,
+    output_leaves: @mutable [|aggregates|::ExpectedScalarLeaf],
+    output_segments: @mutable [|aggregates|::CanonicalPathSegment]
+) -> |aggregates|::ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count
+{
+    mutable visit_stack: [|aggregates|::ScalarVisitFrame; 32];
+    mutable path_stack: [|aggregates|::CanonicalPathSegment; 16];
+    |aggregates|::expand_aggregate_scalar_fields_with_scratch(
+        declarations,
+        fields,
+        nodes,
+        node_count,
+        root_index,
+        identity_table,
+        output_leaves,
+        output_segments,
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        4096u64
+    )
+}
+
+machine validate_aggregate_scalar_fields_local(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    declaration_count: u64,
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|aggregates|::CanonicalPathSegment]
+) -> bool8
+    requires declaration_count <= declarations.length
+    requires root_declaration_index < declaration_count
+    requires supplied_count <= supplied_fields.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable pending_declaration: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    mutable expected_leaves: [|aggregates|::ExpectedScalarLeaf; 32];
+    mutable expected_segments: [|aggregates|::CanonicalPathSegment; 128];
+    mutable visit_stack: [|aggregates|::ScalarVisitFrame; 32];
+    mutable path_stack: [|aggregates|::CanonicalPathSegment; 16];
+    |aggregates|::validate_aggregate_scalar_fields_with_scratch(
+        declarations,
+        declaration_count,
+        fields,
+        cases,
+        root_declaration_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        @mutable pending_declaration[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        @mutable expected_leaves[..],
+        @mutable expected_segments[..],
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        1024u64,
+        4096u64
+    )
+}
+
+machine set_aggregate_declared_scalar_storage_local(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    declaration_count: u64,
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|aggregates|::CanonicalPathSegment]
+) -> bool8
+    requires declaration_count <= declarations.length
+    requires root_declaration_index < declaration_count
+    requires supplied_count <= supplied_fields.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable pending_declaration: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    mutable expected_leaves: [|aggregates|::ExpectedScalarLeaf; 32];
+    mutable expected_segments: [|aggregates|::CanonicalPathSegment; 128];
+    mutable visit_stack: [|aggregates|::ScalarVisitFrame; 32];
+    mutable path_stack: [|aggregates|::CanonicalPathSegment; 16];
+    |aggregates|::set_aggregate_declared_scalar_storage_with_scratch(
+        declarations,
+        declaration_count,
+        fields,
+        cases,
+        root_declaration_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        @mutable pending_declaration[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        @mutable expected_leaves[..],
+        @mutable expected_segments[..],
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        1024u64,
+        4096u64
+    )
+}
+
+machine build_deep_nested_aggregate_fixture(
+    declarations: @mutable [|aggregates|::AggregateTypeDecl],
+    fields: @mutable [|aggregates|::AggregateFieldDecl],
+    level_cursor: u64,
+    depth: u64
+)
+    requires depth == 80u64 && declarations.length >= 80u64 && fields.length >= 80u64 && level_cursor <= depth
+    terminates by depth - level_cursor
+{
+    match level_cursor < depth {
+        false -> {},
+        true -> {
+            declarations[level_cursor] = make_record_decl(100u64 + level_cursor, level_cursor, 1u64);
+            fields[level_cursor] = match level_cursor + 1u64 == depth {
+                true -> make_scalar_field(1000u64 + level_cursor, |aggregates|::SCALAR_TAG_U32),
+                false -> make_structural_field(1000u64 + level_cursor, 101u64 + level_cursor)
+            };
+            build_deep_nested_aggregate_fixture(declarations, fields, level_cursor + 1u64, depth)
+        }
+    };
+}
+
+machine build_wide_record_fixture(
+    fields: @mutable [|aggregates|::AggregateFieldDecl],
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_segments: @mutable [|aggregates|::CanonicalPathSegment],
+    field_cursor: u64,
+    field_count: u64
+)
+    requires field_count == 140u64
+        && fields.length >= 140u64
+        && supplied_fields.length >= 140u64
+        && supplied_segments.length >= 140u64
+        && field_cursor <= field_count
+    terminates by field_count - field_cursor
+{
+    match field_cursor < field_count {
+        false -> {},
+        true -> {
+            let field_id: u64 = 1u64 + field_cursor;
+            fields[field_cursor] = make_scalar_field(field_id, |aggregates|::SCALAR_TAG_U32);
+            supplied_segments[field_cursor] = make_field_segment(field_id);
+            supplied_fields[field_cursor] = make_supplied_unsigned(field_cursor, 1u64, |aggregates|::SCALAR_TAG_U32, |aggregates|::SCALAR_TAG_U32, field_id);
+            build_wide_record_fixture(fields, supplied_fields, supplied_segments, field_cursor + 1u64, field_count)
+        }
+    };
+}
+
+machine fill_sequential_entry_carriers(
+    rows: @mutable [|entry_results|::EntryResultCarrier],
+    row_index: u64
+)
+    requires row_index <= rows.length && rows.length <= 4096u64
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length {
+        false -> {},
+        true -> {
+            rows[row_index] = make_entry_carrier((row_index + 1u64) as u32, 1u32);
+            fill_sequential_entry_carriers(rows, row_index + 1u64)
+        }
+    };
+}
+
+machine assert_native_layout_status(
+    target_name_byte_length: u64,
+    artifact_digest: |memory_layouts|::ArtifactDigestWords,
+    sorted_layouts: @[|memory_layouts|::NativeCodeLayoutDescriptor],
+    layout_count: u64,
+    regions: @[|memory_layouts|::NativeCodeRegion],
+    expected_status: u8
+)
+    requires layout_count <= sorted_layouts.length
+    crashes? Trap
+{
+    expect(|memory_layouts|::validate_native_code_layout_environment(target_name_byte_length, artifact_digest, sorted_layouts, layout_count, regions) == expected_status);
+}
+
+machine assert_entry_result_completion(
+    call_stack_depth: u64,
+    sorted_slots: @mutable [|entry_results|::EntryResultSlot],
+    slot_count: u64,
+    completed_value_id: u32,
+    actual_carrier_tag: u32,
+    actual_value_word: u64,
+    expected_status: u8
+)
+    requires slot_count <= sorted_slots.length
+    crashes? Trap
+{
+    expect(|entry_results|::observe_entry_result_completion(
+        call_stack_depth,
+        1u32,
+        1u32,
+        sorted_slots,
+        slot_count,
+        completed_value_id,
+        actual_carrier_tag,
+        actual_value_word
+    ) == expected_status);
+}
+
+machine supplied_leaf_unsigned(
+    leaf: |aggregates|::ExpectedScalarLeaf,
+    scalar_tag: u32,
+    value: u64
+) -> |aggregates|::SuppliedScalarField {
+    make_supplied_unsigned(leaf.path_start, leaf.path_len, scalar_tag, scalar_tag, value)
+}
+
+machine supplied_leaf_signed(
+    leaf: |aggregates|::ExpectedScalarLeaf,
+    scalar_tag: u32,
+    value: i64
+) -> |aggregates|::SuppliedScalarField {
+    make_supplied_signed(leaf.path_start, leaf.path_len, scalar_tag, scalar_tag, value)
+}
+
+machine assert_aggregate_plan_invalid(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    output_nodes: @mutable [|aggregates|::AggregatePlanNode],
+    output_identity_table: @mutable |aggregates|::IdentityNodeTable
+)
+    requires root_declaration_index < declarations.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(!build_aggregate_plan_local(declarations, declarations.length, fields, cases, root_declaration_index, false, output_nodes, output_identity_table).is_valid);
+}
+
+machine assert_record_scalars_valid(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    value_structural_type_id: u64,
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|aggregates|::CanonicalPathSegment],
+    expected: bool8
+)
+    requires declarations.length > 0u64 && supplied_count <= supplied_fields.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(validate_aggregate_scalar_fields_local(
+        declarations,
+        declarations.length,
+        fields,
+        cases,
+        0u64,
+        value_structural_type_id,
+        false,
+        0u64,
+        supplied_fields,
+        supplied_count,
+        supplied_segments
+    ) == expected);
+}
+
+machine assert_sum_scalars_valid(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|aggregates|::CanonicalPathSegment],
+    expected: bool8
+)
+    requires root_declaration_index < declarations.length && supplied_count <= supplied_fields.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(validate_aggregate_scalar_fields_local(
+        declarations,
+        declarations.length,
+        fields,
+        cases,
+        root_declaration_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments
+    ) == expected);
+}
+
+machine assert_scalar_storage_set(
+    declarations: @[|aggregates|::AggregateTypeDecl],
+    fields: @[|aggregates|::AggregateFieldDecl],
+    cases: @[|aggregates|::AggregateCaseDecl],
+    root_declaration_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|aggregates|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|aggregates|::CanonicalPathSegment],
+    expected: bool8
+)
+    requires root_declaration_index < declarations.length && supplied_count <= supplied_fields.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    expect(set_aggregate_declared_scalar_storage_local(
+        declarations,
+        declarations.length,
+        fields,
+        cases,
+        root_declaration_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments
+    ) == expected);
+}
