@@ -274,11 +274,19 @@ machine bind_indices(
         // Instantiation has already substituted the caller's indices. Only
         // a callee parameter or an uncaptured sibling field needs a value.
         let bind: bool8 = match source {
-            Source::Call { callee,.. } ->
-                kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && |symbols|::symbol_parent_get(
-                    resolved,
-                    (symbol - 1) as u64
-                ) == callee,
+            Source::Call { callee,.. } -> {
+                match kind == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length {
+                    false -> false,
+                    true -> {
+                        let parent: u32 = |symbols|::symbol_parent_get(resolved, (symbol - 1) as u64);
+                        let callee_slot: u64 = (callee as u64) -| 1u64;
+                        parent == callee || (callee != 0u32 && callee_slot < typed.callable_contracts.length && |types|::callable_contracts_get(
+                            typed,
+                            callee_slot
+                        ).signature == parent && parent != 0u32)
+                    }
+                }
+            },
             _ -> kind == |symbols|::KIND_FIELD && position == 0
         };
         let outcome: u32 = match bind {

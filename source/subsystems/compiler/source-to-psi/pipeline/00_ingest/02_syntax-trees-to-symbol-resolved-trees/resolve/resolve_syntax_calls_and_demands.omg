@@ -1111,6 +1111,7 @@ machine is_generic_callable_symbol(
     let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, id - 1u64);
     let outcome: bool8 = match {
         kind == |resolved_syntax_side_table|::KIND_MACHINE -> true,
+        kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION -> true,
         kind == |resolved_syntax_side_table|::KIND_STATE -> {
             let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, id - 1u64) as u64;
             match parent > 0u64 && parent <= |resolved_syntax_side_table|::MAX_SYMBOLS {
