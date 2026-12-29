@@ -1167,9 +1167,10 @@ public machine prepare_call_expression(
             let inferred: u32 = |typed_syntax_side_table|::inferred_calls_get(typed, expr_slot);
             let target_flags_fast: u8 = |prepared_syntax_side_table|::get_sym_flags(prepared, callee_symbol);
             let expected_generic_fast: u32 = |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, callee_symbol);
+            let enclosing_generic_fast: u32 = |prepared_syntax_side_table|::get_sym_enclosing_generic_param_count(prepared, callee_symbol);
             // Common fast path: direct call to a concrete monomorphic machine.
             match !parent_is_trait && callee_kind == |resolved_syntax_side_table|::KIND_MACHINE && inferred == |typed_syntax_side_table|::TYPE_NONE
-                    && call_value.machine_arguments.count == 0u32 && expected_generic_fast == 0u32 && |prepared_syntax_side_table|::value_formals(
+                    && call_value.machine_arguments.count == 0u32 && expected_generic_fast == 0u32 && enclosing_generic_fast == 0u32 && |prepared_syntax_side_table|::value_formals(
                     prepared,
                     callee_symbol
                 ) == 0u32 {
@@ -1335,6 +1336,29 @@ public machine prepare_call_expression(
                     let nested_enclosing_call: bool8 = entered.entered_via_state && supplied_static_count == 0u32 && ((target_symbol == caller
                         && expected_generic_count > 0u32) || (body_enclosing_generics > 0u32 && |static_args|::enclosing_generic_owner(resolved, caller) != |resolved_syntax_side_table|::SYMBOL_NONE
                         && |static_args|::enclosing_generic_owner(resolved, body_symbol) == |static_args|::enclosing_generic_owner(resolved, caller)));
+                    let parent_is_conformance: bool8 = parent > 0u32 && (parent as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                        resolved,
+                        (parent - 1u32) as u64
+                    ) == |resolved_syntax_side_table|::KIND_CONFORMANCE;
+                    let receiver_type: u32 = match receiver > 0u64 && receiver <= typed.expr_types.length {
+                        true -> |typed_syntax_side_table|::expr_types_get(typed, receiver - 1u64),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
+                    let receiver_matches_conformance: bool8 = parent_is_conformance && body_enclosing_generics > 0u32 && call_value.target_is_static
+                        && written_receiver == parent && |typed_syntax_side_table|::type_kind(@typed.pool, receiver_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                        && |typed_syntax_side_table|::type_data_a(@typed.pool, receiver_type) == parent;
+                    let conformance_arity_mismatch: bool8 = receiver_matches_conformance && |typed_syntax_side_table|::type_data_c(@typed.pool, receiver_type) != body_enclosing_generics;
+                    let conformance_application: u32 = match receiver_matches_conformance && !conformance_arity_mismatch {
+                        true -> receiver_type,
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
+                    let missing_conformance_application: bool8 = parent_is_conformance && body_enclosing_generics > 0u32 && conformance_application == |typed_syntax_side_table|::TYPE_NONE
+                        && !nested_enclosing_call;
+                    let enclosing_application: u32 = match {
+                        provider != 0u32 -> application,
+                        conformance_application != |typed_syntax_side_table|::TYPE_NONE -> conformance_application,
+                        _ -> |typed_syntax_side_table|::TYPE_NONE
+                    };
 
                     match {
                         parent_is_trait && !requirement && provider == 0 && supplied_static_count != 0 ->
@@ -1391,6 +1415,22 @@ public machine prepare_call_expression(
                                     }
                             };
                         },
+                        conformance_arity_mismatch || (missing_conformance_application && supplied_static_count != 0u32) ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
+                                span_start,
+                                span_end,
+                                body_symbol
+                            ),
+                        missing_conformance_application ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                span_start,
+                                span_end,
+                                body_symbol
+                            ),
                         route_kind == |spec_app|::ROUTE_REFUSE_MISSING_CONTRACT_ARGS || route_kind == |spec_app|::ROUTE_REFUSE_MISSING_PROOF_ARG ->
                             |prepared_syntax_side_table|::record_refusal(
                                 prepared,
@@ -1427,7 +1467,7 @@ public machine prepare_call_expression(
                                 span_end,
                                 prepared
                             ),
-                        requirement || provider != 0 || expected_generic_count > 0u32 || supplied_static_count > 0u32 ->
+                        requirement || provider != 0u32 || conformance_application != |typed_syntax_side_table|::TYPE_NONE || expected_generic_count > 0u32 || supplied_static_count > 0u32 ->
                             prepare_generic_call_site(
                                 caller,
                                 tables,
@@ -1440,7 +1480,7 @@ public machine prepare_call_expression(
                                 inferred,
                                 requirement,
                                 receiver_symbol,
-                                application,
+                                enclosing_application,
                                 provider,
                                 expected_generic_count,
                                 supplied_static_count,
@@ -1667,11 +1707,14 @@ machine prepare_generic_call_site(
                         target_sym
                     ),
                 _ -> {
-                    let provider_count: u64 = match provider != 0 && |typed_syntax_side_table|::type_kind(@typed.pool, application) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                    let enclosing_count: u64 = match application != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                            @typed.pool,
+                            application
+                        ) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
                         true -> |typed_syntax_side_table|::type_data_c(@typed.pool, application) as u64,
                         false -> 0u64
                     };
-                    let column_count: u64 = provider_count + (expected_generic_count as u64);
+                    let column_count: u64 = enclosing_count + (expected_generic_count as u64);
                     match {
                         column_count > |ps_root|::MAX_U32_U64 ->
                             |prepared_syntax_side_table|::record_refusal(
@@ -1815,7 +1858,14 @@ machine prepare_generic_call_site(
                 |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, target_sym);
             },
             true -> {
-                let captured: u64 = match provider != 0 && |typed_syntax_side_table|::type_kind(@typed.pool, application) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                let enclosing_count: u64 = match application != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                        @typed.pool,
+                        application
+                    ) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                    true -> |typed_syntax_side_table|::type_data_c(@typed.pool, application) as u64,
+                    false -> 0u64
+                };
+                let captured: u64 = match enclosing_count > 0u64 {
                     true ->
                         |static_args|::extract_inferred_arguments(
                             resolved,
@@ -1826,7 +1876,7 @@ machine prepare_generic_call_site(
                             @mutable structures[..],
                             prepared
                         ),
-                    false -> 0
+                    false -> 0u64
                 };
                 let own: u64 = match {
                     captured > column_count -> 0u64,
@@ -1884,7 +1934,7 @@ machine prepare_generic_call_site(
                 let extracted_count: u64 = captured +| own;
                 match {
                     !|prepared_syntax_side_table|::is_ok(prepared) -> {},
-                    extracted_count > column_count || own != (expected_generic_count as u64) || target_sym == 0u32 ->
+                    extracted_count > column_count || captured != enclosing_count || own != (expected_generic_count as u64) || target_sym == 0u32 ->
                         |prepared_syntax_side_table|::record_refusal(
                             prepared,
                             |prepared_syntax_side_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
