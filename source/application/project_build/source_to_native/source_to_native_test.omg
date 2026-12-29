@@ -241,7 +241,7 @@ machine compile_target(
     crashes? Trap
 {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.artifact_buf.length);
-    let outcome: |native|::Emission = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::MAX_DECODE_IDENTITIES) {
+    let outcome: |native|::Emission = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::DEFAULT_IDENTITY_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },

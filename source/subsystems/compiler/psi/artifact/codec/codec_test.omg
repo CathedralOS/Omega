@@ -1397,7 +1397,7 @@ public trait PublicationEntryTests {
 }
 
 data ProgramInspectWorkspace {
-    identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     scratch: |scalar_inspection|::InspectionWorkspace;
     blocks: [|scalar|::ScalarBlock; 16];
     block_parameters: [|scalar|::ScalarValue; 16];
@@ -2426,7 +2426,7 @@ public machine test_system_build_semantic_writer_capacity(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
-    let limit: u64 = |canon|::CANONICAL_MAX_SEMANTIC_BYTES;
+    let limit: u64 = 134217728u64;
     require_ok(limit == 134217728);
     mutable optimization: |loading|::OptExecEncodeResult;
     require_ok(|env|::envelope_encoded_len(limit, optimization.bytes.length, false, 0, true, buffers.scratch.pub_bytes.length) <= |canon|::CANONICAL_MAX_ARTIFACT_BYTES);
@@ -2517,7 +2517,7 @@ public machine test_fixed_array_coordinate_fits_the_last_name_bytes(
     require_ok(|canon|::scalar_storage_type(@mutable buffers.input, byte, false, 0) == 1);
     let spelling: @[u8] = "array(named(name(u8)),literal(1366))";
     let limit: u64 = buffers.input.name_pool.length;
-    require_ok(limit == |canon|::CANONICAL_MAX_NAMES && limit > 131072 && spelling.length < limit);
+    require_ok(limit > 131072 && spelling.length < limit);
     let start: u64 = limit - spelling.length;
     // One byte short must leave both live prefixes intact.
     buffers.input.name_len = start + 1;
@@ -3858,7 +3858,7 @@ public machine test_published_module_operation_budget(
     buffers.input.blocks.rows[0].op_count = count;
     // Each u64 constant occupies 50 bytes including its operation prefix,
     // result and evidence flag. Reserve room for the fixed module and envelope.
-    mutable bytes: [u8; 4096 + 50 * |canon|::CANONICAL_MAX_OPS];
+    mutable bytes: [u8; 4096 + 50 * |catalog|::MAX_OPERATIONS];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..result.written], |closed_module|::default_load_limits());
@@ -6566,7 +6566,7 @@ public machine test_structural_declaration_limits(
     |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let names: u64 = |canon|::push_name_bytes(@mutable buffers.input, "ABxy");
-    require_ok(names < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(names != |canon|::NAME_PUSH_FAILED);
     fill(@mutable buffers.input, names, 0);
     buffers.input.structural_type_count = 768;
     buffers.input.structural_case_count = 1536;
@@ -6865,7 +6865,7 @@ public machine test_canonical_publish_floor_structural_capacity(
     let f0: u64 = |canon|::push_name_bytes(@mutable buffers.input, "f0");
     let f1: u64 = |canon|::push_name_bytes(@mutable buffers.input, "f1");
     let f2: u64 = |canon|::push_name_bytes(@mutable buffers.input, "f2");
-    require_ok(f0 < |canon|::CANONICAL_MAX_NAMES && f1 < |canon|::CANONICAL_MAX_NAMES && f2 < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(f0 != |canon|::NAME_PUSH_FAILED && f1 != |canon|::NAME_PUSH_FAILED && f2 != |canon|::NAME_PUSH_FAILED);
 
     let wire_u32: |places|::ScalarTypeWire = scalar_type_wire_u32();
     require_ok(seed_floor_types(@mutable buffers.input, f0, f1, f2, wire_u32, 0u64, 48u64));
@@ -6960,7 +6960,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
     let n_paddr: u64 = |canon|::push_name_bytes(@mutable buffers.input, "$prim::addr64");
     let n_svc: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::Math");
     let n_bm: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::Math::eval");
-    require_ok(n_bm < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(n_bm != |canon|::NAME_PUSH_FAILED);
 
     let sp_f32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F32, width: 32u16 };
     let sp_f64: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_F64, width: 64u16 };
@@ -7073,7 +7073,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
     let net_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Net");
     let http_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::Http");
-    require_ok(http_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(http_name != |canon|::NAME_PUSH_FAILED);
 
     // Service hierarchy: pkg::Http (2) inherits parent pkg::Net (1).
     bufs.input.service_parents[0] = 1u64;
@@ -7258,7 +7258,7 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::countdown_ranked");
-    require_ok(name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(name != |canon|::NAME_PUSH_FAILED);
     let u32_t: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
     let sp_u32: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 32u16 };
     let sp_bool: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_BOOL, width: 0u16 };
@@ -7489,7 +7489,7 @@ public machine test_canonical_publish_external_completion(
     let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
     let svc_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "{omega}::ProcessExit");
     let bm_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "{omega}::ProcessExit::exit_process");
-    require_ok(bm_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(bm_name != |canon|::NAME_PUSH_FAILED);
 
     buffers.input.services[0] = service_spec(1u64, svc_name, 20u64, 0u64, 0u64);
     buffers.input.service_count = 1u64;
@@ -9840,7 +9840,7 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
     // Positive 1: `val & 255u64` proves `ensures result <= 255u64`.
     |canon|::reset_publish_input(@mutable buffers.input);
     let fn_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "mask_byte");
-    require_ok(fn_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(fn_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.params[0] = immutable_param(1u64, u64_type);
     buffers.input.param_count = 1u64;
     buffers.input.ops[0] = const_operation(1u64, 3u64, u64_type, 255u64);
@@ -9893,7 +9893,7 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
     // Positive 2: `(val & 31u64) as u8 as u64` proves `ensures result <= 31u64`.
     |canon|::reset_publish_input(@mutable buffers.input);
     let trunc_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "trunc_byte");
-    require_ok(trunc_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(trunc_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.params[0] = immutable_param(1u64, u64_type);
     buffers.input.param_count = 1u64;
     buffers.input.ops[0] = const_operation(1u64, 3u64, u64_type, 31u64);
@@ -9972,7 +9972,7 @@ public machine test_write_only_reference_return_and_access_isolation(
 
     // Positive: machine `lend_write(dest: @write i32) -> @write i32 { dest }` round-trips cleanly.
     let fn_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "lend_write");
-    require_ok(fn_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(fn_name != |canon|::NAME_PUSH_FAILED);
     let destination_parameter: u64 = |canon|::push_parameter_place(@mutable buffers.input, 0u64, i32_cell, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, false);
     require_ok(destination_parameter != 0u64);
     require_ok(|canon|::push_parameter_order(@mutable buffers.input, true));
@@ -10034,7 +10034,7 @@ public machine test_conditional_requires_ensures_soundness(
     |canon|::reset_publish_input(@mutable buffers.input);
     let add_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "add");
     let probe_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "probe");
-    require_ok(add_name < |canon|::CANONICAL_MAX_NAMES && probe_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(add_name != |canon|::NAME_PUSH_FAILED && probe_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.params[0] = immutable_param(1u64, u64_type);
     buffers.input.params[1] = immutable_param(2u64, u64_type);
     buffers.input.params[2] = immutable_param(1u64, u64_type);
@@ -10190,7 +10190,7 @@ public machine test_conditional_requires_ensures_soundness(
     |canon|::reset_publish_input(@mutable buffers.input);
     let signed_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "signed_sum");
     let cmp_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pick_le");
-    require_ok(signed_name < |canon|::CANONICAL_MAX_NAMES && cmp_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(signed_name != |canon|::NAME_PUSH_FAILED && cmp_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.params[0] = immutable_param(1u64, i64_type);
     buffers.input.params[1] = immutable_param(2u64, i64_type);
     buffers.input.params[2] = immutable_param(1u64, u64_type);
@@ -10350,7 +10350,7 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     // and IEEE f32 constant + compare round-trip cleanly through `decode_semantic_module`.
     let shift_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "shift_trap");
     let float_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "float_cmp");
-    require_ok(shift_name < |canon|::CANONICAL_MAX_NAMES && float_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(shift_name != |canon|::NAME_PUSH_FAILED && float_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.params[0] = immutable_param(1u64, u64_type);
     buffers.input.param_count = 1u64;
     buffers.input.ops[0] = const_operation(1u64, 3u64, u64_type, 2u64);
@@ -11062,7 +11062,7 @@ public machine test_atomic_cell_publication_and_refusal(
     let rec_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Counter");
     let field_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "count");
     let machine_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
-    require_ok(rec_name < |canon|::CANONICAL_MAX_NAMES && field_name < |canon|::CANONICAL_MAX_NAMES && machine_name < |canon|::CANONICAL_MAX_NAMES);
+    require_ok(rec_name != |canon|::NAME_PUSH_FAILED && field_name != |canon|::NAME_PUSH_FAILED && machine_name != |canon|::NAME_PUSH_FAILED);
     buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
         id: 1u64,
         name_start: field_name,

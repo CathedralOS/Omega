@@ -218,11 +218,11 @@ public machine check_groups(
         requires written <= bufs.artifact.length
         crashes? Trap
     {
-        mutable machines: [|inspection|::MachineSummary; |canon|::CANONICAL_MAX_MACHINES];
-        mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-        mutable block_rows: [|scalar|::ScalarBlock; |canon|::CANONICAL_MAX_MACHINES];
-        mutable decl_scratch: [u8; |canon|::CANONICAL_MAX_META_BYTES];
-        mutable graph_rows: [|scope|::GraphMachine; |canon|::CANONICAL_MAX_MACHINES];
+        mutable machines: [|inspection|::MachineSummary; |prefix|::PROGRAM_ROWS];
+        mutable ids: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
+        mutable block_rows: [|scalar|::ScalarBlock; |prefix|::PROGRAM_ROWS];
+        mutable decl_scratch: [u8; |prefix|::PROGRAM_ROWS * 128u64];
+        mutable graph_rows: [|scope|::GraphMachine; |prefix|::PROGRAM_ROWS];
         inspect_and_check(
             bufs,
             written,
@@ -602,9 +602,10 @@ public machine test_full_tables_are_distinct_from_malformed_rows(
     check(|canon|::push_block_place(@mutable buffers.input, 1) == 0 && buffers.input.exhausted);
     |canon|::reset_publish_input(@mutable buffers.input);
     check(!buffers.input.exhausted);
-    buffers.input.name_len = |canon|::CANONICAL_MAX_NAMES;
-    check(|canon|::push_name_bytes(@mutable buffers.input, "") == |canon|::CANONICAL_MAX_NAMES && !buffers.input.exhausted);
-    check(|canon|::push_name_bytes(@mutable buffers.input, "f") == |canon|::CANONICAL_MAX_NAMES && buffers.input.exhausted);
+    let name_limit: u64 = buffers.input.name_pool.length;
+    buffers.input.name_len = name_limit;
+    check(|canon|::push_name_bytes(@mutable buffers.input, "") == name_limit && !buffers.input.exhausted);
+    check(|canon|::push_name_bytes(@mutable buffers.input, "f") == |canon|::NAME_PUSH_FAILED && buffers.input.exhausted);
 }
 
 // Six machines with two calls each. Compare every edge and group with the

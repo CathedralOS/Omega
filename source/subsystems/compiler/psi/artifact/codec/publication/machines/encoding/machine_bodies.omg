@@ -37,29 +37,96 @@ machine write_ranked_scc(
     };
     outcome
 
-    machine fill_rank_entries(
+    machine stream_rank_values(
         input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
         first: u64,
         count: u64,
-        offset: u64,
-        dest: @mutable [|mwire|::RankValueEntry]
-    )
-        requires offset <= count, count <= dest.length
+        entry_index: u64
+    ) -> |mwire|::WireCursor
+        requires entry_index <= count
         requires first <= input.rank_value_count, count <= input.rank_value_count - first
         requires input.rank_value_count <= input.rank_values.length
-        terminates by count - offset
+        terminates by count - entry_index
     {
-        match offset == count {
-            true -> {},
-            _ -> {
-                let rv: |canon|::PublishedRankValue = input.rank_values[first + offset];
-                dest[offset] = |mwire|::RankValueEntry {
+        let outcome: |mwire|::WireCursor = match entry_index == count {
+            true -> |mwire|::WireCursor { code: |mwire|::OK, offset: offset },
+            false -> {
+                let rv: |canon|::PublishedRankValue = input.rank_values[first + entry_index];
+                let entry: |mwire|::RankValueEntry = |mwire|::RankValueEntry {
                     integer_type: |canon|::scalar_spec_to_wire(rv.spec),
                     value_id: rv.value_id
                 };
-                fill_rank_entries(input, first, count, offset + 1u64, dest)
+                let after_entry: |mwire|::WireCursor = |mwire|::encode_rank_value(out, offset, entry);
+                match after_entry.code == |mwire|::OK {
+                    false -> after_entry,
+                    true -> stream_rank_values(input, out, after_entry.offset, first, count, entry_index + 1u64)
+                }
             }
         };
+        outcome
+    }
+
+    machine stream_ranked_edge(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        re: |canon|::PublishedRankedEdge,
+        first: u64,
+        count: u64
+    ) -> |mwire|::WireCursor
+        requires first <= input.rank_value_count, count <= input.rank_value_count - first
+        requires input.rank_value_count <= input.rank_values.length
+    {
+        let after_edge_id: |mwire|::WireCursor = |mwire|::write_u64_le(out, offset, re.edge_id);
+        let outcome: |mwire|::WireCursor = match after_edge_id.code == |mwire|::OK {
+            false -> after_edge_id,
+            true -> {
+                let after_source: |mwire|::WireCursor = |mwire|::write_u64_le(out, after_edge_id.offset, re.source_block);
+                match after_source.code == |mwire|::OK {
+                    false -> after_source,
+                    true -> {
+                        let after_target: |mwire|::WireCursor = |mwire|::write_u64_le(out, after_source.offset, re.target_block);
+                        match after_target.code == |mwire|::OK {
+                            false -> after_target,
+                            true -> {
+                                let after_tuple: |mwire|::WireCursor = stream_rank_tuple(input, out, after_target.offset, first, count);
+                                match after_tuple.code == |mwire|::OK {
+                                    false -> after_tuple,
+                                    true -> |mwire|::write_u8(out, after_tuple.offset, re.comparison)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine stream_rank_tuple(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        first: u64,
+        count: u64
+    ) -> |mwire|::WireCursor
+        requires first <= input.rank_value_count, count <= input.rank_value_count - first
+        requires input.rank_value_count <= input.rank_values.length
+    {
+        let outcome: |mwire|::WireCursor = match {
+            count == 0u64 -> |mwire|::WireCursor { code: |mwire|::ERR_EMPTY_RANK_TUPLE, offset: offset },
+            count > 4294967295u64 -> |mwire|::WireCursor { code: |mwire|::ERR_COLLECTION_TOO_LONG, offset: offset },
+            _ -> {
+                let after_len: |mwire|::WireCursor = |mwire|::write_u32_le(out, offset, count as u32);
+                match after_len.code == |mwire|::OK {
+                    false -> after_len,
+                    true -> stream_rank_values(input, out, after_len.offset, first, count, 0u64)
+                }
+            }
+        };
+        outcome
     }
 
     machine write_ranked_blocks_out(
@@ -80,12 +147,14 @@ machine write_ranked_scc(
                 let rb: |canon|::PublishedRankedBlock = input.ranked_blocks[first + index];
                 let fv: u64 = rb.first_value;
                 let vc: u64 = rb.value_count;
-                match vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                match rb.block_id != 0u64 && vc > 0u64 && vc <= 4294967295u64 && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
-                        mutable entries: [|mwire|::RankValueEntry; 8];
-                        fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
-                        let current: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
+                        let after_block_id: |mwire|::WireCursor = |mwire|::write_u64_le(out, offset, rb.block_id);
+                        let current: |mwire|::WireCursor = match after_block_id.code == |mwire|::OK {
+                            false -> after_block_id,
+                            true -> stream_rank_tuple(input, out, after_block_id.offset, fv, vc)
+                        };
                         match current.code == |mwire|::OK {
                             true -> write_ranked_blocks_out(input, out, current.offset, first, count, index + 1u64),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
@@ -115,18 +184,12 @@ machine write_ranked_scc(
                 let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + index];
                 let fv: u64 = re.first_value;
                 let vc: u64 = re.value_count;
-                match vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                let valid_cmp: bool8 = re.comparison == |mwire|::TAG_RANK_COMPARISON_PRESERVING || re.comparison == |mwire|::TAG_RANK_COMPARISON_STRICT;
+                match re.edge_id != 0u64 && re.source_block != 0u64 && re.target_block != 0u64 && valid_cmp && vc > 0u64 && vc <= 4294967295u64
+                        && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
-                        mutable entries: [|mwire|::RankValueEntry; 8];
-                        fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
-                        let ehdr: |mwire|::RankedEdgeHeader = |mwire|::RankedEdgeHeader {
-                            edge_id: re.edge_id,
-                            source_block: re.source_block,
-                            target_block: re.target_block,
-                            comparison: re.comparison
-                        };
-                        let current: |mwire|::WireCursor = |mwire|::encode_ranked_edge(out, offset, ehdr, @entries[0u64..vc]);
+                        let current: |mwire|::WireCursor = stream_ranked_edge(input, out, offset, re, fv, vc);
                         match current.code == |mwire|::OK {
                             true -> write_ranked_edges_out(input, out, current.offset, first, count, index + 1u64),
                             _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }

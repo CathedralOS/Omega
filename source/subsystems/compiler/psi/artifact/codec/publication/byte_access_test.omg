@@ -14,6 +14,8 @@ use publication/machines/encoding/operation_encoding.omg as encoding;
 use {wire}/codec_bytes.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use publication/machines/encoding/block_encoding.omg as block_enc;
+use publication/machines/encoding/machine_bodies.omg as mbodies;
+use publication/machines/checks/rank_checks.omg as rchecks;
 use publication/machines/graph/machine_graph.omg as mgraph;
 use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
@@ -570,4 +572,93 @@ public machine test_establish_plain_storage_view_twins(
     require_ok(decoded.storage_view.byte_offset == 8u64 && decoded.source.place == 1u64 && decoded.source.access == |access|::ACCESS_SHARED_BORROW);
     require_ok(decoded.source.path.len == 1u64 && decoded.source.path.segments[0u64].tag == |places|::SEG_FIXED_RANGE && decoded.source.path.segments[0u64].u64_a == 1u64
         && decoded.source.path.segments[0u64].u64_b == 3u64);
+}
+
+public machine test_wide_rank_tuple_beyond_legacy_8_width_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |canon|::reset_publish_input(@mutable buffers.input);
+
+    // 10-element rank tuple (> legacy 8-element CANONICAL_MAX_RANK_TUPLE_WIDTH cap) on a 1-block SCC.
+    buffers.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 10u64,
+        exit: |scalar|::ScalarExit::Jump {
+            successor: |scalar|::ScalarSuccessor { target: 1u64, edge: 1u64, .. }
+        },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    fill_wide_rank_ops(@mutable buffers.input.ops[..], @mutable buffers.input.rank_values[..], 0u64, 10u64);
+    buffers.input.op_count = 10u64;
+    buffers.input.rank_value_count = 20u64;
+    buffers.input.ranked_blocks[0u64] = |canon|::PublishedRankedBlock { block_id: 1u64, first_value: 0u64, value_count: 10u64 };
+    buffers.input.ranked_block_count = 1u64;
+    buffers.input.ranked_edges[0u64] = |canon|::PublishedRankedEdge {
+        edge_id: 1u64,
+        source_block: 1u64,
+        target_block: 1u64,
+        first_value: 10u64,
+        value_count: 10u64,
+        comparison: |mwire|::TAG_RANK_COMPARISON_STRICT
+    };
+    buffers.input.ranked_edge_count = 1u64;
+    buffers.input.ranked_components[0u64] = |canon|::PublishedRankedComponent {
+        first_block_rank: 0u64,
+        block_rank_count: 1u64,
+        first_edge: 0u64,
+        edge_count: 1u64
+    };
+    buffers.input.ranked_component_count = 1u64;
+
+    let spec: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
+        id: 1u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        first_ranked_component: 0u64,
+        ranked_component_count: 1u64,
+        ..
+    };
+
+    require_ok(buffers.input.block_ext_count <= buffers.input.block_exts.length && buffers.input.case_succ_count <= buffers.input.case_succs.length
+        && buffers.input.blocks.count <= buffers.input.blocks.rows.length && spec.first_block <= buffers.input.blocks.count && spec.block_count <= buffers.input.blocks.count - spec.first_block
+        && buffers.input.ranked_component_count <= buffers.input.ranked_components.length && buffers.input.ranked_block_count <= buffers.input.ranked_blocks.length
+        && buffers.input.ranked_edge_count <= buffers.input.ranked_edges.length && buffers.input.rank_value_count <= buffers.input.rank_values.length);
+
+    // Positive twin: 10-element rank tuple validates and streams cleanly to wire.
+    require_ok(|rchecks|::validate_ranked_components(@buffers.input, spec, 0u64, 1u64, 0u64));
+    let written: |codec_bytes|::WriteResult = |mbodies|::write_ranked_scc(@buffers.input, @mutable buffers.artifact[..], 0u64, spec);
+    require_ok(written.ok && written.next_pos > 0u64 && written.next_pos <= buffers.artifact.length);
+
+    // Negative twin: zero-width rank tuple fails closed in both check and stream encoder.
+    buffers.input.ranked_blocks[0u64].value_count = 0u64;
+    require_ok(!|rchecks|::validate_ranked_components(@buffers.input, spec, 0u64, 1u64, 0u64));
+    require_ok(!|mbodies|::write_ranked_scc(@buffers.input, @mutable buffers.artifact[..], 0u64, spec).ok);
+}
+
+machine fill_wide_rank_ops(
+    ops: @mutable [|scalar|::ScalarOperation],
+    rank_values: @mutable [|canon|::PublishedRankValue],
+    index: u64,
+    width: u64
+)
+    requires index <= width && width <= ops.length && width <= rank_values.length && width <= rank_values.length - width
+    terminates by width - index
+{
+    match index == width {
+        true -> {},
+        false -> {
+            let value_id: u64 = index + 1u64;
+            let spec_u64: |canon|::PublishedScalarSpec = |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 64u16 };
+            ops[index] = |scalar|::integer_constant(value_id, |scalar|::ScalarValue { id: value_id, scalar_type: |scalar|::unsigned_type(64) }, index, 0u64);
+            rank_values[index] = |canon|::PublishedRankValue { spec: spec_u64, value_id: value_id };
+            rank_values[width + index] = |canon|::PublishedRankValue { spec: spec_u64, value_id: value_id };
+            fill_wide_rank_ops(ops, rank_values, index + 1u64, width)
+        }
+    };
 }

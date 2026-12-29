@@ -147,11 +147,7 @@ public machine prepare_with_limits(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let needed: u64 = |records|::identity_slots(artifact, limits);
-    let slots: u64 = match needed > |prefix|::MAX_DECODE_IDENTITIES {
-        true -> |prefix|::MAX_DECODE_IDENTITIES,
-        false -> needed
-    };
+    let slots: u64 = |records|::identity_slots(artifact, limits);
     |dynamic_buffer|::ensure_len_zeroed_in_place::<|prefix|::IdentitySlot>(@mutable storage.identities, slots) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
         @mutable storage.declarations,
         artifact.length

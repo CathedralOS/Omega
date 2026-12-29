@@ -902,7 +902,7 @@ machine publish_owned(
     buffers.input.blocks.count = 1;
     check(|publish|::push_structural_return(@mutable buffers.input, 0, 1, returned));
     let places: u64 = buffers.input.structural_place_count;
-    let place_count: u32 = match places <= |publish|::CANONICAL_MAX_STRUCTURAL_PLACES {
+    let place_count: u32 = match places <= buffers.input.structural_places.length && places <= 4294967295u64 {
         true -> places as u32,
         false -> {
             crash Trap;

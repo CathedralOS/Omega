@@ -88,7 +88,7 @@ public data PsiartMultifuncTestBufs<'storage>
     publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     psiart_bytes: [u8; 65536];
-    ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::DEFAULT_IDENTITY_SLOTS];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     test_scalar_blocks: |scalar_body|::ScalarBlocks;
@@ -1296,7 +1296,7 @@ public machine test_full_machine_directory_and_overflow(
     crashes? Trap
 {
     // Each machine needs its own identities in addition to the shared result type.
-    check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
+    check_chain_image(bufs, |semantic_prefix|::PROGRAM_ROWS);
     bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
     let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -1315,7 +1315,7 @@ machine check_chain_image(
     crashes? Trap
 {
     direct_call_chain(@mutable bufs.publish_input, count);
-    match |vm_pages|::allocate_zeroed::<u8>(|canonical_publish|::CANONICAL_MAX_MACHINES * 2048u64) {
+    match |vm_pages|::allocate_zeroed::<u8>(|semantic_prefix|::PROGRAM_ROWS * 2048u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
