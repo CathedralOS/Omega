@@ -258,7 +258,7 @@ public machine selected_requirement(
                     Requirement::BoundaryAcceptance,
                 owner == 0 && row.route.operation == |build_operations|::BUILD_OP_SERVICE_AUDIT && row.protocol == |build_operations|::SEL_PROTO_SELECT ->
                     Requirement::ServiceAudit,
-                owner == 0 && row.route.operation == |build_operations|::BUILD_OP_SERVICE_EXCLUSION && row.protocol == |build_operations|::SEL_PROTO_EXCLUDE ->
+                owner == 0 && row.route.operation == |build_operations|::BUILD_OP_SERVICE_EXCLUSION && row.protocol == |build_operations|::SEL_PROTO_SELECT ->
                     Requirement::ServiceExclusion,
                 owner == 0 && representation -> Requirement::RepresentationSelection,
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> Requirement::Invalid,
@@ -269,7 +269,7 @@ public machine selected_requirement(
                     Requirement::Service { symbol: owner },
                 row.route.operation == |build_operations|::BUILD_OP_SERVICE_AUDIT && row.protocol == |build_operations|::SEL_PROTO_SELECT ->
                     Requirement::ServiceAudit,
-                row.route.operation == |build_operations|::BUILD_OP_SERVICE_EXCLUSION && row.protocol == |build_operations|::SEL_PROTO_EXCLUDE ->
+                row.route.operation == |build_operations|::BUILD_OP_SERVICE_EXCLUSION && row.protocol == |build_operations|::SEL_PROTO_SELECT ->
                     Requirement::ServiceExclusion,
                 row.route.operation == |build_operations|::BUILD_OP_ENABLE_UNSAFE && row.protocol == |build_operations|::SEL_PROTO_ENABLE_UNSAFE -> {
                     // RawMemoryRead has code zero. Only an installed declaration

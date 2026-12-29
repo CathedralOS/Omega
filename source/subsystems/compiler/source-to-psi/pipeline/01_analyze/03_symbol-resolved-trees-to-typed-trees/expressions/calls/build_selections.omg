@@ -137,14 +137,17 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain(source, expressions, site, description, @mutable typed.selection_names),
                         false -> |typed_syntax_side_table|::RootBindingRequest { .. }
                     };
-                    let selecting: bool8 = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+                    let selecting: bool8 = !root && (route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION || route.operation == |build_ops|::BUILD_OP_PROVIDER_EXPORT);
                     let service: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
                     let audit: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT;
-                    let paired: bool8 = selecting || (facet && site.machine_arguments.count == 2);
+                    let boundary: bool8 = !root && route.operation == |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE;
+                    let representation: bool8 = !root && route.operation == |build_ops|::BUILD_OP_REPRESENTATION_SELECTION;
+                    let exclusion: bool8 = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_EXCLUSION;
+                    let paired: bool8 = selecting || representation || (facet && site.machine_arguments.count == 2);
                     // The activation, target and locator are evaluated. The native
                     // requirement or export belongs to the eventual Product.
                     let native: bool8 = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
-                    let designated: bool8 = selecting || service || audit || facet || native;
+                    let designated: bool8 = selecting || service || audit || boundary || representation || exclusion || facet || native;
                     let operands: |typed_syntax_side_table|::ProductOperands = match designated {
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |typed_syntax_side_table|::ProductOperands { .. }
