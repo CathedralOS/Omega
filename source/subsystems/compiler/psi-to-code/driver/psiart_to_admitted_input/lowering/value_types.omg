@@ -103,6 +103,7 @@ machine results(
         let first: u64 = rec_result.first;
         let count: u64 = rec_result.count;
         let outcome: bool8 = match {
+            |body|::is_core_memory_external(operation.external) && operation.result.id == 0 -> true,
             count == 0 -> operation.result.id == 0 || insert(types, operation.result),
             first > fields.length || count > fields.length - first -> false,
             _ -> record_fields(types, @fields[first..first + count], operation.result.id, 0)

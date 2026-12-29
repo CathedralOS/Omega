@@ -2686,3 +2686,54 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
     |test_support|::require_true(bufs.si_instructions[1u64].opcode == |selected_program|::SEL_OP_CALL_EXTERNAL && bufs.si_arg_param_bits[0u64] == 64u16
         && bufs.si_arg_param_bits[9u64] == 64u16);
 }
+
+public machine test_core_resident_memory_ops_select_and_fail_closed(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let optimizations: |selections|::OptimizationSelections = |test_support|::all_opt_selections();
+    seed_shifted_add(bufs, |abstract_program|::TARGET_ARCH_ALPHA);
+    set_single_block_operation_count(bufs, 5u32);
+    bufs.ab_functions[0u64].signature.result_kind = 1u8;
+    bufs.ab_operations[0u64] = |test_support|::const_int_operation(400u64, 1u64, |abstract_program|::SCALAR_TYPE_U64, false, 4096u64);
+    bufs.ab_operations[1u64] = |test_support|::const_int_operation(401u64, 2u64, |abstract_program|::SCALAR_TYPE_U64, false, 8192u64);
+    bufs.ab_operations[2u64] = |test_support|::const_int_operation(402u64, 3u64, |abstract_program|::SCALAR_TYPE_U64, false, 64u64);
+    bufs.ab_operations[3u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+        psi_operation: 403u64,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[4u64] = |abstract_program|::AbstractOperationEntry {
+        operation_kind: |abstract_program|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES,
+        psi_operation: 404u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        third_value_id: 3u64,
+        result_scalar_type: |abstract_program|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_program|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |test_support|::return_scalar(1u32);
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    |test_support|::require_true(bufs.si_instructions[3u64].opcode == |selected_program|::SEL_OP_CORE_RESIDENT_ZERO_BYTES && bufs.si_instructions[3u64].source_left_vreg == 1u16
+        && bufs.si_instructions[3u64].source_right_vreg == 3u16 && bufs.si_instructions[3u64].source_third_vreg == 0u16);
+    |test_support|::require_true(bufs.si_instructions[4u64].opcode == |selected_program|::SEL_OP_CORE_RESIDENT_COPY_BYTES && bufs.si_instructions[4u64].source_left_vreg == 1u16
+        && bufs.si_instructions[4u64].source_right_vreg == 2u16 && bufs.si_instructions[4u64].source_third_vreg == 3u16);
+
+    // Positive twins on x86-64 and AArch64.
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_X86_64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+    bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_AARCH64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK && bufs.selected_program.admitted);
+
+    // Negative twin: undefined third_value_id on COPY_BYTES fails closed.
+    bufs.ab_operations[4u64].third_value_id = 99u64;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_INVALID_OPERAND);
+}

@@ -169,6 +169,23 @@ public machine validate_selected_instruction_shape(
                     }
             }
         },
+        |selected_ir|::is_core_resident_memory_opcode(opc) -> {
+            let target_ok: bool8 = target_arch == |selected_ir|::SEL_ARCH_X86_64 || target_arch == |selected_ir|::SEL_ARCH_AARCH64 || target_arch == |selected_ir|::SEL_ARCH_ALPHA;
+            let third_ok: bool8 = match opc == |selected_ir|::SEL_OP_CORE_RESIDENT_ZERO_BYTES {
+                true -> inst.source_third_vreg == 0u16,
+                false -> inst.source_third_vreg != 0u16
+            };
+            let shape_ok: bool8 = reg_cls == |selected_ir|::SEL_REG_CLASS_GPR64 && inst.destination_vreg == 0u16 && inst.source_left_vreg != 0u16
+                && inst.source_right_vreg != 0u16 && third_ok && inst.auxiliary_kind == 0u8 && inst.immediate_value == 0u64 && inst.memory_width_bytes == 0u8;
+            match !target_ok {
+                true -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,
+                false ->
+                    match !shape_ok {
+                        true -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG,
+                        false -> |bound_ir|::ALLOC_OK
+                    }
+            }
+        },
         reg_cls == |selected_ir|::SEL_REG_CLASS_VEC128 ->
             match {
                 !is_vec_target -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,

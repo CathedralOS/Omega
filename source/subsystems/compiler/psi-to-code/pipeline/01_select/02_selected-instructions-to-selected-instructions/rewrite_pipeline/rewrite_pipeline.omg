@@ -2503,7 +2503,7 @@ machine rewrite_block_instructions_loop(
                             match (final_instruction.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || final_instruction.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
                                     || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_PAUSE || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_NOP
                                     || final_instruction.opcode == |selected_ir|::SEL_OP_CPU_SUPPORTS || (final_instruction.opcode >= |selected_ir|::SEL_OP_ATOMIC_LOAD
-                                    && final_instruction.opcode <= |selected_ir|::SEL_OP_ATOMIC_FENCE)) {
+                                    && final_instruction.opcode <= |selected_ir|::SEL_OP_ATOMIC_FENCE) || |selected_ir|::is_core_resident_memory_opcode(final_instruction.opcode)) {
                                 true -> {
                                     constants.block_values.barrier = cursor + 1;
                                 },

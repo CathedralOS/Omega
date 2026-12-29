@@ -42,7 +42,8 @@ public machine clobbers(
 machine row_clobbers(
     instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    instruction.writes_flags || (instruction.opcode < 64u8 && ((FLAG_CLOBBERS >>(instruction.opcode as u64)) & 1u64) != 0u64)
+    instruction.writes_flags || |selected_instruction_program|::is_core_resident_memory_opcode(instruction.opcode) || (instruction.opcode < 64u8
+        && ((FLAG_CLOBBERS >>(instruction.opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine scalar_compare(

@@ -29,6 +29,15 @@ public const SEL_OP_ATOMIC_RMW: u8 = |machine_forms|::OP_ATOMIC_RMW;
 public const SEL_OP_ATOMIC_SWAP: u8 = |machine_forms|::OP_ATOMIC_SWAP;
 public const SEL_OP_ATOMIC_CAS: u8 = |machine_forms|::OP_ATOMIC_CAS;
 public const SEL_OP_ATOMIC_FENCE: u8 = |machine_forms|::OP_ATOMIC_FENCE;
+public const SEL_OP_CORE_RESIDENT_ZERO_BYTES: u8 = 79u8;
+public const SEL_OP_CORE_RESIDENT_COPY_BYTES: u8 = 80u8;
+
+public machine is_core_resident_memory_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == SEL_OP_CORE_RESIDENT_ZERO_BYTES || opcode == SEL_OP_CORE_RESIDENT_COPY_BYTES
+}
+
 public const SEL_OP_MOV_IMM64: u8 = |machine_forms|::OP_MOV_IMM64;
 public const SEL_OP_COPY_I64: u8 = |machine_forms|::OP_COPY_I64;
 public const SEL_OP_ADD_RR: u8 = |machine_forms|::OP_ADD_RR;

@@ -1926,3 +1926,64 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     bufs.ad_ops[12u64].third_value_id = 0u64;
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
 }
+
+public machine test_core_resident_memory_ops_admit_and_fail_closed(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_ALPHA);
+    bufs.input_program.operation_count = 5u64;
+    bufs.ad_blks[0u64] = |test_support|::return_scalar_block(1u64, 1u64, 0u32, 5u32, 1u32);
+    bufs.ad_ops[0u64] = |test_support|::const_int_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 4096u64);
+    bufs.ad_ops[1u64] = |test_support|::const_int_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 8192u64);
+    bufs.ad_ops[2u64] = |test_support|::const_int_op(3u64, |abstract_ir|::SCALAR_TYPE_U64, 64u64);
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+        psi_operation: 201u64,
+        left_value_id: 1u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES,
+        psi_operation: 202u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        third_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_operations[3u64].operation_kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES && bufs.ab_operations[3u64].left_value_id == 1u64
+        && bufs.ab_operations[3u64].right_value_id == 3u64);
+    |test_support|::require_ok(bufs.ab_operations[4u64].operation_kind == |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES && bufs.ab_operations[4u64].third_value_id == 3u64);
+
+    // Positive twins on x86-64 and AArch64.
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_X86_64)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    bufs.input_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Declared {
+        custody: |test_support|::default_entry_custody(),
+        policy: |test_support|::default_calling_policy(|abstract_ir|::TARGET_ARCH_AARCH64)
+    };
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // Negative twin 1: COPY_BYTES missing third_value_id fails closed.
+    bufs.ad_ops[4u64].third_value_id = 0u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+    bufs.ad_ops[4u64].third_value_id = 3u64;
+
+    // Negative twin 2: ZERO_BYTES with non-zero result_value_id fails closed.
+    bufs.ad_ops[3u64].result_value_id = 4u64;
+    |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
+}
