@@ -13,6 +13,7 @@ use capabilities/capability_and_custody.omg;
 use capabilities/windows_capability.omg;
 use capabilities/host_capability.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {system}/filesystem/filesystem.omg as system_filesystem;
 use {system}/filesystem/filesystem_host.omg as sys_paths;
@@ -26,7 +27,7 @@ public trait FilesystemHostTests {
     machine run()
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1001,7 +1002,7 @@ public machine test_host_capability_open_read_write_stat_and_dir_enum()
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Anchor capability root in private sandbox directory.
@@ -1009,23 +1010,34 @@ public machine test_host_capability_open_read_write_stat_and_dir_enum()
     require_true(root.valid && root.path_length == 8u64);
 
     // Negative confinement checks fail closed before touching the OS.
-    let escaped_parent: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "../escape.txt");
+    let root_path: @[u8] = |host_capability|::capability_root_bytes(@root);
+    mutable joined: [u8; 64];
+    let escaped_parent: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, "../escape.txt", @mutable joined[..]);
     require_true(escaped_parent.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_backslash: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "..\\escape.txt");
+    let escaped_backslash: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, "..\\escape.txt", @mutable joined[..]);
     require_true(escaped_backslash.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_drive: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "C:secret.txt");
+    let escaped_drive: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, "C:secret.txt", @mutable joined[..]);
     require_true(escaped_drive.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
-    let escaped_absolute: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "/etc/passwd");
+    let escaped_absolute: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, "/etc/passwd", @mutable joined[..]);
     require_true(escaped_absolute.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
-    let empty_path: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, "");
+    let empty_path: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, "", @mutable joined[..]);
     require_true(empty_path.status == |host_capability|::HOST_ERR_INVALID_PATH);
-    let dot_path: |host_capability|::ResolvedHostPath = |host_capability|::resolve_confined_path(@root, ".");
+    let dot_path: |host_capability|::ResolvedPathSpan = |host_capability|::resolve_confined_path_into(root_path, ".", @mutable joined[..]);
     require_true(dot_path.status == |host_capability|::HOST_OK && dot_path.is_dot);
 
     // Negative open policy checks: opening `.` for write or opening with no mode fails closed.
     mutable invalid_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     let no_mode_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, "alpha.txt", @invalid_opts);
     require_true(no_mode_open.status == |host_capability|::HOST_ERR_OPEN_POLICY);
+    // A joined path longer than 512 bytes still reaches the open policy.
+    mutable long_name: [u8; 513];
+    fill_ascii_path(@mutable long_name[..], 97u8, 98u8, 0u64);
+    let long_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, @long_name[..], @invalid_opts);
+    require_true(long_open.status == |host_capability|::HOST_ERR_OPEN_POLICY);
+    mutable invalid_root: |host_capability|::CapabilityRoot = root;
+    invalid_root.valid = false;
+    let rejected: |host_capability|::HostStatOutcome = blocks? |host_capability|::stat_path(@invalid_root, ".", false);
+    require_true(rejected.status == |host_capability|::HOST_ERR_INVALID_ROOT);
     mutable dot_write_opts: |capability_and_custody|::OpenOptionsSpec = |capability_and_custody|::default_open_options();
     dot_write_opts.write = true;
     let dot_write_open: |host_capability|::HostOpenOutcome = blocks? |host_capability|::open_file_with(@root, ".", @dot_write_opts);
@@ -1096,7 +1108,7 @@ public machine test_host_capability_atomic_publication()
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let root: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("pub_root");
@@ -1175,7 +1187,7 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
     satisfies FilesystemHostTests::run
     blocks?
     terminates?
-    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outside: |host_capability|::CapabilityRoot = blocks? |host_capability|::capability_root_create_and_open("outside_dir");
@@ -1324,10 +1336,9 @@ public machine test_filesystem_entrypoints()
     mutable root_bytes: [u8; 512];
     root_bytes[0u64] = 47u8;
     root_bytes[1u64] = 114u8;
-    let fake_root: |host_capability|::CapabilityRoot = |host_capability|::CapabilityRoot { path_bytes: root_bytes, path_length: 2u64, valid: true };
-    let confined_ok: |host_capability|::ResolvedHostPath = |filesystem|::resolve_confined_path(@fake_root, "sub/file.bin");
+    let confined_ok: |host_capability|::ResolvedPathSpan = |filesystem|::resolve_confined_path_into("/r", "sub/file.bin", @mutable root_bytes[..]);
     require_true(confined_ok.status == |host_capability|::HOST_OK && !confined_ok.is_dot);
-    let confined_bad: |host_capability|::ResolvedHostPath = |filesystem|::resolve_confined_path(@fake_root, "../escape");
+    let confined_bad: |host_capability|::ResolvedPathSpan = |filesystem|::resolve_confined_path_into("/r", "../escape", @mutable root_bytes[..]);
     require_true(confined_bad.status == |host_capability|::HOST_ERR_ESCAPES_ROOT);
 
     // 0-cap positive + negative twins: `resolve_confined_path_into` &
@@ -1399,36 +1410,36 @@ public machine test_filesystem_entrypoints()
     require_true(win_ok.status == |windows_capability|::WIN_OPEN_OK);
     let win_bad: |windows_capability|::WindowsOpenPlan = |filesystem|::plan_windows_capability_open(false, @opts);
     require_true(win_bad.status == |windows_capability|::WIN_OPEN_ERR_NO_ACCESS_MODE);
+}
 
-    machine fill_ascii_path(
+machine fill_ascii_path(
+    buf: @mutable [u8],
+    first_byte: u8,
+    rest_byte: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> fill_ascii_path_advance(buf, first_byte, rest_byte, idx)
+    }
+
+    machine fill_ascii_path_advance(
         buf: @mutable [u8],
         first_byte: u8,
         rest_byte: u8,
         idx: u64
     )
-        requires idx <= buf.length
+        requires idx < buf.length
         terminates by buf.length - idx
     {
-        transition idx < buf.length {
-            false -> {},
-            true -> fill_ascii_path_advance(buf, first_byte, rest_byte, idx)
-        }
-
-        machine fill_ascii_path_advance(
-            buf: @mutable [u8],
-            first_byte: u8,
-            rest_byte: u8,
-            idx: u64
-        )
-            requires idx < buf.length
-            terminates by buf.length - idx
-        {
-            buf[idx] = match idx == 0u64 {
-                true -> first_byte,
-                false -> rest_byte
-            };
-            fill_ascii_path(buf, first_byte, rest_byte, idx + 1u64)
-        }
+        buf[idx] = match idx == 0u64 {
+            true -> first_byte,
+            false -> rest_byte
+        };
+        fill_ascii_path(buf, first_byte, rest_byte, idx + 1u64)
     }
 }
 

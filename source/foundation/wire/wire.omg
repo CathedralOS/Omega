@@ -1,7 +1,6 @@
 // Package entry point for `wire` (`source/foundation/wire`).
 //
 // Directory map:
-// - `codec.omg`             — legacy byte codec helpers
 // - `codec_bytes.omg`       — little-endian scalar byte codecs
 // - `cursor.omg`            — bounded read cursor
 // - `cpu_feature_tags.omg`  — portable CPU architecture and feature tags
@@ -10,7 +9,6 @@
 // - `tagged_vocabulary.omg` — tagged variant descriptors
 // - `hashes/`               — BLAKE3, SHA-256, checked SHA-1, FNV-1a, and domain digest encoders
 
-use codec.omg as legacy_codec;
 use codec_bytes.omg;
 use cursor.omg;
 use error_display.omg;
@@ -22,17 +20,7 @@ use hashes/fnv1a.omg as fnv;
 use hashes/sha1_checked.omg as sha1;
 use hashes/sha256.omg;
 
-// 1. codec.omg
-public machine wire_legacy_u32_from_le_bytes(
-    b0: u8,
-    b1: u8,
-    b2: u8,
-    b3: u8
-) -> u32 {
-    |legacy_codec|::u32_from_le_bytes(b0, b1, b2, b3)
-}
-
-// 2. codec_bytes.omg
+// codec_bytes.omg
 public machine wire_u16_from_le_bytes(
     b0: u8,
     b1: u8
@@ -40,7 +28,7 @@ public machine wire_u16_from_le_bytes(
     |codec_bytes|::u16_from_le_bytes(b0, b1)
 }
 
-// 3. cursor.omg
+// cursor.omg
 public machine wire_cursor_new(
 ) -> |cursor|::Cursor {
     |cursor|::cursor_new()
@@ -53,21 +41,21 @@ public machine wire_cursor_remaining(
     |cursor|::cursor_remaining(encoded, cursor)
 }
 
-// 4. error_display.omg
+// error_display.omg
 public machine wire_fixed_error_formatted_length(
     message_length: u64
 ) -> u64 {
     |error_display|::fixed_error_formatted_length(message_length)
 }
 
-// 5. record_views.omg
+// record_views.omg
 public machine wire_accessor_kind_is_valid(
     accessor_kind: u8
 ) -> bool8 {
     |record_views|::accessor_kind_is_valid(accessor_kind)
 }
 
-// 6. tagged_vocabulary.omg
+// tagged_vocabulary.omg
 public machine wire_tagged_variant_unnamed(
     wire_tag: u8,
     ordinal: u16
@@ -75,7 +63,7 @@ public machine wire_tagged_variant_unnamed(
     |tagged_vocabulary|::tagged_variant_unnamed(wire_tag, ordinal)
 }
 
-// 7. hashes/blake3.omg
+// hashes/blake3.omg
 public machine wire_blake3_compress(
     chaining_value: @[u32; 8],
     block_words: @[u32; 16],
@@ -86,7 +74,7 @@ public machine wire_blake3_compress(
     |blake3|::compress(chaining_value, block_words, counter, block_len, flags)
 }
 
-// 8. hashes/digest_encoder.omg
+// hashes/digest_encoder.omg
 public machine wire_dde_init(
     enc: @mutable |digest_encoder|::DomainDigestEncoder,
     domain: @[u8]
@@ -100,20 +88,20 @@ public machine wire_dde_finish(
     |digest_encoder|::dde_finish(enc)
 }
 
-// 9. hashes/fnv1a.omg
+// hashes/fnv1a.omg
 public machine wire_fnv1a_new(
 ) -> |fnv|::Fnv1a {
     |fnv|::fnv1a_new()
 }
 
-// 10. hashes/sha1_checked.omg
+// hashes/sha1_checked.omg
 public machine wire_sha1_init(
     sha: @mutable |sha1|::Sha1
 ) {
     |sha1|::sha1_init(sha);
 }
 
-// 11. hashes/sha256.omg
+// hashes/sha256.omg
 public machine wire_sha256_init(
     handle: @mutable |sha256|::Sha256
 ) {
