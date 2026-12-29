@@ -41,15 +41,23 @@ self-hosted compiler closure:
 - [`source/subsystems/interpreter/`](../../source/subsystems/interpreter/)
 - [`source/subsystems/package-manager/`](../../source/subsystems/package-manager/)
 
+**Owner-ratified Lean Pass-1 architecture (3-pass fixed-point):**
+Pass-1 `source/application/alpha_main.omg` is a **disposable, minimal, check-light**
+in-memory bootstrap driver compiled by `Omega-in-Epsilon`. Its transitive closure
+must exclude:
+- **`PSIART` wire & codec (`psi_artifact_wire`, `psi_artifact_codec`, `checked_program_to_psi`):** Pass-1 lowers in memory from `LoweredProgram` directly to native/Alpha input without encoding or decoding `PSIART` bytes.
+- **Full Psi interpreter (`omega_interpreter`):** Pass-1 uses ground manifest evaluation rather than a general-purpose Psi VM.
+- **Full static proof-search & PCC (`lowered_program_to_checked_program`, `stage06_proof_*`, `psi-to-code/verification`):** Full static proofs, Psi (`PSIART`), PCC, and negative rejection suites are enforced at native speed in Pass 2 and self-reproduced bit-for-bit in Pass 3 (`pass-2 == pass-3`).
+- **`{hardware}/**` SIMD & `asm machine` (target: 0 `asm` files):** Hosted SIMD leaves (`simd_scan`, `tokens/structural`, `blake3` AVX2/NEON) stay isolated behind hosted provider selection; `alpha_main.omg` imports only portable pure-Omega leaves.
+- **Expression/pattern floor:** Integer `match` / `transition` arms in `alpha_main.omg`'s closure use literal integer patterns rather than named `const` identifiers.
+
 The [hosted application](../../source/application/) is the bootstrap goal.
 Its Alpha bootstrap entry (`source/application/alpha_main.omg`) and its
-real transitive closure across `source/` (excluding `source/library/`,
-`*_test.omg`, and hosted-only providers isolated behind `Build::select_provider`)
-must stay within this subset rather than pulling hosted-only full-Omega
-facilities (such as native SIMD `asm machine`, parallel execution, OS `mmap`
-syscalls, or host filesystem/process providers) into the Omega-in-Epsilon
-closure. Keep hosted-only full-Omega code in separate modules that
-`alpha_main.omg` does not import.
+real transitive closure across `source/` (excluding `*_test.omg` and hosted-only
+providers isolated behind `Build::select_provider`) must stay strictly within
+this Lean Pass-1 ceiling. Keep hosted-only full-Omega code (native SIMD `asm machine`,
+parallel execution, OS `mmap` syscalls, `PSIART` wire codecs, full `omega_interpreter`,
+and Stage 06 proof-search/PCC) in separate modules that `alpha_main.omg` does not import.
 
 **Owner-approved bounded widening (check-light concrete generics & Alpha
 linear-memory `|vm|::OsPageMemory`):** By explicit owner ruling, the
