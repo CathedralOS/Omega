@@ -9,6 +9,8 @@ use bounds/field_bounds.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/arithmetic/guard_facts.omg;
 use invocations/crash_contracts.omg;
+use invocations/call_preconditions_shared.omg as cp_shared;
+use invocations/call_preconditions_fields.omg as cp_fields;
 
 // Feed Build-selected boundary provider edges into the inter-procedural call
 // graph so unranked recursion through a selected boundary provider is refused.
@@ -252,13 +254,17 @@ machine check_boundary_preconditions(
                             }
                         }
                     },
-                    row.kind == |lowered_program|::BOUNDARY_REQ_FIELD_BOUND ->
+                    row.kind == |lowered_program|::BOUNDARY_REQ_FIELD_BOUND || row.kind == |lowered_program|::BOUNDARY_REQ_ELEMENT_BOUND ->
                         match row.endpoint >= 0i128 && row.endpoint <= 18446744073709551615i128 {
                             false -> false,
                             true -> {
+                                let actual: u32 = |lowered_program|::args_at(program, argument_index);
+                                let indexed: bool8 = row.kind == |lowered_program|::BOUNDARY_REQ_ELEMENT_BOUND;
                                 let parameter_field_bound: |lowered_program|::ParameterFieldBound = |lowered_program|::ParameterFieldBound {
                                     owner: 0u64,
                                     param_local: 0u32,
+                                    has_index: indexed,
+                                    index_const: row.index_const,
                                     offsets: row.offsets,
                                     depth: row.depth,
                                     lower: row.lower,
@@ -267,17 +273,37 @@ machine check_boundary_preconditions(
                                     endpoint: row.endpoint as u64,
                                     ..
                                 };
-                                |field_bounds|::param_field_bound_holds(
-                                    program,
-                                    facts,
-                                    block_idx,
-                                    machine_idx,
-                                    inst_id,
-                                    workspace,
-                                    verdict,
-                                    |lowered_program|::args_at(program, argument_index),
-                                    parameter_field_bound
-                                ) || zeroed_origin_holds(program, block_idx, inst_id, |lowered_program|::args_at(program, argument_index), row)
+                                match indexed {
+                                    true ->
+                                        row.depth == 0 && !row.require_nonneg && (row.lower || row.upper) && fixed_element(
+                                            program,
+                                            facts,
+                                            actual,
+                                            row.index_const
+                                        ) && |cp_fields|::indexed_argument_holds(
+                                            program,
+                                            facts,
+                                            block_idx,
+                                            machine_idx,
+                                            workspace,
+                                            verdict,
+                                            actual,
+                                            0,
+                                            parameter_field_bound
+                                        ),
+                                    false ->
+                                        |field_bounds|::param_field_bound_holds(
+                                            program,
+                                            facts,
+                                            block_idx,
+                                            machine_idx,
+                                            inst_id,
+                                            workspace,
+                                            verdict,
+                                            actual,
+                                            parameter_field_bound
+                                        ) || zeroed_origin_holds(program, block_idx, inst_id, actual, row)
+                                }
                             }
                         },
                     row.kind == |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND -> {
@@ -386,6 +412,31 @@ machine check_boundary_preconditions(
                 };
             }
         };
+    }
+
+    machine fixed_element(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        actual: u32,
+        index: u64
+    ) -> bool8 {
+        let value: u64 = actual as u64;
+        let outcome: bool8 = match value == 0 || value >(program.inst_count as u64) || value > program.insts.length {
+            true -> false,
+            false -> {
+                let argument_type: u32 = |lowered_program|::insts_at(program, value - 1).type_id as u32;
+                let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, argument_type);
+                let shared: bool8 = |lowered_types|::type_kind(@facts.pool, argument_type) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(
+                    @facts.pool,
+                    argument_type
+                ) == |lowered_types|::REF_ACCESS_SHARED;
+                match |lowered_types|::array_length(@facts.pool, carrier) {
+                    |lowered_types|::FixedArrayLength::Literal { value as length } -> shared && index < length,
+                    _ -> false
+                }
+            }
+        };
+        outcome
     }
 
     machine scan_indexed(
@@ -677,20 +728,18 @@ machine check_boundary_preconditions(
         actual: u32,
         row: |lowered_program|::BoundaryRequirementPrecondition
     ) -> bool8 {
-        let m_slot: u64 = (machine_idx as u64) -| 1u64;
+        let block: u64 = |cp_shared|::caller_block_slot(program, workspace, machine_idx, block_idx);
         let target_local: u32 = |branch_bounds|::stable_collection_local(program, facts, actual);
-        let outcome: bool8 = match machine_idx == 0u32 || m_slot >= program.machines.length || target_local == 0u32 {
-            true -> false,
-            false -> {
-                let b_start: u64 = |lowered_program|::machines_at(program, m_slot).block_start as u64;
-                let b_idx: u64 = block_idx as u64;
-                match b_idx >= b_start && (b_idx - b_start) < 4294967294u64 && (b_idx - b_start) < workspace.dominators.length {
-                    false -> false,
-                    true -> scan_length_branches(program, facts, workspace, verdict, b_idx - b_start, target_local, row, 0u64)
-                }
-            }
-        };
-        outcome
+        target_local != 0 && block < 4294967294u64 && block < workspace.dominators.length && scan_length_branches(
+            program,
+            facts,
+            workspace,
+            verdict,
+            block,
+            target_local,
+            row,
+            0u64
+        )
     }
 
     machine zeroed_origin_holds(

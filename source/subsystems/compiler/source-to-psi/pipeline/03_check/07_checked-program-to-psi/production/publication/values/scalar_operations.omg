@@ -308,13 +308,14 @@ machine emit_exact_cast(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             let carrier: u32 = |storage|::fixed_cast_scalar(typed, |lowered_ir|::insts_at(program, operand - 1).type_id as u32);
-            let fact: |facts|::OperandFact = |evidence|::fact(
+            let fact: |facts|::OperandFact = |evidence|::fact_with_range(
                 verdict,
                 instruction.arg_a,
                 source,
                 @workspace.input,
                 |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
-                state.first_op
+                state.first_op,
+                |checked_verdict|::value_range_at(verdict, slot)
             );
             match {
                 carrier == |typed_table|::TYPE_NONE || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, carrier)) ->

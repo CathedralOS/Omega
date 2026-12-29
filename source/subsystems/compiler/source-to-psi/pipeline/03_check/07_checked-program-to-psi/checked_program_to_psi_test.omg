@@ -27,6 +27,9 @@ use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/values/value_bindings.omg;
 use production/values/field_projection.omg as projection;
 use production/providers/provider_candidates.omg as providers;
+use production/publication/values/numeric_calls.omg;
+use production/publication/values/native_bindings.omg;
+use {wire}/numerics/intrinsics.omg as numerics;
 use production/providers/native_services.omg;
 use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/native_bindings.omg as native;
@@ -225,6 +228,10 @@ machine s07_set_pool_arg(
 
 public trait CheckedProgramToPsiTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+
+    machine boundary_providers()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
@@ -494,7 +501,7 @@ public machine test_byte_view_access_survives_the_call_boundary()
 }
 
 public machine test_console_provider_needs_the_declared_slice_spelling()
-    satisfies CheckedProgramToPsiTests::run
+    satisfies CheckedProgramToPsiTests::boundary_providers
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -571,6 +578,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             ));
             require_ok(publish_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input));
             require_ok(_ws__cpt_arena_p.input.candidate_count == 1 && _ws__cpt_arena_p.input.interfaces.provider_count == 1 && _ws__cpt_arena_p.input.boundary_machines[0].source.present);
+            check_numeric_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p);
             // Select another 512 methods before the called method. Only
             // write_line should consume space in the emitted candidate table.
             program.boundary_provider_selection_count = 0;
@@ -647,6 +655,104 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         };
     }
 
+    // Floating point operations and a selected service share the boundary
+    // catalogue. Only the service has a lowered source application.
+    machine check_numeric_console(
+        program: @|lowered|::LoweredProgram,
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |publisher|::require_test_input(@workspace.input);
+        require_ok(workspace.boundaries.applications.length >= 2);
+        console_input(@mutable workspace.input);
+        workspace.input.machine_count = program.machine_count as u64;
+        workspace.boundaries.applications[0] = 1;
+        let carrier: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+        let addition: |numerics|::NumericIntrinsic = |numerics|::numeric_intrinsic_float_binary(|numerics|::PFLOAT_ADD, |numerics|::FLOAT_FORMAT_F64);
+        require_ok(|numeric_calls|::emit_intrinsic(addition, addition.op_tag as u64, carrier, carrier, 2, 1, 2, 0, 1, 3, workspace));
+        require_ok(workspace.input.boundary_machine_count == 2 && workspace.boundaries.applications[1] == 0);
+        require_ok(publish_mixed(program, resolved, typed, workspace));
+        require_ok(workspace.input.candidate_count == 1 && workspace.input.boundary_machines[0].selected_provider.boundary == 1 && workspace.input.boundary_machines[1].selected_provider.boundary == 0
+            && workspace.input.interfaces.provider_count == 1);
+        require_ok(collect_mixed(program, resolved, typed, workspace) && workspace.published_native_binding_count == 0);
+
+        // No ordinary application may disappear behind the numeric marker.
+        workspace.boundaries.applications[0] = 0;
+        require_ok(!collect_mixed(program, resolved, typed, workspace));
+        workspace.boundaries.applications[0] = 1;
+        workspace.boundaries.applications[1] = 1;
+        require_ok(!collect_mixed(program, resolved, typed, workspace));
+        workspace.boundaries.applications[1] = 0;
+        workspace.input.boundary_machines[1].param_order_count = 1;
+        require_ok(!collect_mixed(program, resolved, typed, workspace));
+        workspace.input.boundary_machines[1].param_order_count = 2;
+        workspace.input.boundary_machines[1].source.numeric_intrinsic.some = false;
+        require_ok(!collect_mixed(program, resolved, typed, workspace));
+
+        // When the intrinsic comes first, the ordinary provider still
+        // belongs to boundary 2, even though it is the only candidate.
+        |codec|::reset_publish_input(@mutable workspace.input);
+        workspace.input.machine_count = program.machine_count as u64;
+        require_ok(|numeric_calls|::emit_intrinsic(addition, addition.op_tag as u64, carrier, carrier, 2, 1, 2, 0, 1, 3, workspace));
+        append_console(@mutable workspace.input);
+        workspace.boundaries.applications[1] = 1;
+        require_ok(workspace.input.boundary_machine_count == 2 && workspace.boundaries.applications[0] == 0);
+        workspace.input.boundary_machines[0].source.toolchain = false;
+        require_ok(!publish_mixed(program, resolved, typed, workspace) && workspace.input.candidate_count == 0);
+        workspace.input.boundary_machines[0].source.toolchain = true;
+        require_ok(publish_mixed(program, resolved, typed, workspace));
+        require_ok(workspace.input.candidate_count == 1 && workspace.input.boundary_machines[1].selected_provider.boundary == 2);
+        require_ok(collect_mixed(program, resolved, typed, workspace) && workspace.published_native_binding_count == 0);
+    }
+
+    machine publish_mixed(
+        program: @|lowered|::LoweredProgram,
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    ) -> bool8
+        requires workspace.boundaries.applications.length >= 2
+    {
+        |providers|::publish(
+            program,
+            resolved,
+            typed,
+            |order|::Numbering { .. },
+            @workspace.boundaries.applications[..2],
+            2,
+            |publication_checks|::default_package_key(),
+            @mutable workspace.providers,
+            @mutable workspace.input
+        )
+    }
+
+    machine collect_mixed(
+        program: @|lowered|::LoweredProgram,
+        resolved: @|declarations|::Publication,
+        typed: @|facts|::LoweredTypes,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    ) -> bool8
+        requires workspace.boundaries.applications.length >= 2
+    {
+        |native_bindings|::collect_published_native_bindings(
+            program,
+            typed,
+            resolved,
+            @mutable workspace.input,
+            @mutable workspace.providers.encoded[..],
+            @mutable workspace.providers.surface_scratch,
+            @workspace.boundaries.applications[..2],
+            @mutable workspace.published_native_bindings[..],
+            @mutable workspace.published_native_binding_count,
+            @mutable workspace.published_native_bytes[..],
+            @mutable workspace.published_native_bytes_used
+        )
+    }
+
     // A native provider has a service declaration even when this program
     // calls only one requirement. A missing sibling must block publication.
     machine check_native_console(
@@ -705,11 +811,22 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
     )
         crashes? Trap
     {
-        |publisher|::require_test_input(input);
         |codec|::reset_publish_input(input);
-        input.boundary_machine_count = 1;
-        input.boundary_param_order_count = 1;
-        input.boundary_param_order[0] = |calling|::PARAMETER_KIND_STRUCTURAL;
+        append_console(input);
+    }
+
+    machine append_console(
+        input: @mutable |codec|::CanonicalPublishInput
+    )
+        crashes? Trap
+    {
+        |publisher|::require_test_input(input);
+        let slot: u64 = input.boundary_machine_count;
+        let order: u64 = input.boundary_param_order_count;
+        require_ok(slot < input.boundary_machines.length && order < input.boundary_param_order.length);
+        input.boundary_machine_count = slot + 1;
+        input.boundary_param_order_count = order + 1;
+        input.boundary_param_order[order] = |calling|::PARAMETER_KIND_STRUCTURAL;
         input.boundary_struct_param_count = 1;
         input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam {
             structural_type: 1,
@@ -718,8 +835,9 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         };
         input.service_count = 1;
         input.services[0].id = 1;
-        input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec {
-            id: 1,
+        input.boundary_machines[slot] = |codec|::PublishedBoundaryMachineSpec {
+            id: slot + 1,
+            first_param_order: order,
             has_owning_service: true,
             owning_service: 1,
             param_order_count: 1,

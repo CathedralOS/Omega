@@ -6,6 +6,7 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 
 public trait RetainedProgramTests {
     machine run(
@@ -15,6 +16,258 @@ public trait RetainedProgramTests {
 }
 
 public data RetainedProgramTest = machine(work: @mutable |frontend|::Stage06Workspace) crashes? Trap;
+
+public trait CheckedCallTests {
+    machine run(
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+machine check_source(
+    work: @mutable |frontend|::Stage06Workspace,
+    source: @[u8],
+    expected: u8
+)
+    crashes? Trap
+{
+    |envelope_test_helpers|::expect_stage06_case(work, source, expected);
+    |test_helpers|::require_true(work.verdict.admitted == (expected == |verdict|::CHECK_REFUSAL_NONE));
+    |test_helpers|::require_true(!work.verdict.admitted || work.verdict.unproved_obligations == 0);
+}
+
+public machine guarded_indexed_requirement(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Device { machine open(handle: @mutable u64, name: @[u8; 8], stream: i32, mode: i32) -> i32 reaches none requires stream == 0 && mode == 0 && name[7] == 0; } machine device_name(input: [u8; 8]) -> [u8; 8] { input } machine attempt(input: [u8; 8], ready: bool8) -> i32 reaches Device invokes Device { let name: [u8; 8] = device_name(input); mutable handle: u64; let status: i32 = match ready && name[7] == 0 { true -> Device::open(@mutable handle, @name, 0, 0), false -> -1 }; status }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+}
+
+public machine different_index_does_not_prove_requirement(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Device { machine open(handle: @mutable u64, name: @[u8; 8], stream: i32, mode: i32) -> i32 reaches none requires stream == 0 && mode == 0 && name[7] == 0; } machine device_name(input: [u8; 8]) -> [u8; 8] { input } machine attempt(input: [u8; 8], ready: bool8) -> i32 reaches Device invokes Device { let name: [u8; 8] = device_name(input); mutable handle: u64; let status: i32 = match ready && name[6] == 0 { true -> Device::open(@mutable handle, @name, 0, 0), false -> -1 }; status }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+public machine fixed_element_guards_follow_the_argument(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine snapshot(input: [u8; 4]) -> [u8; 4] { input } machine send(input: [u8; 4]) reaches Channel invokes Channel { let bytes: [u8; 4] = snapshot(input); match bytes[3] == 0 { true -> Channel::send(@bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine snapshot(input: [u8; 4]) -> [u8; 4] { input } machine send(input: [u8; 4], other: [u8; 4]) reaches Channel invokes Channel { let bytes: [u8; 4] = snapshot(input); match bytes[3] == 0 { true -> Channel::send(@other), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    check_source(
+        work,
+        "boundary trait Channel { machine send(bytes: @[u8; 4]) reaches none requires 0 == bytes[3]; } machine send(input: [u8; 4]) reaches Channel invokes Channel { mutable bytes: [u8; 4] = input; match bytes[3] == 0 { true -> { bytes[3] = 1; Channel::send(@bytes); }, false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+public machine element_bounds_require_a_dominating_test(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { match (bytes[3] as u64) != 0 { true -> {}, false -> Port::send(@bytes) }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { match (bytes[3] as u64) != 0 { true -> Port::send(@bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8; 4]) reaches none requires bytes[3] == 0; } machine send(bytes: [u8; 4]) reaches Port invokes Port { let marker: u64 = match bytes[3] == 0 { true -> 1, false -> 2 }; Port::send(@bytes); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+public machine boundary_length_uses_the_callers_branch(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8]) reaches none requires bytes.length >= 2; } machine earlier() {} machine write(bytes: @[u8]) reaches Port invokes Port { match bytes.length >= 2 { true -> Port::send(bytes), false -> {} }; }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    check_source(
+        work,
+        "boundary trait Port { machine send(bytes: @[u8]) reaches none requires bytes.length >= 2; } machine earlier() {} machine write(bytes: @[u8]) reaches Port invokes Port { match bytes.length >= 2 { true -> {}, false -> Port::send(bytes) }; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+}
+
+machine stage_entry(
+    work: @mutable |frontend|::Stage06Workspace,
+    source: @[u8]
+)
+    crashes? Trap
+{
+    check_source(work, source, |verdict|::CHECK_REFUSAL_NONE);
+    mutable publication: |stage|::CanonicalPublishArena = |envelope_test_helpers|::open_canonical_psiart_workspace();
+    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    let frozen: |stage|::OptionalPublishArena = |stage|::OptionalPublishArena::Absent;
+    let staged: |stage|::CanonicalPsiPublishResult = |stage|::stage_for_entry(@work.lowered, @work.verdict, @custody, "main", @frozen, @mutable publication);
+    |test_helpers|::require_true(staged.ok && staged.entry_machine_id != 0 && staged.machine_count == (work.lowered.machine_count as u64));
+    |test_helpers|::require_true(publication.admission in |stage|::Admission::Bound);
+    |stage|::release_optional_arena(move frozen);
+    |stage|::release_arena(move publication);
+}
+
+public machine borrowed_integer_uses_the_formal_carrier(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(work, "machine take(value: @u8) -> u8 { $value } machine main() { let byte: u8 = take(@255); }");
+    let refused: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(
+        "machine take(value: @u8) -> u8 { $value } machine main() { let byte: u8 = take(@256); }",
+        work
+    );
+    |test_helpers|::require_true(
+        match refused {
+            |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> refusal.kind == |typed_table|::TYPE_REFUSAL_TYPE_MISMATCH,
+            _ -> false
+        }
+    );
+}
+
+public machine checked_masked_narrowing(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "machine low_byte(value: i32) -> u8 { (value & 0xFF) as u8 } machine main() { let byte: u8 = low_byte(-1); }",
+        |verdict|::CHECK_REFUSAL_NONE
+    );
+    mutable storage: Storage = open_storage();
+    publish_checked_entry(work, @mutable storage);
+    release_storage(move storage);
+}
+
+public machine excess_mask_bit_is_refused(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "machine low_byte(value: i32) -> u8 { (value & 0x1FF) as u8 } machine main() { let byte: u8 = low_byte(-1); }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+}
+
+public machine guarded_unsigned_successor(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "machine step(slot: u64) -> u64 { let next: u64 = match slot < 16 || slot == 31 { true -> slot + 1, false -> 0 }; next } machine main() { let result_value: u64 = step(31); }"
+    );
+    check_source(
+        work,
+        "machine step(slot: u64) -> u64 { let next: u64 = match slot < 16 || slot == 18446744073709551615u64 { true -> slot + 1, false -> 0 }; next } machine main() { let result_value: u64 = step(31); }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+}
+
+public machine checked_indexed_field_write_and_successor(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "data Slot { key: u64; value: u64; tag: u64; } data Table { slots: [Slot; 16]; } machine wipe(table: @mutable Table, key: @u64, value: @u64, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot < 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } machine main() { mutable table: Table; let key: u64 = 1; let value: u64 = 2; wipe(@mutable table, @key, @value, 0); }"
+    );
+}
+
+public machine unchecked_indexed_field_write_is_refused(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    check_source(
+        work,
+        "data Slot { key: u64; value: u64; tag: u64; } data Table { slots: [Slot; 16]; } machine wipe(table: @mutable Table, key: @u64, value: @u64, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot <= 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } machine main() { mutable table: Table; let key: u64 = 1; let value: u64 = 2; wipe(@mutable table, @key, @value, 0); }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+}
+
+public machine publishes_integer_and_array_key_specializations(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies CheckedCallTests::run
+    crashes? Trap
+{
+    stage_entry(
+        work,
+        "data Slot<K, V> { key: K; value: V; tag: u64; } data Table<K, V> { slots: [Slot<K, V>; 16]; } machine blank<K [copy], V [copy]>(table: @mutable Table<K, V>, key: @K, value: @V) { transition { _ -> wipe(table, key, value, 0) } machine wipe(table: @mutable Table<K, V>, key: @K, value: @V, slot: u64) terminates by slot -> Nat::IncreasingTo(16) requires slot < 16 { table.slots[slot].key = $key; table.slots[slot].value = $value; table.slots[slot].tag = 0; transition slot + 1 < 16 { true -> wipe(table, key, value, slot + 1), _ -> {} } } } machine main() { mutable ints: Table<u64, u64>; blank(@mutable ints, @0, @0); mutable bytes: Table<[u8; 8], u64>; blank(@mutable bytes, @[0, 0, 0, 0, 0, 0, 0, 0], @0); }"
+    );
+}
+
+// The publisher seals and reopens the selected entry. Keep the output
+// slice borrowed from the test workspace for the entire publication.
+machine publish_checked_entry(
+    work: @|frontend|::Stage06Workspace,
+    storage: @mutable Storage
+)
+    crashes? Trap
+{
+    let custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+    let frozen: |stage|::OptionalPublishArena = |stage|::OptionalPublishArena::Absent;
+    let published: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_for_entry(
+        @work.lowered,
+        @work.verdict,
+        @custody,
+        "main",
+        @frozen,
+        @mutable storage.application.publication,
+        @mutable storage.bytes[..]
+    );
+    |test_helpers|::require_true(published.result.ok && published.result.entry_machine_id != 0 && published.result.machine_count == (work.lowered.machine_count as u64));
+    |test_helpers|::require_true(published.result.written > 0 && published.result.written <= storage.bytes.length);
+    |stage|::release_optional_arena(move frozen);
+}
 
 // The checked source and its publication must coexist. Put them in separate
 // frames so each stays within the native backend's displacement range.

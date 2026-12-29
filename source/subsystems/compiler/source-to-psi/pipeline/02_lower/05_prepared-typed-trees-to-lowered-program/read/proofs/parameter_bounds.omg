@@ -2771,9 +2771,9 @@ public machine crash_condition(
                         _ -> {
                             let carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.left);
                             let endpoint: i128 = |ensures_and_linear|::natural(prepared, test.right);
-                            let left: u32 = parameter(tables, resolved, owner, parameters, test.left);
+                            let left: u32 = parameter_position(tables, resolved, owner, parameters, test.left);
                             match {
-                                (carrier == |typed_syntax_side_table|::TYPE_F32 || carrier == |typed_syntax_side_table|::TYPE_F64) && left < count && left == parameter(tables, resolved, owner, parameters, test.right) ->
+                                (carrier == |typed_syntax_side_table|::TYPE_F32 || carrier == |typed_syntax_side_table|::TYPE_F64) && left < count && left == parameter_position(tables, resolved, owner, parameters, test.right) ->
                                     |lowered_program|::CrashCondition::Ordered { parameter: left },
                                 endpoint < 0 || endpoint > 18446744073709551615i128 || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_b(@typed.pool, carrier) > 64 ->
                                     |lowered_program|::CrashCondition::Unknown,
@@ -2804,8 +2804,8 @@ public machine crash_condition(
             |exprs|::ExpressionNode::Indexed { expression } -> {
                 let base: u64 = expression.collection.arena_index as u64;
                 let subscript: u64 = expression.index.arena_index as u64;
-                let collection: u32 = parameter(tables, resolved, owner, parameters, base -| 1);
-                let index: u32 = parameter(tables, resolved, owner, parameters, subscript -| 1);
+                let collection: u32 = parameter_position(tables, resolved, owner, parameters, base -| 1);
+                let index: u32 = parameter_position(tables, resolved, owner, parameters, subscript -| 1);
                 match base > 0 && subscript > 0 && base <= slot && subscript <= slot && expression.collection.generation == generation && expression.index.generation == generation
                         && collection < count && index < count {
                     true -> |lowered_program|::CrashCondition::Element { collection: collection, index: index, literal: literal },
@@ -2816,30 +2816,29 @@ public machine crash_condition(
         };
         outcome
     }
+}
 
-    machine parameter(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        owner: u32,
-        parameters: |relocation|::PageHandleSpan,
-        slot: u64
-    ) -> u32 {
-        let count: u32 = parameters.count;
-        let outcome: u32 = match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length {
-            false -> count,
-            true ->
-                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                    |exprs|::ExpressionNode::Name { members, extra } ->
-                        match members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra) {
-                            true ->
-                                |float_and_intervals|::param_index_of(resolved, owner, parameters, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
-                            false -> count
-                        },
-                    _ -> count
-                }
-        };
-        outcome
-    }
+machine parameter_position(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |relocation|::PageHandleSpan,
+    slot: u64
+) -> u32 {
+    let count: u32 = parameters.count;
+    let outcome: u32 = match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length {
+        false -> count,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } ->
+                    match members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra) {
+                        true -> |float_and_intervals|::param_index_of(resolved, owner, parameters, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
+                        false -> count
+                    },
+                _ -> count
+            }
+    };
+    outcome
 }
 
 public machine lower_boundary_requirement_clauses(
@@ -3018,7 +3017,8 @@ public machine lower_boundary_requirement_clauses(
                                     require_nonneg: acc.require_nonneg,
                                     param_index: parameter_index,
                                     offsets: acc.offsets,
-                                    depth: acc.depth
+                                    depth: acc.depth,
+                                    ..
                                 },
                             false -> |float_and_intervals|::BoundaryFieldPath { .. }
                         }
@@ -3098,6 +3098,82 @@ public machine lower_boundary_requirement_clauses(
         outcome
     }
 
+    // An indexed comparison is a fact about one element, never about the
+    // collection or its length. Retain only an in-bounds constant subscript
+    // on a named fixed-array parameter. Other projections stay unproved.
+    machine comparison_subject(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        handle: |relocation|::PageHandle
+    ) -> |float_and_intervals|::BoundaryFieldPath {
+        let slot: u64 = (handle.arena_index as u64) -| 1;
+        let invalid: |float_and_intervals|::BoundaryFieldPath = |float_and_intervals|::BoundaryFieldPath { .. };
+        let subject: |float_and_intervals|::BoundaryFieldPath = match handle.arena_index == 0 || slot >= tables.expressions.nodes.length {
+            true -> invalid,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let collection: u64 = expression.collection.arena_index as u64;
+                        let index: u64 = expression.index.arena_index as u64;
+                        match {
+                            collection == 0 || collection > slot || index == 0 || index > slot || expression.collection.generation != handle.generation || expression.index.generation != handle.generation ->
+                                invalid,
+                            _ -> {
+                                let parameter: u32 = parameter_position(tables, resolved, member, signature.parameters, collection - 1);
+                                match parameter_array_length(typed, member, parameter) {
+                                    |typed_syntax_side_table|::FixedArrayLength::Literal { value } if parameter < signature.parameters.count ->
+                                        match read_const_i128(prepared, expression.index) {
+                                            |lowered_program|::EntryRange::Bounded { minimum, maximum } if minimum == maximum && minimum >= 0 && minimum < (value as i128) ->
+                                                |float_and_intervals|::BoundaryFieldPath {
+                                                    valid: true,
+                                                    param_index: parameter,
+                                                    has_index: true,
+                                                    index_const: minimum as u64,
+                                                    ..
+                                                },
+                                            _ -> invalid
+                                        },
+                                    _ -> invalid
+                                }
+                            }
+                        }
+                    },
+                    _ -> extract_param_or_field(tables, resolved, typed, signature, member, handle, invalid, 16u64)
+                }
+        };
+        subject
+
+        machine parameter_array_length(
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            member: u32,
+            parameter: u32
+        ) -> |typed_syntax_side_table|::FixedArrayLength {
+            let signature_type: u32 = |typed_syntax_side_table|::boundary_signature(typed, member);
+            let first: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, signature_type) as u64;
+            let count: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, signature_type);
+            let position: u64 = first +| (parameter as u64);
+            let outcome: |typed_syntax_side_table|::FixedArrayLength = match {
+                signature_type == |typed_syntax_side_table|::TYPE_NONE || parameter >= count || position >= (typed.pool.args_count as u64) || position >= typed.pool.args.length ->
+                    |typed_syntax_side_table|::FixedArrayLength::Missing,
+                _ -> {
+                    let declared: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, position);
+                    let carrier: u32 = |typed_syntax_side_table|::reference_carrier(@typed.pool, declared);
+                    let element: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, carrier);
+                    let width: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, element);
+                    match |typed_syntax_side_table|::type_kind(@typed.pool, element) == |typed_syntax_side_table|::TY_KIND_INT && width > 0 && width <= 64 {
+                        true -> |typed_syntax_side_table|::array_length(@typed.pool, carrier),
+                        false -> |typed_syntax_side_table|::FixedArrayLength::Missing
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine expr_is_nonneg_carrier(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         handle: |relocation|::PageHandle
@@ -3144,6 +3220,8 @@ public machine lower_boundary_requirement_clauses(
             true -> append_unproved(program, member),
             false -> {
                 let kind: u8 = match {
+                    path.has_index && endpoint >= 0i128 -> |lowered_program|::BOUNDARY_REQ_ELEMENT_BOUND,
+                    path.has_index -> |lowered_program|::BOUNDARY_REQ_UNPROVED,
                     path.is_length && path.depth == 0 && !path.require_nonneg -> |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND,
                     path.depth == 0 && !path.is_length -> |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
                     endpoint >= 0i128 && !path.require_nonneg -> |lowered_program|::BOUNDARY_REQ_FIELD_BOUND,
@@ -3156,6 +3234,7 @@ public machine lower_boundary_requirement_clauses(
                         kind: kind,
                         param_index: path.param_index,
                         other_param_index: 0u32,
+                        index_const: path.index_const,
                         offsets: path.offsets,
                         depth: path.depth,
                         lower: lower,
@@ -3260,7 +3339,7 @@ public machine lower_boundary_requirement_clauses(
         let lower: bool8 = is_eq || effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::GreaterOrEqual;
         let upper: bool8 = is_eq || effective_operation in |exprs|::BinaryOperator::Less || effective_operation in |exprs|::BinaryOperator::LessOrEqual;
         let strict: bool8 = effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::Less;
-        match (!lower && !upper) || path.depth != 0u64 || path.is_length || scale <= 0i128 {
+        match (!lower && !upper) || path.depth != 0u64 || path.is_length || path.has_index || scale <= 0i128 {
             true -> append_unproved(program, member),
             false ->
                 append_boundary_req(
@@ -3353,15 +3432,14 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |lowered_program|::LoweredProgram
     ) {
         let comparison_operator: |exprs|::BinaryOperator = expression.operator;
-        let first_boundary_field_path: |float_and_intervals|::BoundaryFieldPath = extract_param_or_field(
+        let first_boundary_field_path: |float_and_intervals|::BoundaryFieldPath = comparison_subject(
             tables,
             resolved,
             typed,
+            prepared,
             signature,
             member,
-            expression.left,
-            |float_and_intervals|::BoundaryFieldPath { .. },
-            16u64
+            expression.left
         );
         let first_entry_range: |lowered_program|::EntryRange = read_const_i128(prepared, expression.right);
         match first_boundary_field_path.valid {
@@ -3395,15 +3473,14 @@ public machine lower_boundary_requirement_clauses(
                         }
                 },
             false -> {
-                let second_boundary_field_path: |float_and_intervals|::BoundaryFieldPath = extract_param_or_field(
+                let second_boundary_field_path: |float_and_intervals|::BoundaryFieldPath = comparison_subject(
                     tables,
                     resolved,
                     typed,
+                    prepared,
                     signature,
                     member,
-                    expression.right,
-                    |float_and_intervals|::BoundaryFieldPath { .. },
-                    16u64
+                    expression.right
                 );
                 let second_entry_range: |lowered_program|::EntryRange = read_const_i128(prepared, expression.left);
                 match second_boundary_field_path.valid {

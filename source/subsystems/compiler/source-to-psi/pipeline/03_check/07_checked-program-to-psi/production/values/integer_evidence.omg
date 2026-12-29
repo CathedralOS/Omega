@@ -49,6 +49,21 @@ public machine fact(
     changed_homes: @[bool8],
     first: u64
 ) -> |evidence|::OperandFact {
+    fact_with_range(verdict, operand, value, input, changed_homes, first, |checked|::Interval { .. })
+}
+
+// An exact cast preserves the mathematical value. The checker records its
+// input after branch and known-bit refinement on the cast, not on every
+// use of the original operand. Never project that refinement to a sibling.
+public machine fact_with_range(
+    verdict: @|checked|::CheckedProgramVerdict,
+    operand: u32,
+    value: u64,
+    input: @|publication|::CanonicalPublishInput,
+    changed_homes: @[bool8],
+    first: u64,
+    refined: |checked|::Interval
+) -> |evidence|::OperandFact {
     let operand_id: u64 = operand as u64;
     let unknown: |evidence|::OperandFact = |evidence|::OperandFact { .. };
     let outcome: |evidence|::OperandFact = match operand_id > 0 && operand_id <= verdict.value_rows.length && value != 0 && first <= input.op_count
@@ -56,7 +71,23 @@ public machine fact(
         false -> unknown,
         true -> {
             let definition: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], value, input.op_count - first);
-            let range: |checked|::Interval = |checked|::value_range_at(verdict, operand_id - 1);
+            let initial: |checked|::Interval = |checked|::value_range_at(verdict, operand_id - 1);
+            let range: |checked|::Interval = match {
+                !refined.known -> initial,
+                !initial.known -> refined,
+                _ ->
+                    |checked|::Interval {
+                        known: true,
+                        minimum: match refined.minimum > initial.minimum {
+                            true -> refined.minimum,
+                            false -> initial.minimum
+                        },
+                        maximum: match refined.maximum < initial.maximum {
+                            true -> refined.maximum,
+                            false -> initial.maximum
+                        }
+                    }
+            };
             let literal: bool8 = definition.kind == |scalar|::INTEGER_CONSTANT;
             let has_literal_width: bool8 = literal && definition.result.scalar_type.width > 0u16 && definition.result.scalar_type.width <= 64u16;
             let literal_value: i128 = match has_literal_width {

@@ -95,7 +95,8 @@ public machine fallthrough_exit(
 public machine assembly_source_operand_mask(
     tables: @|trees|::SyntaxTreeTables,
     instruction: |assembly|::Instruction,
-    generation: u32
+    generation: u32,
+    program: @mutable |lowered_program|::LoweredProgram
 ) -> u8 {
     let outcome: u8 = match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
         false -> 0u8,
@@ -121,7 +122,18 @@ public machine assembly_source_operand_mask(
                             },
                         shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE || shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT || shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE || shape == |inline_asm|::ASM_SHAPE_FX_STATE ->
                             1u8,
-                        _ -> 0u8
+                        shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
+                            0u8,
+                        _ -> {
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                span.start as u64,
+                                span.end as u64,
+                                shape as u32
+                            );
+                            0u8
+                        }
                     }
                 }
             }
@@ -1424,7 +1436,16 @@ machine emit_hardware_instruction(
                         payload == |inline_asm|::ASM_HINT_SPIN_PAUSE -> {
                             _ = emit_register_access_inst(program, block_id, |typed_table|::TYPE_UNIT, TAG_CPU_PAUSE, 0u32, 0u64, 0u32, 0u32);
                         },
-                        _ -> {}
+                        // These five scheduling hints have no register operation.
+                        payload == |inline_asm|::ASM_HINT_YIELD || payload == |inline_asm|::ASM_HINT_WAIT_FOR_EVENT || payload == |inline_asm|::ASM_HINT_WAIT_FOR_INTERRUPT || payload == |inline_asm|::ASM_HINT_SEND_EVENT || payload == |inline_asm|::ASM_HINT_SEND_EVENT_LOCAL -> {},
+                        _ ->
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                span.start as u64,
+                                span.end as u64,
+                                payload as u32
+                            )
                     }
             },
         shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL -> {

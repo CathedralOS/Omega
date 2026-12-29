@@ -11,6 +11,7 @@ use production/storage_types.omg as storage;
 use production/machines/machine_order.omg as order;
 use production/providers/selected_providers.omg as selected;
 use production/providers/selection_index.omg as lookup;
+use production/boundary_calls.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
 public machine publish(
@@ -226,13 +227,11 @@ machine emit(
     let outcome: bool8 = match index == applications.length {
         true -> true,
         false -> {
-            let app_id: u32 = applications[index];
-            let application_id: u64 = app_id as u64;
-            let slot: u64 = application_id -| 1u64;
-            match {
-                application_id == 0u64 || application_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
-                _ -> {
-                    let boundary_application: |types|::BoundaryApplication = |types|::boundary_application_at(typed, slot);
+            match |boundary_calls|::call_origin(input, typed, index, applications[index]) {
+                |boundary_calls|::CallOrigin::Invalid -> false,
+                |boundary_calls|::CallOrigin::Numeric ->
+                    emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64),
+                |boundary_calls|::CallOrigin::Declared { id as app_id, application as boundary_application } -> {
                     let selection_index: u64 = |lookup|::find(lookup, boundary_application.symbol, boundary_application.receiver);
                     match selection_index >= selections.length {
                         true -> emit(name_buf, program, resolved, typed, numbering, applications, selections, boundaries, input, lookup, index + 1u64),
