@@ -1,0 +1,1628 @@
+// Relational total-order coverage for subjectless `match` and `transition`
+// final guards over immutable integer parameters and slice `.length` operands.
+//
+// Given entry ordering contracts (`LoweredProgram::comparisons`), earlier
+// negated guards (including conjunctions `A && B`), and the final guard (a
+// comparison or conjunction of comparisons over one integer carrier), a
+// conjunct `L op R` is proved exhaustive iff every atomic ordering
+// `r in {LESS, EQUAL, GREATER}` excluded by `op` is refuted under transitive
+// closure (`compose_order`) and unit propagation over the earlier negated arms.
+use read/coverage/match_rows.omg as rows;
+use read/proofs/parameter_bounds/ensures_and_linear.omg as bounds;
+use read/proofs/parameter_bounds/boolean_and_domains.omg as names;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const LESS: u8 = 1u8;
+public const EQUAL: u8 = 2u8;
+public const GREATER: u8 = 4u8;
+public const ALL: u8 = 7u8;
+
+public data Operand [copy] {
+    symbol: u32;
+    is_length: bool8;
+}
+
+public data Comparison [copy] {
+    left: Operand;
+    right: Operand;
+    carrier: u32;
+    outcomes: u8;
+}
+
+data LocalNode [copy] {
+    local: u32;
+    is_length: bool8;
+}
+
+data LocalComparison [copy] {
+    left_index: u64;
+    right_index: u64;
+    outcomes: u8;
+}
+
+data ConjunctEval [copy] {
+    total: u64;
+    unproved: u64;
+    unknown: u64;
+    sole_left: u64;
+    sole_right: u64;
+    sole_outcomes: u8;
+}
+
+// Tighten result: 0 = unchanged, 1 = tightened (still satisfiable), 2 = contradiction.
+const TIGHTEN_UNCHANGED: u8 = 0u8;
+const TIGHTEN_CHANGED: u8 = 1u8;
+const TIGHTEN_CONTRADICTION: u8 = 2u8;
+
+public machine reverse_order(
+    outcomes: u8
+) -> u8 {
+    ((outcomes & LESS) << 2u8) | (outcomes & EQUAL) | ((outcomes & GREATER) >> 2u8)
+}
+
+// Exact total-order transitive composition over 3-bit masks (`LESS`, `EQUAL`, `GREATER`).
+public machine compose_order(
+    first_mask: u8,
+    second_mask: u8
+) -> u8 {
+    let first_less: bool8 = (first_mask & LESS) != 0u8;
+    let first_equal: bool8 = (first_mask & EQUAL) != 0u8;
+    let first_greater: bool8 = (first_mask & GREATER) != 0u8;
+    let second_less: bool8 = (second_mask & LESS) != 0u8;
+    let second_equal: bool8 = (second_mask & EQUAL) != 0u8;
+    let second_greater: bool8 = (second_mask & GREATER) != 0u8;
+    let any_all: bool8 = (first_less && second_greater) || (first_greater && second_less);
+    let has_less: bool8 = any_all || (first_less && (second_less || second_equal)) || (first_equal && second_less);
+    let has_equal: bool8 = any_all || (first_equal && second_equal);
+    let has_greater: bool8 = any_all || (first_greater && (second_greater || second_equal)) || (first_equal && second_greater);
+    let less_bit: u8 = match has_less {
+        true -> LESS,
+        false -> 0u8
+    };
+    let equal_bit: u8 = match has_equal {
+        true -> EQUAL,
+        false -> 0u8
+    };
+    let greater_bit: u8 = match has_greater {
+        true -> GREATER,
+        false -> 0u8
+    };
+    less_bit | equal_bit | greater_bit
+}
+
+machine plain_variable_symbol(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32 {
+    let outcome: u32 = match {
+        slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length || |symbols|::result_owner_get(resolved, slot) != 0u32 ->
+            0u32,
+        _ -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
+            let kind: u8 = match symbol > 0u32 && symbol <= resolved.symbol_count && (symbol as u64) <= resolved.symbol_kind.length {
+                true -> |symbols|::symbol_kind_get(resolved, (symbol - 1u32) as u64),
+                false -> 0u8
+            };
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } if members.count == 1u32 && |names|::plain_name_extra(@tables.expressions, extra) && (kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL) ->
+                    symbol,
+                _ -> 0u32
+            }
+        }
+    };
+    outcome
+}
+
+// Recognize either a plain immutable parameter/local or `<slice_param>.length`.
+public machine operand_of_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64
+) -> Operand {
+    let direct: u32 = plain_variable_symbol(tables, resolved, slot);
+    let outcome: Operand = match direct != 0u32 {
+        true -> Operand { symbol: direct, is_length: false },
+        false -> {
+            let receiver: u64 = |names|::length_receiver(tables, typed, slot, false);
+            match receiver > 0u64 {
+                false -> Operand { .. },
+                true -> {
+                    let slice_symbol: u32 = plain_variable_symbol(tables, resolved, receiver - 1u64);
+                    match slice_symbol != 0u32 {
+                        true -> Operand { symbol: slice_symbol, is_length: true },
+                        false -> Operand { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine operator_outcomes(
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    transition operator {
+        |exprs|::BinaryOperator::Less -> LESS,
+        |exprs|::BinaryOperator::LessOrEqual -> LESS | EQUAL,
+        |exprs|::BinaryOperator::Equal -> EQUAL,
+        |exprs|::BinaryOperator::NotEqual -> LESS | GREATER,
+        |exprs|::BinaryOperator::Greater -> GREATER,
+        |exprs|::BinaryOperator::GreaterOrEqual -> GREATER | EQUAL,
+        |exprs|::BinaryOperator::Add -> 0u8,
+        |exprs|::BinaryOperator::And -> 0u8,
+        |exprs|::BinaryOperator::BitwiseAnd -> 0u8,
+        |exprs|::BinaryOperator::BitwiseOr -> 0u8,
+        |exprs|::BinaryOperator::BitwiseXor -> 0u8,
+        |exprs|::BinaryOperator::Divide -> 0u8,
+        |exprs|::BinaryOperator::Modulo -> 0u8,
+        |exprs|::BinaryOperator::Multiply -> 0u8,
+        |exprs|::BinaryOperator::Or -> 0u8,
+        |exprs|::BinaryOperator::ShiftLeft -> 0u8,
+        |exprs|::BinaryOperator::ShiftRight -> 0u8,
+        |exprs|::BinaryOperator::Subtract -> 0u8
+    }
+}
+
+public machine read_comparison(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64
+) -> Comparison {
+    let invalid: Comparison = Comparison { .. };
+    let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+    let outcome: Comparison = match !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(
+            @typed.pool,
+            |types|::expr_types_get(typed, slot)
+        ) || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+        true -> invalid,
+        false -> {
+            let outcomes: u8 = operator_outcomes(pair.operator);
+            let left_operand: Operand = operand_of_slot(tables, resolved, typed, pair.left);
+            let right_operand: Operand = operand_of_slot(tables, resolved, typed, pair.right);
+            let carrier: u32 = |types|::expr_types_get(typed, pair.left);
+            let other: u32 = |types|::expr_types_get(typed, pair.right);
+            let same_operand: bool8 = left_operand.symbol == right_operand.symbol && left_operand.is_length == right_operand.is_length;
+            match outcomes == 0u8 || left_operand.symbol == 0u32 || right_operand.symbol == 0u32 || same_operand || carrier != other || |types|::type_kind(
+                    @typed.pool,
+                    carrier
+                ) != |types|::TY_KIND_INT {
+                true -> invalid,
+                false -> Comparison {
+                        left: left_operand,
+                        right: right_operand,
+                        carrier: carrier,
+                        outcomes: outcomes
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Checks whether any lowered instruction in `target` reassigns `local`
+// (`OP_STORE_LOCAL`) or takes a non-shared borrow of the `local` binding slot
+// itself (`OP_BORROW` over `OP_LOAD_LOCAL`/`OP_PARAM`). Element writes like
+// `pointers[index] = ...` never modify the slice handle or its `.length`.
+machine slice_binding_modified_in_machine(
+    program: @|lowered_program|::LoweredProgram,
+    target: |lowered_program|::LoweredMachine,
+    local: u32
+) -> bool8 {
+    let block_start: u64 = target.block_start as u64;
+    let block_end: u64 = block_start + (target.block_count as u64);
+    let outcome: bool8 = match block_end >(program.block_count as u64) || block_end > program.blocks.length {
+        true -> true,
+        false -> scan_blocks(program, local, block_start, block_end)
+    };
+    outcome
+
+    machine scan_blocks(
+        program: @|lowered_program|::LoweredProgram,
+        local: u32,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> false,
+            false ->
+                match cursor >= program.blocks.length {
+                    true -> true,
+                    false -> {
+                        let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, cursor);
+                        let inst_start: u64 = block.inst_start as u64;
+                        let inst_end: u64 = inst_start + (block.inst_count as u64);
+                        let block_modified: bool8 = match inst_end >(program.inst_count as u64) || inst_end > program.insts.length {
+                            true -> true,
+                            false -> scan_insts(program, local, inst_start, inst_end)
+                        };
+                        match block_modified {
+                            true -> true,
+                            false -> scan_blocks(program, local, cursor + 1u64, end)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine scan_insts(
+        program: @|lowered_program|::LoweredProgram,
+        local: u32,
+        cursor: u64,
+        end: u64
+    ) -> bool8
+        requires cursor <= end
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor == end {
+            true -> false,
+            false ->
+                match cursor >= program.insts.length {
+                    true -> true,
+                    false -> {
+                        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                        let writes_binding: bool8 = match {
+                            inst.op == |lowered_program|::OP_STORE_LOCAL && inst.arg_a == local -> true,
+                            inst.op == |lowered_program|::OP_BORROW && inst.arg_b != |types|::REF_ACCESS_SHARED -> {
+                                let source_id: u64 = inst.arg_a as u64;
+                                match source_id == 0u64 || source_id > program.insts.length {
+                                    true -> true,
+                                    false -> {
+                                        let source_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source_id - 1u64);
+                                        (source_inst.op == |lowered_program|::OP_LOAD_LOCAL || source_inst.op == |lowered_program|::OP_PARAM)
+                                            && source_inst.arg_a == local
+                                    }
+                                }
+                            },
+                            _ -> false
+                        };
+                        match writes_binding {
+                            true -> true,
+                            false -> scan_insts(program, local, cursor + 1u64, end)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Verify that `local` is a parameter whose value (for `!is_length`) or slice
+// `.length` (for `is_length`) is invariant across `target`. Shared slice
+// parameters require `!info.is_mutable`; `@mutable [T]` parameters always set
+// `info.is_mutable` in Stage 05 for element writes, so their `.length` is
+// admitted iff `target` never stores to or mutably borrows the binding slot.
+public machine is_immutable_local_operand(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    target: |lowered_program|::LoweredMachine,
+    local: u32,
+    is_length: bool8,
+    carrier: u32
+) -> bool8 {
+    let local_id: u64 = local as u64;
+    let outcome: bool8 = match local_id == 0u64 || local_id >(program.local_count as u64) || local_id > program.locals.length {
+        true -> false,
+        false -> {
+            let info: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_id - 1u64);
+            match !info.is_param {
+                true -> false,
+                false ->
+                    match is_length {
+                        false -> !info.is_mutable && info.type_id == carrier,
+                        true -> {
+                            let inner: u32 = |types|::reference_carrier(@typed.pool, info.type_id);
+                            let access: u32 = |types|::type_data_b(@typed.pool, info.type_id);
+                            let is_slice_ref: bool8 = carrier == |types|::TYPE_U64 && |types|::type_kind(@typed.pool, info.type_id) == |types|::TY_KIND_REFERENCE
+                                && |types|::type_kind(@typed.pool, inner) == |types|::TY_KIND_SLICE;
+                            match is_slice_ref {
+                                false -> false,
+                                true ->
+                                    match {
+                                        access == |types|::REF_ACCESS_SHARED -> !info.is_mutable,
+                                        access == |types|::REF_ACCESS_MUTABLE -> !slice_binding_modified_in_machine(program, target, local),
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_slot_pair(
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    first_slot: u64,
+    second_slot: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<u64>(work, first_slot) {
+        false -> false,
+        true -> |dynamic_buffer|::push_in_place::<u64>(work, second_slot)
+    };
+    outcome
+}
+
+// Returns the shared integer carrier if the patternless guard at `offset` is a
+// relational comparison or conjunction of relational comparisons over two
+// variable/slice-length operands per leaf; returns `0` otherwise (fail closed).
+public machine final_arm_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    offset: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let guard: |relocation|::PageHandle = |rows|::patternless_guard(tables, dispatch, offset);
+    let root: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
+    let outcome: u32 = match root >= tables.expressions.nodes.length {
+        true -> 0u32,
+        false ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                    let carrier: u32 = match |dynamic_buffer|::push_in_place::<u64>(@mutable work, root) {
+                        false -> 0u32,
+                        true -> {
+                            let step_limit: u64 = (root +| 1u64) *| 2u64;
+                            scan_carrier(tables, resolved, typed, @mutable work, 0u32, step_limit)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move work);
+                    carrier
+                }
+            }
+    };
+    outcome
+
+    machine scan_carrier(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        seen_carrier: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let depth: u64 = work.length;
+        let outcome: u32 = match {
+            depth == 0u64 -> seen_carrier,
+            remaining == 0u64 -> 0u32,
+            _ -> {
+                let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+                |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
+                let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+                let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
+                    @typed.pool,
+                    |types|::expr_types_get(typed, slot)
+                );
+                match is_and {
+                    true ->
+                        match push_slot_pair(work, pair.left, pair.right) {
+                            true -> scan_carrier(tables, resolved, typed, work, seen_carrier, remaining - 1u64),
+                            false -> 0u32
+                        },
+                    false -> {
+                        let comparison: Comparison = read_comparison(tables, resolved, typed, slot);
+                        match comparison.outcomes == 0u8 || (seen_carrier != 0u32 && comparison.carrier != seen_carrier) {
+                            true -> 0u32,
+                            false -> scan_carrier(tables, resolved, typed, work, comparison.carrier, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_node_index(
+    nodes: @[LocalNode],
+    target: LocalNode,
+    index: u64
+) -> u64
+    requires index <= nodes.length
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index == nodes.length {
+        true -> nodes.length,
+        false ->
+            match nodes[index].local == target.local && nodes[index].is_length == target.is_length {
+                true -> index,
+                false -> find_node_index(nodes, target, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine intern_node(
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<LocalNode>,
+    target: LocalNode
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u64 = find_node_index(|dynamic_buffer|::as_slice::<LocalNode>(nodes), target, 0u64);
+    let count: u64 = nodes.length;
+    let outcome: u64 = match existing < count {
+        true -> existing,
+        false ->
+            match |dynamic_buffer|::push_in_place::<LocalNode>(nodes, target) {
+                true -> count,
+                false -> 18446744073709551615u64
+            }
+    };
+    outcome
+}
+
+machine collect_final_leaves(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<LocalNode>,
+    leaves: @mutable |dynamic_buffer|::DynamicBuffer<LocalComparison>,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let depth: u64 = work.length;
+    let outcome: bool8 = match {
+        depth == 0u64 -> leaves.length > 0u64,
+        remaining == 0u64 -> false,
+        _ -> {
+            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
+            let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+            let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
+                @typed.pool,
+                |types|::expr_types_get(typed, slot)
+            );
+            match is_and {
+                true ->
+                    match push_slot_pair(work, pair.left, pair.right) {
+                        true -> collect_final_leaves(tables, resolved, typed, target, carrier, program, nodes, leaves, work, remaining - 1u64),
+                        false -> false
+                    },
+                false -> {
+                    let comparison: Comparison = read_comparison(tables, resolved, typed, slot);
+                    match comparison.outcomes == 0u8 || comparison.carrier != carrier {
+                        true -> false,
+                        false -> {
+                            let left_local: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, comparison.left.symbol);
+                            let right_local: u32 = |lowered_program|::find_local_by_sym(
+                                program,
+                                target.param_start,
+                                target.param_count,
+                                comparison.right.symbol
+                            );
+                            match !is_immutable_local_operand(typed, program, target, left_local, comparison.left.is_length, carrier) || !is_immutable_local_operand(
+                                    typed,
+                                    program,
+                                    target,
+                                    right_local,
+                                    comparison.right.is_length,
+                                    carrier
+                                ) {
+                                true -> false,
+                                false -> {
+                                    let left_node_index: u64 = intern_node(nodes, LocalNode { local: left_local, is_length: comparison.left.is_length });
+                                    let right_node_index: u64 = intern_node(nodes, LocalNode { local: right_local, is_length: comparison.right.is_length });
+                                    match left_node_index >= nodes.length || right_node_index >= nodes.length || left_node_index == right_node_index {
+                                        true -> false,
+                                        false ->
+                                            match |dynamic_buffer|::push_in_place::<LocalComparison>(
+                                                    leaves,
+                                                    LocalComparison {
+                                                        left_index: left_node_index,
+                                                        right_index: right_node_index,
+                                                        outcomes: comparison.outcomes
+                                                    }
+                                                ) {
+                                                true ->
+                                                    collect_final_leaves(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        target,
+                                                        carrier,
+                                                        program,
+                                                        nodes,
+                                                        leaves,
+                                                        work,
+                                                        remaining - 1u64
+                                                    ),
+                                                false -> false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_entry_comparison_nodes(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    target: |lowered_program|::LoweredMachine,
+    owner: u64,
+    carrier: u32,
+    cursor: u64,
+    end: u64,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<LocalNode>
+) -> bool8
+    requires cursor <= end
+    terminates by end - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor == end {
+        true -> true,
+        false ->
+            match cursor >= program.comparisons.length {
+                true -> false,
+                false -> {
+                    let fact: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, cursor);
+                    let relevant: bool8 = fact.owner == owner && fact.carrier == carrier && is_immutable_local_operand(
+                        typed,
+                        program,
+                        target,
+                        fact.left,
+                        fact.left_length,
+                        carrier
+                    ) && is_immutable_local_operand(typed, program, target, fact.right, fact.right_length, carrier);
+                    let step_ok: bool8 = match relevant {
+                        false -> true,
+                        true -> {
+                            let left_node_index: u64 = intern_node(nodes, LocalNode { local: fact.left, is_length: fact.left_length });
+                            let right_node_index: u64 = intern_node(nodes, LocalNode { local: fact.right, is_length: fact.right_length });
+                            left_node_index < nodes.length && right_node_index < nodes.length
+                        }
+                    };
+                    match step_ok {
+                        true -> intern_entry_comparison_nodes(typed, program, target, owner, carrier, cursor + 1u64, end, nodes),
+                        false -> false
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine intern_arm_nodes_work(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<LocalNode>,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let depth: u64 = work.length;
+    let outcome: bool8 = match {
+        depth == 0u64 -> true,
+        remaining == 0u64 -> false,
+        _ -> {
+            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
+            let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+            let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
+                @typed.pool,
+                |types|::expr_types_get(typed, slot)
+            );
+            match is_and {
+                true ->
+                    match push_slot_pair(work, pair.left, pair.right) {
+                        true -> intern_arm_nodes_work(tables, resolved, typed, target, carrier, program, nodes, work, remaining - 1u64),
+                        false -> false
+                    },
+                false -> {
+                    let comparison: Comparison = read_comparison(tables, resolved, typed, slot);
+                    let step_ok: bool8 = match comparison.outcomes == 0u8 || comparison.carrier != carrier {
+                        true -> true,
+                        false -> {
+                            let left_local: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, comparison.left.symbol);
+                            let right_local: u32 = |lowered_program|::find_local_by_sym(
+                                program,
+                                target.param_start,
+                                target.param_count,
+                                comparison.right.symbol
+                            );
+                            match is_immutable_local_operand(typed, program, target, left_local, comparison.left.is_length, carrier) && is_immutable_local_operand(
+                                    typed,
+                                    program,
+                                    target,
+                                    right_local,
+                                    comparison.right.is_length,
+                                    carrier
+                                ) {
+                                false -> true,
+                                true -> {
+                                    let left_node_index: u64 = intern_node(nodes, LocalNode { local: left_local, is_length: comparison.left.is_length });
+                                    let right_node_index: u64 = intern_node(nodes, LocalNode { local: right_local, is_length: comparison.right.is_length });
+                                    left_node_index < nodes.length && right_node_index < nodes.length
+                                }
+                            }
+                        }
+                    };
+                    match step_ok {
+                        true -> intern_arm_nodes_work(tables, resolved, typed, target, carrier, program, nodes, work, remaining - 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine intern_earlier_arm_nodes(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    arm_index: u32,
+    arm_limit: u32,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<LocalNode>,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires arm_index <= arm_limit
+    terminates by arm_limit - arm_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match arm_index == arm_limit {
+        true -> true,
+        false -> {
+            let guard: |relocation|::PageHandle = |rows|::patternless_guard(tables, dispatch, arm_index);
+            let root: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
+            let step_ok: bool8 = match root >= tables.expressions.nodes.length {
+                true -> true,
+                false -> {
+                    |dynamic_buffer|::clear::<u64>(work);
+                    match |dynamic_buffer|::push_in_place::<u64>(work, root) {
+                        false -> false,
+                        true -> intern_arm_nodes_work(tables, resolved, typed, target, carrier, program, nodes, work, (root +| 1u64) *| 2u64)
+                    }
+                }
+            };
+            match step_ok {
+                true -> intern_earlier_arm_nodes(tables, resolved, typed, dispatch, target, carrier, program, arm_index + 1u32, arm_limit, nodes, work),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine init_matrix_rows(
+    cells: @mutable [u8],
+    node_count: u64,
+    row: u64
+) -> bool8
+    requires row <= node_count
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by node_count - row
+{
+    let done: bool8 = match row == node_count {
+        true -> true,
+        false -> {
+            _ = init_row_cols(cells, node_count, row, 0u64);
+            init_matrix_rows(cells, node_count, row + 1u64)
+        }
+    };
+    done
+
+    machine init_row_cols(
+        cells: @mutable [u8],
+        node_count: u64,
+        row: u64,
+        column: u64
+    ) -> bool8
+        requires row < node_count
+        requires column <= node_count
+        requires node_count <= 65535u64
+        requires node_count * node_count <= cells.length
+        terminates by node_count - column
+    {
+        let done: bool8 = match column == node_count {
+            true -> true,
+            false -> {
+                let cell_index: u64 = row * node_count + column;
+                match cell_index < cells.length {
+                    true -> {
+                        cells[cell_index] = match row == column {
+                            true -> EQUAL,
+                            false -> ALL
+                        };
+                    },
+                    false -> {}
+                };
+                init_row_cols(cells, node_count, row, column + 1u64)
+            }
+        };
+        done
+    }
+}
+
+machine tighten_edge(
+    cells: @mutable [u8],
+    node_count: u64,
+    left: u64,
+    right: u64,
+    mask: u8
+) -> u8
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+{
+    let outcome: u8 = match left >= node_count || right >= node_count {
+        true -> TIGHTEN_CONTRADICTION,
+        false -> {
+            let forward_index: u64 = left * node_count + right;
+            let reverse_index: u64 = right * node_count + left;
+            match forward_index >= cells.length || reverse_index >= cells.length {
+                true -> TIGHTEN_CONTRADICTION,
+                false -> {
+                    let previous_forward: u8 = cells[forward_index];
+                    let updated_forward: u8 = previous_forward & mask;
+                    let previous_reverse: u8 = cells[reverse_index];
+                    let updated_reverse: u8 = previous_reverse & reverse_order(mask);
+                    match updated_forward == 0u8 || updated_reverse == 0u8 {
+                        true -> {
+                            cells[forward_index] = 0u8;
+                            cells[reverse_index] = 0u8;
+                            TIGHTEN_CONTRADICTION
+                        },
+                        false -> {
+                            cells[forward_index] = updated_forward;
+                            cells[reverse_index] = updated_reverse;
+                            match updated_forward != previous_forward || updated_reverse != previous_reverse {
+                                true -> TIGHTEN_CHANGED,
+                                false -> TIGHTEN_UNCHANGED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Compute transitive closure via Floyd-Warshall fixpoint.
+// Returns `false` if any pair reaches `0u8` (contradiction).
+machine close_matrix(
+    cells: @mutable [u8],
+    node_count: u64,
+    remaining_passes: u64
+) -> bool8
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by remaining_passes
+{
+    let outcome: bool8 = match remaining_passes == 0u64 {
+        true -> true,
+        false -> {
+            let pass_status: u8 = run_pivot(cells, node_count, 0u64, TIGHTEN_UNCHANGED);
+            match pass_status == TIGHTEN_CONTRADICTION {
+                true -> false,
+                false ->
+                    match pass_status == TIGHTEN_CHANGED {
+                        true -> close_matrix(cells, node_count, remaining_passes - 1u64),
+                        false -> true
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine run_pivot(
+        cells: @mutable [u8],
+        node_count: u64,
+        pivot: u64,
+        status: u8
+    ) -> u8
+        requires pivot <= node_count
+        requires node_count <= 65535u64
+        requires node_count * node_count <= cells.length
+        terminates by node_count - pivot
+    {
+        let outcome: u8 = match pivot == node_count || status == TIGHTEN_CONTRADICTION {
+            true -> status,
+            false -> {
+                let next_status: u8 = run_row(cells, node_count, pivot, 0u64, status);
+                run_pivot(cells, node_count, pivot + 1u64, next_status)
+            }
+        };
+        outcome
+    }
+
+    machine run_row(
+        cells: @mutable [u8],
+        node_count: u64,
+        pivot: u64,
+        row: u64,
+        status: u8
+    ) -> u8
+        requires pivot < node_count
+        requires row <= node_count
+        requires node_count <= 65535u64
+        requires node_count * node_count <= cells.length
+        terminates by node_count - row
+    {
+        let outcome: u8 = match row == node_count || status == TIGHTEN_CONTRADICTION {
+            true -> status,
+            false -> {
+                let next_status: u8 = run_col(cells, node_count, pivot, row, 0u64, status);
+                run_row(cells, node_count, pivot, row + 1u64, next_status)
+            }
+        };
+        outcome
+    }
+
+    machine run_col(
+        cells: @mutable [u8],
+        node_count: u64,
+        pivot: u64,
+        row: u64,
+        column: u64,
+        status: u8
+    ) -> u8
+        requires pivot < node_count
+        requires row < node_count
+        requires column <= node_count
+        requires node_count <= 65535u64
+        requires node_count * node_count <= cells.length
+        terminates by node_count - column
+    {
+        let outcome: u8 = match column == node_count || status == TIGHTEN_CONTRADICTION {
+            true -> status,
+            false -> {
+                let row_pivot_index: u64 = row * node_count + pivot;
+                let pivot_column_index: u64 = pivot * node_count + column;
+                let row_column_index: u64 = row * node_count + column;
+                let next_status: u8 = match row_pivot_index >= cells.length || pivot_column_index >= cells.length || row_column_index >= cells.length {
+                    true -> TIGHTEN_CONTRADICTION,
+                    false -> {
+                        let inferred: u8 = compose_order(cells[row_pivot_index], cells[pivot_column_index]);
+                        let previous_mask: u8 = cells[row_column_index];
+                        let updated: u8 = previous_mask & inferred;
+                        match updated == 0u8 {
+                            true -> {
+                                cells[row_column_index] = 0u8;
+                                TIGHTEN_CONTRADICTION
+                            },
+                            false ->
+                                match updated != previous_mask {
+                                    true -> {
+                                        cells[row_column_index] = updated;
+                                        TIGHTEN_CHANGED
+                                    },
+                                    false -> status
+                                }
+                        }
+                    }
+                };
+                run_col(cells, node_count, pivot, row, column + 1u64, next_status)
+            }
+        };
+        outcome
+    }
+}
+
+machine apply_entry_comparisons(
+    program: @|lowered_program|::LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    cursor: u64,
+    end: u64,
+    nodes: @[LocalNode],
+    cells: @mutable [u8],
+    node_count: u64
+) -> bool8
+    requires cursor <= end
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor == end {
+        true -> true,
+        false ->
+            match cursor >= program.comparisons.length {
+                true -> true,
+                false -> {
+                    let fact: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, cursor);
+                    let relevant: bool8 = fact.owner == owner && fact.carrier == carrier;
+                    let consistent: bool8 = match relevant {
+                        false -> true,
+                        true -> {
+                            let left_node_index: u64 = find_node_index(nodes, LocalNode { local: fact.left, is_length: fact.left_length }, 0u64);
+                            let right_node_index: u64 = find_node_index(nodes, LocalNode { local: fact.right, is_length: fact.right_length }, 0u64);
+                            match left_node_index >= node_count || right_node_index >= node_count {
+                                true -> true,
+                                false -> {
+                                    let mask: u8 = match fact.relation {
+                                        |lowered_program|::ParameterRelation::Equal -> EQUAL,
+                                        |lowered_program|::ParameterRelation::Less -> LESS,
+                                        |lowered_program|::ParameterRelation::LessOrEqual -> LESS | EQUAL
+                                    };
+                                    tighten_edge(cells, node_count, left_node_index, right_node_index, mask) != TIGHTEN_CONTRADICTION
+                                }
+                            }
+                        }
+                    };
+                    match consistent {
+                        true -> apply_entry_comparisons(program, owner, carrier, cursor + 1u64, end, nodes, cells, node_count),
+                        false -> false
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine eval_conjunction_leaf(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    cells: @[u8],
+    node_count: u64,
+    slot: u64,
+    state: ConjunctEval
+) -> ConjunctEval
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+{
+    let unknown_state: ConjunctEval = ConjunctEval {
+        total: state.total +| 1u64,
+        unproved: state.unproved,
+        unknown: state.unknown +| 1u64,
+        sole_left: state.sole_left,
+        sole_right: state.sole_right,
+        sole_outcomes: state.sole_outcomes
+    };
+    let comparison: Comparison = read_comparison(tables, resolved, typed, slot);
+    let outcome: ConjunctEval = match comparison.outcomes == 0u8 || comparison.carrier != carrier {
+        true -> unknown_state,
+        false -> {
+            let left_local: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, comparison.left.symbol);
+            let right_local: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, comparison.right.symbol);
+            let left_node_index: u64 = find_node_index(nodes, LocalNode { local: left_local, is_length: comparison.left.is_length }, 0u64);
+            let right_node_index: u64 = find_node_index(nodes, LocalNode { local: right_local, is_length: comparison.right.is_length }, 0u64);
+            match left_node_index >= node_count || right_node_index >= node_count || left_node_index == right_node_index {
+                true -> unknown_state,
+                false -> {
+                    let cell_index: u64 = left_node_index * node_count + right_node_index;
+                    let current_mask: u8 = match cell_index < cells.length {
+                        true -> cells[cell_index],
+                        false -> ALL
+                    };
+                    let proved_true: bool8 = current_mask != 0u8 && (current_mask & comparison.outcomes) == current_mask;
+                    match proved_true {
+                        true ->
+                            ConjunctEval {
+                                total: state.total +| 1u64,
+                                unproved: state.unproved,
+                                unknown: state.unknown,
+                                sole_left: state.sole_left,
+                                sole_right: state.sole_right,
+                                sole_outcomes: state.sole_outcomes
+                            },
+                        false ->
+                            ConjunctEval {
+                                total: state.total +| 1u64,
+                                unproved: state.unproved +| 1u64,
+                                unknown: state.unknown,
+                                sole_left: left_node_index,
+                                sole_right: right_node_index,
+                                sole_outcomes: comparison.outcomes
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_conjunction_work(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    cells: @[u8],
+    node_count: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    state: ConjunctEval,
+    remaining: u64
+) -> ConjunctEval
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let depth: u64 = work.length;
+    let outcome: ConjunctEval = match {
+        depth == 0u64 -> state,
+        remaining == 0u64 -> ConjunctEval {
+                total: state.total +| 1u64,
+                unproved: state.unproved,
+                unknown: state.unknown +| 1u64,
+                ..
+            },
+        _ -> {
+            let slot: u64 = |dynamic_buffer|::as_slice::<u64>(work)[depth - 1u64];
+            |dynamic_buffer|::truncate::<u64>(work, depth - 1u64);
+            let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+            let is_and: bool8 = pair.valid && (pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length && |types|::is_boolean_type(
+                @typed.pool,
+                |types|::expr_types_get(typed, slot)
+            );
+            match is_and {
+                true ->
+                    match push_slot_pair(work, pair.left, pair.right) {
+                        true ->
+                            eval_conjunction_work(tables, resolved, typed, target, carrier, program, nodes, cells, node_count, work, state, remaining - 1u64),
+                        false -> ConjunctEval {
+                                total: state.total +| 1u64,
+                                unproved: state.unproved,
+                                unknown: state.unknown +| 1u64,
+                                ..
+                            }
+                    },
+                false -> {
+                    let next_state: ConjunctEval = eval_conjunction_leaf(
+                        tables,
+                        resolved,
+                        typed,
+                        target,
+                        carrier,
+                        program,
+                        nodes,
+                        cells,
+                        node_count,
+                        slot,
+                        state
+                    );
+                    eval_conjunction_work(tables, resolved, typed, target, carrier, program, nodes, cells, node_count, work, next_state, remaining - 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Run one pass of unit propagation over earlier arms `0..arm_limit`.
+// Returns TIGHTEN_CONTRADICTION if an earlier arm must have fired (hypothesis refuted),
+// TIGHTEN_CHANGED if a new edge constraint was deduced, or TIGHTEN_UNCHANGED otherwise.
+machine propagate_earlier_arms(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    cells: @mutable [u8],
+    node_count: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    arm_index: u32,
+    arm_limit: u32,
+    status: u8
+) -> u8
+    requires arm_index <= arm_limit
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by arm_limit - arm_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match arm_index == arm_limit || status == TIGHTEN_CONTRADICTION {
+        true -> status,
+        false -> {
+            let guard: |relocation|::PageHandle = |rows|::patternless_guard(tables, dispatch, arm_index);
+            let root: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
+            let next_status: u8 = match root >= tables.expressions.nodes.length {
+                true -> status,
+                false -> {
+                    |dynamic_buffer|::clear::<u64>(work);
+                    match |dynamic_buffer|::push_in_place::<u64>(work, root) {
+                        false -> status,
+                        true -> {
+                            let evaluation: ConjunctEval = eval_conjunction_work(
+                                tables,
+                                resolved,
+                                typed,
+                                target,
+                                carrier,
+                                program,
+                                nodes,
+                                @cells[..],
+                                node_count,
+                                work,
+                                ConjunctEval { .. },
+                                (root +| 1u64) *| 2u64
+                            );
+                            match {
+                                evaluation.total == 0u64 || evaluation.unknown > 0u64 -> status,
+                                evaluation.unproved == 0u64 -> TIGHTEN_CONTRADICTION,
+                                evaluation.unproved == 1u64 -> {
+                                    let negated: u8 = ALL & (ALL ^ evaluation.sole_outcomes);
+                                    let tightened: u8 = tighten_edge(cells, node_count, evaluation.sole_left, evaluation.sole_right, negated);
+                                    match tightened == TIGHTEN_CONTRADICTION {
+                                        true -> TIGHTEN_CONTRADICTION,
+                                        false ->
+                                            match tightened == TIGHTEN_CHANGED {
+                                                true ->
+                                                    match close_matrix(cells, node_count, node_count +| 1u64) {
+                                                        false -> TIGHTEN_CONTRADICTION,
+                                                        true -> TIGHTEN_CHANGED
+                                                    },
+                                                false -> status
+                                            }
+                                    }
+                                },
+                                _ -> status
+                            }
+                        }
+                    }
+                }
+            };
+            propagate_earlier_arms(
+                tables,
+                resolved,
+                typed,
+                dispatch,
+                target,
+                carrier,
+                program,
+                nodes,
+                cells,
+                node_count,
+                work,
+                arm_index + 1u32,
+                arm_limit,
+                next_status
+            )
+        }
+    };
+    outcome
+}
+
+machine propagate_fixpoint(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    target: |lowered_program|::LoweredMachine,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    cells: @mutable [u8],
+    node_count: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    arm_limit: u32,
+    remaining_rounds: u32
+) -> bool8
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    terminates by remaining_rounds
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining_rounds == 0u32 {
+        true -> false,
+        false -> {
+            let round: u8 = propagate_earlier_arms(
+                tables,
+                resolved,
+                typed,
+                dispatch,
+                target,
+                carrier,
+                program,
+                nodes,
+                cells,
+                node_count,
+                work,
+                0u32,
+                arm_limit,
+                TIGHTEN_UNCHANGED
+            );
+            match round == TIGHTEN_CONTRADICTION {
+                true -> true,
+                false ->
+                    match round == TIGHTEN_CHANGED {
+                        true ->
+                            propagate_fixpoint(
+                                tables,
+                                resolved,
+                                typed,
+                                dispatch,
+                                target,
+                                carrier,
+                                program,
+                                nodes,
+                                cells,
+                                node_count,
+                                work,
+                                arm_limit,
+                                remaining_rounds - 1u32
+                            ),
+                        false -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine refute_hypothesis(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    target: |lowered_program|::LoweredMachine,
+    owner: u64,
+    first_comparison: u64,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    cells: @mutable [u8],
+    node_count: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    left_index: u64,
+    right_index: u64,
+    relation: u8
+) -> bool8
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    requires first_comparison <= program.comparison_count
+    requires dispatch.arms.count > 0u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = init_matrix_rows(cells, node_count, 0u64);
+    let outcome: bool8 = match !apply_entry_comparisons(program, owner, carrier, first_comparison, program.comparison_count, nodes, cells, node_count) {
+        true -> true,
+        false ->
+            match tighten_edge(cells, node_count, left_index, right_index, relation) == TIGHTEN_CONTRADICTION {
+                true -> true,
+                false ->
+                    match !close_matrix(cells, node_count, node_count +| 1u64) {
+                        true -> true,
+                        false -> {
+                            let earlier_count: u32 = dispatch.arms.count - 1u32;
+                            propagate_fixpoint(
+                                tables,
+                                resolved,
+                                typed,
+                                dispatch,
+                                target,
+                                carrier,
+                                program,
+                                nodes,
+                                cells,
+                                node_count,
+                                work,
+                                earlier_count,
+                                earlier_count
+                            )
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine prove_final_leaves(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    target: |lowered_program|::LoweredMachine,
+    owner: u64,
+    first_comparison: u64,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram,
+    nodes: @[LocalNode],
+    leaves: @[LocalComparison],
+    cells: @mutable [u8],
+    node_count: u64,
+    work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    leaf_index: u64
+) -> bool8
+    requires leaf_index <= leaves.length
+    requires node_count == nodes.length
+    requires node_count <= 65535u64
+    requires node_count * node_count <= cells.length
+    requires first_comparison <= program.comparison_count
+    requires dispatch.arms.count > 0u32
+    terminates by leaves.length - leaf_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match leaf_index == leaves.length {
+        true -> true,
+        false -> {
+            let goal: LocalComparison = leaves[leaf_index];
+            let less_ok: bool8 = match (goal.outcomes & LESS) != 0u8 {
+                true -> true,
+                false ->
+                    refute_hypothesis(
+                        tables,
+                        resolved,
+                        typed,
+                        dispatch,
+                        target,
+                        owner,
+                        first_comparison,
+                        carrier,
+                        program,
+                        nodes,
+                        cells,
+                        node_count,
+                        work,
+                        goal.left_index,
+                        goal.right_index,
+                        LESS
+                    )
+            };
+            let equal_ok: bool8 = match less_ok {
+                false -> false,
+                true ->
+                    match (goal.outcomes & EQUAL) != 0u8 {
+                        true -> true,
+                        false ->
+                            refute_hypothesis(
+                                tables,
+                                resolved,
+                                typed,
+                                dispatch,
+                                target,
+                                owner,
+                                first_comparison,
+                                carrier,
+                                program,
+                                nodes,
+                                cells,
+                                node_count,
+                                work,
+                                goal.left_index,
+                                goal.right_index,
+                                EQUAL
+                            )
+                    }
+            };
+            let greater_ok: bool8 = match equal_ok {
+                false -> false,
+                true ->
+                    match (goal.outcomes & GREATER) != 0u8 {
+                        true -> true,
+                        false ->
+                            refute_hypothesis(
+                                tables,
+                                resolved,
+                                typed,
+                                dispatch,
+                                target,
+                                owner,
+                                first_comparison,
+                                carrier,
+                                program,
+                                nodes,
+                                cells,
+                                node_count,
+                                work,
+                                goal.left_index,
+                                goal.right_index,
+                                GREATER
+                            )
+                    }
+            };
+            match greater_ok {
+                true ->
+                    prove_final_leaves(
+                        tables,
+                        resolved,
+                        typed,
+                        dispatch,
+                        target,
+                        owner,
+                        first_comparison,
+                        carrier,
+                        program,
+                        nodes,
+                        leaves,
+                        cells,
+                        node_count,
+                        work,
+                        leaf_index + 1u64
+                    ),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine prove_relational(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    owner: u64,
+    first_comparison: u64,
+    carrier: u32,
+    program: @|lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match dispatch.arms.count == 0u32 || carrier == 0u32 || owner >= (program.machine_count as u64) || owner >= program.machines.length
+            || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length {
+        true -> false,
+        false -> {
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
+            let last_arm: u32 = dispatch.arms.count - 1u32;
+            let guard: |relocation|::PageHandle = |rows|::patternless_guard(tables, dispatch, last_arm);
+            let root: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
+            match root >= tables.expressions.nodes.length {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate::<LocalNode>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes_raw } -> {
+                            mutable nodes: |dynamic_buffer|::DynamicBuffer<LocalNode> = move nodes_raw;
+                            let proved: bool8 = match |dynamic_buffer|::allocate::<LocalComparison>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as leaves_raw } -> {
+                                    mutable leaves: |dynamic_buffer|::DynamicBuffer<LocalComparison> = move leaves_raw;
+                                    let inner_ok: bool8 = match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_raw } -> {
+                                            mutable work: |dynamic_buffer|::DynamicBuffer<u64> = move work_raw;
+                                            let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work, root);
+                                            let leaves_ok: bool8 = match pushed_root {
+                                                false -> false,
+                                                true ->
+                                                    collect_final_leaves(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        target,
+                                                        carrier,
+                                                        program,
+                                                        @mutable nodes,
+                                                        @mutable leaves,
+                                                        @mutable work,
+                                                        (root +| 1u64) *| 2u64
+                                                    )
+                                            };
+                                            let entry_ok: bool8 = match leaves_ok {
+                                                false -> false,
+                                                true ->
+                                                    intern_entry_comparison_nodes(
+                                                        typed,
+                                                        program,
+                                                        target,
+                                                        owner,
+                                                        carrier,
+                                                        first_comparison,
+                                                        program.comparison_count,
+                                                        @mutable nodes
+                                                    )
+                                            };
+                                            let setup_ok: bool8 = match entry_ok {
+                                                false -> false,
+                                                true ->
+                                                    intern_earlier_arm_nodes(
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        dispatch,
+                                                        target,
+                                                        carrier,
+                                                        program,
+                                                        0u32,
+                                                        last_arm,
+                                                        @mutable nodes,
+                                                        @mutable work
+                                                    )
+                                            };
+                                            let node_count: u64 = nodes.length;
+                                            let run_ok: bool8 = match setup_ok && node_count > 0u64 && node_count <= 65535u64 {
+                                                false -> false,
+                                                true -> {
+                                                    let matrix_len: u64 = node_count * node_count;
+                                                    match |dynamic_buffer|::allocate_zeroed::<u8>(matrix_len) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as matrix_raw } -> {
+                                                            mutable matrix: |dynamic_buffer|::DynamicBuffer<u8> = move matrix_raw;
+                                                            let cells: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable matrix);
+                                                            let solved: bool8 = prove_final_leaves(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                dispatch,
+                                                                target,
+                                                                owner,
+                                                                first_comparison,
+                                                                carrier,
+                                                                program,
+                                                                |dynamic_buffer|::as_slice::<LocalNode>(@nodes),
+                                                                |dynamic_buffer|::as_slice::<LocalComparison>(@leaves),
+                                                                cells,
+                                                                node_count,
+                                                                @mutable work,
+                                                                0u64
+                                                            );
+                                                            |dynamic_buffer|::release::<u8>(move matrix);
+                                                            solved
+                                                        }
+                                                    }
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<u64>(move work);
+                                            run_ok
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<LocalComparison>(move leaves);
+                                    inner_ok
+                                }
+                            };
+                            |dynamic_buffer|::release::<LocalNode>(move nodes);
+                            proved
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
