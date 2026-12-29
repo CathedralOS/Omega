@@ -4253,8 +4253,14 @@ public machine eliminate_dead_stack_stores_into(
                     match target < block_count {
                         false -> false,
                         true -> {
-                            pred_offsets[target + 1u64] = pred_offsets[target + 1u64] +| 1u64;
-                            count_succs_range(succs, block_count, s_idx + 1u64, s_end, pred_offsets)
+                            let next_slot: u64 = target + 1u64;
+                            match next_slot < pred_offsets.length {
+                                false -> false,
+                                true -> {
+                                    pred_offsets[next_slot] = pred_offsets[next_slot] +| 1u64;
+                                    count_succs_range(succs, block_count, s_idx + 1u64, s_end, pred_offsets)
+                                }
+                            }
                         }
                     }
                 }
