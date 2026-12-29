@@ -437,6 +437,151 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     }
 }
 
+public machine test_variable_base_and_empty_service_rows_twins()
+    satisfies DependencyReachTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let hosted: |reach|::Selection = |reach|::Selection { registered: true, target: |targets|::PROFILE_LINUX_X64 };
+    mutable graph: |packages|::Closure;
+    mutable graph_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    mutable verdict: |checked|::CheckedProgramVerdict = match |checked|::verdict_create() {
+        |checked|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |checked|::VerdictCreateOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    run_variable_base_twins(hosted, @mutable graph, @mutable graph_buffers, @mutable program, @mutable verdict);
+    |checked|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+    |packages|::release_closure_buffers(move graph_buffers);
+}
+
+machine run_variable_base_twins(
+    hosted: |reach|::Selection,
+    graph: @mutable |packages|::Closure,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable scratch: |canonical|::CanonicalPublishInput;
+    let service_total: u64 = 36u64;
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageKeyDigest>(@mutable graph_buffers.packages, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|packages|::Location>(@mutable graph_buffers.locations, 2u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|dependency_graph|::PackageDependencyEdge>(@mutable graph_buffers.edges, 1u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.aliases, 4u64));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<|ceilings|::Service>(@mutable graph_buffers.ceilings.services, service_total));
+    expect(|dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable graph_buffers.ceilings.names, 4u64));
+    let leaf: |dependency_graph|::PackageKeyDigest = install_leaf(graph, graph_buffers);
+    graph.used = 4;
+    expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.aliases), 0, "leaf"));
+    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MODULE, "leaf");
+    let filename: u32 = |facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
+    expect(|facts|::push_imported_file(
+        @mutable program.types.publication,
+        |facts|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |facts|::FileOwner::Package { key: |provenance|::PackageKeyIdentity { digest: leaf.bytes } }
+        }
+    ));
+    mutable start_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 0);
+    start_machine.sym_id = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MACHINE, "start");
+    expect(|ir|::set_machines_at(program, 0, start_machine));
+    mutable callee_machine: |ir|::LoweredMachine = |ir|::machines_at(program, 1);
+    callee_machine.sym_id = frozen_declaration(@mutable program.types.publication, scope, |symbols|::KIND_MACHINE, "worker");
+    expect(|ir|::set_machines_at(program, 1, callee_machine));
+    program.machine_count = 2;
+    verdict.admitted = true;
+    verdict.checked_machine_count = 2;
+    verdict.calls.count = 1;
+    expect(|checked|::set_checked_call(verdict, 0, |checked|::CheckedCall { caller_slot: 0, callee_slot: 1 }));
+
+    // Positive twin 1: pure cross-package call with grow-on-demand empty ServiceRows (rows.length == 0).
+    expect(program.reach.rows.length == 0u64);
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+
+    // Negative twin 1: overflowed ServiceRows fails closed even when row count is 0.
+    program.reach.overflowed = true;
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    program.reach.overflowed = false;
+
+    // Positive twin 2: row 0 occupies base 0 (4 slots), row 1 starts at a non-stride base and holds
+    // 36 distinct services (past legacy MAX_SERVICE_REACH = 32); all 36 ceilings admit the crossing.
+    let first_service: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "BaseService");
+    expect(|ir|::set_service_row_count(@mutable program.reach, 0, 1));
+    expect(|ir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, first_service as u64));
+    expect(|ir|::set_service_row_count(@mutable program.reach, 1, service_total));
+    let last_service: u32 = seed_services(program, graph_buffers, 0u64, service_total, 0u32);
+    expect(last_service != 0u32);
+    expect(|ir|::service_row_base(@program.reach, 1u64) != |ir|::MAX_SERVICE_REACH);
+    graph.ceilings.count = service_total;
+    graph.ceilings.bound = service_total;
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
+
+    // Negative twin 2: omitting the 36th service ceiling (index 35 > 32) reports Exceeded on that service.
+    graph.ceilings.count = service_total - 1u64;
+    graph.ceilings.bound = service_total - 1u64;
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
+        |reach|::Result::Exceeded { edge, service, caller, callee } ->
+            expect(edge == 0u64 && service == last_service && caller == 0u64 && callee == |ir|::machines_at(program, 1).sym_id),
+        _ -> expect(false)
+    };
+
+    machine seed_services(
+        program: @mutable |ir|::LoweredProgram,
+        graph_buffers: @mutable |packages|::ClosureBuffers,
+        index: u64,
+        total: u64,
+        last_symbol: u32
+    ) -> u32
+        requires index <= total && total <= 99u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by total - index
+        crashes? Trap
+    {
+        let outcome: u32 = match index == total {
+            true -> last_symbol,
+            false -> {
+                mutable label: [u8; 4] = [
+                    83u8,
+                    118u8,
+                    (48u64 + (index / 10u64)) as u8,
+                    (48u64 + (index % 10u64)) as u8
+                ];
+                let service_symbol: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, @label[..]);
+                expect(service_symbol != 0u32);
+                expect(|ir|::set_service_row_symbol(@mutable program.reach, 1u64, index, service_symbol as u64));
+                let ceiling_rows: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable graph_buffers.ceilings);
+                expect(index < ceiling_rows.length);
+                mutable row: |ceilings|::Service;
+                row.bound = true;
+                row.identity = |ceilings|::Identity::Resolved { symbol: service_symbol };
+                ceiling_rows[index] = row;
+                seed_services(program, graph_buffers, index + 1u64, total, service_symbol)
+            }
+        };
+        outcome
+    }
+}
+
 machine frozen_declaration(
     facts_table: @mutable |facts|::Publication,
     parent: u32,

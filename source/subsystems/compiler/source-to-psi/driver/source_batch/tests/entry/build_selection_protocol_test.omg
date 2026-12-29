@@ -255,6 +255,9 @@ public machine test_product_calls_commit_by_ordinary_arity()
     crashes? Trap
 {
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<|app|::Roots>(b); }", "select", 0);
+    product("machine f(b: @mutable Plan) { Build::exclude_service::<|app|::Console>(b); }", "select", 0);
+    product("machine f(b: @mutable Plan) { Build::select_representation::<|app|::Handle, |app|::Word>(b); }", "select", 0);
+    product("machine f(b: @mutable Plan) { Build::export_provider::<|app|::Contract, |impl|::Service>(b); }", "select", 0);
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service>(b); }", "select", 0);
     product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t); }", "select_provider_option", 0);
     product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t, 9u64); }", "select_provider", 0);
@@ -432,6 +435,7 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
         |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
     );
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+    product("machine f(b: @mutable Plan) { Build::select_representation::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<1u64>(b); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
 }
 
@@ -696,7 +700,8 @@ machine verify_pages(
                                     },
                                     false -> |test_helpers|::require_true(row.root.slot == 0 && row.root.implementation == 0)
                                 };
-                                match row.route.kind == |resolved_table|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION {
+                                match row.route.kind == |resolved_table|::CALL_PRODUCT && (row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION
+                                        || row.route.operation == |build_ops|::BUILD_OP_PROVIDER_EXPORT) {
                                     true -> {
                                         let subject: |types|::ProductOperand = row.operands.subject;
                                         let supplied: |types|::ProductOperand = row.operands.provider;
@@ -902,9 +907,49 @@ machine check_other_operands(
 {
     let subject: |types|::ProductOperand = row.operands.subject;
     let binding: bool8 = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
-    match binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
-        false -> |test_helpers|::require_true(subject.name == 0 && row.operands.provider.name == 0),
-        true -> {
+    let single_policy: bool8 = row.route.kind == |resolved_table|::CALL_PRODUCT && (row.route.operation == |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE
+        || row.route.operation == |build_ops|::BUILD_OP_SERVICE_EXCLUSION || row.route.operation == |build_ops|::BUILD_OP_SERVICE_AUDIT);
+    let representation: bool8 = row.route.kind == |resolved_table|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_REPRESENTATION_SELECTION;
+    match {
+        single_policy -> {
+            |test_helpers|::require_true(row.names.count == 1);
+            |test_helpers|::require_true(row.values.count == 0);
+            |test_helpers|::require_true(row.operands.provider.name == 0);
+            |test_helpers|::require_true(row.operands.source_span.source_id == 0);
+            let start: u64 = subject.written.start as u64;
+            let end: u64 = subject.written.end as u64;
+            |test_helpers|::require_true(row.operands.source_span.span.end < start);
+            |test_helpers|::require_true(start < end);
+            |test_helpers|::require_true(end <= entry.length);
+            |test_helpers|::require_true(!subject.applied);
+            |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, @entry[start..end]));
+            match row.route.operation == |build_ops|::BUILD_OP_BOUNDARY_ACCEPTANCE {
+                true -> |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, "|app|::Roots")),
+                false -> |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, "|app|::Console"))
+            }
+        },
+        representation -> {
+            let supplied: |types|::ProductOperand = row.operands.provider;
+            |test_helpers|::require_true(row.names.count == 2);
+            |test_helpers|::require_true(row.values.count == 0);
+            |test_helpers|::require_true(row.operands.source_span.source_id == 0);
+            |test_helpers|::require_true(row.operands.source_span.span.end < subject.written.start);
+            |test_helpers|::require_true(subject.written.start < subject.written.end);
+            |test_helpers|::require_true(subject.written.end < supplied.written.start);
+            |test_helpers|::require_true(supplied.written.start < supplied.written.end);
+            |test_helpers|::require_true(supplied.written.end <= entry.length);
+            |test_helpers|::require_true(!subject.applied && !supplied.applied);
+            |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, "|app|::Handle"));
+            |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, supplied.name, "|app|::Word"));
+            |test_helpers|::require_true(|resolved_table|::name_equals(@typed.selection_names, subject.name, @entry[subject.written.start..subject.written.end]));
+            |test_helpers|::require_true(|resolved_table|::name_equals(
+                @typed.selection_names,
+                supplied.name,
+                @entry[supplied.written.start..supplied.written.end]
+            ));
+        },
+        !(binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE) -> |test_helpers|::require_true(subject.name == 0 && row.operands.provider.name == 0),
+        _ -> {
             |test_helpers|::require_true(row.route.kind == |resolved_table|::CALL_PRODUCT);
             |test_helpers|::require_true(row.names.count == 1);
             |test_helpers|::require_true(row.values.count == 2);

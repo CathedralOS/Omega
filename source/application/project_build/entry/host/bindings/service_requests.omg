@@ -239,19 +239,26 @@ machine install_pair(
         },
         |source|::Request::SelectRepresentation { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let provider_name: u64 = operand.provider.name as u64;
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
             match {
                 operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
+                provider_name == 0 || provider_name >(names.count as u64) || provider_name > starts.length || provider_name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
-                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.subject.written.end >= operand.provider.written.start -> false,
+                operand.provider.written.start >= operand.provider.written.end || operand.subject.applied || operand.provider.applied -> false,
                 _ -> {
                     let offset: u64 = starts[name - 1] as u64;
                     let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_representation_selection(
+                    let provider_offset: u64 = starts[provider_name - 1] as u64;
+                    let provider_size: u64 = lengths[provider_name - 1] as u64;
+                    let provider_end: u64 = provider_offset + provider_size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && provider_size != 0 && provider_end <= (names.byte_len as u64)
+                        && provider_end <= raw.length && |tickets|::install_representation_selection(
                         host,
                         buffers,
                         prepare,
@@ -356,6 +363,16 @@ machine same_subject(
         && first.subject.applied == second.subject.applied && first.provider.name == 0 && second.provider.name == 0
 }
 
+machine same_representation(
+    first: |types|::ProductOperands,
+    second: |types|::ProductOperands
+) -> bool8 {
+    first.source_span.source_id == second.source_span.source_id && first.source_span.span.start == second.source_span.span.start && first.source_span.span.end == second.source_span.span.end
+        && first.subject.name == second.subject.name && first.subject.written.start == second.subject.written.start && first.subject.written.end == second.subject.written.end
+        && first.subject.applied == second.subject.applied && first.provider.name != 0 && first.provider.name == second.provider.name && first.provider.written.start == second.provider.written.start
+        && first.provider.written.end == second.provider.written.end && first.provider.applied == second.provider.applied
+}
+
 machine preparation(
     calls: @[|source|::Call],
     commit: |source|::Call,
@@ -432,7 +449,7 @@ machine same_selection(
             },
         |source|::Request::PrepareRepresentation { operand,.. } ->
             match last {
-                |source|::Request::SelectRepresentation { operand as selected,.. } -> same_subject(operand, selected),
+                |source|::Request::SelectRepresentation { operand as selected,.. } -> same_representation(operand, selected),
                 _ -> false
             },
         |source|::Request::PrepareServiceAudit { operand,.. } ->

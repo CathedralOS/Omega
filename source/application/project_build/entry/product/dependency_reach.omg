@@ -469,8 +469,9 @@ machine check_use(
     to_owner: |symbols|::FileOwner
 ) -> Result {
     let outcome: Result = match {
-        call.row >= rows.rows.length -> Result::Unresolved,
+        rows.overflowed -> Result::Unresolved,
         |ir|::service_row_count(rows, call.row) == 0 -> Result::Admitted,
+        call.row >= rows.rows.length -> Result::Unresolved,
         _ ->
             match to_owner {
                 |symbols|::FileOwner::Toolchain { .. } -> Result::Admitted,
@@ -606,12 +607,10 @@ machine bindings(
                         let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0) || sealed_core;
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
-                            stream && (service == 0 || position >= |types|::MAX_SYMBOLS || |types|::boundary_owner_at(typed, position) != service) ->
-                                Result::Unresolved,
+                            stream && (service == 0 || |types|::boundary_owner_at(typed, position) != service) -> Result::Unresolved,
                             stream && (product.target != |targets|::PROFILE_ALPHA_BOOTSTRAP || supplied) -> Result::Unbacked { member: member },
                             !stream && member != resolved.primitives.process_exit.primitive && !supplied -> Result::Unbacked { member: member },
                             !product.registered || id == 0 -> Result::Admitted,
-                            position >= |types|::MAX_SYMBOLS -> Result::Unresolved,
                             _ -> {
                                 scratch.name_len = 0;
                                 // A requirement has no callable body. The declaring
@@ -701,7 +700,8 @@ machine check_edges(
                 !|graph|::digest_eq(@edge.requester, issuer) || !|graph|::digest_eq(@edge.target, target) ->
                     check_edges(closure, closure_buffers, resolved, rows, scratch, call, issuer, target, index + 1, found),
                 _ -> {
-                    let result: Result = services(closure, closure_buffers, resolved, rows, scratch, call, index, edge.alias_offset, 0);
+                    let row_count: u64 = |ir|::service_row_count(rows, call.row);
+                    let result: Result = services(closure, closure_buffers, resolved, rows, scratch, call, index, edge.alias_offset, row_count, 0);
                     match result in Result::Admitted {
                         false -> result,
                         true -> check_edges(closure, closure_buffers, resolved, rows, scratch, call, issuer, target, index + 1, true)
@@ -722,46 +722,43 @@ machine services(
     call: Crossing,
     edge: u64,
     alias_offset: u64,
+    row_count: u64,
     index: u64
 ) -> Result
-    requires index <= |ir|::MAX_SERVICE_REACH
-    terminates by |ir|::MAX_SERVICE_REACH - index
+    requires index <= row_count
+    terminates by row_count - index
 {
     let slot: u64 = call.row;
+    let headers: @[|ir|::ServiceRowHeader] = |dynamic_buffer|::as_slice::<|ir|::ServiceRowHeader>(@rows.rows);
     let outcome: Result = match {
-        slot >= rows.rows.length -> Result::Unresolved,
-        index == |ir|::service_row_count(rows, slot) -> Result::Admitted,
-        index == |ir|::MAX_SERVICE_REACH -> Result::Unresolved,
+        rows.overflowed || slot >= headers.length -> Result::Unresolved,
+        index == row_count -> Result::Admitted,
         _ -> {
-            let one_based: u64 = |ir|::service_row_slot_at(rows, slot) as u64;
-            match one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
+            let header: |ir|::ServiceRowHeader = headers[slot];
+            let one_based: u64 = header.row_slot as u64;
+            let base: u64 = header.base;
+            let row_symbols: @[u64] = |ir|::service_row_symbols_slice(rows);
+            match one_based == 0u64 || one_based > rows.row_count || row_count > header.capacity || base > row_symbols.length || row_count > row_symbols.length - base {
                 true -> Result::Unresolved,
                 false -> {
-                    let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
-                    let position: u64 = base +| index;
-                    let row_symbols: @[u64] = |ir|::service_row_symbols_slice(rows);
-                    match position >= row_symbols.length {
-                        true -> Result::Unresolved,
-                        false -> {
-                            let symbol: u64 = row_symbols[position];
+                    let position: u64 = base + index;
+                    let symbol: u64 = row_symbols[position];
+                    match {
+                        symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
+                        _ -> {
+                            scratch.name_len = 0;
+                            let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
+                            let end: u64 = name.start +| name.len;
                             match {
-                                symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
-                                _ -> {
-                                    scratch.name_len = 0;
-                                    let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
-                                    let end: u64 = name.start +| name.len;
-                                    match {
-                                        name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
-                                        !permits(closure, closure_buffers, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
-                                            Result::Exceeded {
-                                                edge: edge,
-                                                service: symbol as u32,
-                                                caller: call.caller,
-                                                callee: call.callee
-                                            },
-                                        _ -> services(closure, closure_buffers, resolved, rows, scratch, call, edge, alias_offset, index + 1)
-                                    }
-                                }
+                                name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
+                                !permits(closure, closure_buffers, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
+                                    Result::Exceeded {
+                                        edge: edge,
+                                        service: symbol as u32,
+                                        caller: call.caller,
+                                        callee: call.callee
+                                    },
+                                _ -> services(closure, closure_buffers, resolved, rows, scratch, call, edge, alias_offset, row_count, index + 1)
                             }
                         }
                     }

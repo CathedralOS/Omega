@@ -45,7 +45,8 @@ machine call(
     |source|::Call {
         machine_id: 1,
         operation_id: operation,
-        boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) || (action in |source|::Request::PrepareUnsafe) {
+        boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) || (action in |source|::Request::PrepareUnsafe)
+                || (action in |source|::Request::PrepareRepresentation) {
             true -> 4,
             false -> 8
         },
@@ -518,4 +519,95 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
     let enabled: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
     check(enabled.bits == |vocabulary|::unsafe_atom_bit(atom) && host.service_count == 0);
+}
+
+public machine test_representation_selection_installs_paired_operands_and_refuses_mismatches(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ServiceRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 3, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
+    |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+    |companion_names|::companion_names_clear(@mutable buffers.session_buffers.published_names.services);
+    let subject_id: u32 = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "|app|::Handle");
+    let provider_id: u32 = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "|app|::Word");
+    let other_provider_id: u32 = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "|app|::Other");
+    check(subject_id != 0u32 && provider_id != 0u32 && other_provider_id != 0u32);
+    mutable summary: |inspection|::ModuleSummary;
+    summary.identity_count = 1;
+    summary.expanded_length = 0;
+    mutable names: [|prefix|::IdentitySlot; 1];
+
+    mutable valid_operand: |published_types|::ProductOperands;
+    valid_operand.source_span.span.start = 1u64;
+    valid_operand.source_span.span.end = 22u64;
+    valid_operand.subject.name = subject_id;
+    valid_operand.subject.written.start = 24u64;
+    valid_operand.subject.written.end = 37u64;
+    valid_operand.provider.name = provider_id;
+    valid_operand.provider.written.start = 39u64;
+    valid_operand.provider.written.end = 50u64;
+
+    mutable missing_provider: |published_types|::ProductOperands = valid_operand;
+    missing_provider.provider.name = 0u32;
+
+    mutable mismatched_provider: |published_types|::ProductOperands = valid_operand;
+    mismatched_provider.provider.name = other_provider_id;
+
+    // Negative twin 1: missing provider operand fails closed.
+    mutable publication: |source|::Companions;
+    publication.count = 2;
+    publication.calls[0] = call(1, |source|::Request::PrepareRepresentation { occurrence: 5u32, operand: missing_provider });
+    publication.calls[1] = call(2, |source|::Request::SelectRepresentation { occurrence: 5u32, operand: missing_provider });
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
+    check(host.count == 0);
+
+    // Negative twin 2: mismatched provider between Prepare and Select fails closed.
+    publication.calls[0] = call(1, |source|::Request::PrepareRepresentation { occurrence: 5u32, operand: valid_operand });
+    publication.calls[1] = call(2, |source|::Request::SelectRepresentation { occurrence: 5u32, operand: mismatched_provider });
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
+    check(host.count == 0);
+
+    // Positive twin: paired (subject, provider) installs, dispatches, and records the representation ticket.
+    publication.calls[1] = call(2, |source|::Request::SelectRepresentation { occurrence: 5u32, operand: valid_operand });
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
+    check(host.count == 1);
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
+    let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 8 };
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, prepare, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(host.representation_selections == 1u64);
 }
