@@ -119,7 +119,7 @@ machine span_eq(
 
 // Plans the deduplicated Mach-O load-dylib roster starting with `libsystem_span`
 // at ordinal 1 and rejecting rosters that exceed the 15-ordinal IMM limit.
-public const MAX_IMMEDIATE_DYLIB_ORDINAL: u32 = 15u32;
+public const MACHO_IMMEDIATE_DYLIB_ORDINAL_LIMIT: u32 = 15u32;
 public const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10u8;
 public const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20u8;
 
@@ -163,7 +163,7 @@ public machine bind_ordinal_byte_len(
     ensures result >= 1u64 && result <= 11u64
     reaches none
 {
-    let outcome: u64 = match dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+    let outcome: u64 = match dylib_ordinal <= MACHO_IMMEDIATE_DYLIB_ORDINAL_LIMIT {
         true -> 1u64,
         false -> 1u64 + uleb128_byte_len(dylib_ordinal as u64)
     };
@@ -182,7 +182,7 @@ machine write_bind_ordinal(
     let outcome: u64 = match position >= output_bytes.length {
         true -> output_bytes.length,
         false ->
-            match dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+            match dylib_ordinal <= MACHO_IMMEDIATE_DYLIB_ORDINAL_LIMIT {
                 true -> {
                     output_bytes[position] = BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (dylib_ordinal as u8);
                     position + 1u64

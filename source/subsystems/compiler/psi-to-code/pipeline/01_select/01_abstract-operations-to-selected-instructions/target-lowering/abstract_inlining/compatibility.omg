@@ -10,8 +10,8 @@
 // - `566ab5f7`: require unprojected matching root type when inlining
 //   `EstablishReference`, `EstablishAccessReference`, or `UpgradeMutability`.
 
-public const MAX_MATERIALIZED_SHARED_BORROW_BYTES: u32 = 64u32;
-public const MAX_PLAIN_COPY_TYPE_DEPTH: u64 = 16u64;
+public const MATERIALIZED_SHARED_BORROW_BYTE_LIMIT: u32 = 64u32;
+public const PLAIN_COPY_TYPE_DEPTH_LIMIT: u64 = 16u64;
 
 // Structural multiplicity tags.
 public const MULT_UNRESTRICTED: u8 = 0u8;
@@ -362,7 +362,7 @@ data BorrowCheckFrame [copy] {
 }
 
 // Fail-closed iterative check for borrowed storage inside structural types.
-// Uses an explicit stack bounded by `MAX_PLAIN_COPY_TYPE_DEPTH` so native
+// Uses an explicit stack bounded by `PLAIN_COPY_TYPE_DEPTH_LIMIT` so native
 // lowering does not encounter non-tail mutual recursion.
 public machine structural_type_contains_borrowed_storage(
     structural_types: @[StructuralTypeDesc],
@@ -370,7 +370,7 @@ public machine structural_type_contains_borrowed_storage(
     type_id: u64,
     depth: u64
 ) -> bool8
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+    requires depth <= PLAIN_COPY_TYPE_DEPTH_LIMIT
 {
     mutable stack: [BorrowCheckFrame; 16];
     let step_budget: u64 = 65536u64;
@@ -388,7 +388,7 @@ public machine structural_type_contains_borrowed_storage(
         requires stack_length <= stack.length
         terminates by (steps, 3u64)
     {
-        let outcome: bool8 = match steps == 0u64 || current_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        let outcome: bool8 = match steps == 0u64 || current_depth >= PLAIN_COPY_TYPE_DEPTH_LIMIT {
             true -> true,
             false -> {
                 let type_index: u64 = find_type_index(structural_types, current_type_id, 0u64);
@@ -768,7 +768,7 @@ data PlainCopyFrame [copy] {
 }
 
 // Mirrors `compatibility.rs::plain_copyable_value_bytes` (`7cef984b`).
-// Uses an explicit stack bounded by `MAX_PLAIN_COPY_TYPE_DEPTH` so native
+// Uses an explicit stack bounded by `PLAIN_COPY_TYPE_DEPTH_LIMIT` so native
 // lowering does not encounter non-tail mutual recursion.
 public machine plain_copyable_value_bytes(
     structural_types: @[StructuralTypeDesc],
@@ -776,7 +776,7 @@ public machine plain_copyable_value_bytes(
     type_id: u64,
     depth: u64
 ) -> OptionalBytes
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+    requires depth <= PLAIN_COPY_TYPE_DEPTH_LIMIT
 {
     mutable stack: [PlainCopyFrame; 16];
     let step_budget: u64 = 65536u64;
@@ -795,7 +795,7 @@ public machine plain_copyable_value_bytes(
         terminates by (steps, 5u64)
     {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        let outcome: OptionalBytes = match steps == 0u64 || current_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        let outcome: OptionalBytes = match steps == 0u64 || current_depth >= PLAIN_COPY_TYPE_DEPTH_LIMIT {
             true -> invalid,
             false -> {
                 let type_index: u64 = find_type_index(structural_types, current_type_id, 0u64);
@@ -1070,7 +1070,7 @@ public machine plain_copyable_aggregate_bytes(
                                 true -> fact_bytes,
                                 false -> structural_res.bytes
                             };
-                            match reported_bytes > 0u32 && reported_bytes <= MAX_MATERIALIZED_SHARED_BORROW_BYTES {
+                            match reported_bytes > 0u32 && reported_bytes <= MATERIALIZED_SHARED_BORROW_BYTE_LIMIT {
                                 true -> OptionalBytes { valid: true, bytes: reported_bytes },
                                 false -> invalid
                             }

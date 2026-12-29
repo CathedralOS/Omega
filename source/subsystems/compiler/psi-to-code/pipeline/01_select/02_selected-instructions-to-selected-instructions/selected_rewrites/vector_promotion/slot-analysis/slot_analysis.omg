@@ -2,7 +2,7 @@
 // pointer propagation, and escape predicates from
 // `selected_rewrites/vector_promotion/slot_analysis.rs`.
 
-public const MAX_TRACKED_SLOT_BYTES: u64 = 512u64;
+public const TRACKED_LOCAL_SLOT_BYTE_THRESHOLD: u64 = 512u64;
 
 public data SlotKind [copy] {
     case Structural;
@@ -228,7 +228,7 @@ public machine is_candidate_local_slot(
         SlotKind::WideScalar -> !wide && size == 16,
         SlotKind::Other -> false
     };
-    eligible && size > 0 && size <= MAX_TRACKED_SLOT_BYTES && (!wide || size >= 32)
+    eligible && size > 0 && size <= TRACKED_LOCAL_SLOT_BYTE_THRESHOLD && (!wide || size >= 32)
 }
 
 public machine is_local_ptr_use_non_escaping(

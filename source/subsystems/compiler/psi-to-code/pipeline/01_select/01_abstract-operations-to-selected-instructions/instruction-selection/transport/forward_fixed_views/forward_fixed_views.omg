@@ -1,10 +1,10 @@
 // 1:1 port of instruction-selection `selection/transport/jump_contraction/forward_fixed_views.rs`:
 // Forward pure fixed-view register copies (`CopyI64`, `CopyFloat64`, `PackedCopy128Reg`)
 // from entry parameters and fixed-view Defs directly into matching fixed-view
-// call or return operands within `MAX_FORWARD_WINDOW`, compact dead saved copies,
+// call or return operands within `FORWARD_FIXED_VIEW_WINDOW`, compact dead saved copies,
 // and build prefix-sum settlement remaps.
 
-public const MAX_FORWARD_WINDOW: u64 = 16u64;
+public const FORWARD_FIXED_VIEW_WINDOW: u64 = 16u64;
 public const NO_VIEW: u64 = 18446744073709551615u64;
 public const NO_IDX: u64 = 18446744073709551615u64;
 
@@ -581,7 +581,7 @@ machine forward_step_loop(
                                         false -> {},
                                         true -> {
                                             let original_v: VregInfo = virtual_registers[left.source_reg];
-                                            let dist_ok: bool8 = index >= left.copy_inst_idx && index - left.copy_inst_idx <= MAX_FORWARD_WINDOW;
+                                            let dist_ok: bool8 = index >= left.copy_inst_idx && index - left.copy_inst_idx <= FORWARD_FIXED_VIEW_WINDOW;
                                             let max_use_ok: bool8 = original_v.max_non_term_use_idx == NO_IDX || original_v.max_non_term_use_idx < index;
                                             let use_limit: u64 = destination_v.single_use_idx;
                                             match destination_v.total_uses == 1u64 && destination_v.single_block && !destination_v.use_ambiguous

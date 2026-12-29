@@ -13,7 +13,7 @@ public const X86_BIT_AVX512BW: u32 = 1024u32; // tag 11
 public const X86_BIT_AVX512_VNNI: u32 = 262144u32; // tag 19
 
 // Architectural chunk count ceiling for a 64-byte SIMD value split into 16-byte chunks.
-public const MAX_VECTOR_CHUNKS: u64 = 4u64;
+public const VECTOR_SSA_CHUNK_SLOTS: u64 = 4u64;
 
 public data VectorSsaSpec [copy] {
     total_bytes: u32;

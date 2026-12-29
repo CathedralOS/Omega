@@ -235,7 +235,7 @@ public machine match_32byte_copy_oct(
                     let min_i: u64 = min_u64(load_min, store_min);
                     let max_i: u64 = max_u64(load_max, store_max);
                     let overlap_safe: bool8 = load_max < store_min || oct_addrs_disjoint_32(q0.lo.src, q0.lo.dst);
-                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= insts.length || max_i - min_i > |external_coalescing|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
+                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= insts.length || max_i - min_i > |external_coalescing|::EXTERNAL_COALESCE_SEARCH_WINDOW * 2u64 {
                         true -> no_match,
                         false -> {
                             let quads: [CopyQuad; 2] = [q0, q1];
@@ -302,7 +302,7 @@ machine available(
         !distinct_4_u64(lo.load_idx, hi.load_idx, lo.store_idx, hi.store_idx) -> false,
         !available_half(instructions, edits, lo, quad) || !available_half(instructions, edits, hi, quad) -> false,
         !|external_coalescing|::copy_addrs_contiguous(lo.src, hi.src, 8) || !|external_coalescing|::copy_addrs_contiguous(lo.dst, hi.dst, 8) -> false,
-        last >= instructions.length || first >= last || last - first > |external_coalescing|::MAX_EXTERNAL_COALESCE_WINDOW -> false,
+        last >= instructions.length || first >= last || last - first > |external_coalescing|::EXTERNAL_COALESCE_SEARCH_WINDOW -> false,
         !|mode|::offset_admitted(arch, lo.load_off, 16, |mode|::OffsetUse::Packed) || !|mode|::offset_admitted(arch, lo.store_off, 16, |mode|::OffsetUse::Packed) ->
             false,
         // Wide pairs are checked together so their lanes may interleave.

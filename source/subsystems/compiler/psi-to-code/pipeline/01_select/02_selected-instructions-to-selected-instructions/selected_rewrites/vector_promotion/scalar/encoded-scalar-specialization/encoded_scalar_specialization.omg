@@ -23,7 +23,7 @@ public const QWORD_SOURCE_INCOMING_DIRECT_8: u8 = 3u8;
 public const QWORD_SOURCE_INCOMING_DEREF_8: u8 = 4u8;
 public const QWORD_SOURCE_LOCAL_SLOT: u8 = 5u8;
 
-public const MAX_INTERPROCEDURAL_ROUNDS: u32 = 8u32;
+public const INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT: u32 = 8u32;
 public const DEFAULT_RESOLVE_DEPTH: u32 = 4u32;
 // Caller and callee IDs are u32.
 const FUNCTION_INDEX_EXTENT: u64 = 4294967295u64;
@@ -2192,7 +2192,7 @@ public machine run_interprocedural_codec_fixpoint(
         param_deref_8,
         incoming_direct_8,
         incoming_deref_8,
-        MAX_INTERPROCEDURAL_ROUNDS,
+        INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT,
         0u32
     )
 }
@@ -2472,7 +2472,7 @@ data RelaxWorklistStep [copy] {
 
 // Mirrors `encoded_scalar_specialization.rs` forward call-graph worklist:
 // builds a caller-to-edge CSR and propagates constant lattices only along
-// changed callers (capped at `MAX_INTERPROCEDURAL_ROUNDS` pops per function).
+// changed callers (capped at `INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT` pops per function).
 public machine propagate_direct_call_const_worklist(
     function_count: u64,
     edges: @[DirectCallParamEdge],
@@ -2504,7 +2504,7 @@ public machine propagate_direct_call_const_worklist(
     fill_caller_csr(edges, function_count, externally_callable, caller_offsets, caller_edge_indices, 0u64);
     restore_caller_offsets(caller_offsets, function_count);
     let initial_tail: u64 = seed_callers(function_count, has_internal_call, worklist, in_worklist, 0u64, 0u64);
-    let step_budget: u64 = function_count * (MAX_INTERPROCEDURAL_ROUNDS as u64) + 1u64;
+    let step_budget: u64 = function_count * (INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT as u64) + 1u64;
     drain_call_worklist(
         function_count,
         edges,
@@ -2842,7 +2842,7 @@ public machine propagate_direct_call_const_worklist(
                                                 match internal_flags[callee_index] && !in_wl[callee_index] {
                                                     false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                                     true ->
-                                                        match pops[callee_index] < MAX_INTERPROCEDURAL_ROUNDS {
+                                                        match pops[callee_index] < INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT {
                                                             false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                                                             true -> {
                                                                 let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
@@ -2930,7 +2930,7 @@ public machine propagate_direct_call_const_worklist(
                             },
                             true -> {
                                 in_wl[caller_index] = false;
-                                match pops[caller_index] >= MAX_INTERPROCEDURAL_ROUNDS {
+                                match pops[caller_index] >= INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT {
                                     true -> {
                                         poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
                                         total_pops

@@ -793,7 +793,7 @@ public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
     assert_eq_u64(oob_packed_blocks[0].inst_count, 2u64);
     assert_eq_u64(oob_packed_states[0].live_in, all_ones ^ 255u64);
 
-    // 3. Slots extending past MAX_TRACKED_BYTES (64) or zero-sized slots are rejected by tracked_slots_disjoint.
+    // 3. Slots extending past TRACKED_BYTE_MASK_BITS (64) or zero-sized slots are rejected by tracked_slots_disjoint.
     mutable beyond64_slots: [|dead_local_stores|::SlotLayout; 2];
     mutable beyond64_blocks: [|dead_local_stores|::StoreCleanBlock; 1];
     mutable beyond64_instructions: [|dead_local_stores|::StoreCleanInstruction; 1];

@@ -101,7 +101,7 @@ public machine macho_validate_executable_mapping(
 public machine macho_dylib_cmd_size(
     path_len: u64
 ) -> u64
-    requires path_len <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+    requires path_len <= |im_plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
 {
     |im_plan|::macho_dylib_command_size(path_len)
 }
@@ -112,7 +112,7 @@ public machine macho_write_load_dylib_command(
     path: @[u8],
     meta: |load_commands|::MachoDylibMeta
 ) -> u64
-    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
+    requires path.length <= |im_plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && position <= out.length
     ensures result <= out.length
 {
     |load_commands|::write_macho_load_dylib_command(out, position, path, meta)
@@ -124,7 +124,7 @@ public machine macho_write_id_dylib_command(
     path: @[u8],
     meta: |load_commands|::MachoDylibMeta
 ) -> u64
-    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
+    requires path.length <= |im_plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && position <= out.length
     ensures result <= out.length
 {
     |load_commands|::write_macho_id_dylib_command(out, position, path, meta)

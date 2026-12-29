@@ -4089,7 +4089,7 @@ machine resolve_args_for_call(
     caller_arguments: @|acyclic_inline|::ResolvedArgs,
     caller_ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |acyclic_inline|::ResolvedArgs {
-    let outcome: |acyclic_inline|::ResolvedArgs = match argument_count > |acyclic_inline|::MAX_SUBSTITUTED_ARGS {
+    let outcome: |acyclic_inline|::ResolvedArgs = match argument_count > |acyclic_inline|::ACYCLIC_INLINE_SUBSTITUTED_ARG_LIMIT {
         true -> |acyclic_inline|::empty_resolved_args(),
         false ->
             |acyclic_inline|::ResolvedArgs {
@@ -5370,7 +5370,7 @@ machine emit_frames_op_step(
                 caller_operations_length,
                 state.highest_vreg,
                 |selected_ir|::MAX_SELECTED_VREGS,
-                active_count +| 1u64 < |acyclic_inline|::MAX_INLINE_NEST_DEPTH,
+                active_count +| 1u64 < |acyclic_inline|::ACYCLIC_INLINE_NEST_DEPTH_LIMIT,
                 functions,
                 function_count,
                 blocks,
@@ -5380,7 +5380,7 @@ machine emit_frames_op_step(
                 @empty_origins[..],
                 raw_operation
             );
-            match !child_plan.eligible || active_count >= |acyclic_inline|::MAX_INLINE_NEST_DEPTH {
+            match !child_plan.eligible || active_count >= |acyclic_inline|::ACYCLIC_INLINE_NEST_DEPTH_LIMIT {
                 true -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 false -> {
                     let child_base: u64 = state.highest_vreg;
@@ -6119,7 +6119,7 @@ machine emit_guard_terminator(
                                 blocks_start,
                                 blocks_length,
                                 terminator.true_target_block,
-                                |acyclic_inline|::MAX_GUARD_BRANCH_BLOCKS
+                                |acyclic_inline|::ACYCLIC_INLINE_GUARD_BLOCK_LIMIT
                             );
                             let target_block: u64 = match resolved_target_offset >= blocks_length {
                                 true -> cont_block_id,
@@ -6144,7 +6144,7 @@ machine emit_guard_terminator(
                                 blocks_start,
                                 blocks_length,
                                 terminator.true_target_block,
-                                |acyclic_inline|::MAX_GUARD_BRANCH_BLOCKS
+                                |acyclic_inline|::ACYCLIC_INLINE_GUARD_BLOCK_LIMIT
                             );
                             let f_res: u64 = |acyclic_inline|::resolve_guard_target_offset(
                                 blocks,
@@ -6152,7 +6152,7 @@ machine emit_guard_terminator(
                                 blocks_start,
                                 blocks_length,
                                 terminator.false_target_block,
-                                |acyclic_inline|::MAX_GUARD_BRANCH_BLOCKS
+                                |acyclic_inline|::ACYCLIC_INLINE_GUARD_BLOCK_LIMIT
                             );
                             let t_blk: u64 = match t_res >= blocks_length {
                                 true -> cont_block_id,

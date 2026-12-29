@@ -17,7 +17,7 @@ public data VersionPlan [copy] {
 }
 
 // Index 0 is local, 1 is unversioned and bit 15 is reserved for hidden.
-const MAX_PAIRS: u64 = 32766u64;
+const ELF_VERSYM_INDEX_LIMIT: u64 = 32766u64;
 
 // Requests follow dynamic symbol order, excluding the leading null symbol.
 // Only a successful plan publishes prefixes in the caller's output slices.
@@ -32,7 +32,7 @@ public machine plan_version_needs(
     let outcome: VersionPlan = match requests.length < versions.length {
         true -> {
             let count: u64 = collect(strings, requests, pairs, 0u64, 0u64, true);
-            match count <= MAX_PAIRS && count <= pairs.length && count <= auxiliaries.length {
+            match count <= ELF_VERSYM_INDEX_LIMIT && count <= pairs.length && count <= auxiliaries.length {
                 true -> {
                     versions[0] = 0;
                     match assign(requests, @pairs[..count], versions, 0) {
@@ -93,7 +93,7 @@ machine sift_down_pairs(
     root_index: u64,
     heap_length: u64
 )
-    requires heap_length <= pairs.length && heap_length <= MAX_PAIRS && root_index < heap_length
+    requires heap_length <= pairs.length && heap_length <= ELF_VERSYM_INDEX_LIMIT && root_index < heap_length
     terminates by heap_length - root_index
 {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -130,7 +130,7 @@ machine build_heap_pairs(
     next_root_plus_one: u64,
     heap_length: u64
 )
-    requires heap_length <= pairs.length && heap_length <= MAX_PAIRS && next_root_plus_one <= heap_length
+    requires heap_length <= pairs.length && heap_length <= ELF_VERSYM_INDEX_LIMIT && next_root_plus_one <= heap_length
     terminates by next_root_plus_one
 {
     match next_root_plus_one == 0u64 {
@@ -147,7 +147,7 @@ machine extract_heap_pairs(
     pairs: @mutable [VersionPair],
     end_index: u64
 )
-    requires end_index <= pairs.length && end_index <= MAX_PAIRS
+    requires end_index <= pairs.length && end_index <= ELF_VERSYM_INDEX_LIMIT
     terminates by end_index
 {
     match end_index <= 1u64 {
@@ -169,7 +169,7 @@ machine dedup_sorted_pairs(
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires count <= pairs.length && count <= MAX_PAIRS && read_index <= count && write_index <= read_index
+    requires count <= pairs.length && count <= ELF_VERSYM_INDEX_LIMIT && read_index <= count && write_index <= read_index
     ensures result <= count
     terminates by count - read_index
 {
@@ -193,7 +193,7 @@ machine sort_and_dedup_pairs(
     pairs: @mutable [VersionPair],
     count: u64
 ) -> u64
-    requires count <= pairs.length && count <= MAX_PAIRS
+    requires count <= pairs.length && count <= ELF_VERSYM_INDEX_LIMIT
     ensures result <= count
 {
     let outcome: u64 = match count <= 1u64 {
@@ -259,7 +259,7 @@ machine collect(
     count: u64,
     strictly_sorted: bool8
 ) -> u64
-    requires index <= requests.length && count <= pairs.length && count <= MAX_PAIRS
+    requires index <= requests.length && count <= pairs.length && count <= ELF_VERSYM_INDEX_LIMIT
     terminates by requests.length - index
 {
     let outcome: u64 = match index < requests.length {
@@ -271,9 +271,9 @@ machine collect(
         true -> {
             let request: |imports|::ElfImportRequest = requests[index];
             match {
-                request.object.start > 4294967295u64 || !valid_name(strings, request.object) -> MAX_PAIRS + 1,
+                request.object.start > 4294967295u64 || !valid_name(strings, request.object) -> ELF_VERSYM_INDEX_LIMIT + 1,
                 request.version.len == 0 -> collect(strings, requests, pairs, index + 1, count, strictly_sorted),
-                request.version.start > 4294967295u64 || !valid_name(strings, request.version) -> MAX_PAIRS + 1,
+                request.version.start > 4294967295u64 || !valid_name(strings, request.version) -> ELF_VERSYM_INDEX_LIMIT + 1,
                 _ -> {
                     let candidate: VersionPair = VersionPair {
                         file: request.object.start as u32,
@@ -283,7 +283,7 @@ machine collect(
                     match count > 0u64 && pair_eq(pairs[count - 1u64], candidate) {
                         true -> collect(strings, requests, pairs, index + 1, count, strictly_sorted),
                         false ->
-                            match count < pairs.length && count < MAX_PAIRS {
+                            match count < pairs.length && count < ELF_VERSYM_INDEX_LIMIT {
                                 true -> {
                                     let next_sorted: bool8 = strictly_sorted && (count == 0u64 || pair_lt(pairs[count - 1u64], candidate));
                                     pairs[count] = candidate;
@@ -297,7 +297,7 @@ machine collect(
                                     let slot: u64 = lower_bound(@pairs[..], request.object.start, request.version.start, 0, compacted, compacted);
                                     match {
                                         slot < compacted && pair_eq(pairs[slot], candidate) -> collect(strings, requests, pairs, index + 1, compacted, true),
-                                        slot > compacted || compacted >= pairs.length || compacted >= MAX_PAIRS -> MAX_PAIRS + 1,
+                                        slot > compacted || compacted >= pairs.length || compacted >= ELF_VERSYM_INDEX_LIMIT -> ELF_VERSYM_INDEX_LIMIT + 1,
                                         _ -> {
                                             match compacted <= pairs.length / 2u64 {
                                                 true -> {
@@ -346,7 +346,7 @@ machine assign(
     versions: @mutable [u16],
     index: u64
 ) -> bool8
-    requires index <= requests.length && requests.length < versions.length && pairs.length <= MAX_PAIRS
+    requires index <= requests.length && requests.length < versions.length && pairs.length <= ELF_VERSYM_INDEX_LIMIT
     terminates by requests.length - index
 {
     let outcome: bool8 = match index < requests.length {
@@ -378,7 +378,7 @@ machine group(
     first: u64,
     need_count: u64
 ) -> VersionPlan
-    requires first <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
+    requires first <= pairs.length && pairs.length <= ELF_VERSYM_INDEX_LIMIT && pairs.length <= auxiliaries.length
     requires need_count <= needs.length
     terminates by needs.length - need_count
 {
@@ -418,7 +418,7 @@ machine group(
         file: u32,
         index: u64
     ) -> u64
-        requires index <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
+        requires index <= pairs.length && pairs.length <= ELF_VERSYM_INDEX_LIMIT && pairs.length <= auxiliaries.length
         terminates by pairs.length - index
     {
         let outcome: u64 = match index < pairs.length {

@@ -52,7 +52,7 @@ public const PACKED_MUL_F32X4: u8 = 14u8;
 public const TREE_NODE_LOAD: u8 = 0u8;
 public const TREE_NODE_BINARY: u8 = 1u8;
 
-public const MAX_SLP_DEPTH: u64 = 8u64;
+public const SLP_TREE_DEPTH_LIMIT: u64 = 8u64;
 
 // Header for caller-owned unbounded overflow storage mirroring `ImplicitUnitSet`.
 public data SlpImplicitUnitSetHeader [copy] {
@@ -568,7 +568,7 @@ public machine trace_lane_tree_with_scratch(
                         match frame.stage == FRAME_ENTER {
                             true -> {
                                 let register_slot: u64 = frame.value_register as u64;
-                                match frame_depth <= MAX_SLP_DEPTH && frame_before <= window_rows.length && register_slot < occurrences.length
+                                match frame_depth <= SLP_TREE_DEPTH_LIMIT && frame_before <= window_rows.length && register_slot < occurrences.length
                                         && occurrences[register_slot] == 2u32 {
                                     false -> fail,
                                     true -> {
@@ -847,7 +847,7 @@ public machine trace_lane_tree_with_scratch(
                                     false ->
                                         match frame.stage == FRAME_WAIT_LEFT {
                                             true -> {
-                                                match frame_count < frames.length && frame_depth <= MAX_SLP_DEPTH {
+                                                match frame_count < frames.length && frame_depth <= SLP_TREE_DEPTH_LIMIT {
                                                     false -> fail,
                                                     true -> {
                                                         frames[top_index] = TraceFrame {

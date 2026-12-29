@@ -4,10 +4,9 @@
 // pointer root classes, and dense-bitset loop liveness peak estimation.
 // Mirrors `selected_rewrites/vector_promotion/cleanup/licm/licm.rs`.
 
-public const MAX_HOISTED_PER_LOOP: u64 = 16u64;
-public const MAX_HOISTED_VEC_LOADS_PER_LOOP: u64 = 16u64;
-public const MAX_HOISTED_SCALAR_LOADS_AARCH64: u64 = 8u64;
-public const MAX_HOISTED_SCALAR_LOADS_X86_64: u64 = 6u64;
+public const LICM_HOISTED_VEC_LOAD_BUDGET: u64 = 16u64;
+public const LICM_HOISTED_SCALAR_LOAD_BUDGET_AARCH64: u64 = 8u64;
+public const LICM_HOISTED_SCALAR_LOAD_BUDGET_X86_64: u64 = 6u64;
 public const VEC_PRESSURE_RESERVE: u64 = 4u64;
 public const GPR_PRESSURE_RESERVE: u64 = 6u64;
 public const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: u64 = 2u64;
@@ -120,7 +119,7 @@ public machine compute_vec_headroom(
     peak_live_vecs: u64
 ) -> u64 {
     let after_reserve: u64 = sat_sub(allocatable_vecs, VEC_PRESSURE_RESERVE);
-    min_u64(sat_sub(after_reserve, peak_live_vecs), MAX_HOISTED_VEC_LOADS_PER_LOOP)
+    min_u64(sat_sub(after_reserve, peak_live_vecs), LICM_HOISTED_VEC_LOAD_BUDGET)
 }
 
 public machine compute_gpr_pressure_budget(
@@ -135,8 +134,8 @@ public machine compute_gpr_headroom(
     gpr_pressure_budget: u64
 ) -> u64 {
     let capacity: u64 = match allocatable_gprs >= 24u64 {
-        true -> MAX_HOISTED_SCALAR_LOADS_AARCH64,
-        _ -> MAX_HOISTED_SCALAR_LOADS_X86_64
+        true -> LICM_HOISTED_SCALAR_LOAD_BUDGET_AARCH64,
+        _ -> LICM_HOISTED_SCALAR_LOAD_BUDGET_X86_64
     };
     min_u64(gpr_pressure_budget, capacity)
 }
@@ -734,17 +733,16 @@ public machine compute_loop_peak_live_bits_with_scratch(
         blocks.length && count <= live_in.length && state <= count
         terminates by count - state
     {
-        let outcome: u64 = match
-        state < count {
+        let outcome: u64 = match state < count {
             true -> {
                 let next_acc: u64 = match (succ_mask & bit_u64(state)) != 0u64 {
                     true -> accumulator | (live_in[state] & (blocks[state].params ^ ALL_BITS_U64)),
                     _ -> accumulator
                 };
                 union_succs(blocks, live_in, succ_mask, count, state + 1u64, next_acc)
-            }, _ -> accumulator
-        }
-        ;
+            },
+            _ -> accumulator
+        };
         outcome
     }
 

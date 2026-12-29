@@ -513,7 +513,7 @@ public machine check_loop_fusion_legality(
 // hoisting, and SSA producer-consumer forwarding (1:1 with `loop_fusion.rs`).
 // =========================================================================
 
-public const MAX_CHAIN_HOPS: u64 = 8u64;
+public const FUSION_CHAIN_HOP_LIMIT: u64 = 8u64;
 
 public const BODY_OP_OTHER: u8 = 0u8;
 public const BODY_OP_READ_IV: u8 = 1u8;
@@ -593,7 +593,7 @@ public machine resolve_binding_chain(
     l1_body_map: @[FlatMapRow],
     l1_entry_map: @[FlatMapRow]
 ) -> u64 {
-    chase(start_id, l2_body_map, l2_entry_map, bridge_map, l1_body_map, l1_entry_map, MAX_CHAIN_HOPS)
+    chase(start_id, l2_body_map, l2_entry_map, bridge_map, l1_body_map, l1_entry_map, FUSION_CHAIN_HOP_LIMIT)
 
     machine chase(
         current_id: u64,
@@ -1114,7 +1114,7 @@ public const TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH: u8 = 3u8;
 public const TAIL_CHAIN_ERR_CALLERS_NOT_ZERO: u8 = 4u8;
 public const TAIL_CHAIN_ERR_STRUCT_ALIASING: u8 = 5u8;
 
-public const MAX_EXIT_CHAIN_HOPS: u64 = 4u64;
+public const FUSION_EXIT_CHAIN_HOP_LIMIT: u64 = 4u64;
 
 public data SingleLoopMachineCandidate [copy] {
     result_is_unit: bool8;
@@ -1190,7 +1190,7 @@ public machine recognize_single_loop_machine_candidate(
         && count.header_pred_count == 2u64 && count.header_ops_pure && count.header_cond_is_iv_lt_bound && count.header_cleanups_only_retire_home
         && count.body_is_header_pred && count.body_distinct_from_entry_and_header && count.body_backedge_targets_header && count.body_backedge_cleanup_only_retire_home
         && count.body_ops_allowed && count.iv_step_is_plus_one && count.other_scalar_params_invariant && count.structural_params_invariant && count.exit_chain_hops >= 1u64
-        && count.exit_chain_hops <= MAX_EXIT_CHAIN_HOPS && exit_ok
+        && count.exit_chain_hops <= FUSION_EXIT_CHAIN_HOP_LIMIT && exit_ok
 }
 
 // 1:1 with `is_noop_return_unit_machine` in `loop_fusion.rs`.

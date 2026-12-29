@@ -3,14 +3,10 @@
 // inversion, arm-chain following, and symmetric/asymmetric multi-def validation.
 // Mirrors `selected_rewrites/vector_promotion/control_flow/if_convert.rs` and `if_convert/`.
 
-public const MAX_PER_ARM_INSTS: u64 = 6u64;
-public const MAX_PER_ARM_NON_COPY: u64 = 3u64;
-public const MAX_TOTAL_NON_COPY: u64 = 4u64;
-public const MAX_RETURN_PER_ARM_INSTS: u64 = 16u64;
-public const MAX_RETURN_PER_ARM_NON_COPY: u64 = 12u64;
-public const MAX_RETURN_TOTAL_NON_COPY: u64 = 14u64;
-public const MAX_SELECTS_PER_DIAMOND: u64 = 4u64;
-public const MAX_ARM_CHAIN_LEN: u64 = 4u64;
+public const IF_CONVERT_ARM_INST_BUDGET: u64 = 6u64;
+public const IF_CONVERT_ARM_NON_COPY_BUDGET: u64 = 3u64;
+public const IF_CONVERT_DIAMOND_SELECT_BUDGET: u64 = 4u64;
+public const IF_CONVERT_ARM_CHAIN_BUDGET: u64 = 4u64;
 
 public const COND_NE: u8 = 0u8;
 public const COND_EQ: u8 = 1u8;
@@ -286,7 +282,7 @@ public machine arm_instructions_are_safe_with_ordered_diff(
     }
 }
 
-// Follows a chain of single-predecessor plain-jump arm blocks up to `MAX_ARM_CHAIN_LEN`.
+// Follows a chain of single-predecessor plain-jump arm blocks up to `IF_CONVERT_ARM_CHAIN_BUDGET`.
 // Mirrors `if_convert.rs::follow_arm_chain`.
 public machine follow_arm_chain(
     blocks: @[ChainBlock],
@@ -297,9 +293,9 @@ public machine follow_arm_chain(
     out_chain: @mutable [u64]
 ) -> ChainResult
     requires count <=
-    blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length
+    blocks.length && IF_CONVERT_ARM_CHAIN_BUDGET <= out_chain.length
 {
-    step(blocks, count, start_idx, header_idx, entry_idx, out_chain, 0u64, MAX_ARM_CHAIN_LEN)
+    step(blocks, count, start_idx, header_idx, entry_idx, out_chain, 0u64, IF_CONVERT_ARM_CHAIN_BUDGET)
 
     machine in_chain(
         chain: @[u64],
@@ -333,10 +329,10 @@ public machine follow_arm_chain(
     ) -> ChainResult
         requires count <=
         blocks.length
-            && MAX_ARM_CHAIN_LEN <= output_chain.length
-            && byte_length <= MAX_ARM_CHAIN_LEN
-            && remaining <= MAX_ARM_CHAIN_LEN
-            && byte_length + remaining == MAX_ARM_CHAIN_LEN
+            && IF_CONVERT_ARM_CHAIN_BUDGET <= output_chain.length
+            && byte_length <= IF_CONVERT_ARM_CHAIN_BUDGET
+            && remaining <= IF_CONVERT_ARM_CHAIN_BUDGET
+            && byte_length + remaining == IF_CONVERT_ARM_CHAIN_BUDGET
         terminates by remaining
     {
         let outcome: ChainResult = match remaining > 0u64 && current_index < count {
@@ -362,7 +358,7 @@ public machine follow_arm_chain(
 // Audits sorted multi-def destination sets of the `then` and `else` arms:
 // computes union size (`shared_count`) and symmetric difference (`asymmetric_count`),
 // verifying every asymmetric multi-def is in sorted `live_before_branch` and
-// `binding_selects + shared_count + sunk_store <= MAX_SELECTS_PER_DIAMOND`.
+// `binding_selects + shared_count + sunk_store <= IF_CONVERT_DIAMOND_SELECT_BUDGET`.
 public machine audit_diamond_mdefs(
     then_mdefs: @[u32],
     then_len: u64,
@@ -567,7 +563,8 @@ public machine audit_diamond_mdefs(
             },
             _ -> {
                 let complete: bool8 = index == na && inner_index == nb;
-                let capacity_ok: bool8 = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
+                let capacity_ok: bool8 = binding_selects <= IF_CONVERT_DIAMOND_SELECT_BUDGET && shared <= IF_CONVERT_DIAMOND_SELECT_BUDGET - binding_selects
+                    && sunk <= (IF_CONVERT_DIAMOND_SELECT_BUDGET - binding_selects) - shared;
                 MdefAudit {
                     admitted: complete && live_ok && capacity_ok,
                     shared_count: shared,

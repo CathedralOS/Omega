@@ -3,7 +3,7 @@ forward_fixed_views.omg:
 1:1 Omega port of
 `instruction-selection/src/instruction_selection/selection/transport/jump_contraction/forward_fixed_views.rs`:
 - Entry-block fixed-view source seeding (`seed_entry_fixed_sources`)
-- Per-block copy forwarding over `MAX_FORWARD_WINDOW` with clear-path verification,
+- Per-block copy forwarding over `FORWARD_FIXED_VIEW_WINDOW` with clear-path verification,
   call/clobber/fixed-view/redef invalidation, and fresh fixed-view `Def` recording
   (`forward_fixed_views_in_block`)
 - Dead forwarded-copy filtering and boundary-settlement prefix-sum remapping
@@ -12,7 +12,7 @@ forward_fixed_views.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const MAX_FORWARD_WINDOW: u64 = 16u64;
+public const FORWARD_FIXED_VIEW_WINDOW: u64 = 16u64;
 
 public data ForwardVregInfo [copy] {
     is_entry_defined: bool8;
@@ -517,7 +517,7 @@ public machine forward_fixed_views_in_block_with_scratch(
                                 let destination_info: ForwardVregInfo = virtual_registers[destination_slot];
                                 let origin_info: ForwardVregInfo = virtual_registers[origin_slot];
                                 let copy_index_u64: u64 = alias_entry.copy_inst_index as u64;
-                                let window_ok: bool8 = copy_index_u64 <= instruction_index && (instruction_index - copy_index_u64) <= MAX_FORWARD_WINDOW;
+                                let window_ok: bool8 = copy_index_u64 <= instruction_index && (instruction_index - copy_index_u64) <= FORWARD_FIXED_VIEW_WINDOW;
                                 let use_index_u64: u64 = destination_info.single_fixed_use_inst as u64;
                                 let max_use_ok: bool8 = !origin_info.has_max_non_term_use || (origin_info.max_non_term_use_index as u64) < instruction_index;
                                 let pre_ok: bool8 = destination_info.total_uses == 1u32 && !destination_info.used_in_multiple_blocks && !destination_info.use_ambiguous

@@ -6,7 +6,7 @@ use vectors/vec256-promotion/liveness.omg as wide;
 
 use vectors/vec256-promotion/vec256_promotion.omg as base;
 
-public const MAX_WIDE_PARAMETERS_PER_BLOCK: u32 = 8u32;
+public const WIDE_BLOCK_PARAM_BUDGET: u32 = 8u32;
 public const NO_BLOCK: u32 = 4294967295u32;
 public const NO_INSTRUCTION: u32 = 4294967295u32;
 public const NO_OWNER_CHUNK: u32 = 4294967295u32;
@@ -746,7 +746,7 @@ machine append_chunks(
 {
     let index: u64 = (block_id as u64) *% stride +% (entry_index / 64);
     let outcome: ParameterPlan = match {
-        entry_index == chunks.length || added >= MAX_WIDE_PARAMETERS_PER_BLOCK -> ParameterPlan { valid: true, count: cursor },
+        entry_index == chunks.length || added >= WIDE_BLOCK_PARAM_BUDGET -> ParameterPlan { valid: true, count: cursor },
         index >= words.length -> ParameterPlan { .. },
         (words[index].live & |wide|::chunk_bit(entry_index)) == 0 || has_sparse_block_slot(writes, block_id, chunks[entry_index].slot_id) ->
             append_chunks(block_id, chunks, words, stride, writes, parameters, entry_index + 1, position, added, cursor),

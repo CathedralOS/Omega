@@ -80,7 +80,7 @@ public machine plan_load_into_packed_vectors(
             }
     };
     let count: u64 = |admission|::spec_chunk_count(spec);
-    transition key_ok && count > 0u64 && count <= |admission|::MAX_VECTOR_CHUNKS && count <= out_ops.length {
+    transition key_ok && count > 0u64 && count <= |admission|::VECTOR_SSA_CHUNK_SLOTS && count <= out_ops.length {
         false -> fail,
         true -> emit_loop(base_offset, spec.chunk_bytes, max_direct_displacement, count, out_ops, 0u64)
     }
@@ -93,7 +93,7 @@ public machine plan_load_into_packed_vectors(
         output_operations: @mutable [PlannedVectorOp],
         chunk_index: u64
     ) -> EmissionPlanResult
-        requires count <= |admission|::MAX_VECTOR_CHUNKS && count <= output_operations.length && chunk_index <= count
+        requires count <= |admission|::VECTOR_SSA_CHUNK_SLOTS && count <= output_operations.length && chunk_index <= count
         reaches none
         terminates by count - chunk_index
     {
@@ -155,7 +155,7 @@ public machine plan_store_from_packed_vectors(
     reaches none
 {
     let fail: EmissionPlanResult = EmissionPlanResult { ok: false, op_count: 0u64 };
-    let outcome: EmissionPlanResult = match scratch.length < |admission|::MAX_VECTOR_CHUNKS {
+    let outcome: EmissionPlanResult = match scratch.length < |admission|::VECTOR_SSA_CHUNK_SLOTS {
         true -> fail,
         false -> {
             let collected: EmissionPlanResult = collect(all_chunks, all_count, src_place, scratch, 0u64, 0u64);
@@ -187,10 +187,10 @@ public machine plan_store_from_packed_vectors(
         length: u64
     ) -> EmissionPlanResult
         requires all_count <= all_chunks.length
-            && scratch.length >= |admission|::MAX_VECTOR_CHUNKS
+            && scratch.length >= |admission|::VECTOR_SSA_CHUNK_SLOTS
             && index <= all_count
-            && length <= |admission|::MAX_VECTOR_CHUNKS
-        ensures result.op_count <= |admission|::MAX_VECTOR_CHUNKS
+            && length <= |admission|::VECTOR_SSA_CHUNK_SLOTS
+        ensures result.op_count <= |admission|::VECTOR_SSA_CHUNK_SLOTS
         reaches none
         terminates by all_count - index
     {
@@ -201,7 +201,7 @@ public machine plan_store_from_packed_vectors(
                 match chunk.place == source_place {
                     false -> collect(all_chunks, all_count, source_place, scratch, index + 1u64, length),
                     true ->
-                        match length < |admission|::MAX_VECTOR_CHUNKS {
+                        match length < |admission|::VECTOR_SSA_CHUNK_SLOTS {
                             false -> EmissionPlanResult { ok: false, op_count: length },
                             true -> {
                                 scratch[length] = chunk;

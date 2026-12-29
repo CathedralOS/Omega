@@ -926,7 +926,7 @@ public machine emit_macho_dylib_image(
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && install_name.length >= 1u64
-        && install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+        && install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
         && export_bytes.length >= 1u64
         && export_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
@@ -983,7 +983,7 @@ public machine emit_macho_dylib_image_for_platform(
         && dylibs.length >= 1u64
         && dylibs.length <= 15u64
         && install_name.length >= 1u64
-        && install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+        && install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
         && export_bytes.length >= 1u64
         && export_bytes.length <= |code_signature|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
@@ -1187,7 +1187,7 @@ public machine emit_macho_dylib_image_for_platform(
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
-                match sp.len >= 1u64 && sp.len <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && !span_contains_zero(pool, sp) {
+                match sp.len >= 1u64 && sp.len <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && !span_contains_zero(pool, sp) {
                     true -> all_dylib_spans_valid(pool, dylibs, index + 1u64),
                     false -> false
                 }
@@ -1210,9 +1210,9 @@ public machine emit_macho_dylib_image_for_platform(
             false -> accumulator,
             true -> {
                 let byte_length: u64 = dylibs[index].len;
-                let clamped: u64 = match byte_length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN {
+                let clamped: u64 = match byte_length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT {
                     true -> byte_length,
-                    false -> |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+                    false -> |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
                 };
                 let size: u64 = |mplan|::macho_dylib_command_size(clamped);
                 let next_acc: u64 = match size <= |code_signature|::CODE_LIMIT_U32 && accumulator <= |code_signature|::CODE_LIMIT_U32 - size {
@@ -1241,7 +1241,7 @@ public machine emit_macho_dylib_image_for_platform(
             false -> position,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
-                match sp.len <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
+                match sp.len <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && sp.len <= pool.length && sp.start <= pool.length - sp.len {
                     false -> output_bytes.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];

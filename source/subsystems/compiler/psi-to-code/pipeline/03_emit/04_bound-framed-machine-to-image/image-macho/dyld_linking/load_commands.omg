@@ -595,7 +595,7 @@ machine write_macho_dylib_command(
     path: @[u8],
     meta: MachoDylibMeta
 ) -> u64
-    requires path.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= output_bytes.length
+    requires path.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && position <= output_bytes.length
     ensures result <= output_bytes.length
     reaches none
 {
@@ -634,7 +634,7 @@ public machine write_macho_load_dylib_command(
     path: @[u8],
     meta: MachoDylibMeta
 ) -> u64
-    requires path.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
+    requires path.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && position <= out.length
     ensures result <= out.length
     reaches none
 {
@@ -647,7 +647,7 @@ public machine write_macho_id_dylib_command(
     path: @[u8],
     meta: MachoDylibMeta
 ) -> u64
-    requires path.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && position <= out.length
+    requires path.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && position <= out.length
     ensures result <= out.length
     reaches none
 {
