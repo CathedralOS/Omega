@@ -482,6 +482,89 @@ public data AccessPolicySelection [copy] {
     subject: u32;
 }
 
+public const DATA_CLEANUP_NONE: u8 = 0u8;
+public const DATA_CLEANUP_AUTO: u8 = 1u8;
+public const DATA_CLEANUP_CONSUMERS: u8 = 2u8;
+public const DATA_CLEANUP_ISSUANCE_ONLY: u8 = 3u8;
+public const DATA_CLEANUP_NAMED_POLICY: u8 = 4u8;
+public const DATA_CLEANUP_MALFORMED: u8 = 5u8;
+
+public data DataCleanupSpec [copy] {
+    owner_sym: u32;
+    policy_sym: u32;
+    kind: u8;
+    cleanup_machine_sym: u32;
+    consumer_start: u32;
+    consumer_count: u32;
+}
+
+public data DataCleanupTable [linear] {
+    specs: |dynamic_buffer|::DynamicBuffer<DataCleanupSpec>;
+    spec_count: u64;
+    consumers: |dynamic_buffer|::DynamicBuffer<u32>;
+    consumer_count: u64;
+}
+
+data DataCleanupTableOutcome {
+    case Ok(table: DataCleanupTable);
+    case Failed;
+}
+
+machine data_cleanup_table_create(
+) -> DataCleanupTableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DataCleanupTableOutcome = match |dynamic_buffer|::allocate::<DataCleanupSpec>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DataCleanupTableOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as specs } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<DataCleanupSpec>(move specs);
+                    DataCleanupTableOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as consumers } ->
+                    DataCleanupTableOutcome::Ok {
+                        table: DataCleanupTable {
+                            specs: move specs,
+                            spec_count: 0u64,
+                            consumers: move consumers,
+                            consumer_count: 0u64
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine data_cleanup_table_release(
+    table: DataCleanupTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { specs, spec_count as _, consumers, consumer_count as _ } = move table;
+    |dynamic_buffer|::release::<u32>(move consumers);
+    |dynamic_buffer|::release::<DataCleanupSpec>(move specs);
+}
+
+machine data_cleanup_table_clear(
+    table: @mutable DataCleanupTable
+) {
+    match table.spec_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<DataCleanupSpec>(@mutable table.specs);
+            table.spec_count = 0u64;
+        },
+        false -> {}
+    };
+    match table.consumer_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<u32>(@mutable table.consumers);
+            table.consumer_count = 0u64;
+        },
+        false -> {}
+    };
+}
+
 // Indexed by machine symbol. The handles refer to the declaring page's
 // existing expressions and their corresponding TypedPage rows.
 public data RankingExpressionCustody [copy] {
@@ -1453,6 +1536,7 @@ public data TypedSyntaxSideTable [linear] {
     // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
     sealed_primitives: |primitives|::SealedPrimitiveTable;
     intrinsic_decls: |primitives|::CoreIntrinsicDecls;
+    data_cleanups: DataCleanupTable;
     // Data declarations carrying `requires false` (for example `core::types::Never`).
     // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
     empty_data: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -2514,6 +2598,7 @@ data TypedTailGroup [linear] {
     quad12: BufferQuad<FieldApplication, BoundaryApplication, ExprWorkItem, MachineBodyItem>;
     pair13: BufferPair<u32, LocalBinding>;
     pair14: BufferPair<LocalCarriedLifetimeEntry, u32>;
+    data_cleanups: DataCleanupTable;
 }
 
 data TypedTailGroupOutcome {
@@ -2541,12 +2626,22 @@ machine allocate_typed_tail_group(
                     TypedTailGroupOutcome::Failed
                 },
                 BufferPairOutcome::Ok { pair as pair14 } ->
-                    TypedTailGroupOutcome::Ok {
-                        group: TypedTailGroup {
-                            quad12: move quad12,
-                            pair13: move pair13,
-                            pair14: move pair14
-                        }
+                    match data_cleanup_table_create() {
+                        DataCleanupTableOutcome::Failed -> {
+                            release_buffer_pair::<LocalCarriedLifetimeEntry, u32>(move pair14);
+                            release_buffer_pair::<u32, LocalBinding>(move pair13);
+                            release_buffer_quad::<FieldApplication, BoundaryApplication, ExprWorkItem, MachineBodyItem>(move quad12);
+                            TypedTailGroupOutcome::Failed
+                        },
+                        DataCleanupTableOutcome::Ok { table as data_cleanups } ->
+                            TypedTailGroupOutcome::Ok {
+                                group: TypedTailGroup {
+                                    quad12: move quad12,
+                                    pair13: move pair13,
+                                    pair14: move pair14,
+                                    data_cleanups: move data_cleanups
+                                }
+                            }
                     }
             }
         }
@@ -2677,7 +2772,7 @@ machine assemble_typed_side_table(
     let { quad0, quad1, quad2, quad3 } = move group0;
     let { quad4, quad5, quad6, quad7 } = move group1;
     let { quad8, quad9, quad10, quad11 } = move group2;
-    let { quad12, pair13, pair14 } = move tail_group;
+    let { quad12, pair13, pair14, data_cleanups } = move tail_group;
     let {
         first as empty_data,
         second as erased_data,
@@ -2763,6 +2858,7 @@ machine assemble_typed_side_table(
         selected_fields: move selected_fields,
         boundary_types: move boundary_types,
         selection_names: move selection_names,
+        data_cleanups: move data_cleanups,
         empty_data: move empty_data,
         erased_data: move erased_data,
         selection_ids: move selection_ids,
@@ -2889,8 +2985,10 @@ public machine typed_syntax_side_table_release(
         local_bindings,
         local_carried_entries,
         quotient_carriers,
+        data_cleanups,
         ..
     } = move typed;
+    data_cleanup_table_release(move data_cleanups);
     |dynamic_buffer|::release::<u32>(move quotient_carriers);
     |dynamic_buffer|::release::<LocalCarriedLifetimeEntry>(move local_carried_entries);
     |dynamic_buffer|::release::<LocalBinding>(move local_bindings);
@@ -8304,6 +8402,7 @@ public machine init_for_symbols(
         }
     };
     forget_page(typed);
+    data_cleanup_table_clear(@mutable typed.data_cleanups);
     typed.empty_data_count = 0u64;
     typed.erased_data_count = 0u64;
     typed.selection_count = 0;
@@ -8466,6 +8565,65 @@ public machine accepts_byte_literal(
                 _ -> false
             },
         _ -> false
+    };
+    outcome
+}
+
+public machine data_cleanup_specs_slice(
+    typed: @TypedSyntaxSideTable
+) -> @[DataCleanupSpec]
+    ensures result.length == typed.data_cleanups.specs.length
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<DataCleanupSpec>(@typed.data_cleanups.specs)
+}
+
+public machine data_cleanup_consumers_slice(
+    typed: @TypedSyntaxSideTable
+) -> @[u32]
+    ensures result.length == typed.data_cleanups.consumers.length
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u32>(@typed.data_cleanups.consumers)
+}
+
+public machine push_data_cleanup_consumer(
+    typed: @mutable TypedSyntaxSideTable,
+    consumer_sym: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = typed.data_cleanups.consumer_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.data_cleanups.consumers, slot + 1u64) {
+        false -> false,
+        true -> {
+            let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable typed.data_cleanups.consumers);
+            slice[slot] = consumer_sym;
+            typed.data_cleanups.consumer_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+public machine record_data_cleanup_spec(
+    typed: @mutable TypedSyntaxSideTable,
+    spec: DataCleanupSpec
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = typed.data_cleanups.spec_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<DataCleanupSpec>(
+            @mutable typed.data_cleanups.specs,
+            slot + 1u64
+        ) {
+        false -> false,
+        true -> {
+            let slice: @mutable [DataCleanupSpec] = |dynamic_buffer|::as_mut_slice::<DataCleanupSpec>(@mutable typed.data_cleanups.specs);
+            slice[slot] = spec;
+            typed.data_cleanups.spec_count = slot + 1u64;
+            true
+        }
     };
     outcome
 }

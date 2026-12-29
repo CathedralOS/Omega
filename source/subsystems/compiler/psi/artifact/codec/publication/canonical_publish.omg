@@ -273,6 +273,10 @@ public data PublishedStructuralTypeSpec [copy] {
     has_target_access: bool8;
     array_length: u64;
     primitive_scalar: |places|::ScalarTypeWire;
+    has_nominal_cleanup: bool8;
+    cleanup_machine: u64;
+    first_authorized_consumer: u32;
+    authorized_consumer_count: u32;
 }
 
 public const SCALAR_KIND_NONE: u8 = 0u8;
@@ -1656,6 +1660,8 @@ public data CanonicalPublishInput<'storage> {
     layouts: |target_records|::Layouts<'storage>;
     structural_type_count: u64;
     structural_types: @'storage mutable [PublishedStructuralTypeSpec];
+    structural_cleanup_consumer_count: u64;
+    structural_cleanup_consumers: @'storage mutable [u64];
     requirement_list_count: u64;
     requirement_lists: @'storage mutable [StructuralRequirementList];
     requirement_bytes: @'storage mutable [u8];
@@ -2020,6 +2026,7 @@ public machine reset_publish_input(
     input.layouts.retired_count = 0;
     input.layouts.fragment_count = 0;
     input.structural_type_count = 0u64;
+    input.structural_cleanup_consumer_count = 0u64;
     input.requirement_list_count = 0;
     input.structural_field_count = 0u64;
     input.structural_case_count = 0u64;
@@ -4088,18 +4095,42 @@ public machine push_residual(
                 },
                 false -> {}
             };
-            input.path_segs[leaf] = PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: field_id, .. };
-            input.path_seg_count = leaf + 1;
-            input.cleanup_actions[at] = PublishedCleanupAction {
-                tag: |spwire|::TAG_CLEANUP_DISCARD_RESIDUAL,
-                place_id: moved.place_id,
-                first_seg: first as u32,
-                seg_count: moved.seg_count,
-                structural_type: storage,
-                ..
+            let storage_slot: u64 = storage -| 1u64;
+            let row: PublishedStructuralTypeSpec = match storage_slot < input.structural_types.length {
+                true -> input.structural_types[storage_slot],
+                false -> PublishedStructuralTypeSpec { .. }
             };
-            input.cleanup_action_count = at + 1;
-            true
+            match row.id != storage || (row.has_nominal_cleanup && (row.cleanup_machine == 0u64 || row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED)) {
+                true -> false,
+                false -> {
+                    input.path_segs[leaf] = PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: field_id, .. };
+                    input.path_seg_count = leaf + 1;
+                    input.cleanup_actions[at] = match row.has_nominal_cleanup {
+                        true ->
+                            PublishedCleanupAction {
+                                tag: |spwire|::TAG_CLEANUP_INVOKE_OWNED,
+                                access: |decl_tags|::ACCESS_OWNED,
+                                place_id: moved.place_id,
+                                first_seg: first as u32,
+                                seg_count: moved.seg_count,
+                                structural_type: storage,
+                                cleanup_machine: row.cleanup_machine,
+                                ..
+                            },
+                        false ->
+                            PublishedCleanupAction {
+                                tag: |spwire|::TAG_CLEANUP_DISCARD_RESIDUAL,
+                                place_id: moved.place_id,
+                                first_seg: first as u32,
+                                seg_count: moved.seg_count,
+                                structural_type: storage,
+                                ..
+                            }
+                    };
+                    input.cleanup_action_count = at + 1;
+                    true
+                }
+            }
         }
     };
     outcome
@@ -4124,7 +4155,7 @@ public machine push_projected_move(
         input.path_seg_count -| first > 16 -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[key];
-            let affine_ok: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim && row.descriptor_cleanup;
+            let affine_ok: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim && (row.descriptor_cleanup || row.has_nominal_cleanup);
             let linear_ok: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_LINEAR;
             match {
                 row.id != storage || (!affine_ok && !linear_ok) -> 0,
@@ -4139,6 +4170,70 @@ public machine push_projected_move(
                     push_structural_home(input, producer, storage, row.multiplicity, |structural_operation_encode|::OP_MOVE_STRUCTURAL_VALUE, 0, at as u32, 1)
                 }
             }
+        }
+    };
+    outcome
+}
+
+// Appends one wave-persistent authorized cleanup consumer machine id.
+public machine push_structural_cleanup_consumer(
+    input: @mutable CanonicalPublishInput,
+    machine_id: u64
+) -> bool8 {
+    let slot: u64 = input.structural_cleanup_consumer_count;
+    let outcome: bool8 = match {
+        machine_id == 0u64 -> false,
+        !has_room(input, slot, input.structural_cleanup_consumers.length) -> false,
+        _ -> {
+            input.structural_cleanup_consumers[slot] = machine_id;
+            input.structural_cleanup_consumer_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+// Publishes `OperationKind::DecomposeStructuralValue` (tag 140) with a unit
+// result for an owned root structural place.
+public machine push_decompose_structural_value(
+    input: @mutable CanonicalPublishInput,
+    operation_id: u64,
+    place_id: u64
+) -> bool8 {
+    let arg_slot: u64 = input.struct_arg_count;
+    let sop_slot: u64 = input.struct_op_count;
+    let op_slot: u64 = input.op_count;
+    let outcome: bool8 = match {
+        operation_id == 0u64 || place_id == 0u64 -> false,
+        !has_room(input, arg_slot, input.struct_args.length) || !has_room(input, sop_slot, input.struct_ops.length) || !has_room(input, op_slot, input.ops.length) ->
+            false,
+        arg_slot >= input.struct_args.length || arg_slot > 4294967295u64 || sop_slot >= input.struct_ops.length || sop_slot > 4294967295u64 || op_slot >= input.ops.length ->
+            false,
+        _ -> {
+            input.struct_args[arg_slot] = PublishedStructArg {
+                place_id: place_id,
+                first_seg: 0u32,
+                seg_count: 0u32,
+                access: |decl_tags|::ACCESS_OWNED
+            };
+            input.struct_arg_count = arg_slot + 1u64;
+            input.struct_ops[sop_slot] = PublishedStructOp {
+                op_tag: |structural_operation_encode|::OP_DECOMPOSE_STRUCTURAL_VALUE,
+                result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+                first_a: arg_slot as u32,
+                count_a: 1u32,
+                ..
+            };
+            input.struct_op_count = sop_slot + 1u64;
+            input.ops[op_slot] = |scalar|::ScalarOperation {
+                id: operation_id,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: sop_slot,
+                result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+                ..
+            };
+            input.op_count = op_slot + 1u64;
+            true
         }
     };
     outcome

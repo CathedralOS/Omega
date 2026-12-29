@@ -165,7 +165,9 @@ public machine describe(
                     // Linear records return by ownership transfer; non-linear records require descriptor cleanup.
                     let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
                         || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
-                    match !uninhabited && !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
+                    let nominal_affine_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_AFFINE && record.has_nominal_cleanup && (record.shape_tag == |stype|::TAG_RECORD_PACKED
+                        || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
+                    match !uninhabited && !linear_allowed && !nominal_affine_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
                         true -> plain,
                         false ->
                             Shape {

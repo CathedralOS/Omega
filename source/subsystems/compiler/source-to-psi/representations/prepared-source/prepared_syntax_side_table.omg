@@ -383,6 +383,87 @@ public data MachineWorkItem [copy] {
     parent_generic_count: u32;
 }
 
+public data AccessPolicyCleanupSummary [copy] {
+    policy_sym: u32;
+    has_consumer_rules: bool8;
+    auto_cleanup_sym: u32;
+    consumer_start: u32;
+    consumer_count: u32;
+    malformed: bool8;
+}
+
+public data PolicyCleanupTable [linear] {
+    summaries: |dynamic_buffer|::DynamicBuffer<AccessPolicyCleanupSummary>;
+    summary_count: u64;
+    consumers: |dynamic_buffer|::DynamicBuffer<u32>;
+    consumer_count: u64;
+}
+
+data PolicyCleanupTableOutcome {
+    case Ok(table: PolicyCleanupTable);
+    case Failed;
+}
+
+machine policy_cleanup_table_create(
+) -> PolicyCleanupTableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PolicyCleanupTableOutcome = match |dynamic_buffer|::allocate::<AccessPolicyCleanupSummary>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PolicyCleanupTableOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as summaries } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<AccessPolicyCleanupSummary>(move summaries);
+                    PolicyCleanupTableOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as consumers } ->
+                    PolicyCleanupTableOutcome::Ok {
+                        table: PolicyCleanupTable {
+                            summaries: move summaries,
+                            summary_count: 0u64,
+                            consumers: move consumers,
+                            consumer_count: 0u64
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine policy_cleanup_table_release(
+    table: PolicyCleanupTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        summaries,
+        summary_count as _,
+        consumers,
+        consumer_count as _
+    } = move table;
+    |dynamic_buffer|::release::<u32>(move consumers);
+    |dynamic_buffer|::release::<AccessPolicyCleanupSummary>(move summaries);
+}
+
+machine policy_cleanup_table_clear(
+    table: @mutable PolicyCleanupTable
+) {
+    match table.summary_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<AccessPolicyCleanupSummary>(@mutable table.summaries);
+            table.summary_count = 0u64;
+        },
+        false -> {}
+    };
+    match table.consumer_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<u32>(@mutable table.consumers);
+            table.consumer_count = 0u64;
+        },
+        false -> {}
+    };
+}
+
 public data PreparedSyntaxSideTable [linear] {
     pending_bodies: u64;
     prepared_bodies: u64;
@@ -433,6 +514,7 @@ public data PreparedSyntaxSideTable [linear] {
     spec_hashes: |dynamic_buffer|::DynamicBuffer<u64>;
     domain_issuer_routes: |dynamic_buffer|::DynamicBuffer<DomainIssuerRoute>;
     visitor_type_policies: |dynamic_buffer|::DynamicBuffer<VisitorTypePolicy>;
+    policy_cleanups: PolicyCleanupTable;
 }
 
 public data PreparedCreateOutcome {
@@ -957,82 +1039,92 @@ public machine prepared_syntax_side_table_create(
                                 release_prepared_lower_columns(move lower_columns);
                                 PreparedCreateOutcome::Failed
                             },
-                            BufferPairOutcome::Ok { pair as policy_pair } -> {
-                                let {
-                                    first as domain_issuer_routes,
-                                    second as visitor_type_policies
-                                } = move policy_pair;
-                                let { quad0, quad1, quad2 } = move lower_columns;
-                                let { quad3, quad4, quad5, pair6 } = move upper_columns;
-                                let {
-                                    first as closed_calls,
-                                    second as expr_const,
-                                    third as calls,
-                                    fourth as prep_work_items
-                                } = move quad0;
-                                let {
-                                    first as machine_work_items,
-                                    second as bodies,
-                                    third as open_calls,
-                                    fourth as open_call_first
-                                } = move quad1;
-                                let {
-                                    first as open_call_last,
-                                    second as open_call_next,
-                                    third as open_arguments,
-                                    fourth as closed_call_buckets
-                                } = move quad2;
-                                let {
-                                    first as sym_const,
-                                    second as aggregate_operands,
-                                    third as sym_field_offset,
-                                    fourth as sym_field_count
-                                } = move quad3;
-                                let {
-                                    first as const_eval_state,
-                                    second as sym_param_count,
-                                    third as sym_generic_param_count,
-                                    fourth as runtime_formals
-                                } = move quad4;
-                                let {
-                                    first as runtime_value_binder,
-                                    second as forwarded_callback,
-                                    third as sym_enclosing_generic_param_count,
-                                    fourth as sym_lifetime_param_count
-                                } = move quad5;
-                                let { first as sym_flags, second as spec_hashes } = move pair6;
-                                PreparedCreateOutcome::Ok {
-                                    prepared: PreparedSyntaxSideTable {
-                                        closed_calls: move closed_calls,
-                                        expr_const: move expr_const,
-                                        calls: move calls,
-                                        prep_work_items: move prep_work_items,
-                                        machine_work_items: move machine_work_items,
-                                        bodies: move bodies,
-                                        open_calls: move open_calls,
-                                        open_call_first: move open_call_first,
-                                        open_call_last: move open_call_last,
-                                        open_call_next: move open_call_next,
-                                        open_arguments: move open_arguments,
-                                        closed_call_buckets: move closed_call_buckets,
-                                        sym_const: move sym_const,
-                                        aggregate_operands: move aggregate_operands,
-                                        sym_field_offset: move sym_field_offset,
-                                        sym_field_count: move sym_field_count,
-                                        specs: move specs,
-                                        const_eval_state: move const_eval_state,
-                                        sym_param_count: move sym_param_count,
-                                        sym_generic_param_count: move sym_generic_param_count,
-                                        runtime_formals: move runtime_formals,
-                                        runtime_value_binder: move runtime_value_binder,
-                                        forwarded_callback: move forwarded_callback,
-                                        sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
-                                        sym_lifetime_param_count: move sym_lifetime_param_count,
-                                        sym_flags: move sym_flags,
-                                        spec_hashes: move spec_hashes,
-                                        domain_issuer_routes: move domain_issuer_routes,
-                                        visitor_type_policies: move visitor_type_policies,
-                                        ..
+                            BufferPairOutcome::Ok { pair as policy_pair } -> match policy_cleanup_table_create() {
+                                PolicyCleanupTableOutcome::Failed -> {
+                                    release_buffer_pair::<DomainIssuerRoute, VisitorTypePolicy>(move policy_pair);
+                                    specialization_table_release(move specs);
+                                    release_prepared_upper_columns(move upper_columns);
+                                    release_prepared_lower_columns(move lower_columns);
+                                    PreparedCreateOutcome::Failed
+                                },
+                                PolicyCleanupTableOutcome::Ok { table as policy_cleanups } -> {
+                                    let {
+                                        first as domain_issuer_routes,
+                                        second as visitor_type_policies
+                                    } = move policy_pair;
+                                    let { quad0, quad1, quad2 } = move lower_columns;
+                                    let { quad3, quad4, quad5, pair6 } = move upper_columns;
+                                    let {
+                                        first as closed_calls,
+                                        second as expr_const,
+                                        third as calls,
+                                        fourth as prep_work_items
+                                    } = move quad0;
+                                    let {
+                                        first as machine_work_items,
+                                        second as bodies,
+                                        third as open_calls,
+                                        fourth as open_call_first
+                                    } = move quad1;
+                                    let {
+                                        first as open_call_last,
+                                        second as open_call_next,
+                                        third as open_arguments,
+                                        fourth as closed_call_buckets
+                                    } = move quad2;
+                                    let {
+                                        first as sym_const,
+                                        second as aggregate_operands,
+                                        third as sym_field_offset,
+                                        fourth as sym_field_count
+                                    } = move quad3;
+                                    let {
+                                        first as const_eval_state,
+                                        second as sym_param_count,
+                                        third as sym_generic_param_count,
+                                        fourth as runtime_formals
+                                    } = move quad4;
+                                    let {
+                                        first as runtime_value_binder,
+                                        second as forwarded_callback,
+                                        third as sym_enclosing_generic_param_count,
+                                        fourth as sym_lifetime_param_count
+                                    } = move quad5;
+                                    let { first as sym_flags, second as spec_hashes } = move pair6;
+                                    PreparedCreateOutcome::Ok {
+                                        prepared: PreparedSyntaxSideTable {
+                                            closed_calls: move closed_calls,
+                                            expr_const: move expr_const,
+                                            calls: move calls,
+                                            prep_work_items: move prep_work_items,
+                                            machine_work_items: move machine_work_items,
+                                            bodies: move bodies,
+                                            open_calls: move open_calls,
+                                            open_call_first: move open_call_first,
+                                            open_call_last: move open_call_last,
+                                            open_call_next: move open_call_next,
+                                            open_arguments: move open_arguments,
+                                            closed_call_buckets: move closed_call_buckets,
+                                            sym_const: move sym_const,
+                                            aggregate_operands: move aggregate_operands,
+                                            sym_field_offset: move sym_field_offset,
+                                            sym_field_count: move sym_field_count,
+                                            specs: move specs,
+                                            const_eval_state: move const_eval_state,
+                                            sym_param_count: move sym_param_count,
+                                            sym_generic_param_count: move sym_generic_param_count,
+                                            runtime_formals: move runtime_formals,
+                                            runtime_value_binder: move runtime_value_binder,
+                                            forwarded_callback: move forwarded_callback,
+                                            sym_enclosing_generic_param_count: move sym_enclosing_generic_param_count,
+                                            sym_lifetime_param_count: move sym_lifetime_param_count,
+                                            sym_flags: move sym_flags,
+                                            spec_hashes: move spec_hashes,
+                                            domain_issuer_routes: move domain_issuer_routes,
+                                            visitor_type_policies: move visitor_type_policies,
+                                            policy_cleanups: move policy_cleanups,
+                                            ..
+                                        }
                                     }
                                 }
                             }
@@ -1078,8 +1170,10 @@ public machine prepared_syntax_side_table_release(
         spec_hashes,
         domain_issuer_routes,
         visitor_type_policies,
+        policy_cleanups,
         ..
     } = move prepared;
+    policy_cleanup_table_release(move policy_cleanups);
     specialization_table_release(move specs);
     |dynamic_buffer|::release::<VisitorTypePolicy>(move visitor_type_policies);
     |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
@@ -1655,6 +1749,7 @@ machine init_prepared_side_table_with_extent(
     };
     |dynamic_buffer|::clear::<DomainIssuerRoute>(@mutable prepared.domain_issuer_routes);
     |dynamic_buffer|::clear::<VisitorTypePolicy>(@mutable prepared.visitor_type_policies);
+    policy_cleanup_table_clear(@mutable prepared.policy_cleanups);
     |record_layouts|::reset(@mutable prepared.record_plans);
     prepared.sym_dirty = 0u32;
     prepared.aggregate_operand_count = 0;
@@ -4709,5 +4804,88 @@ public machine find_visitor_type_policy(
                 }
         };
         outcome
+    }
+}
+
+public machine policy_cleanup_consumers_slice(
+    prepared: @PreparedSyntaxSideTable
+) -> @[u32]
+    ensures result.length == prepared.policy_cleanups.consumers.length
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u32>(@prepared.policy_cleanups.consumers)
+}
+
+public machine push_policy_cleanup_consumer(
+    prepared: @mutable PreparedSyntaxSideTable,
+    consumer_sym: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = prepared.policy_cleanups.consumer_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+            @mutable prepared.policy_cleanups.consumers,
+            slot + 1u64
+        ) {
+        false -> false,
+        true -> {
+            let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable prepared.policy_cleanups.consumers);
+            slice[slot] = consumer_sym;
+            prepared.policy_cleanups.consumer_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+public machine record_policy_cleanup_summary(
+    prepared: @mutable PreparedSyntaxSideTable,
+    summary: AccessPolicyCleanupSummary
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = prepared.policy_cleanups.summary_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<AccessPolicyCleanupSummary>(
+            @mutable prepared.policy_cleanups.summaries,
+            slot + 1u64
+        ) {
+        false -> false,
+        true -> {
+            let slice: @mutable [AccessPolicyCleanupSummary] = |dynamic_buffer|::as_mut_slice::<AccessPolicyCleanupSummary>(@mutable prepared.policy_cleanups.summaries);
+            slice[slot] = summary;
+            prepared.policy_cleanups.summary_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+public machine find_policy_cleanup_summary(
+    prepared: @PreparedSyntaxSideTable,
+    policy_sym: u32
+) -> AccessPolicyCleanupSummary
+    reaches none
+{
+    let entries: @[AccessPolicyCleanupSummary] = |dynamic_buffer|::as_slice::<AccessPolicyCleanupSummary>(@prepared.policy_cleanups.summaries);
+    let limit: u64 = match prepared.policy_cleanups.summary_count <= entries.length {
+        true -> prepared.policy_cleanups.summary_count,
+        false -> entries.length
+    };
+    scan(entries, policy_sym, 0u64, limit)
+
+    machine scan(
+        entries: @[AccessPolicyCleanupSummary],
+        target: u32,
+        index: u64,
+        limit: u64
+    ) -> AccessPolicyCleanupSummary
+        requires index <= limit && limit <= entries.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit || target == 0u32 -> AccessPolicyCleanupSummary { .. },
+            entries[index].policy_sym == target -> entries[index],
+            _ -> scan(entries, target, index + 1u64, limit)
+        }
     }
 }

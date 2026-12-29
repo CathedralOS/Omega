@@ -5,6 +5,7 @@ use lower/boundary_calls.omg;
 use lower/membership_policy_checks.omg;
 use read/proofs/index_equalities.omg;
 use read/proofs/indexed_domains.omg;
+use lower/data_cleanup_policies.omg;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
@@ -917,6 +918,15 @@ public machine begin_prepared_program(
         false -> {}
     };
     match |lowered_program|::is_ok(program) && |prepared_syntax_side_table|::is_ok(prepared) && !|membership_policy_checks|::freeze_domain_access_states(
+            resolved,
+            typed,
+            prepared,
+            @mutable program.types
+        ) {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        false -> {}
+    };
+    match |lowered_program|::is_ok(program) && |prepared_syntax_side_table|::is_ok(prepared) && !|data_cleanup_policies|::freeze_data_cleanup_policies(
             resolved,
             typed,
             prepared,

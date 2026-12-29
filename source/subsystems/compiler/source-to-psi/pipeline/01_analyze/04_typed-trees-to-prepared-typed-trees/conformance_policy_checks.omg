@@ -22,6 +22,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use prepare_syntax_body_and_closing.omg as ps_body;
 use prepare_syntax_const_and_calls.omg;
+use access_policy_cleanup.omg;
 
 // Stored in `prepared.const_eval_state` on non-constant symbols (conformance
 // policies, trait requirements, and conformance members) â€” disjoint from
@@ -384,6 +385,7 @@ public machine record_access_policy_issuance(
                                 true -> record_plan_body_only_routes(tables, resolved, parent, declaration.statements, prepared),
                                 false -> {}
                             };
+                            |access_policy_cleanup|::record_access_policy_cleanup(tables, resolved, declaration.statements, parent, machine_sym, prepared);
                         }
                     }
                 }

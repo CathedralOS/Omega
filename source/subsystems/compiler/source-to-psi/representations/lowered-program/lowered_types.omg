@@ -2754,6 +2754,81 @@ public data PostconditionTerm [copy] {
     case FloatOperation(key: u32, first: u32, second: u32);
 }
 
+public data NominalCleanupPolicy [copy] {
+    owner_sym: u32;
+    cleanup_machine_sym: u32;
+    consumer_start: u32;
+    consumer_count: u32;
+    malformed: bool8;
+}
+
+public data NominalCleanupTable [linear] {
+    policies: |dynamic_buffer|::DynamicBuffer<NominalCleanupPolicy>;
+    policy_count: u64;
+    consumers: |dynamic_buffer|::DynamicBuffer<u32>;
+    consumer_count: u64;
+}
+
+data NominalCleanupTableOutcome {
+    case Ok(table: NominalCleanupTable);
+    case Failed;
+}
+
+machine nominal_cleanup_table_create(
+) -> NominalCleanupTableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NominalCleanupTableOutcome = match |dynamic_buffer|::allocate::<NominalCleanupPolicy>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> NominalCleanupTableOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as policies } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<NominalCleanupPolicy>(move policies);
+                    NominalCleanupTableOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as consumers } ->
+                    NominalCleanupTableOutcome::Ok {
+                        table: NominalCleanupTable {
+                            policies: move policies,
+                            policy_count: 0u64,
+                            consumers: move consumers,
+                            consumer_count: 0u64
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine nominal_cleanup_table_release(
+    table: NominalCleanupTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { policies, policy_count as _, consumers, consumer_count as _ } = move table;
+    |dynamic_buffer|::release::<u32>(move consumers);
+    |dynamic_buffer|::release::<NominalCleanupPolicy>(move policies);
+}
+
+machine nominal_cleanup_table_clear(
+    table: @mutable NominalCleanupTable
+) {
+    match table.policy_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<NominalCleanupPolicy>(@mutable table.policies);
+            table.policy_count = 0u64;
+        },
+        false -> {}
+    };
+    match table.consumer_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<u32>(@mutable table.consumers);
+            table.consumer_count = 0u64;
+        },
+        false -> {}
+    };
+}
+
 public data LoweredTypes [linear] {
     requirement_entries: |ir|::ServiceRows;
     assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
@@ -2778,6 +2853,7 @@ public data LoweredTypes [linear] {
     declarations: SparseDeclarationTable;
     data_parameters: SparseDataParametersTable;
     waiting: SparseWaitingContractTable;
+    nominal_cleanups: NominalCleanupTable;
 }
 
 public data LoweredTypesCreateOutcome {
@@ -3084,50 +3160,74 @@ machine lowered_types_create_finish(
             |publication|::publication_release(move pub_facts);
             LoweredTypesCreateOutcome::Failed
         },
-        TypesSparseBundleCreate::Ok { bundle as sparse } -> {
-            let {
-                contracts,
-                field_applications,
-                selections,
-                boundary_applications,
-                sym_types,
-                erased_data
-            } = move dense;
-            let {
-                sparse_scalars,
-                callable_contracts,
-                declarations,
-                data_parameters,
-                waiting
-            } = move sparse;
-            let { assembly, requirement_entries, postconditions } = move contracts;
-            LoweredTypesCreateOutcome::Ok {
-                types: LoweredTypes {
-                    requirement_entries: move requirement_entries,
-                    assembly: move assembly,
-                    publication: move pub_facts,
-                    selection_names: move selection_names,
-                    boundary_types: move boundary_types,
-                    symbol_count: 0u64,
-                    field_applications: move field_applications,
-                    field_application_count: 0u64,
-                    selections: move selections,
-                    selection_count: 0u64,
-                    boundary_applications: move boundary_applications,
-                    boundary_count: 0u64,
-                    pool: move pool,
-                    sym_types: move sym_types,
-                    erased_data: move erased_data,
-                    erased_data_count: 0u64,
-                    postconditions: move postconditions,
-                    sparse_scalars: move sparse_scalars,
-                    callable_contracts: move callable_contracts,
-                    declarations: move declarations,
-                    data_parameters: move data_parameters,
-                    waiting: move waiting
+        TypesSparseBundleCreate::Ok { bundle as sparse } ->
+            match nominal_cleanup_table_create() {
+                NominalCleanupTableOutcome::Failed -> {
+                    let {
+                        sparse_scalars as ss_rel,
+                        callable_contracts as cc_rel,
+                        declarations as decl_rel,
+                        data_parameters as dp_rel,
+                        waiting as w_rel
+                    } = move sparse;
+                    sparse_wait_release(move w_rel);
+                    sparse_dp_release(move dp_rel);
+                    sparse_decl_release(move decl_rel);
+                    sparse_cc_release(move cc_rel);
+                    type_sparse_scalar_release(move ss_rel);
+                    types_dense_bundle_release(move dense);
+                    type_pool_release(move pool);
+                    boundary_types_release(move boundary_types);
+                    |publication|::name_pool_release(move selection_names);
+                    |publication|::publication_release(move pub_facts);
+                    LoweredTypesCreateOutcome::Failed
+                },
+                NominalCleanupTableOutcome::Ok { table as nominal_cleanups } -> {
+                    let {
+                        contracts,
+                        field_applications,
+                        selections,
+                        boundary_applications,
+                        sym_types,
+                        erased_data
+                    } = move dense;
+                    let {
+                        sparse_scalars,
+                        callable_contracts,
+                        declarations,
+                        data_parameters,
+                        waiting
+                    } = move sparse;
+                    let { assembly, requirement_entries, postconditions } = move contracts;
+                    LoweredTypesCreateOutcome::Ok {
+                        types: LoweredTypes {
+                            requirement_entries: move requirement_entries,
+                            assembly: move assembly,
+                            publication: move pub_facts,
+                            selection_names: move selection_names,
+                            boundary_types: move boundary_types,
+                            symbol_count: 0u64,
+                            field_applications: move field_applications,
+                            field_application_count: 0u64,
+                            selections: move selections,
+                            selection_count: 0u64,
+                            boundary_applications: move boundary_applications,
+                            boundary_count: 0u64,
+                            pool: move pool,
+                            sym_types: move sym_types,
+                            erased_data: move erased_data,
+                            erased_data_count: 0u64,
+                            postconditions: move postconditions,
+                            sparse_scalars: move sparse_scalars,
+                            callable_contracts: move callable_contracts,
+                            declarations: move declarations,
+                            data_parameters: move data_parameters,
+                            waiting: move waiting,
+                            nominal_cleanups: move nominal_cleanups
+                        }
+                    }
                 }
             }
-        }
     };
     outcome
 }
@@ -3186,10 +3286,12 @@ public machine lowered_types_release(
         callable_contracts,
         declarations,
         data_parameters,
-        waiting
+        waiting,
+        nominal_cleanups
     } = move facts;
     |ir|::service_rows_release(move requirement_entries);
     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+    nominal_cleanup_table_release(move nominal_cleanups);
     sparse_wait_release(move waiting);
     sparse_dp_release(move data_parameters);
     sparse_decl_release(move declarations);
@@ -3241,6 +3343,7 @@ public machine lowered_types_clear(
     |dynamic_buffer|::clear::<u32>(@mutable facts.sym_types);
     |dynamic_buffer|::clear::<u32>(@mutable facts.erased_data);
     facts.erased_data_count = 0u64;
+    nominal_cleanup_table_clear(@mutable facts.nominal_cleanups);
     clear_lowered_types_sparse_tables(facts);
 }
 
@@ -4849,4 +4952,87 @@ public machine set_pool_standalone_at(
         }
     };
     outcome
+}
+
+public machine nominal_cleanup_consumers_slice(
+    facts: @LoweredTypes
+) -> @[u32]
+    ensures result.length == facts.nominal_cleanups.consumers.length
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u32>(@facts.nominal_cleanups.consumers)
+}
+
+public machine push_nominal_cleanup_consumer(
+    facts: @mutable LoweredTypes,
+    consumer_sym: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = facts.nominal_cleanups.consumer_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+            @mutable facts.nominal_cleanups.consumers,
+            slot + 1u64
+        ) {
+        false -> false,
+        true -> {
+            let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.nominal_cleanups.consumers);
+            slice[slot] = consumer_sym;
+            facts.nominal_cleanups.consumer_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+public machine record_nominal_cleanup_policy(
+    facts: @mutable LoweredTypes,
+    policy: NominalCleanupPolicy
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = facts.nominal_cleanups.policy_count;
+    let outcome: bool8 = match slot < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<NominalCleanupPolicy>(
+            @mutable facts.nominal_cleanups.policies,
+            slot + 1u64
+        ) {
+        false -> false,
+        true -> {
+            let slice: @mutable [NominalCleanupPolicy] = |dynamic_buffer|::as_mut_slice::<NominalCleanupPolicy>(@mutable facts.nominal_cleanups.policies);
+            slice[slot] = policy;
+            facts.nominal_cleanups.policy_count = slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+public machine find_nominal_cleanup_policy(
+    facts: @LoweredTypes,
+    owner_sym: u32
+) -> NominalCleanupPolicy
+    reaches none
+{
+    let entries: @[NominalCleanupPolicy] = |dynamic_buffer|::as_slice::<NominalCleanupPolicy>(@facts.nominal_cleanups.policies);
+    let limit: u64 = match facts.nominal_cleanups.policy_count <= entries.length {
+        true -> facts.nominal_cleanups.policy_count,
+        false -> entries.length
+    };
+    scan(entries, owner_sym, 0u64, limit)
+
+    machine scan(
+        entries: @[NominalCleanupPolicy],
+        target: u32,
+        index: u64,
+        limit: u64
+    ) -> NominalCleanupPolicy
+        requires index <= limit && limit <= entries.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit || target == 0u32 -> NominalCleanupPolicy { .. },
+            entries[index].owner_sym == target -> entries[index],
+            _ -> scan(entries, target, index + 1u64, limit)
+        }
+    }
 }

@@ -159,7 +159,7 @@ public machine owned_argument(
 ) -> bool8 {
     transition {
         record.multiplicity == |tags|::MULTIPLICITY_LINEAR -> moved,
-        record.multiplicity == |tags|::MULTIPLICITY_AFFINE && record.owns_linear_claim -> moved,
+        record.multiplicity == |tags|::MULTIPLICITY_AFFINE && (record.owns_linear_claim || record.has_nominal_cleanup) -> moved,
         record.owns_linear_claim || !record.descriptor_cleanup -> false,
         record.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !moved,
         record.multiplicity == |tags|::MULTIPLICITY_AFFINE -> moved,

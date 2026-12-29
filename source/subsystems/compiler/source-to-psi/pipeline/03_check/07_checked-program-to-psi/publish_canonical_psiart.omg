@@ -525,6 +525,7 @@ public machine ensure_test_arena_capacity(
         args: 4096u64,
         names: 131072u64,
         stypes: 256u64,
+        cleanup_consumers: 256u64,
         req_bytes: 8192u64,
         sfields: 512u64,
         scases: 256u64,
@@ -1967,6 +1968,8 @@ machine open_stream(
         |translation_arenas|::TranslationArenasCreateOutcome::Failed -> WaveStart::Refused { status: CANONICAL_PUB_CAPACITY },
         |translation_arenas|::TranslationArenasCreateOutcome::Ok { arenas } -> {
             mutable active: |translation_arenas|::Stage07TranslationArenas = move arenas;
+            active.storage_types.numbering = numbering;
+            active.storage_types.package_key = custody.package_key;
             let declared: u8 = |machines|::declare_program(program, custody, checked_entry, numbering, workspace, @mutable active);
             let error: u8 = match {
                 declared != CANONICAL_PUB_OK -> declared,

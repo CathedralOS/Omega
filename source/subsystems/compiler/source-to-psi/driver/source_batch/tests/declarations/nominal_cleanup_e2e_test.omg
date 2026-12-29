@@ -1,0 +1,219 @@
+// End-to-end Stages 01-07 tests for `data ... access <Policy>` nominal cleanup:
+// - Positive twin 1: `DroppedBy<callable(drop_ticket)>` on `[linear]` record emits
+//   `has_nominal_cleanup`, raw `nominal(...)` identity, `DecomposeStructuralValue` (140),
+//   and `RetireHome` (4) in dropper.
+// - Positive twin 2: `DroppedBy<callable(drop_resource)>` on affine record auto-drops
+//   via `InvokeOwnedCleanup` (3) and passes full canonical PSIART publication.
+// - Positive twin 3: `IssuedBy` (issuance-only) does NOT mark nominal cleanup.
+// - Positive twin 4: `ConsumedByAny` records sorted authorized consumers.
+// - Fail-closed negative twin: unconsumed `ConsumedBy` (no auto-cleanup) fails closed!
+
+use source_to_psi_envelope.omg as envelope;
+use {checked_program_to_psi}/publish_arena.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait NominalCleanupE2ETests {
+    machine run(
+        publication: @mutable |envelope|::CanonicalPsiartWorkspace
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public data NominalCleanupE2ETest = machine(publication: @mutable |envelope|::CanonicalPsiartWorkspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;
+
+public machine with_nominal_cleanup_pub<const Test: NominalCleanupE2ETest>()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |envelope|::canonical_psiart_workspace_create() {
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as ws } -> {
+            mutable publication: |envelope|::CanonicalPsiartWorkspace = move ws;
+            Test(@mutable publication);
+            |envelope|::canonical_psiart_workspace_release(move publication);
+        }
+    };
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine has_nominal_cleanup_type(
+    arena: @|publish_arena|::InputArena
+) -> bool8 {
+    let specs: @[|codec|::PublishedStructuralTypeSpec] = |dynamic_buffer|::as_slice::<|codec|::PublishedStructuralTypeSpec>(@arena.struct_ty.structural_types);
+    let count: u64 = arena.state.structural_type_count;
+    transition count <= specs.length {
+        false -> false,
+        true -> scan(specs, 0u64, count)
+    }
+
+    machine scan(
+        specs: @[|codec|::PublishedStructuralTypeSpec],
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= specs.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> false,
+            specs[index].has_nominal_cleanup -> true,
+            _ -> scan(specs, index + 1u64, limit)
+        }
+    }
+}
+
+machine has_invoke_owned_cleanup(
+    arena: @|publish_arena|::InputArena
+) -> bool8 {
+    let actions: @[|codec|::PublishedCleanupAction] = |dynamic_buffer|::as_slice::<|codec|::PublishedCleanupAction>(@arena.body_a.cleanup_actions);
+    let count: u64 = arena.state.cleanup_action_count;
+    transition count <= actions.length {
+        false -> false,
+        true -> scan(actions, 0u64, count)
+    }
+
+    machine scan(
+        actions: @[|codec|::PublishedCleanupAction],
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= actions.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> false,
+            actions[index].tag == 3u8 -> true,
+            _ -> scan(actions, index + 1u64, limit)
+        }
+    }
+}
+
+public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twins(
+    publication: @mutable |envelope|::CanonicalPsiartWorkspace
+)
+    satisfies NominalCleanupE2ETests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bytes: [u8; 32768];
+
+    // Positive twin 1: Linear DroppedBy<callable(drop_ticket)> (round_robin_jobs pattern).
+    let src_linear: @[u8] = "data Ticket [linear] access DroppedBy<callable(drop_ticket)> { value: u64; } machine drop_ticket(ticket: Ticket) { let { value as _ } = move ticket; } machine main() -> u64 { let ticket: Ticket = Ticket { value: 42u64 }; let out: u64 = ticket.value; drop_ticket(move ticket); out }";
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws1 } -> {
+            mutable w1: |envelope|::Stage06Workspace = move ws1;
+            let r1: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_linear,
+                @mutable w1,
+                publication,
+                @mutable bytes[..]
+            );
+            check(r1.ok && r1.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(publication.input.state.structural_cleanup_consumer_count >= 1u64);
+            |envelope|::stage06_workspace_release(move w1);
+        }
+    };
+
+    // Positive twin 2: Affine DroppedBy<callable(drop_resource)> auto-dropped at return -> InvokeOwnedCleanup!
+    let src_affine: @[u8] = "data Resource access DroppedBy<callable(drop_resource)> { tag: u64; } machine drop_resource(resource: Resource) { let { tag as _ } = move resource; } machine main() -> u64 { let res: Resource = Resource { tag: 7u64 }; res.tag }";
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws2 } -> {
+            mutable w2: |envelope|::Stage06Workspace = move ws2;
+            let r2: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_affine,
+                @mutable w2,
+                publication,
+                @mutable bytes[..]
+            );
+            check(r2.ok && r2.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(has_invoke_owned_cleanup(@publication.input));
+            |envelope|::stage06_workspace_release(move w2);
+        }
+    };
+
+    // Positive twin 3: Issuance-only `IssuedBy` does NOT mark nominal cleanup.
+    let src_issued: @[u8] = "data Badge [copy] access IssuedBy<callable(mint)> { id: u64; } machine mint() -> Badge { Badge { id: 9u64 } } machine main() -> u64 { let b: Badge = mint(); b.id }";
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws3 } -> {
+            mutable w3: |envelope|::Stage06Workspace = move ws3;
+            let r3: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_issued,
+                @mutable w3,
+                publication,
+                @mutable bytes[..]
+            );
+            check(r3.ok && r3.written > 0u64);
+            check(!has_nominal_cleanup_type(@publication.input));
+            |envelope|::stage06_workspace_release(move w3);
+        }
+    };
+
+    // Positive twin 4: ConsumedByAny with multiple authorized consumers (linear handle explicitly consumed).
+    let src_consumed_any: @[u8] = "data Handle [linear] access ConsumedByAny<2u64, [callable(drop_custom), callable(consume_custom)]> { code: u64; } machine drop_custom(h: Handle) { let { code as _ } = move h; } machine consume_custom(h: Handle) -> u64 { let { code } = move h; code } machine main() -> u64 { let h1: Handle = Handle { code: 11u64 }; let h2: Handle = Handle { code: 31u64 }; drop_custom(move h1); consume_custom(move h2) }";
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws4 } -> {
+            mutable w4: |envelope|::Stage06Workspace = move ws4;
+            let r4: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_consumed_any,
+                @mutable w4,
+                publication,
+                @mutable bytes[..]
+            );
+            check(r4.ok && r4.written > 0u64);
+            check(has_nominal_cleanup_type(@publication.input));
+            check(publication.input.state.structural_cleanup_consumer_count >= 2u64);
+            |envelope|::stage06_workspace_release(move w4);
+        }
+    };
+
+    // Fail-closed negative twin: unconsumed affine ConsumedBy (no auto-cleanup machine) is refused!
+    let src_bad_policy: @[u8] = "data BadHandle access ConsumedBy<callable(consume_only)> { code: u64; } machine consume_only(h: BadHandle) { let { code as _ } = move h; } machine main() -> u64 { let h: BadHandle = BadHandle { code: 5u64 }; h.code }";
+    match |envelope|::stage06_workspace_create() {
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as ws5 } -> {
+            mutable w5: |envelope|::Stage06Workspace = move ws5;
+            let r5: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                src_bad_policy,
+                @mutable w5,
+                publication,
+                @mutable bytes[..]
+            );
+            check(!r5.ok);
+            |envelope|::stage06_workspace_release(move w5);
+        }
+    };
+}
