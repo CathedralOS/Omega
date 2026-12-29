@@ -14,9 +14,14 @@ impl KnowledgeIndex {
         self.shared.bad_rows.is_empty()
     }
 
+    #[inline]
+    pub(crate) fn is_oversized(&self) -> bool {
+        self.shared.rows.len() > 4096 || self.shared.val_rows.len() > 16384
+    }
+
     /// Appends one newly added `BlockEntry` knowledge row into this uniquely-owned
     /// index without rebuilding the CSR tables. Returns `Ok(false)` when a full
-    /// rebuild is required (e.g. shared `Arc`, unseen `ValueId`,).
+    /// rebuild is required (e.g. shared `Arc`, unseen `ValueId` or `CaseSubject`).
     pub(crate) fn try_push_block_entry_row(
         &mut self,
         graph: &Graph,
@@ -36,10 +41,10 @@ impl KnowledgeIndex {
         if knowledge_row.available_from != ProgramPoint::BlockEntry(block) {
             return Ok(false);
         }
-        let Some((values, raw_complete)) = tables
+        let Some((values, cases, raw_complete)) = tables
             .propositions
-            .value_inputs(knowledge_row.proposition)
-            .filter(|(values, _)| {
+            .dependency_inputs(knowledge_row.proposition)
+            .filter(|(values, _, _)| {
                 !values.iter().any(|value| {
                     tables
                         .values
@@ -83,6 +88,31 @@ impl KnowledgeIndex {
                 return Ok(false);
             }
         }
+        let mut dense_cases = Vec::with_capacity(cases.len());
+        let mut pending_new_cases: Vec<(u32, usize)> = Vec::new();
+        let case_dense_limit = (shared.case_subjects.len() + cases.len()) * 4 + 64;
+        let can_register_dense_case =
+            !shared.case_dense.is_empty() || shared.case_subjects.is_empty();
+        for &subject_row in cases {
+            if let Some(dense_case) = shared.lookup_case(subject_row) {
+                dense_cases.push(dense_case);
+            } else if can_register_dense_case && (subject_row as usize) < case_dense_limit {
+                let slot = subject_row as usize;
+                let next_dense = if let Some(pending_index) = pending_new_cases
+                    .iter()
+                    .position(|(seen, _)| *seen == subject_row)
+                {
+                    (shared.case_subjects.len() + pending_index) as u32
+                } else {
+                    let assigned = (shared.case_subjects.len() + pending_new_cases.len()) as u32;
+                    pending_new_cases.push((subject_row, slot));
+                    assigned
+                };
+                dense_cases.push(next_dense);
+            } else {
+                return Ok(false);
+            }
+        }
         let has_symbolic_app = features.symbolic_application;
         let complete = raw_complete && !has_symbolic_app;
         let row_index = u32::try_from(shared.rows.len()).unwrap_or(u32::MAX);
@@ -109,9 +139,30 @@ impl KnowledgeIndex {
                 shared.val_dense[slot] = dense;
             }
         }
+        if !pending_new_cases.is_empty() {
+            let max_slot = pending_new_cases
+                .iter()
+                .map(|(_, slot)| *slot)
+                .max()
+                .unwrap_or(0);
+            if max_slot >= shared.case_dense.len() {
+                shared.case_dense.resize(max_slot + 1, u32::MAX);
+            }
+            for (subject_row, slot) in pending_new_cases {
+                let dense_case = shared.case_subjects.len() as u32;
+                shared.case_subjects.push(IndexedCaseSubject {
+                    subject_row,
+                    direct_rows: (0, 0),
+                });
+                shared.case_dense[slot] = dense_case;
+            }
+        }
         let val_start = shared.row_vals.len() as u32;
         shared.row_vals.extend(dense_vals);
         let val_end = shared.row_vals.len() as u32;
+        let case_start = shared.row_cases.len() as u32;
+        shared.row_cases.extend(dense_cases);
+        let case_end = shared.row_cases.len() as u32;
         let mut flags = 0u8;
         if features.cpu_supports {
             flags |= ROW_FLAG_CPU_SUPPORTS;
@@ -126,13 +177,14 @@ impl KnowledgeIndex {
             available_from: knowledge_row.available_from,
             location: RowLocation::Block { block, position },
             val_range: (val_start, val_end),
+            case_range: (case_start, case_end),
             flags,
             prop_hash: std::sync::atomic::AtomicU64::new(0),
         });
         if !complete {
             shared.has_incomplete_rows = true;
         }
-        if !complete || values.is_empty() {
+        if !complete || (values.is_empty() && cases.is_empty()) {
             shared.always_kept.push(row_index);
         }
         shared.extra_rows.push(row_index);
@@ -153,13 +205,14 @@ impl KnowledgeIndex {
         tables: &MachineTables,
         reuse_same_machine_propositions: bool,
     ) -> Checked<Self> {
-        let (reused_shared, scratch, goal_vals) = match previous {
+        let (reused_shared, scratch, goal_vals, goal_cases) = match previous {
             Some(index) => (
                 std::sync::Arc::try_unwrap(index.shared).ok(),
                 index.scratch,
                 index.goal_vals,
+                index.goal_cases,
             ),
-            None => (None, NarrowingScratch::new(), Vec::new()),
+            None => (None, NarrowingScratch::new(), Vec::new(), Vec::new()),
         };
         let shared = std::sync::Arc::new(SharedKnowledgeIndex::new_reusing(
             reused_shared,
@@ -171,6 +224,7 @@ impl KnowledgeIndex {
             shared,
             scratch,
             goal_vals,
+            goal_cases,
         })
     }
 
@@ -196,6 +250,7 @@ impl KnowledgeIndex {
             shared,
             scratch: NarrowingScratch::new(),
             goal_vals: Vec::new(),
+            goal_cases: Vec::new(),
         }
     }
 
@@ -324,7 +379,11 @@ impl KnowledgeIndex {
         }
         let shared = &*self.shared;
         let scratch = &mut self.scratch;
-        scratch.begin(shared.values.len(), shared.rows.len());
+        scratch.begin(
+            shared.values.len(),
+            shared.case_subjects.len(),
+            shared.rows.len(),
+        );
         let edge_seeds = shared.edge_target_rows_of(slot);
         let block_rows = shared.block_rows_of(slot);
         let mut seeded_incomplete = false;
@@ -335,6 +394,7 @@ impl KnowledgeIndex {
             seeded_incomplete |= shared.rows[row_idx as usize].is_incomplete();
             scratch.keep(row_idx);
             scratch.reach_values(shared.row_values(row_idx));
+            scratch.reach_cases(shared.row_cases(row_idx));
         };
         for &row_idx in edge_seeds {
             seed_row(row_idx);
@@ -471,7 +531,7 @@ impl KnowledgeIndex {
         )
     }
 
-    /// Keeps the dominating rows connected to `self.goal_vals`.
+    /// Keeps the dominating rows connected to `self.goal_vals` and `self.goal_cases`.
     pub(super) fn narrow_to_goal_values(
         &mut self,
         graph: &Graph,
@@ -480,10 +540,19 @@ impl KnowledgeIndex {
     ) -> Checked<()> {
         let shared = &*self.shared;
         let scratch = &mut self.scratch;
-        scratch.begin(shared.values.len(), shared.rows.len());
+        scratch.begin(
+            shared.values.len(),
+            shared.case_subjects.len(),
+            shared.rows.len(),
+        );
         for &value in &self.goal_vals {
             if let Some(dense) = shared.lookup_val(value) {
                 scratch.reach_values(&[dense]);
+            }
+        }
+        for &subject_row in &self.goal_cases {
+            if let Some(dense_case) = shared.lookup_case(subject_row) {
+                scratch.reach_cases(&[dense_case]);
             }
         }
         let (use_cone, value_rows) = shared.adjacency(use_cone);
@@ -513,7 +582,8 @@ impl KnowledgeIndex {
             .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         self.goal_vals.clear();
-        if !goal.visit_value_ids(|value| self.goal_vals.push(value))
+        self.goal_cases.clear();
+        if !collect_goal_dependencies(goal, tables, &mut self.goal_vals, &mut self.goal_cases)
             || terminal_psi::PropositionFeatures::has_symbolic_application(goal)
         {
             self.collect_full_rows(graph, tables, id, concerns, point)?;
@@ -622,18 +692,29 @@ impl KnowledgeIndex {
             }
         }
         if shared.has_incomplete_rows && !disconnected.is_empty() {
+            if !self.goal_cases.is_empty()
+                && disconnected
+                    .iter()
+                    .any(|&row_idx| shared.rows[row_idx as usize].is_incomplete())
+            {
+                return Ok(None);
+            }
             self.scratch.reached_values.clear();
+            self.scratch.reached_cases.clear();
             for &row_idx in &shared.always_kept {
                 if self.scratch.kept_marks.is_marked(row_idx) {
                     for &value in shared.row_values(row_idx) {
                         self.scratch.reached_values.mark(value);
                     }
+                    for &case_subject in shared.row_cases(row_idx) {
+                        self.scratch.reached_cases.mark(case_subject);
+                    }
                 }
             }
-            if disconnected
-                .iter()
-                .any(|&row_idx| self.scratch.reaches_any(shared.row_values(row_idx)))
-            {
+            if disconnected.iter().any(|&row_idx| {
+                self.scratch.reaches_any(shared.row_values(row_idx))
+                    || self.scratch.reaches_any_case(shared.row_cases(row_idx))
+            }) {
                 return Ok(None);
             }
         }
@@ -739,6 +820,7 @@ impl KnowledgeIndex {
             .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, _) = graph.locate_with_dominance_info(point)?;
         self.goal_vals.clear();
+        self.goal_cases.clear();
         self.goal_vals.extend_from_slice(values);
         self.narrow_to_goal_values(graph, point, false)?;
         filter_invalidated_cpu_supports(
@@ -791,7 +873,8 @@ impl SharedKnowledgeIndex {
         let Some(needed_id) = tables.propositions.lookup_existing(needed) else {
             return Ok(None);
         };
-        let Some((values, complete)) = tables.propositions.value_inputs(needed_id) else {
+        let Some((values, cases, complete)) = tables.propositions.dependency_inputs(needed_id)
+        else {
             return Ok(None);
         };
         let check_row = |row_idx: u32| -> Checked<Option<u32>> {
@@ -807,23 +890,54 @@ impl SharedKnowledgeIndex {
             }
             Ok(Some(row_idx))
         };
-        if complete && !values.is_empty() {
-            let mut best_range: Option<(u32, u32)> = None;
+        if complete && (!values.is_empty() || !cases.is_empty()) {
+            #[derive(Clone, Copy)]
+            enum CandidateSlice {
+                Values(u32, u32),
+                Cases(u32, u32),
+            }
+            let slice_len = |candidate: CandidateSlice| match candidate {
+                CandidateSlice::Values(start, end) | CandidateSlice::Cases(start, end) => {
+                    end - start
+                }
+            };
+            let mut best_slice: Option<CandidateSlice> = None;
             let mut all_present = true;
             for &value in values {
                 let Some(dense) = self.lookup_val(value) else {
                     all_present = false;
                     break;
                 };
-                let range = self.values[dense as usize].direct_rows;
-                let len = range.1 - range.0;
-                if !matches!(best_range, Some((start, end)) if len >= end - start) {
-                    best_range = Some(range);
+                let (start, end) = self.values[dense as usize].direct_rows;
+                let candidate = CandidateSlice::Values(start, end);
+                if !matches!(best_slice, Some(existing) if end - start >= slice_len(existing)) {
+                    best_slice = Some(candidate);
                 }
             }
             if all_present {
-                if let Some((start, end)) = best_range {
-                    for entry in &self.val_rows[start as usize..end as usize] {
+                for &subject_row in cases {
+                    let Some(dense_case) = self.lookup_case(subject_row) else {
+                        all_present = false;
+                        break;
+                    };
+                    let (start, end) = self.case_subjects[dense_case as usize].direct_rows;
+                    let candidate = CandidateSlice::Cases(start, end);
+                    if !matches!(best_slice, Some(existing) if end - start >= slice_len(existing)) {
+                        best_slice = Some(candidate);
+                    }
+                }
+            }
+            if all_present {
+                if let Some(selected) = best_slice {
+                    let entries = match selected {
+                        CandidateSlice::Values(start, end) => {
+                            &self.val_rows[start as usize..end as usize]
+                        }
+                        CandidateSlice::Cases(start, end) => {
+                            &self.case_rows[start as usize..end as usize]
+                        }
+                    };
+                    for entry in entries {
                         if let Some(found) = check_row(entry.row_idx)? {
                             return Ok(Some(found));
                         }
@@ -873,17 +987,56 @@ impl SharedKnowledgeIndex {
         needed: &Proposition,
         _needed_hash: u64,
     ) -> Checked<Option<DirectDominatingMatch>> {
+        let facts = &tables.propositions;
+        let needed_id = facts.lookup_existing(needed);
         let mut inline_vals = [ValueId::new(1).expect("nonzero ValueId"); 8];
         let mut inline_len = 0usize;
         let mut overflow_vals: Vec<ValueId> = Vec::new();
-        let complete = needed.visit_value_ids(|value| {
-            if overflow_vals.is_empty() && inline_len < inline_vals.len() {
-                inline_vals[inline_len] = value;
-                inline_len += 1;
-            } else {
-                overflow_vals.push(value);
+        let mut inline_cases = [0u32; 4];
+        let mut inline_case_len = 0usize;
+        let mut overflow_cases: Vec<u32> = Vec::new();
+        let complete = if let Some(prop_id) = needed_id
+            && let Some((values, cases, complete)) = facts.dependency_inputs(prop_id)
+        {
+            for &value in values {
+                if overflow_vals.is_empty() && inline_len < inline_vals.len() {
+                    inline_vals[inline_len] = value;
+                    inline_len += 1;
+                } else {
+                    overflow_vals.push(value);
+                }
             }
-        });
+            for &subject_row in cases {
+                if overflow_cases.is_empty() && inline_case_len < inline_cases.len() {
+                    inline_cases[inline_case_len] = subject_row;
+                    inline_case_len += 1;
+                } else {
+                    overflow_cases.push(subject_row);
+                }
+            }
+            complete
+        } else {
+            let mut walked_vals = Vec::new();
+            let mut walked_cases = Vec::new();
+            let ok = collect_goal_dependencies(needed, tables, &mut walked_vals, &mut walked_cases);
+            for value in walked_vals {
+                if overflow_vals.is_empty() && inline_len < inline_vals.len() {
+                    inline_vals[inline_len] = value;
+                    inline_len += 1;
+                } else {
+                    overflow_vals.push(value);
+                }
+            }
+            for subject_row in walked_cases {
+                if overflow_cases.is_empty() && inline_case_len < inline_cases.len() {
+                    inline_cases[inline_case_len] = subject_row;
+                    inline_case_len += 1;
+                } else {
+                    overflow_cases.push(subject_row);
+                }
+            }
+            ok
+        };
         let want_weaken_int = if let Proposition::LessOrEqual(left, right) = needed
             && left.scalar_type() == right.scalar_type()
             && left
@@ -903,8 +1056,6 @@ impl SharedKnowledgeIndex {
             None
         };
 
-        let facts = &tables.propositions;
-        let needed_id = facts.lookup_existing(needed);
         let operands = |(left, right): (&ScalarTerm, &ScalarTerm)| {
             Some((facts.lookup_scalar(left)?, facts.lookup_scalar(right)?))
         };
@@ -988,23 +1139,57 @@ impl SharedKnowledgeIndex {
             Ok(None)
         };
 
-        if complete && inline_len > 0 {
-            let mut best_range: Option<(u32, u32)> = None;
+        if complete && (inline_len > 0 || inline_case_len > 0) {
+            #[derive(Clone, Copy)]
+            enum CandidateSlice {
+                Values(u32, u32),
+                Cases(u32, u32),
+            }
+            let slice_len = |candidate: CandidateSlice| match candidate {
+                CandidateSlice::Values(start, end) | CandidateSlice::Cases(start, end) => {
+                    end - start
+                }
+            };
+            let mut best_slice: Option<CandidateSlice> = None;
             let mut all_present = true;
             for &value in inline_vals[..inline_len].iter().chain(overflow_vals.iter()) {
                 let Some(dense) = self.lookup_val(value) else {
                     all_present = false;
                     break;
                 };
-                let range = self.values[dense as usize].direct_rows;
-                let len = range.1 - range.0;
-                if !matches!(best_range, Some((start, end)) if len >= end - start) {
-                    best_range = Some(range);
+                let (start, end) = self.values[dense as usize].direct_rows;
+                let candidate = CandidateSlice::Values(start, end);
+                if !matches!(best_slice, Some(existing) if end - start >= slice_len(existing)) {
+                    best_slice = Some(candidate);
                 }
             }
             if all_present {
-                if let Some((start, end)) = best_range {
-                    for entry in &self.val_rows[start as usize..end as usize] {
+                for &subject_row in inline_cases[..inline_case_len]
+                    .iter()
+                    .chain(overflow_cases.iter())
+                {
+                    let Some(dense_case) = self.lookup_case(subject_row) else {
+                        all_present = false;
+                        break;
+                    };
+                    let (start, end) = self.case_subjects[dense_case as usize].direct_rows;
+                    let candidate = CandidateSlice::Cases(start, end);
+                    if !matches!(best_slice, Some(existing) if end - start >= slice_len(existing)) {
+                        best_slice = Some(candidate);
+                    }
+                }
+            }
+            if all_present {
+                if let Some(selected) = best_slice {
+                    let entries = match selected {
+                        CandidateSlice::Values(start, end) => {
+                            &self.val_rows[start as usize..end as usize]
+                        }
+                        CandidateSlice::Cases(start, end) => {
+                            &self.case_rows[start as usize..end as usize]
+                        }
+                    };
+                    for entry in entries {
                         if let Some(exact) = inspect_row(entry.row_idx)? {
                             return Ok(Some(exact));
                         }
@@ -1179,6 +1364,75 @@ impl SharedKnowledgeIndex {
         }
         Ok(())
     }
+}
+
+/// Collects `ValueId` and interned `StructuralCaseSubject` row dependencies of
+/// `goal`, treating `StructuralCaseMembership` as completely tracked while
+/// failing closed (`false`) on opaque predicates (`Atom`, `CpuSupports`,
+/// `IeeeFloatComparison`, `ContentConservation`, structural reads, etc.).
+fn collect_goal_dependencies(
+    goal: &Proposition,
+    tables: &MachineTables,
+    goal_vals: &mut Vec<ValueId>,
+    goal_cases: &mut Vec<u32>,
+) -> bool {
+    if let Some(prop_id) = tables.propositions.lookup_existing(goal)
+        && let Some((values, cases, complete)) = tables.propositions.dependency_inputs(prop_id)
+    {
+        if !complete {
+            return false;
+        }
+        goal_vals.extend_from_slice(values);
+        goal_cases.extend_from_slice(cases);
+        return true;
+    }
+    let mut pending = vec![goal];
+    while let Some(current) = pending.pop() {
+        match current {
+            Proposition::Truth | Proposition::Falsehood => {}
+            Proposition::StructuralCaseMembership { subject, .. } => {
+                if let Some(subject_row) = tables.propositions.lookup_case_subject(subject) {
+                    goal_cases.push(subject_row);
+                }
+            }
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                pending.extend(parts);
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.push(premise);
+                pending.push(conclusion);
+            }
+            Proposition::IsMere(inner)
+            | Proposition::Squash(inner)
+            | Proposition::Boxed(inner)
+            | Proposition::Universal { body: inner, .. } => pending.push(inner),
+            Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ContentConservation(_) => return false,
+            Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => {
+                if !current.visit_value_ids(|value| goal_vals.push(value)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The hypotheses that share a value with `goal`, directly or through a

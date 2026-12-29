@@ -172,6 +172,7 @@ struct IndexedRow {
     available_from: ProgramPoint,
     location: RowLocation,
     val_range: (u32, u32),
+    case_range: (u32, u32),
     flags: u8,
     // Lazily cached nonzero hash of `proposition` (0 = uncomputed).
     prop_hash: std::sync::atomic::AtomicU64,
@@ -202,6 +203,12 @@ struct IndexedValue {
     id: ValueId,
     direct_rows: (u32, u32),
     cone_rows: (u32, u32),
+}
+
+#[derive(Clone, Copy)]
+struct IndexedCaseSubject {
+    subject_row: u32,
+    direct_rows: (u32, u32),
 }
 
 /// Assumptions and axioms point into the current wave's immutable knowledge index.
@@ -261,6 +268,10 @@ pub(crate) struct SharedKnowledgeIndex {
     cone_val_rows: Vec<ValueRowRef>,
     has_cone_rows: bool,
     row_vals: Vec<u32>,
+    case_subjects: Vec<IndexedCaseSubject>,
+    case_dense: Vec<u32>,
+    case_rows: Vec<ValueRowRef>,
+    row_cases: Vec<u32>,
     always_kept: Vec<u32>,
     extra_rows: Vec<u32>,
     has_incomplete_rows: bool,
@@ -270,14 +281,17 @@ pub(crate) struct KnowledgeIndex {
     shared: std::sync::Arc<SharedKnowledgeIndex>,
     scratch: NarrowingScratch,
     goal_vals: Vec<ValueId>, // Reusable scratch buffer for ValueIds extracted from the goal.
+    goal_cases: Vec<u32>, // Reusable scratch buffer for StructuralCaseSubject row IDs extracted from the goal.
 }
 
 /// Walk state of one narrowing query, reused by the next one.
 struct NarrowingScratch {
     reached_values: arena::EpochMarks, // Dense value ids connected to the query so far.
+    reached_cases: arena::EpochMarks,  // Dense case-subject ids connected to the query so far.
     considered_rows: arena::EpochMarks, // Rows tested for dominance, whether or not they were kept.
     kept_marks: arena::EpochMarks,     // Membership form of `kept_rows`.
     pending_values: Vec<u32>,          // Reached values whose rows are still unread.
+    pending_cases: Vec<u32>,           // Reached case subjects whose rows are still unread.
     kept_rows: Vec<u32>,               // Dominating row indices, sorted once the walk ends.
 }
 
@@ -285,19 +299,23 @@ impl NarrowingScratch {
     fn new() -> Self {
         Self {
             reached_values: arena::EpochMarks::new(0),
+            reached_cases: arena::EpochMarks::new(0),
             considered_rows: arena::EpochMarks::new(0),
             kept_marks: arena::EpochMarks::new(0),
             pending_values: Vec::new(),
+            pending_cases: Vec::new(),
             kept_rows: Vec::new(),
         }
     }
 
     /// Starts a query. Rows appended since the last one get slots here.
-    fn begin(&mut self, value_count: usize, row_count: usize) {
+    fn begin(&mut self, value_count: usize, case_count: usize, row_count: usize) {
         self.reached_values.clear_and_resize(value_count);
+        self.reached_cases.clear_and_resize(case_count);
         self.considered_rows.clear_and_resize(row_count);
         self.kept_marks.clear_and_resize(row_count);
         self.pending_values.clear();
+        self.pending_cases.clear();
         self.kept_rows.clear();
     }
 
@@ -311,10 +329,26 @@ impl NarrowingScratch {
     }
 
     #[inline]
+    fn reach_cases(&mut self, cases: &[u32]) {
+        for &case_subject in cases {
+            if self.reached_cases.mark(case_subject) {
+                self.pending_cases.push(case_subject);
+            }
+        }
+    }
+
+    #[inline]
     fn reaches_any(&self, values: &[u32]) -> bool {
         values
             .iter()
             .any(|&value| self.reached_values.is_marked(value))
+    }
+
+    #[inline]
+    fn reaches_any_case(&self, cases: &[u32]) -> bool {
+        cases
+            .iter()
+            .any(|&case_subject| self.reached_cases.is_marked(case_subject))
     }
 
     #[inline]
@@ -377,14 +411,14 @@ impl NarrowingWalk<'_> {
             .dominates_row(graph, row_index as usize, point, block, position, dominance)
     }
 
-    /// Follows pending values until no reachable row is left. Appended rows
-    /// are missing from the adjacency, so they are scanned between rounds.
+    /// Follows pending values and case subjects until no reachable row is left.
+    /// Appended rows are missing from the adjacency, so they are scanned between rounds.
     fn follow(&self, scratch: &mut NarrowingScratch) -> Checked<()> {
         let use_order = (
             self.use_point.dominance.traversal_start(),
             self.use_point.position,
         );
-        while !scratch.pending_values.is_empty() {
+        while !scratch.pending_values.is_empty() || !scratch.pending_cases.is_empty() {
             while let Some(value) = scratch.pending_values.pop() {
                 let indexed = self.shared.values[value as usize];
                 let (start, end) = if self.use_cone {
@@ -401,6 +435,23 @@ impl NarrowingWalk<'_> {
                     {
                         scratch.keep(entry.row_idx);
                         scratch.reach_values(self.shared.row_values(entry.row_idx));
+                        scratch.reach_cases(self.shared.row_cases(entry.row_idx));
+                    }
+                }
+            }
+            while let Some(case_subject) = scratch.pending_cases.pop() {
+                let indexed = self.shared.case_subjects[case_subject as usize];
+                let (start, end) = indexed.direct_rows;
+                let entries = &self.shared.case_rows[start as usize..end as usize];
+                let limit = entries
+                    .partition_point(|entry| (entry.traversal_start, entry.position) <= use_order);
+                for entry in &entries[..limit] {
+                    if scratch.considered_rows.mark(entry.row_idx)
+                        && self.dominates(entry.row_idx)?
+                    {
+                        scratch.keep(entry.row_idx);
+                        scratch.reach_values(self.shared.row_values(entry.row_idx));
+                        scratch.reach_cases(self.shared.row_cases(entry.row_idx));
                     }
                 }
             }
@@ -411,23 +462,25 @@ impl NarrowingWalk<'_> {
                     continue;
                 }
                 let values = self.shared.row_values(row_idx);
-                if !scratch.reaches_any(values) {
+                let cases = self.shared.row_cases(row_idx);
+                if !scratch.reaches_any(values) && !scratch.reaches_any_case(cases) {
                     continue;
                 }
                 scratch.considered_rows.mark(row_idx);
                 if self.dominates(row_idx)? {
                     scratch.keep(row_idx);
                     scratch.reach_values(values);
+                    scratch.reach_cases(cases);
                 }
             }
         }
         Ok(())
     }
 
-    /// Completes a seeded query: follows its values, adds the rows every
-    /// query keeps, and follows whatever values those bring in. An incomplete
-    /// row hides some of its values, so once the component touches one, all of
-    /// them are kept.
+    /// Completes a seeded query: follows its values and case subjects, adds the
+    /// rows every query keeps, and follows whatever values or case subjects
+    /// those bring in. An incomplete row hides some of its dependencies, so
+    /// once the component touches one, all of them are kept.
     fn close(&self, scratch: &mut NarrowingScratch, seeded_incomplete: bool) -> Checked<()> {
         self.follow(scratch)?;
         let shared = self.shared;
@@ -435,7 +488,8 @@ impl NarrowingWalk<'_> {
         if shared.has_incomplete_rows && !touched_incomplete {
             for &row_idx in &shared.always_kept {
                 if shared.rows[row_idx as usize].is_incomplete()
-                    && scratch.reaches_any(shared.row_values(row_idx))
+                    && (scratch.reaches_any(shared.row_values(row_idx))
+                        || scratch.reaches_any_case(shared.row_cases(row_idx)))
                     && self.dominates(row_idx)?
                 {
                     touched_incomplete = true;
@@ -454,6 +508,7 @@ impl NarrowingWalk<'_> {
             scratch.keep(row_idx);
             if incomplete {
                 scratch.reach_values(shared.row_values(row_idx));
+                scratch.reach_cases(shared.row_cases(row_idx));
             }
         }
         self.follow(scratch)?;
@@ -778,4 +833,180 @@ machine entry(a: u64, b: u64, flag: bool8) -> u64 requires a < 100u64 && b < 100
         "fresh ValueId must be mapped in val_dense"
     );
     assert_eq!(incremental.shared.values.len(), rebuilt.shared.values.len());
+}
+
+#[test]
+fn structural_case_subject_narrowing_partitions_disjoint_matches_and_connects_same_subject() {
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType, StructuralCaseId,
+        StructuralCaseSubject,
+    };
+
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine entry(flag: bool8) -> u64 {
+    transition flag {
+        true -> 1u64,
+        false -> 2u64
+    }
+}
+"#,
+    );
+    let _results = crate::discharge(&mut input, &mut ProofSearchActivity::default()).unwrap();
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .max_by_key(|body| body.blocks.len())
+        .expect("entry machine")
+        .clone();
+    let tables = input.tables.machines.get_mut(machine.id).expect("tables");
+    let entry_block = machine.entry;
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let scalar_u64 = ScalarType::Integer(integer);
+    let base_raw = tables.values.keys().map(|id| id.get()).max().unwrap_or(0);
+    let val_a = ValueId::new(base_raw + 1).expect("val_a");
+    let val_b = ValueId::new(base_raw + 2).expect("val_b");
+    let subject_a = StructuralCaseSubject::new(PlaceId::new(101).expect("place_a"), Vec::new());
+    let subject_b = StructuralCaseSubject::new(PlaceId::new(102).expect("place_b"), Vec::new());
+    let case_one = StructuralCaseId::new(1).expect("case 1");
+    let case_two = StructuralCaseId::new(2).expect("case 2");
+
+    // Component A: sum-type match invariant linking `subject_a` and `val_a`, plus
+    // two conflicting case facts on `subject_a`.
+    let inv_a = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::StructuralCaseMembership {
+                subject: subject_a.clone(),
+                case: case_one,
+            },
+            Proposition::Equal(
+                ScalarTerm::value(val_a, scalar_u64),
+                ScalarTerm::integer(integer, IntegerValue::Unsigned(1)).expect("1"),
+            ),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::StructuralCaseMembership {
+                subject: subject_a.clone(),
+                case: case_two,
+            },
+            Proposition::Equal(
+                ScalarTerm::value(val_a, scalar_u64),
+                ScalarTerm::integer(integer, IntegerValue::Unsigned(2)).expect("2"),
+            ),
+        ]),
+    ]);
+    let case_a_one = Proposition::StructuralCaseMembership {
+        subject: subject_a.clone(),
+        case: case_one,
+    };
+    let case_a_two = Proposition::StructuralCaseMembership {
+        subject: subject_a.clone(),
+        case: case_two,
+    };
+    // Component B: completely disjoint sum-type match on `subject_b` and `val_b`.
+    let inv_b = Proposition::Disjunction(vec![
+        Proposition::Conjunction(vec![
+            Proposition::StructuralCaseMembership {
+                subject: subject_b.clone(),
+                case: case_one,
+            },
+            Proposition::Equal(
+                ScalarTerm::value(val_b, scalar_u64),
+                ScalarTerm::integer(integer, IntegerValue::Unsigned(10)).expect("10"),
+            ),
+        ]),
+        Proposition::Conjunction(vec![
+            Proposition::StructuralCaseMembership {
+                subject: subject_b.clone(),
+                case: case_two,
+            },
+            Proposition::Equal(
+                ScalarTerm::value(val_b, scalar_u64),
+                ScalarTerm::integer(integer, IntegerValue::Unsigned(20)).expect("20"),
+            ),
+        ]),
+    ]);
+    let case_b_one = Proposition::StructuralCaseMembership {
+        subject: subject_b.clone(),
+        case: case_one,
+    };
+
+    let push_entry = |tables: &mut MachineTables, proposition: Proposition| {
+        let fact = tables.propositions.intern(proposition);
+        tables
+            .knowledge
+            .push(terminal_check_tables::values::KnowledgeRow {
+                proposition: fact,
+                available_from: ProgramPoint::BlockEntry(entry_block),
+                justification: Justification::BlockInvariant { block: entry_block },
+                premises: Vec::new(),
+            })
+    };
+    let row_inv_a = push_entry(tables, inv_a);
+    let row_case_a1 = push_entry(tables, case_a_one.clone());
+    let row_case_a2 = push_entry(tables, case_a_two);
+    let row_inv_b = push_entry(tables, inv_b);
+    let row_case_b1 = push_entry(tables, case_b_one);
+
+    let graph = Graph::new(machine.id, &machine, tables).expect("graph");
+    let mut index = KnowledgeIndex::new(&graph, tables).expect("knowledge index");
+    // None of the sum-type match rows should collapse into `always_kept`.
+    for row_id in [row_inv_a, row_case_a1, row_case_a2, row_inv_b, row_case_b1] {
+        let row_slot = (row_id.get() - 1) as u32;
+        assert!(
+            !index.shared.always_kept.contains(&row_slot),
+            "StructuralCaseMembership row {row_slot} must be indexed in case_rows, not always_kept"
+        );
+    }
+
+    // Positive: narrowing to `val_a` pulls in component A (`row_inv_a`, `row_case_a1`,
+    // `row_case_a2`) via `case_rows[subject_a]`, while excluding disjoint component B.
+    let goal_a = Proposition::Equal(
+        ScalarTerm::value(val_a, scalar_u64),
+        ScalarTerm::integer(integer, IntegerValue::Unsigned(1)).expect("1"),
+    );
+    let narrowed_a = index
+        .narrowed_or_full(
+            &graph,
+            tables,
+            machine.id,
+            Construct::Machine,
+            ProgramPoint::BlockEntry(entry_block),
+            &goal_a,
+        )
+        .expect("narrowed_a");
+    let NarrowedKnowledge::Narrowed(hypotheses_a) = narrowed_a else {
+        panic!("expected component A to stay narrowed away from disjoint component B");
+    };
+    assert!(hypotheses_a.assumption_rows.contains(&row_inv_a));
+    assert!(
+        hypotheses_a.assumption_rows.contains(&row_case_a1)
+            && hypotheses_a.assumption_rows.contains(&row_case_a2),
+        "conflicting case facts on the same StructuralCaseSubject must stay connected"
+    );
+    assert!(
+        !hypotheses_a.assumption_rows.contains(&row_inv_b)
+            && !hypotheses_a.assumption_rows.contains(&row_case_b1),
+        "disjoint sum-type match on subject_b must stay excluded from component A"
+    );
+
+    // Negative/same-subject goal: querying directly for `StructuralCaseMembership`
+    // on `subject_a` pulls in both conflicting `subject_a` rows and excludes `subject_b`.
+    let narrowed_case = index
+        .narrowed_or_full(
+            &graph,
+            tables,
+            machine.id,
+            Construct::Machine,
+            ProgramPoint::BlockEntry(entry_block),
+            &case_a_one,
+        )
+        .expect("narrowed_case");
+    let NarrowedKnowledge::Narrowed(hypotheses_case) = narrowed_case else {
+        panic!("expected case goal on subject_a to narrow away disjoint subject_b");
+    };
+    assert!(hypotheses_case.assumption_rows.contains(&row_case_a1));
+    assert!(hypotheses_case.assumption_rows.contains(&row_case_a2));
+    assert!(!hypotheses_case.assumption_rows.contains(&row_case_b1));
 }

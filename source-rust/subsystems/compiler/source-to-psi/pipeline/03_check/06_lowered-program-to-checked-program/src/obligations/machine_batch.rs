@@ -66,15 +66,65 @@ pub(crate) fn machine_weight(
         Some(Err(_)) | None => (0, 0),
     };
     let obligations = tables.obligations.len();
+    // Include CFG edge count so branch-heavy machines with few obligations
+    // (such as large flag-dispatch matches before `FormedMachine` exists on
+    // Pass 1) are ranked ahead of tiny helpers and never stall wave tails.
+    let cfg_weight = block_count.max(tables.edges.len());
     let priority = obligations
         .saturating_add(join_obligations.saturating_mul(4))
-        .saturating_add(block_count);
+        .saturating_add(cfg_weight);
     std::cmp::Reverse((
         priority,
         obligations,
         tables.knowledge.len(),
         tables.values.len(),
     ))
+}
+
+fn trim_scratch_after_machine(scratch: &mut crate::CheckingScratch, is_heavy: bool) {
+    scratch.begin_machine();
+    if is_heavy {
+        let worker = scratch.worker();
+        if worker
+            .knowledge
+            .as_ref()
+            .is_some_and(crate::KnowledgeIndex::is_oversized)
+        {
+            worker.knowledge = None;
+        }
+        if worker.prover_pool.len() > 1 {
+            worker.prover_pool.truncate(1);
+        }
+    }
+}
+
+/// Partitions descending-cost `jobs` into work-stealing lanes so the heaviest
+/// machines run one-per-worker across all active `workers` without forcing
+/// multiple stragglers onto a single serial lane, while lighter machines are
+/// batched to amortize `CheckingScratch` reuse.
+fn build_wave_lanes<T>(mut jobs: Vec<T>, workers: usize) -> Vec<Vec<T>> {
+    let count = jobs.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    if workers <= 1 {
+        return vec![jobs];
+    }
+    let solo_heavy = workers.saturating_mul(2).min(count / 2).max(1);
+    let rest = jobs.split_off(solo_heavy);
+    let mut solo_iter = jobs.into_iter();
+    let heaviest = solo_iter.next();
+    // Spawn ranks 1..solo_heavy first so idle thieves immediately steal them
+    // from the front of the deque, then lighter batches, then rank 0 last so
+    // the coordinator pops the single heaviest machine first (LIFO).
+    let mut combined: Vec<Vec<T>> = solo_iter.map(|job| vec![job]).collect();
+    if !rest.is_empty() {
+        combined.extend(ranked_lanes(rest, workers.saturating_mul(4)));
+    }
+    if let Some(top_job) = heaviest {
+        combined.push(vec![top_job]);
+    }
+    combined
 }
 
 /// The caller ranks the entire program once. Workers take the next ranked
@@ -126,39 +176,11 @@ pub(crate) fn check_wave_with_scratch<T: Send>(
         .collect();
     let jobs = wave_entries.into_iter().zip(&mut slots).collect();
     // A single difficult proof can outlast the rest of a worker's queue.
-    // Give the heaviest machines standalone tasks so stragglers never block
-    // sibling jobs, and split the remainder into short dynamic runs while
-    // keeping at most one reusable `CheckingScratch` per OS worker thread via TLS.
+    // Give the heaviest machines standalone tasks across all workers so no two
+    // stragglers serialize on the same lane, and split the remainder into short
+    // dynamic batches that reuse one capacity-trimmed `CheckingScratch`.
     lane_scratches.clear();
-    let mut jobs: Vec<_> = jobs;
-    let lanes: Vec<Vec<_>> = if workers >= 4 && count >= 64 {
-        // Cap simultaneous monster machines to `workers / 4` lanes so 16
-        // workers never peak simultaneously on the top 16 heaviest machines
-        // while the remaining workers immediately execute the rest of the wave.
-        let heavy_count = workers.min(count / 4);
-        let heavy_lanes = (workers / 4).max(2);
-        let rest = jobs.split_off(heavy_count);
-        let mut combined = ranked_lanes(jobs, heavy_lanes);
-        combined.extend(ranked_lanes(rest, workers.saturating_mul(4)));
-        combined
-    } else {
-        let solo_heavy = if workers == 1 {
-            0
-        } else {
-            workers.min(count / 2)
-        };
-        let rest = jobs.split_off(solo_heavy);
-        let mut combined: Vec<Vec<_>> = jobs.into_iter().map(|job| vec![job]).collect();
-        if !rest.is_empty() {
-            let runs = if workers == 1 {
-                1
-            } else {
-                workers.saturating_mul(4)
-            };
-            combined.extend(ranked_lanes(rest, runs));
-        }
-        combined
-    };
+    let lanes: Vec<Vec<_>> = build_wave_lanes(jobs, workers);
     let activity_view = &*activity;
     let check = &check;
     let failure_limit = &first_failure;
@@ -175,12 +197,8 @@ pub(crate) fn check_wave_with_scratch<T: Send>(
                     let mut local = activity_view.independent_scope_with_scratch(scratch);
                     let verdict = check(id, tables, slot.formed.take(), &mut local);
                     let mut returned_scratch = std::mem::take(&mut local.scratch);
-                    if is_heavy {
-                        returned_scratch.finish_wave();
-                        drop(returned_scratch);
-                    } else {
-                        lane_scratch = returned_scratch;
-                    }
+                    trim_scratch_after_machine(&mut returned_scratch, is_heavy);
+                    lane_scratch = returned_scratch;
                     if verdict.is_err() {
                         failure_limit.fetch_min(id.get(), Ordering::Relaxed);
                     }
@@ -390,5 +408,59 @@ mod tests {
             let expected: Vec<u64> = (1..=16).collect();
             assert_eq!(observed, expected);
         });
+    }
+
+    #[test]
+    fn heavy_machines_fan_out_across_all_workers_and_preserve_identity_order() {
+        // On 16 workers with 96 machines, the top 16+ heaviest machines must
+        // each occupy a standalone 1-job lane (never packed 4-per-lane into 4
+        // serial chains).
+        let ranked: Vec<usize> = (0..96).collect();
+        let lanes = build_wave_lanes(ranked, 16);
+        let solo_jobs: Vec<usize> = lanes
+            .iter()
+            .filter(|lane| lane.len() == 1)
+            .map(|lane| lane[0])
+            .collect();
+        for heavy_rank in 0..16 {
+            assert!(
+                solo_jobs.contains(&heavy_rank),
+                "heavy rank {heavy_rank} must run in its own standalone lane"
+            );
+        }
+        // Rank 0 sits at the tail so the coordinator pops it first while
+        // thieves steal ranks 1..15 from the head of the deque.
+        assert_eq!(lanes.last().map(Vec::as_slice), Some(&[0][..]));
+        assert_eq!(lanes.first().map(Vec::as_slice), Some(&[1][..]));
+
+        // Verify execution across 8 workers with 72 machines preserves exact
+        // identity-order output.
+        let budget = ExecutionBudget::with_workers(8).unwrap();
+        budget.run(|| {
+            let mut tables = increasing_weights(72);
+            let mut activity = crate::ProofSearchActivity::default();
+            let result = check(&mut tables, &mut activity, |id, _, _| Ok(id.get())).unwrap();
+            let observed: Vec<u64> = result.values().copied().collect();
+            let expected: Vec<u64> = (1..=72).collect();
+            assert_eq!(observed, expected);
+        });
+    }
+
+    #[test]
+    fn machine_weight_ranks_branch_heavy_zero_obligation_machines_ahead_of_helpers() {
+        let block = semantic_vocabulary::BlockId::new(1).unwrap();
+        let helper = MachineTables::default();
+        let mut branch_heavy = MachineTables::default();
+        for _ in 0..64 {
+            branch_heavy
+                .edges
+                .push(terminal_check_tables::edges::EdgeRow {
+                    source: block,
+                    destination: terminal_check_tables::edges::Destination::Block(block),
+                    dispositions: Default::default(),
+                });
+        }
+        // `machine_weight` wraps priority in `Reverse`, so smaller key sorts first.
+        assert!(machine_weight(&branch_heavy, None) < machine_weight(&helper, None));
     }
 }
