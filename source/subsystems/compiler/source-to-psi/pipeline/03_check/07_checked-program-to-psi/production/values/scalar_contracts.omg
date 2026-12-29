@@ -25,6 +25,12 @@ public data EmittedContract [copy] {
     ensure_count: u32;
 }
 
+public data EmittedRawRequires [copy] {
+    ok: bool8;
+    first_raw: u32;
+    raw_count: u32;
+}
+
 machine is_integer_carrier(
     ty: |scalar|::ScalarType
 ) -> bool8 {
@@ -1491,22 +1497,13 @@ public machine declare_requirements(
                 comparison_limit,
                 input
             ));
-            let guards_ok: bool8 = cmps_ok && (program.guard_count == 0u64 || emit_param_embedded_sums(
+            let requirement_valid: bool8 = cmps_ok && (program.guard_count == 0u64 || emit_param_embedded_sums(
                 program,
                 machine_slot,
                 param_start,
                 param_count,
                 arenas,
                 first_requirement,
-                first_raw,
-                input
-            ));
-            let requirement_valid: bool8 = guards_ok && (program.param_field_bound_count == 0u64 || emit_param_field_bounds(
-                program,
-                machine_slot,
-                param_start,
-                param_count,
-                arenas,
                 first_raw,
                 input
             ));
@@ -1521,6 +1518,129 @@ public machine declare_requirements(
                         0,
                         0
                     ),
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine has_param_field_bounds_for_owner(
+    program: @|lowered_program|::LoweredProgram,
+    machine_slot: u64
+) -> bool8 {
+    let limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+        true -> program.param_field_bound_count,
+        false -> program.param_field_bounds.length
+    };
+    let outcome: bool8 = match limit == 0u64 {
+        true -> false,
+        false ->
+            match |lowered_program|::param_field_bound_index_ready(program) {
+                true -> |lowered_program|::first_param_field_bound_for_owner(program, machine_slot) != 0u64,
+                false -> scan(program, machine_slot, 0u64, limit)
+            }
+    };
+    outcome
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        machine_slot: u64,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit
+        terminates by limit - index
+    {
+        let found: bool8 = match index == limit {
+            true -> false,
+            false ->
+                match |lowered_program|::param_field_bounds_at(program, index).owner == machine_slot {
+                    true -> true,
+                    false -> scan(program, machine_slot, index + 1u64, limit)
+                }
+        };
+        found
+    }
+}
+
+machine copy_existing_raw_requires(
+    input: @mutable |codec|::CanonicalPublishInput,
+    existing_start: u64,
+    existing_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= existing_count
+    terminates by existing_count - offset
+{
+    let outcome: bool8 = match offset == existing_count {
+        true -> true,
+        false -> {
+            let src_slot: u64 = existing_start +| offset;
+            let dst_slot: u64 = input.machine_require_span_count;
+            match {
+                src_slot >= input.machine_require_spans.length || src_slot >= dst_slot -> false,
+                !|codec|::has_room(input, dst_slot, input.machine_require_spans.length) || dst_slot >= input.machine_require_spans.length -> false,
+                _ -> {
+                    let span_start: u64 = input.machine_require_spans[src_slot].start;
+                    let span_len: u64 = input.machine_require_spans[src_slot].len;
+                    match span_len == 0u64 || span_start > input.machine_require_byte_count || span_len > input.machine_require_byte_count - span_start {
+                        true -> false,
+                        false -> {
+                            input.machine_require_spans[dst_slot] = input.machine_require_spans[src_slot];
+                            input.machine_require_span_count = dst_slot + 1u64;
+                            copy_existing_raw_requires(input, existing_start, existing_count, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Structural parameter field and slice-length preconditions reference wave-scoped
+// PlaceIds allocated by bind_parameter_place in Pass 2 (translate_machines).
+// Emit them after bind_parameters so every raw proposition names the published
+// machine's real structural_places PlaceId rather than the Pass-1 parameter row.
+public machine declare_place_requirements(
+    program: @|lowered_program|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    existing_first_raw: u32,
+    existing_raw_count: u32,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedRawRequires {
+    let invalid: EmittedRawRequires = EmittedRawRequires { .. };
+    let existing_start: u64 = existing_first_raw as u64;
+    let existing_count: u64 = existing_raw_count as u64;
+    let existing_valid: bool8 = existing_count == 0u64 || (existing_start <= input.machine_require_span_count && existing_count <= input.machine_require_span_count - existing_start
+        && input.machine_require_span_count <= input.machine_require_spans.length);
+    let outcome: EmittedRawRequires = match {
+        !existing_valid || machine_slot >= program.machine_meta.length -> invalid,
+        program.param_field_bound_count == 0u64 || !has_param_field_bounds_for_owner(program, machine_slot) ->
+            EmittedRawRequires {
+                ok: true,
+                first_raw: existing_first_raw,
+                raw_count: existing_raw_count
+            },
+        _ -> {
+            let first_raw: u64 = input.machine_require_span_count;
+            let copied_ok: bool8 = existing_count == 0u64 || copy_existing_raw_requires(input, existing_start, existing_count, 0u64);
+            let emitted_ok: bool8 = copied_ok && emit_param_field_bounds(program, machine_slot, param_start, param_count, arenas, first_raw, input);
+            let total_raw: u64 = input.machine_require_span_count -| first_raw;
+            match emitted_ok && first_raw <= 4294967295u64 && total_raw <= 4294967295u64 {
+                true ->
+                    match total_raw == 0u64 {
+                        true -> EmittedRawRequires { ok: true, first_raw: 0u32, raw_count: 0u32 },
+                        false -> EmittedRawRequires {
+                                ok: true,
+                                first_raw: first_raw as u32,
+                                raw_count: total_raw as u32
+                            }
+                    },
                 false -> invalid
             }
         }

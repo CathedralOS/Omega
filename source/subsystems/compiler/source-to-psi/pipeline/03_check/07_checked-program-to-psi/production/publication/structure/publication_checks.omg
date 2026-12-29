@@ -188,6 +188,19 @@ public machine all_boundaries_discharged_slices(
                     body,
                     native
                 ),
+            index < boundary_machines.length && |boundary_calls|::is_numeric_primitive(boundary_machines[index]) ->
+                walk(
+                    boundary_machines,
+                    candidate_count,
+                    machine_count,
+                    published_native_bindings,
+                    published_native_binding_count,
+                    target,
+                    count,
+                    index + 1,
+                    body,
+                    native
+                ),
             _ -> false
         };
         outcome
