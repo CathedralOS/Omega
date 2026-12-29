@@ -526,7 +526,7 @@ pub fn reference_source_projection_accessible<'types>(
                         {
                             return false;
                         }
-                        _ => {}
+                        Some(_) | None => {}
                     }
                 }
                 let carrier = crate::runtime_structural_field(types.clone(), root, prefix)
@@ -555,10 +555,19 @@ pub fn reference_source_projection_accessible<'types>(
                     {
                         return false;
                     }
-                    _ => {}
+                    Some(
+                        ByteSequenceCarrier::BorrowedView { .. }
+                        | ByteSequenceCarrier::BoundedView { .. }
+                        | ByteSequenceCarrier::BoundedOwned { .. },
+                    )
+                    | None => {}
                 }
             }
-            _ => {}
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::Case(_)
+            | StructuralPathSegment::Field(_)
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. } => {}
         }
     }
     true
@@ -598,7 +607,7 @@ pub fn descriptor_source_projection_accessible<'types>(
             None if path.len() != region_start && requested != StructuralAccess::SharedBorrow => {
                 return false;
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let carrier = crate::runtime_structural_field(types.clone(), root, path)
@@ -619,7 +628,7 @@ pub fn descriptor_source_projection_accessible<'types>(
             None if path.len() != region_start && requested != StructuralAccess::SharedBorrow => {
                 return false;
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     true

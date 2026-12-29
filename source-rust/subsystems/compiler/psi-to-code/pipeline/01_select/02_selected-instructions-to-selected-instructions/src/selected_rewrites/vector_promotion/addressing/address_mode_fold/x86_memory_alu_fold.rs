@@ -158,12 +158,57 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                         }))
                         || protected_structural_obs_insts.contains(load.id.0)
                         || origin_index.has_other(load.id, load.operands[1].virtual_register);
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted post-index load folding recognizes only Load8 and Load64; other kinds are skipped.
                 let (width, byte_offset) = match load.kind {
                     SelectedInstructionKind::Load64 { byte_offset } => (8u8, byte_offset),
                     SelectedInstructionKind::Load8 { byte_offset } => (1u8, byte_offset),
-                    _ => continue,
+                    SelectedInstructionKind::LoadPacked { .. }
+                    | SelectedInstructionKind::StorePacked { .. }
+                    | SelectedInstructionKind::Store { .. }
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::ByteViewAddress
+                    | SelectedInstructionKind::Load8Indexed
+                    | SelectedInstructionKind::Load16Indexed
+                    | SelectedInstructionKind::Load32Indexed
+                    | SelectedInstructionKind::Load64Indexed
+                    | SelectedInstructionKind::LoadIndexed { .. }
+                    | SelectedInstructionKind::StoreIndexed { .. }
+                    | SelectedInstructionKind::CompareMemI64 { .. }
+                    | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                    | SelectedInstructionKind::AddMemI64 { .. }
+                    | SelectedInstructionKind::Load64Pair { .. }
+                    | SelectedInstructionKind::Store64Pair { .. }
+                    | SelectedInstructionKind::Load16 { .. }
+                    | SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::Store64 { .. }
+                    | SelectedInstructionKind::ImageAddress { .. }
+                    | SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        continue;
+                    }
                 };
                 (
                     width,
@@ -248,7 +293,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
             };
 
             let dummy_vreg = VirtualRegisterId(0);
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted constant-index folding recognizer; other instructions are skipped.
             let replacement = match block.instructions[use_idx].kind {
                 SelectedInstructionKind::CompareI64 if width == 8 => {
@@ -429,7 +473,45 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                         None
                     }
                 }
-                _ => None,
+                SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64
+                | SelectedInstructionKind::CompareShiftedI64 { .. }
+                | SelectedInstructionKind::CompareShiftedI32 { .. }
+                | SelectedInstructionKind::TestShiftedI64 { .. }
+                | SelectedInstructionKind::TestShiftedI32 { .. }
+                | SelectedInstructionKind::ConditionalCompareI64 { .. }
+                | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+                | SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::MaterializeBooleanEqual
+                | SelectedInstructionKind::MaterializeBooleanNotEqual
+                | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                | SelectedInstructionKind::MaterializeBooleanI64LessThan
+                | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+                | SelectedInstructionKind::SelectTransformedI64 { .. }
+                | SelectedInstructionKind::SelectI64 { .. }
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => None,
             };
 
             if let Some((new_kind, new_key, new_row, new_vregs, new_vreg_count)) = replacement

@@ -203,7 +203,16 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
             {
                 return None;
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
     origin

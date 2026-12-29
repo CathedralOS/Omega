@@ -223,7 +223,9 @@ fn same_evidence_meaning(
             {
                 return Ok(false);
             }
-            _ => {}
+            EvidenceArgumentSubject::Parameter(_)
+            | EvidenceArgumentSubject::Result { .. }
+            | EvidenceArgumentSubject::Closed { .. } => {}
         }
     }
     Ok(true)

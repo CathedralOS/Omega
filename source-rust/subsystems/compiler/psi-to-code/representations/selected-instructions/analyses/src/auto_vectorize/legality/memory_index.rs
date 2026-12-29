@@ -138,7 +138,7 @@ impl PointerOrigin {
                                     *slot = Self::Unknown;
                                 }
                             }
-                            _ => {}
+                            SelectedCasePayloadTransport::Unused => {}
                         }
                     }
                 }

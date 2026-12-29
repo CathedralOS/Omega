@@ -105,7 +105,16 @@ fn map_parameters<E>(
                 let right = parameter(*right_param)?;
                 return Ok(Level::Maximum(Box::new(left), Box::new(right)));
             }
-            _ => {}
+            (
+                Level::Constant(..)
+                | Level::Parameter(..)
+                | Level::Successor(..)
+                | Level::Maximum(..),
+                Level::Constant(..)
+                | Level::Parameter(..)
+                | Level::Successor(..)
+                | Level::Maximum(..),
+            ) => {}
         },
     }
     enum Work<'a> {
@@ -600,7 +609,10 @@ pub(crate) fn level_leq(mut left: &Level, mut right: &Level) -> bool {
         (Level::Parameter(left_param), Level::Parameter(right_param)) => {
             return left_param == right_param;
         }
-        _ => {}
+        (
+            Level::Constant(..) | Level::Parameter(..) | Level::Successor(..) | Level::Maximum(..),
+            Level::Constant(..) | Level::Parameter(..) | Level::Successor(..) | Level::Maximum(..),
+        ) => {}
     }
     let left = normal_form(left);
     let right = normal_form(right);

@@ -392,7 +392,11 @@ impl OptimizedMachineLayout {
             {
                 return Err(Error::CurrentProgramMismatch);
             }
-            _ => {}
+            Some(
+                X86BranchRelaxationRun::Retained(..)
+                | X86BranchRelaxationRun::ConsumedByElision(..),
+            )
+            | None => {}
         }
         Ok(())
     }

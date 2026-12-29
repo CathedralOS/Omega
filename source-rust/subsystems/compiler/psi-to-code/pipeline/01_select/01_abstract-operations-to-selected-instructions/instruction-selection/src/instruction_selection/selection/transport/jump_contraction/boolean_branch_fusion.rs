@@ -1133,10 +1133,6 @@ pub(super) fn fuse_materialized_boolean_branches(
             BumpImmediateAndBranch(u128, SelectedInstructionKind),
         }
 
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-        )]
         let plan = match mat_kind {
             SelectedInstructionKind::MaterializeBooleanEqual => {
                 RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchZero)
@@ -1163,10 +1159,6 @@ pub(super) fn fuse_materialized_boolean_branches(
                 if has_mem.get(cmp.id.0 as usize).copied().unwrap_or(false) {
                     continue;
                 }
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-                )]
                 match cmp.kind {
                     SelectedInstructionKind::CompareI64
                         if cmp.operands.len() == 2
@@ -1214,10 +1206,70 @@ pub(super) fn fuse_materialized_boolean_branches(
                     {
                         RewritePlan::Branch(SelectedInstructionKind::ConditionalBranchZero)
                     }
-                    _ => continue,
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                        continue;
+                    }
                 }
             }
-            _ => continue,
+            SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareShiftedI64 { .. }
+            | SelectedInstructionKind::CompareShiftedI32 { .. }
+            | SelectedInstructionKind::TestShiftedI64 { .. }
+            | SelectedInstructionKind::TestShiftedI32 { .. }
+            | SelectedInstructionKind::CompareI64Immediate { .. }
+            | SelectedInstructionKind::ConditionalCompareI64 { .. }
+            | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::SelectTransformedI64 { .. }
+            | SelectedInstructionKind::SelectI64 { .. }
+            | selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(system)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(memory)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(call_return)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(shift)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic) => continue,
         };
 
         // Validate merged terminator provenance (including inlined obligations and
@@ -1321,10 +1373,6 @@ pub(super) fn fuse_materialized_boolean_branches(
         // Preserve the original fallthrough target block so we never disturb
         // `encoding-and-layout`'s unique-fallthrough invariant.
         let fused_kind = if fallthrough_is_true {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-            )]
             match new_branch_kind {
                 SelectedInstructionKind::ConditionalBranchZero => {
                     SelectedInstructionKind::ConditionalBranchNonZero
@@ -1344,7 +1392,36 @@ pub(super) fn fuse_materialized_boolean_branches(
                 SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
                     SelectedInstructionKind::ConditionalBranchI64LessThan
                 }
-                _ => unreachable!(),
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::BranchIfNonZeroI64
+                | SelectedInstructionKind::BranchIfZeroI64
+                | SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+                | SelectedInstructionKind::ConditionalBranchU64GreaterThan
+                | SelectedInstructionKind::Jump
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
+                    unreachable!()
+                }
             }
         } else {
             new_branch_kind

@@ -791,7 +791,9 @@ fn scalar_read_endpoint<'a>(
                     {
                         return None;
                     }
-                    _ => {}
+                    ByteSequenceCarrier::BorrowedView { .. }
+                    | ByteSequenceCarrier::BoundedView { .. }
+                    | ByteSequenceCarrier::BoundedOwned { .. } => {}
                 }
                 target = Target::Scalar(ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 8).ok()?,

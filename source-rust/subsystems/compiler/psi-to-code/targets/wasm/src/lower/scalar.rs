@@ -137,7 +137,22 @@ impl IntegerLocal {
             }
             (ValType::I32, ValType::I64) => output_instructions.push(I64ExtendI32U),
             (ValType::I64, ValType::I32) => output_instructions.push(I32WrapI64),
-            _ => {}
+            (
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+            ) => {}
         }
     }
 }

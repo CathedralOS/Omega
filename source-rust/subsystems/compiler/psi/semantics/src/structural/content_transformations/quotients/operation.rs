@@ -215,7 +215,14 @@ pub(crate) fn validate_operation(
             terminal_psi::Terminator::ReturnUnit { .. } => {
                 return Err("quotient result disappeared");
             }
-            _ => {}
+            terminal_psi::Terminator::EliminateEmpty { .. }
+            | terminal_psi::Terminator::InvokeNoNormal { .. }
+            | terminal_psi::Terminator::ExternalCompletion { .. }
+            | terminal_psi::Terminator::Jump { .. }
+            | terminal_psi::Terminator::Conditional { .. }
+            | terminal_psi::Terminator::StructuralCase { .. }
+            | terminal_psi::Terminator::Crash { .. }
+            | terminal_psi::Terminator::PrivilegeExit { .. } => {}
         }
     }
     if returns == 0 {

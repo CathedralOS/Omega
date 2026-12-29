@@ -651,7 +651,7 @@ pub fn open_lease_shape(
         match module.identities.text(row.declaration_identity) {
             Some("toolchain::LeaseAttempt::Leased") if leased.is_none() => leased = Some(row),
             Some("toolchain::LeaseAttempt::Mismatch") if mismatch.is_none() => mismatch = Some(row),
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(leased), Some(mismatch)) = (leased, mismatch) else {
@@ -680,7 +680,7 @@ pub fn open_lease_shape(
             Some("toolchain::LeaseAttempt::Mismatch::permit") if permit_field.is_none() => {
                 permit_field = Some(row);
             }
-            _ => {}
+            Some(_) | None => {}
         }
     }
     let (Some(owner_field), Some(permit_field)) = (owner_field, permit_field) else {

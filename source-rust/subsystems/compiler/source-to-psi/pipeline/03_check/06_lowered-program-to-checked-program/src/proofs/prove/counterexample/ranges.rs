@@ -325,13 +325,13 @@ impl Prover<'_> {
                         (Some(left_term), Some(right_term)) => {
                             (left_term, right_term, false, false)
                         }
-                        _ => continue,
+                        (None, Some(_) | None) | (Some(_), None) => continue,
                     }
                 }
                 Proposition::IntegerMathLessThan(left, right) => {
                     match (scalar_value_in_math(left), scalar_value_in_math(right)) {
                         (Some(left_term), Some(right_term)) => (left_term, right_term, false, true),
-                        _ => continue,
+                        (None, Some(_) | None) | (Some(_), None) => continue,
                     }
                 }
                 Proposition::Truth
@@ -396,7 +396,96 @@ impl Prover<'_> {
                         ensure_touched(&mut intervals, &mut touched, *id, *ty);
                         continue;
                     }
-                    _ => {}
+                    (
+                        ScalarTerm::DeclarationApplication { .. }
+                        | ScalarTerm::Application { .. }
+                        | ScalarTerm::StructuralRead { .. }
+                        | ScalarTerm::IeeeFloatLiteral(..)
+                        | ScalarTerm::Value { .. }
+                        | ScalarTerm::BooleanField { .. }
+                        | ScalarTerm::IntegerField { .. }
+                        | ScalarTerm::IeeeFloatField { .. }
+                        | ScalarTerm::ViewExtent { .. }
+                        | ScalarTerm::Boolean(..)
+                        | ScalarTerm::BooleanNot { .. }
+                        | ScalarTerm::BooleanEqual { .. }
+                        | ScalarTerm::IntegerEqual { .. }
+                        | ScalarTerm::IntegerLessThan { .. }
+                        | ScalarTerm::IntegerLessOrEqual { .. }
+                        | ScalarTerm::IntegerBitwiseAnd { .. }
+                        | ScalarTerm::IntegerBitwiseNot { .. }
+                        | ScalarTerm::IntegerWiden { .. }
+                        | ScalarTerm::IntegerExactCast { .. }
+                        | ScalarTerm::IntegerBitwiseOr { .. }
+                        | ScalarTerm::IntegerBitwiseXor { .. }
+                        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                        | ScalarTerm::WrappingIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerShiftLeft { .. }
+                        | ScalarTerm::ExactIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerAdd { .. }
+                        | ScalarTerm::ExactIntegerSubtract { .. }
+                        | ScalarTerm::ExactIntegerMultiply { .. }
+                        | ScalarTerm::ExactIntegerDivide { .. }
+                        | ScalarTerm::ExactIntegerRemainder { .. }
+                        | ScalarTerm::WrappingIntegerDivide { .. }
+                        | ScalarTerm::WrappingIntegerRemainder { .. }
+                        | ScalarTerm::SaturatingIntegerDivide { .. }
+                        | ScalarTerm::SaturatingIntegerRemainder { .. }
+                        | ScalarTerm::Integer { .. }
+                        | ScalarTerm::WrappingIntegerAdd { .. }
+                        | ScalarTerm::SaturatingIntegerAdd { .. }
+                        | ScalarTerm::WrappingIntegerSubtract { .. }
+                        | ScalarTerm::SaturatingIntegerSubtract { .. }
+                        | ScalarTerm::WrappingIntegerMultiply { .. }
+                        | ScalarTerm::SaturatingIntegerMultiply { .. }
+                        | ScalarTerm::ByteSequencePredicate { .. }
+                        | ScalarTerm::WideInteger { .. }
+                        | ScalarTerm::IeeeFloatBits { .. },
+                        ScalarTerm::DeclarationApplication { .. }
+                        | ScalarTerm::Application { .. }
+                        | ScalarTerm::StructuralRead { .. }
+                        | ScalarTerm::IeeeFloatLiteral(..)
+                        | ScalarTerm::Value { .. }
+                        | ScalarTerm::BooleanField { .. }
+                        | ScalarTerm::IntegerField { .. }
+                        | ScalarTerm::IeeeFloatField { .. }
+                        | ScalarTerm::ViewExtent { .. }
+                        | ScalarTerm::Boolean(..)
+                        | ScalarTerm::BooleanNot { .. }
+                        | ScalarTerm::BooleanEqual { .. }
+                        | ScalarTerm::IntegerEqual { .. }
+                        | ScalarTerm::IntegerLessThan { .. }
+                        | ScalarTerm::IntegerLessOrEqual { .. }
+                        | ScalarTerm::IntegerBitwiseAnd { .. }
+                        | ScalarTerm::IntegerBitwiseNot { .. }
+                        | ScalarTerm::IntegerWiden { .. }
+                        | ScalarTerm::IntegerExactCast { .. }
+                        | ScalarTerm::IntegerBitwiseOr { .. }
+                        | ScalarTerm::IntegerBitwiseXor { .. }
+                        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+                        | ScalarTerm::WrappingIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerShiftLeft { .. }
+                        | ScalarTerm::ExactIntegerShiftRight { .. }
+                        | ScalarTerm::ExactIntegerAdd { .. }
+                        | ScalarTerm::ExactIntegerSubtract { .. }
+                        | ScalarTerm::ExactIntegerMultiply { .. }
+                        | ScalarTerm::ExactIntegerDivide { .. }
+                        | ScalarTerm::ExactIntegerRemainder { .. }
+                        | ScalarTerm::WrappingIntegerDivide { .. }
+                        | ScalarTerm::WrappingIntegerRemainder { .. }
+                        | ScalarTerm::SaturatingIntegerDivide { .. }
+                        | ScalarTerm::SaturatingIntegerRemainder { .. }
+                        | ScalarTerm::Integer { .. }
+                        | ScalarTerm::WrappingIntegerAdd { .. }
+                        | ScalarTerm::SaturatingIntegerAdd { .. }
+                        | ScalarTerm::WrappingIntegerSubtract { .. }
+                        | ScalarTerm::SaturatingIntegerSubtract { .. }
+                        | ScalarTerm::WrappingIntegerMultiply { .. }
+                        | ScalarTerm::SaturatingIntegerMultiply { .. }
+                        | ScalarTerm::ByteSequencePredicate { .. }
+                        | ScalarTerm::WideInteger { .. }
+                        | ScalarTerm::IeeeFloatBits { .. },
+                    ) => {}
                 }
             }
             for (subject, literal) in [(left, right), (right, left)] {

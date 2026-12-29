@@ -145,7 +145,7 @@ impl CaseSet {
             {
                 return self.clone();
             }
-            _ => {}
+            (Self::Many(..), Self::Many(..)) => {}
         }
         let left = self.as_slice();
         let right = other.as_slice();

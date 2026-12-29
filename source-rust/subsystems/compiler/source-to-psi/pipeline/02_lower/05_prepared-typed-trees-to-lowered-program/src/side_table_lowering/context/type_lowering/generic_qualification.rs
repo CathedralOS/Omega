@@ -1087,7 +1087,30 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
             }
-            _ => {}
+            (
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(..)
+                | StorageShape::Record(..)
+                | StorageShape::Sum(..)
+                | StorageShape::ByteSequence(..)
+                | StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::FixedArray { .. }
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. },
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(..)
+                | StorageShape::Record(..)
+                | StorageShape::Sum(..)
+                | StorageShape::ByteSequence(..)
+                | StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::FixedArray { .. }
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. },
+            ) => {}
         }
         let mut visited_inner_records: Vec<(StructuralTypeId, StructuralTypeId)> = Vec::new();
         while let Some(pair @ (old_record_id, new_record_id)) = pending_inner_records.pop() {
@@ -1144,7 +1167,30 @@ impl<'a> SideTableContext<'a> {
                         }
                     }
                 }
-                _ => {}
+                (
+                    StorageShape::Opaque
+                    | StorageShape::BorrowingOpaque { .. }
+                    | StorageShape::TypeParameter(..)
+                    | StorageShape::Record(..)
+                    | StorageShape::Sum(..)
+                    | StorageShape::ByteSequence(..)
+                    | StorageShape::Reference { .. }
+                    | StorageShape::ElementView { .. }
+                    | StorageShape::FixedArray { .. }
+                    | StorageShape::AtomicCell(..)
+                    | StorageShape::PrimitiveScalar { .. },
+                    StorageShape::Opaque
+                    | StorageShape::BorrowingOpaque { .. }
+                    | StorageShape::TypeParameter(..)
+                    | StorageShape::Record(..)
+                    | StorageShape::Sum(..)
+                    | StorageShape::ByteSequence(..)
+                    | StorageShape::Reference { .. }
+                    | StorageShape::ElementView { .. }
+                    | StorageShape::FixedArray { .. }
+                    | StorageShape::AtomicCell(..)
+                    | StorageShape::PrimitiveScalar { .. },
+                ) => {}
             }
         }
         let mut requires = base.requires.to_vec();
@@ -1352,7 +1398,7 @@ impl<'a> SideTableContext<'a> {
                                 field_refs.push(field.type_reference);
                             }
                         }
-                        _ => {}
+                        syntax_trees::item::DataMember::Retired { .. } => {}
                     }
                 }
             }

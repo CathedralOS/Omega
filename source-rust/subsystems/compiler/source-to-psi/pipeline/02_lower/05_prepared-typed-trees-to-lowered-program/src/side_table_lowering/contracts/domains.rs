@@ -249,7 +249,9 @@ fn bind_value_parameters_to_record_fields(
                 root: root_place,
                 path,
             },
-            _ => continue,
+            ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                continue;
+            }
         };
         scope.const_bindings.push((
             Arc::from(parameter.name.as_str(context.syntax)),
@@ -811,7 +813,26 @@ pub(crate) fn lower_open_generic_layout_requires(
                 let cast = context.syntax.expressions.cast(*cast_handle);
                 bind_open_layout_queries(context, cast.value, u64_scalar, layout_slots, out);
             }
-            _ => {}
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
 
@@ -1107,7 +1128,15 @@ pub(super) fn lower_data_field_domain_constraints(
                 });
             }
         }
-        _ => {}
+        StorageShape::Opaque
+        | StorageShape::BorrowingOpaque { .. }
+        | StorageShape::TypeParameter(_)
+        | StorageShape::ByteSequence(_)
+        | StorageShape::Reference { .. }
+        | StorageShape::ElementView { .. }
+        | StorageShape::FixedArray { .. }
+        | StorageShape::AtomicCell(..)
+        | StorageShape::PrimitiveScalar { .. } => {}
     }
     Ok(())
 }
@@ -1417,7 +1446,7 @@ pub(super) fn expand_type_ref_domain_constraints(
             ValueType::Record(child_record_id, _, _) => {
                 scope.with_self_structural(root_place, path.to_vec(), child_record_id)
             }
-            _ => continue,
+            ValueType::Rigid(_) => continue,
         };
         let constraint = &context.syntax.type_references.constraints(*constraints)[ordinal];
         if expand_alias_predicates(
@@ -2208,7 +2237,16 @@ pub(super) fn bind_domain_constraint_arguments(
                             ));
                         }
                     }
-                    _ => {}
+                    syntax_trees::types::TypeReferenceNode::Reference { .. }
+                    | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+                    | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+                    | syntax_trees::types::TypeReferenceNode::Slice { .. }
+                    | syntax_trees::types::TypeReferenceNode::Generic { .. }
+                    | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                    | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+                    | syntax_trees::types::TypeReferenceNode::Callable { .. }
+                    | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+                    | syntax_trees::types::TypeReferenceNode::Unit => {}
                 }
             }
             syntax_trees::item::TypeParameterKind::Type => {
@@ -2238,7 +2276,12 @@ pub(super) fn bind_domain_constraint_arguments(
                         .push((param_symbol, arg_ty));
                 }
             }
-            _ => {}
+            syntax_trees::item::TypeParameterKind::Implementation
+            | syntax_trees::item::TypeParameterKind::Value { .. }
+            | syntax_trees::item::TypeParameterKind::Proof { .. }
+            | syntax_trees::item::TypeParameterKind::Machine { .. }
+            | syntax_trees::item::TypeParameterKind::Proposition { .. }
+            | syntax_trees::item::TypeParameterKind::SomeType => {}
         }
     }
 }

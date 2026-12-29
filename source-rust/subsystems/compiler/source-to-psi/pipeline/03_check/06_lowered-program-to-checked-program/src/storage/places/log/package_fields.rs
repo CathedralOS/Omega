@@ -31,7 +31,13 @@ impl Storage<'_> {
                 (TerminalPackageEvent::Project { field, .. }, []) if matches!(source.segments.last(), Some(Segment::Field(id)) if id == field) => {
                     *field
                 }
-                _ => continue,
+                (
+                    TerminalPackageEvent::Construct { .. }
+                    | TerminalPackageEvent::Project { .. }
+                    | TerminalPackageEvent::Invoke { .. }
+                    | TerminalPackageEvent::Store { .. },
+                    _,
+                ) => continue,
             };
             let (Shape::Typed(to), Shape::Typed(from)) = (
                 self.shape(destination, concerns)?,

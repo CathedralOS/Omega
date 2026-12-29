@@ -433,7 +433,16 @@ impl<'a> FnLowerCtx<'a> {
             (ValType::I32, true) => {
                 output_instructions.push(Instruction::I64ExtendI32U);
             }
-            _ => {}
+            (
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+                _,
+            ) => {}
         }
     }
 
@@ -456,7 +465,16 @@ impl<'a> FnLowerCtx<'a> {
             (ValType::I32, true) => {
                 output_instructions.push(Instruction::I64ExtendI32U);
             }
-            _ => {}
+            (
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+                _,
+            ) => {}
         }
     }
 
@@ -483,7 +501,22 @@ impl<'a> FnLowerCtx<'a> {
             (ValType::I64, ValType::I32) => {
                 crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, output_instructions);
             }
-            _ => {}
+            (
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+                ValType::I32
+                | ValType::I64
+                | ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef,
+            ) => {}
         }
     }
 
@@ -516,7 +549,22 @@ impl<'a> FnLowerCtx<'a> {
                         output_instructions,
                     );
                 }
-                _ => {}
+                (
+                    ValType::I32
+                    | ValType::I64
+                    | ValType::F32
+                    | ValType::F64
+                    | ValType::V128
+                    | ValType::FuncRef
+                    | ValType::ExternRef,
+                    ValType::I32
+                    | ValType::I64
+                    | ValType::F32
+                    | ValType::F64
+                    | ValType::V128
+                    | ValType::FuncRef
+                    | ValType::ExternRef,
+                ) => {}
             }
             output_instructions.push(Instruction::LocalSet(cast_loc));
             return cast_loc;

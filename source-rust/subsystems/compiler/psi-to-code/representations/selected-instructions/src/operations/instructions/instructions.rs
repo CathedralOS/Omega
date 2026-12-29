@@ -1676,6 +1676,598 @@ fn register_semantic_kind(operation: crate::RegisterOperation) -> MachineSemanti
     }
 }
 
+/// Closed instruction families for passes that handle only part of the ISA.
+/// Each list is explicit so extending the enum breaks incomplete matches.
+#[macro_export]
+macro_rules! selected_instruction_family {
+    (packed_memory) => {
+        $crate::SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+            | $crate::SelectedInstructionKind::PackedLoad128 { .. }
+            | $crate::SelectedInstructionKind::PackedStore128 { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Streaming { .. }
+            | $crate::SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | $crate::SelectedInstructionKind::PackedStore64 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+            | $crate::SelectedInstructionKind::PackedStore32 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | $crate::SelectedInstructionKind::PackedLoad32ScaledIndexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore32Indexed
+            | $crate::SelectedInstructionKind::PackedLoad64ZeroExtendIndexed { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedLoad256Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore256Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore64Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128Pair { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Pair { .. }
+            | $crate::SelectedInstructionKind::PackedLoadInteger512 { .. }
+            | $crate::SelectedInstructionKind::PackedStoreInteger512 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad512 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad256 { .. }
+            | $crate::SelectedInstructionKind::PackedStore512 { .. }
+            | $crate::SelectedInstructionKind::PackedStore256 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad256Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad512Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore256Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore512Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128FramePair { .. }
+            | $crate::SelectedInstructionKind::PackedStore128FramePair { .. }
+    };
+    (packed_float) => {
+        $crate::SelectedInstructionKind::PackedAddF32x16
+            | $crate::SelectedInstructionKind::PackedMulF32x16
+            | $crate::SelectedInstructionKind::PackedFmaF32x16
+            | $crate::SelectedInstructionKind::PackedAddF32x4Reg
+            | $crate::SelectedInstructionKind::PackedSubF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulF32x4Reg
+            | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
+            | $crate::SelectedInstructionKind::PackedFmaF64x2Reg
+            | $crate::SelectedInstructionKind::PackedDivF32x4Reg
+            | $crate::SelectedInstructionKind::PackedAddF64x2Reg
+            | $crate::SelectedInstructionKind::PackedSubF64x2Reg
+            | $crate::SelectedInstructionKind::PackedMulF64x2Reg
+            | $crate::SelectedInstructionKind::PackedDivF64x2Reg
+            | $crate::SelectedInstructionKind::PackedMinF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMinF64x2Reg
+            | $crate::SelectedInstructionKind::PackedMaxF64x2Reg
+            | $crate::SelectedInstructionKind::PackedNegF32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitSelectF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpLeF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqF64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpLtF64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpLeF64x2Reg
+            | $crate::SelectedInstructionKind::PackedSqrtF32x4Reg
+            | $crate::SelectedInstructionKind::PackedSqrtF64x2Reg
+            | $crate::SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
+            | $crate::SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
+            | $crate::SelectedInstructionKind::PackedSplatF32x8Reg
+            | $crate::SelectedInstructionKind::PackedAddF32x8Reg
+            | $crate::SelectedInstructionKind::PackedSubF32x8Reg
+            | $crate::SelectedInstructionKind::PackedMulF32x8Reg
+            | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
+            | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
+            | $crate::SelectedInstructionKind::PackedMinF32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpF32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedAbsF32x4Reg
+            | $crate::SelectedInstructionKind::PackedAbsF64x2Reg
+            | $crate::SelectedInstructionKind::PackedNegF64x2Reg
+    };
+    (packed_integer_arithmetic) => {
+        $crate::SelectedInstructionKind::PackedCmpEqU8x16
+            | $crate::SelectedInstructionKind::PackedAddI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSubI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAddU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMinI16x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAddU32x4Reg
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulI32x4Reg
+            | $crate::SelectedInstructionKind::PackedSubI32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqU8x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI8x16Reg
+            | $crate::SelectedInstructionKind::PackedSubU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMinU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxU8x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqU32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulHighI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg
+            | $crate::SelectedInstructionKind::PackedAddU64x2Reg
+            | $crate::SelectedInstructionKind::PackedSubU64x2Reg
+            | $crate::SelectedInstructionKind::PackedMaxI16x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI8x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxI8x16Reg
+            | $crate::SelectedInstructionKind::PackedMinU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMinU32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxU32x4Reg
+            | $crate::SelectedInstructionKind::PackedAvgU8x16Reg
+            | $crate::SelectedInstructionKind::PackedAvgU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulHighU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqU64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
+            | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAbsI8x16Reg
+            | $crate::SelectedInstructionKind::PackedAbsI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulSubI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulAddI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulSubI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAddI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSubI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedAddI32x8Reg
+            | $crate::SelectedInstructionKind::PackedSubI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMulI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAddU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSubU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAddI64x4Reg
+            | $crate::SelectedInstructionKind::PackedSubI64x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqI64x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI64x4Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI8x32Reg
+            | $crate::SelectedInstructionKind::PackedMinI8x32Reg
+            | $crate::SelectedInstructionKind::PackedMaxI8x32Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI8x32Reg
+            | $crate::SelectedInstructionKind::PackedMinU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMaxU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMulI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg
+            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpGeU16x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtU16x8Reg
+            | $crate::SelectedInstructionKind::PackedSubHalvingU16x8Reg
+            | $crate::SelectedInstructionKind::PackedAbsI8x32Reg
+            | $crate::SelectedInstructionKind::PackedAbsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAbsI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinU16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxU16x16Reg
+            | $crate::SelectedInstructionKind::PackedMinU32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxU32x8Reg
+    };
+    (packed_shifts) => {
+        $crate::SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedVexShiftLeftU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedVexShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftLeftBytesU8x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedSraI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSllI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSrlI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSrlI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
+            | $crate::SelectedInstructionKind::PackedShiftLanesI16x8Reg
+            | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
+            | $crate::SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
+            | $crate::SelectedInstructionKind::PackedVexShiftLeftUniformI16x8Reg
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
+    };
+    (packed_width_changes) => {
+        $crate::SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
+            | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedPackI32x8ToI16x16Reg
+            | $crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
+            | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighWordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowDoublewordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighDoublewordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowQuadwordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
+            | $crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg
+            | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighU8x16ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU8x16ToU16x8Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg
+            | $crate::SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg
+    };
+    (packed_permutation) => {
+        $crate::SelectedInstructionKind::PackedInsertHigh256Of512Reg
+            | $crate::SelectedInstructionKind::PackedExtract256Of512Reg { .. }
+            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave3U8x16
+            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x16
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x8
+            | $crate::SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedTableLookup2U8x16Reg
+            | $crate::SelectedInstructionKind::PackedTblU8x16Reg
+            | $crate::SelectedInstructionKind::PackedTblU8x16RawReg
+            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShuffleU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedPermuteVarI32x8Reg
+            | $crate::SelectedInstructionKind::PackedShuffleBytesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | $crate::SelectedInstructionKind::PackedInsertHigh128Of256Reg
+            | $crate::SelectedInstructionKind::PackedExtractLow128Of256Reg
+            | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
+            | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
+            | $crate::SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+            | $crate::SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+            | $crate::SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+            | $crate::SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+    };
+    (packed_bitwise) => {
+        $crate::SelectedInstructionKind::Vpternlogd128 { .. }
+            | $crate::SelectedInstructionKind::Vpternlogd256 { .. }
+            | $crate::SelectedInstructionKind::Vpternlogd512 { .. }
+            | $crate::SelectedInstructionKind::PackedBitAndI16x8Reg
+            | $crate::SelectedInstructionKind::PackedBitAndNotI16x8Reg
+            | $crate::SelectedInstructionKind::PackedBitXorU64x2Reg
+            | $crate::SelectedInstructionKind::PackedClmulStepU64x2Reg
+            | $crate::SelectedInstructionKind::PackedClmulXorU64x2Reg
+            | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
+            | $crate::SelectedInstructionKind::PackedBitOrU8x16Reg
+            | $crate::SelectedInstructionKind::PackedBitAndU8x16Reg
+            | $crate::SelectedInstructionKind::PackedBitAndU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitAndNotU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitXorU32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitOrU32x4Reg
+            | $crate::SelectedInstructionKind::PackedAndNotU8x32Reg
+            | $crate::SelectedInstructionKind::PackedXorU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAndU8x32Reg
+            | $crate::SelectedInstructionKind::PackedOrU8x32Reg
+    };
+    (packed_register) => {
+        $crate::SelectedInstructionKind::PackedAesEncryptRound
+            | $crate::SelectedInstructionKind::PackedAesEncryptLastRound
+            | $crate::SelectedInstructionKind::PackedAesDecryptRound
+            | $crate::SelectedInstructionKind::PackedAesDecryptLastRound
+            | $crate::SelectedInstructionKind::PackedSha256Message1
+            | $crate::SelectedInstructionKind::PackedSha256Message2
+            | $crate::SelectedInstructionKind::PackedIntegerBinary512 { .. }
+            | $crate::SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastGpr512 { .. }
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+            | $crate::SelectedInstructionKind::PackedSha256Rounds2
+            | $crate::SelectedInstructionKind::PackedMovemaskU8x16
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4
+            | $crate::SelectedInstructionKind::PackedMaterializeZero
+            | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
+            | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
+            | $crate::SelectedInstructionKind::PackedToGpr64
+            | $crate::SelectedInstructionKind::PackedHighToGpr64
+            | $crate::SelectedInstructionKind::PackedLaneToGpr { .. }
+            | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU64x2Reg
+            | $crate::SelectedInstructionKind::Float64ToVector128
+            | $crate::SelectedInstructionKind::Vector128ToFloat64
+            | $crate::SelectedInstructionKind::PackedFromGpr64Pair
+            | $crate::SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
+            | $crate::SelectedInstructionKind::PackedDifferenceReg { .. }
+            | $crate::SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
+            | $crate::SelectedInstructionKind::PackedCopy128Reg
+            | $crate::SelectedInstructionKind::VZeroUpper
+            | $crate::SelectedInstructionKind::PackedMaterializeZero256
+            | $crate::SelectedInstructionKind::PackedMaterializeZero512
+            | $crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
+            | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
+            | $crate::SelectedInstructionKind::PackedCopy512Reg
+            | $crate::SelectedInstructionKind::PackedCopy256Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
+            | $crate::SelectedInstructionKind::PackedEqualU8x32Reg
+            | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
+            | $crate::SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x16ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSseMaterializeZero
+            | $crate::SelectedInstructionKind::PackedSadU8x32Reg
+            | $crate::SelectedInstructionKind::PackedReduceIntReg { .. }
+            | $crate::SelectedInstructionKind::PackedReduceFloatReg { .. }
+    };
+    (scalar_float) => {
+        $crate::SelectedInstructionKind::NearestIeeeFloatArithmetic { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatBinaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatUnaryReg { .. }
+            | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
+            | $crate::SelectedInstructionKind::CopyFloat64
+            | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+            | $crate::SelectedInstructionKind::FloatResultPolicy { .. }
+            | $crate::SelectedInstructionKind::MaterializeScalarFloatImmediate { .. }
+            | $crate::SelectedInstructionKind::Float32ToBits
+            | $crate::SelectedInstructionKind::Float64ToBits
+            | $crate::SelectedInstructionKind::BitsToFloat32
+            | $crate::SelectedInstructionKind::BitsToFloat64
+            | $crate::SelectedInstructionKind::SaveFloatingControl { .. }
+            | $crate::SelectedInstructionKind::RestoreFloatingControl { .. }
+    };
+    (system) => {
+        $crate::SelectedInstructionKind::RegisterAccess { .. }
+            | $crate::SelectedInstructionKind::InstalledInterruptCpuCheck { .. }
+            | $crate::SelectedInstructionKind::InstalledInterruptTaskCommit { .. }
+            | $crate::SelectedInstructionKind::InstalledInterruptTablePublication { .. }
+            | $crate::SelectedInstructionKind::PortWrite { .. }
+            | $crate::SelectedInstructionKind::AccessorScalarAccess { .. }
+            | $crate::SelectedInstructionKind::AtomicFence
+            | $crate::SelectedInstructionKind::AtomicAccess { .. }
+            | $crate::SelectedInstructionKind::Crash
+            | $crate::SelectedInstructionKind::PrivilegedCrash
+    };
+    (byte_sequence) => {
+        $crate::SelectedInstructionKind::CopyBytes
+            | $crate::SelectedInstructionKind::VectorCopyBytes
+            | $crate::SelectedInstructionKind::StreamingCopy
+            | $crate::SelectedInstructionKind::ZeroBytes
+            | $crate::SelectedInstructionKind::VectorZeroBytes
+            | $crate::SelectedInstructionKind::LoadEncodedScalar
+            | $crate::SelectedInstructionKind::StoreEncodedScalar
+            | $crate::SelectedInstructionKind::ScanByteSequence { .. }
+            | $crate::SelectedInstructionKind::CompareByteSequences
+    };
+    (frame_access) => {
+        $crate::SelectedInstructionKind::Load8Frame { .. }
+            | $crate::SelectedInstructionKind::Load16Frame { .. }
+            | $crate::SelectedInstructionKind::Load32Frame { .. }
+            | $crate::SelectedInstructionKind::Load64Frame { .. }
+            | $crate::SelectedInstructionKind::Store8Frame { .. }
+            | $crate::SelectedInstructionKind::Store16Frame { .. }
+            | $crate::SelectedInstructionKind::Store32Frame { .. }
+            | $crate::SelectedInstructionKind::LoadFloat64Frame { .. }
+            | $crate::SelectedInstructionKind::StoreFloat64Frame { .. }
+            | $crate::SelectedInstructionKind::FrameAddress { .. }
+    };
+    (memory) => {
+        $crate::SelectedInstructionKind::LoadPacked { .. }
+            | $crate::SelectedInstructionKind::StorePacked { .. }
+            | $crate::SelectedInstructionKind::Store { .. }
+            | $crate::SelectedInstructionKind::AddressOffset { .. }
+            | $crate::SelectedInstructionKind::ByteViewAddress
+            | $crate::SelectedInstructionKind::Load8Indexed
+            | $crate::SelectedInstructionKind::Load16Indexed
+            | $crate::SelectedInstructionKind::Load32Indexed
+            | $crate::SelectedInstructionKind::Load64Indexed
+            | $crate::SelectedInstructionKind::LoadIndexed { .. }
+            | $crate::SelectedInstructionKind::StoreIndexed { .. }
+            | $crate::SelectedInstructionKind::CompareMemI64 { .. }
+            | $crate::SelectedInstructionKind::CompareMemI64Immediate { .. }
+            | $crate::SelectedInstructionKind::AddMemI64 { .. }
+            | $crate::SelectedInstructionKind::Load64 { .. }
+            | $crate::SelectedInstructionKind::Load64Pair { .. }
+            | $crate::SelectedInstructionKind::Store64Pair { .. }
+            | $crate::SelectedInstructionKind::Load8 { .. }
+            | $crate::SelectedInstructionKind::Load16 { .. }
+            | $crate::SelectedInstructionKind::Load32 { .. }
+            | $crate::SelectedInstructionKind::Store64 { .. }
+            | $crate::SelectedInstructionKind::ImageAddress { .. }
+    };
+    (branch) => {
+        $crate::SelectedInstructionKind::ConditionalBranchNonZero
+            | $crate::SelectedInstructionKind::ConditionalBranchZero
+            | $crate::SelectedInstructionKind::BranchIfNonZeroI64
+            | $crate::SelectedInstructionKind::BranchIfZeroI64
+            | $crate::SelectedInstructionKind::ConditionalBranchU64LessThan
+            | $crate::SelectedInstructionKind::ConditionalBranchI64LessThan
+            | $crate::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchU64LessOrEqual
+            | $crate::SelectedInstructionKind::ConditionalBranchU64GreaterThan
+            | $crate::SelectedInstructionKind::Jump
+    };
+    (call_return) => {
+        $crate::SelectedInstructionKind::InvokeNoNormal { .. }
+            | $crate::SelectedInstructionKind::TailCall { .. }
+            | $crate::SelectedInstructionKind::HostedExitProcessI32
+            | $crate::SelectedInstructionKind::HostedWriteByteI32 { .. }
+            | $crate::SelectedInstructionKind::CallUnit { .. }
+            | $crate::SelectedInstructionKind::ReturnScalar
+            | $crate::SelectedInstructionKind::ReturnAggregate { .. }
+            | $crate::SelectedInstructionKind::ReturnUnit
+            | $crate::SelectedInstructionKind::CallScalar { .. }
+            | $crate::SelectedInstructionKind::NormalizedForeignCall { .. }
+            | $crate::SelectedInstructionKind::CallAggregate { .. }
+    };
+    (comparison) => {
+        $crate::SelectedInstructionKind::CompareI64Zero
+            | $crate::SelectedInstructionKind::CompareI64
+            | $crate::SelectedInstructionKind::CompareShiftedI64 { .. }
+            | $crate::SelectedInstructionKind::CompareShiftedI32 { .. }
+            | $crate::SelectedInstructionKind::TestShiftedI64 { .. }
+            | $crate::SelectedInstructionKind::TestShiftedI32 { .. }
+            | $crate::SelectedInstructionKind::CompareI64Immediate { .. }
+            | $crate::SelectedInstructionKind::ConditionalCompareI64 { .. }
+            | $crate::SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+            | $crate::SelectedInstructionKind::MaterializeBooleanEqual
+            | $crate::SelectedInstructionKind::MaterializeBooleanNotEqual
+            | $crate::SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | $crate::SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | $crate::SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | $crate::SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+            | $crate::SelectedInstructionKind::SelectTransformedI64 { .. }
+            | $crate::SelectedInstructionKind::SelectI64 { .. }
+    };
+    (bit_count) => {
+        $crate::SelectedInstructionKind::LzcntU64
+            | $crate::SelectedInstructionKind::LzcntU32
+            | $crate::SelectedInstructionKind::LeadingZerosNonZeroU64
+            | $crate::SelectedInstructionKind::LeadingZerosNonZeroU32
+            | $crate::SelectedInstructionKind::TrailingZerosNonZeroU64
+            | $crate::SelectedInstructionKind::TrailingZerosNonZeroU32
+            | $crate::SelectedInstructionKind::Bmi1TrailingZerosU64
+            | $crate::SelectedInstructionKind::Bmi1TrailingZerosU32
+            | $crate::SelectedInstructionKind::TrailingZerosU64
+            | $crate::SelectedInstructionKind::TrailingZerosU32
+            | $crate::SelectedInstructionKind::LeadingZerosU64
+            | $crate::SelectedInstructionKind::LeadingZerosU32
+            | $crate::SelectedInstructionKind::SwapBytesU64
+            | $crate::SelectedInstructionKind::SwapBytesU32
+            | $crate::SelectedInstructionKind::CountOnesU64
+            | $crate::SelectedInstructionKind::CountOnesU32
+            | $crate::SelectedInstructionKind::Sse42CountOnesU64
+            | $crate::SelectedInstructionKind::Sse42CountOnesU32
+    };
+    (shift) => {
+        $crate::SelectedInstructionKind::AddShiftedLeftI64 { .. }
+            | $crate::SelectedInstructionKind::ShiftedAluI64 { .. }
+            | $crate::SelectedInstructionKind::ShiftedAluI32 { .. }
+            | $crate::SelectedInstructionKind::WrappingShiftLeftI64
+            | $crate::SelectedInstructionKind::WrappingShiftRightI64
+            | $crate::SelectedInstructionKind::WrappingShiftRightU64
+            | $crate::SelectedInstructionKind::Bmi2WrappingShiftI64 { .. }
+            | $crate::SelectedInstructionKind::Bmi2ExactShiftI64 { .. }
+            | $crate::SelectedInstructionKind::ExactShiftLeftI64 { .. }
+            | $crate::SelectedInstructionKind::ExactShiftRightI64 { .. }
+            | $crate::SelectedInstructionKind::ExactShiftRightU64 { .. }
+            | $crate::SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            | $crate::SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | $crate::SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | $crate::SelectedInstructionKind::RotateRightI64Immediate { .. }
+            | $crate::SelectedInstructionKind::RotateRightI32Immediate { .. }
+            | $crate::SelectedInstructionKind::ExtractBitsU64 { .. }
+    };
+    (extension) => {
+        $crate::SelectedInstructionKind::ZeroExtendU8
+            | $crate::SelectedInstructionKind::ZeroExtendU32
+            | $crate::SelectedInstructionKind::ZeroExtendU16
+            | $crate::SelectedInstructionKind::ExtendIntegerWord(..)
+            | $crate::SelectedInstructionKind::SignExtendI8
+            | $crate::SelectedInstructionKind::SignExtendI16
+            | $crate::SelectedInstructionKind::SignExtendI32
+    };
+    (bitwise) => {
+        $crate::SelectedInstructionKind::Bmi1AndnI64
+            | $crate::SelectedInstructionKind::Bmi1BlsrI64
+            | $crate::SelectedInstructionKind::Bmi2BzhiU64
+            | $crate::SelectedInstructionKind::BitwiseAndI64
+            | $crate::SelectedInstructionKind::BitwiseOrI64
+            | $crate::SelectedInstructionKind::BitwiseXorI64
+            | $crate::SelectedInstructionKind::BitwiseNotI64
+            | $crate::SelectedInstructionKind::BitwiseAndI64Mask { .. }
+            | $crate::SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+            | $crate::SelectedInstructionKind::BitwiseOrI64Immediate { .. }
+            | $crate::SelectedInstructionKind::BitwiseXorI64Immediate { .. }
+    };
+    (division) => {
+        $crate::SelectedInstructionKind::ExactDivideU64 { .. }
+            | $crate::SelectedInstructionKind::ExactRemainderU64 { .. }
+            | $crate::SelectedInstructionKind::WrappingRemainderI64 { .. }
+            | $crate::SelectedInstructionKind::WrappingDivideI64 { .. }
+            | $crate::SelectedInstructionKind::ExactDivideI64 { .. }
+            | $crate::SelectedInstructionKind::ExactRemainderI64 { .. }
+            | $crate::SelectedInstructionKind::SaturatingDivide { .. }
+            | $crate::SelectedInstructionKind::SaturatingRemainder { .. }
+    };
+    (integer_arithmetic) => {
+        $crate::SelectedInstructionKind::MultiplyAddI64
+            | $crate::SelectedInstructionKind::MultiplyHighU64
+            | $crate::SelectedInstructionKind::MultiplyHighI64
+            | $crate::SelectedInstructionKind::SaturatingAdd { .. }
+            | $crate::SelectedInstructionKind::SaturatingSubtract { .. }
+            | $crate::SelectedInstructionKind::SaturatingMultiply { .. }
+            | $crate::SelectedInstructionKind::TrappingInteger { .. }
+            | $crate::SelectedInstructionKind::WrappingAddI64
+            | $crate::SelectedInstructionKind::WrappingSubtractI64
+            | $crate::SelectedInstructionKind::WrappingMultiplyI64
+            | $crate::SelectedInstructionKind::ExactAddI64 { .. }
+            | $crate::SelectedInstructionKind::ExactSubtractI64 { .. }
+            | $crate::SelectedInstructionKind::ExactMultiplyI64 { .. }
+            | $crate::SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | $crate::SelectedInstructionKind::ExactMultiplyI64Immediate { .. }
+            | $crate::SelectedInstructionKind::WrappingMultiplyI64Immediate { .. }
+            | $crate::SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+            | $crate::SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+            | $crate::SelectedInstructionKind::WrappingAddI64Immediate { .. }
+    };
+}
+
 #[macro_export]
 macro_rules! exact_shift_i64_pair_pattern {
     () => {

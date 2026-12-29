@@ -451,7 +451,9 @@ pub(super) fn append_abstract_trait_law(
                     match contract.kind {
                         CapabilityContractKind::Requires => signature_premises.push(eq),
                         CapabilityContractKind::Ensures => signature_goals.push(eq),
-                        _ => {}
+                        CapabilityContractKind::EnsuresForResultCase { .. }
+                        | CapabilityContractKind::Crashes { .. }
+                        | CapabilityContractKind::CallbackDelegation { .. } => {}
                     }
                 }
                 if !supported {
@@ -545,7 +547,9 @@ pub(super) fn append_abstract_trait_law(
         match kind {
             CapabilityContractKind::Requires => premises.push(eq),
             CapabilityContractKind::Ensures => conclusions.push((eq, expr_h)),
-            _ => {}
+            CapabilityContractKind::EnsuresForResultCase { .. }
+            | CapabilityContractKind::Crashes { .. }
+            | CapabilityContractKind::CallbackDelegation { .. } => {}
         }
     }
 

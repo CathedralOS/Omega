@@ -965,7 +965,18 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
                     StructuralTypeShape::ElementView { element, .. } => {
                         return plain_owned_shape(types.clone(), *element);
                     }
-                    _ => {}
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::FixedArray { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => {}
                 }
             }
             plain_owned_shape(types.clone(), selected.id)

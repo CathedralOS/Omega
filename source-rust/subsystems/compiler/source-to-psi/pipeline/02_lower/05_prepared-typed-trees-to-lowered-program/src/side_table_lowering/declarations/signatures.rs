@@ -1057,7 +1057,7 @@ pub(in crate::side_table_lowering) fn is_directly_recursive_proof_data(
                     }
                 }
             }
-            _ => {}
+            syntax_trees::item::DataMember::Retired { .. } => {}
         }
     }
     false
@@ -1127,7 +1127,7 @@ pub(in super::super) fn data_references_any_symbol(
                     }
                 }
             }
-            _ => {}
+            syntax_trees::item::DataMember::Retired { .. } => {}
         }
     }
     false

@@ -1457,7 +1457,106 @@ fn run_flow(
                     };
                     state.close_loans(&place)?;
                 }
-                _ => {}
+                O::CpuSupports { .. }
+                | O::ActivateTaskRegister { .. }
+                | O::PackedIntegerUnary { .. }
+                | O::PackedIntegerBinary { .. }
+                | O::PackedIntegerTernary { .. }
+                | O::PackedFloatUnary { .. }
+                | O::PackedFloatBinary { .. }
+                | O::PackedFloatTernary { .. }
+                | O::ReadTaskRegister { .. }
+                | O::ReloadSegmentDescriptors { .. }
+                | O::ReadSegmentSelector { .. }
+                | O::ReadScalarApplication { .. }
+                | O::EstablishNativeCodeLayout { .. }
+                | O::MachineAddress { .. }
+                | O::BorrowAt { .. }
+                | O::UpgradeMutability { .. }
+                | O::StorageAddress { .. }
+                | O::StorageAlignment { .. }
+                | O::FixedArrayLength { .. }
+                | O::GlobalDescriptorTable { .. }
+                | O::FxState { .. }
+                | O::ReleaseReference { .. }
+                | O::EstablishScalarArray { .. }
+                | O::EstablishZeroedStructural { .. }
+                | O::EstablishStructuralLocal { .. }
+                | O::EstablishPrimitiveLocal { .. }
+                | O::PrimitiveScalarRead { .. }
+                | O::StructuralByteSequenceFieldLength { .. }
+                | O::StructuralByteSequenceFieldByteStore { .. }
+                | O::WriteOnlyPrimitiveStore { .. }
+                | O::ByteSequenceStore { .. }
+                | O::StructuralByteSequenceFieldStore { .. }
+                | O::StructuralByteSequenceFieldRead { .. }
+                | O::StructuralScalarFieldStore { .. }
+                | O::EstablishScalarCase { .. }
+                | O::StructuralCaseMembership { .. }
+                | O::EstablishByteSequenceConcatenation { .. }
+                | O::EstablishByteSequenceLiteral { .. }
+                | O::ByteSequenceLength { .. }
+                | O::ByteSequenceRead { .. }
+                | O::ByteSequenceWrite { .. }
+                | O::ByteSequencePredicate { .. }
+                | O::ByteSequenceEqual { .. }
+                | O::ElementViewLength { .. }
+                | O::ElementViewRead { .. }
+                | O::ElementViewWrite { .. }
+                | O::EstablishTrivialAffineLocal { .. }
+                | O::SelectMachine { .. }
+                | O::CallMachine { .. }
+                | O::Call { .. }
+                | O::CallUnit { .. }
+                | O::CallStructuralScalar { .. }
+                | O::CallStructural { .. }
+                | O::CallStructuralWithScalarArguments { .. }
+                | O::BoundaryCall { .. }
+                | O::PortWrite { .. }
+                | O::RegisterAccess { .. }
+                | O::IntegerConstant { .. }
+                | O::BooleanConstant { .. }
+                | O::IeeeFloatConstant { .. }
+                | O::FloatResultPolicy { .. }
+                | O::IeeeFloatCompare { .. }
+                | O::ScalarRepresentationView { .. }
+                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | O::BooleanStructuralField { .. }
+                | O::ScalarStructuralField { .. }
+                | O::BooleanNot { .. }
+                | O::BooleanEqual { .. }
+                | O::IntegerEqual { .. }
+                | O::IntegerLessThan { .. }
+                | O::IntegerLessOrEqual { .. }
+                | O::IntegerBitwiseNot { .. }
+                | O::IntegerBitOp { .. }
+                | O::IntegerWiden { .. }
+                | O::IntegerExactCast { .. }
+                | O::IntegerBitwiseAnd { .. }
+                | O::IntegerBitwiseOr { .. }
+                | O::IntegerBitwiseXor { .. }
+                | O::WrappingIntegerShiftLeft { .. }
+                | O::WrappingIntegerShiftRight { .. }
+                | O::ExactIntegerShiftLeft { .. }
+                | O::ExactIntegerShiftRight { .. }
+                | O::ExactIntegerAdd { .. }
+                | O::ExactIntegerSubtract { .. }
+                | O::ExactIntegerMultiply { .. }
+                | O::ExactIntegerDivide { .. }
+                | O::ExactIntegerRemainder { .. }
+                | O::WrappingIntegerDivide { .. }
+                | O::WrappingIntegerRemainder { .. }
+                | O::SaturatingIntegerDivide { .. }
+                | O::SaturatingIntegerRemainder { .. }
+                | O::WrappingIntegerAdd { .. }
+                | O::SaturatingIntegerAdd { .. }
+                | O::WrappingIntegerSubtract { .. }
+                | O::SaturatingIntegerSubtract { .. }
+                | O::WrappingIntegerMultiply { .. }
+                | O::SaturatingIntegerMultiply { .. }
+                | O::TrappingInteger { .. }
+                | O::AtomicAccess { .. }
+                | O::AtomicFence { .. } => {}
             }
             state.validate_paths(types, &roots, claim_types)?;
             if !claim_types.is_empty()
@@ -1546,7 +1645,15 @@ fn run_flow(
                         next.select(place, *case, when_true.edge == edge);
                     }
                 }
-                _ => {}
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::Jump { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => {}
             }
             let target_block =
                 sorted_index_by_u64_id(&blocks_by_id, target.get(), |row| row.id.get())

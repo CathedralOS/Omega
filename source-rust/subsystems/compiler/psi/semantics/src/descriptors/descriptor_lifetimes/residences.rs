@@ -373,7 +373,7 @@ pub(crate) fn descriptor_residence_live_positions(
                                 destinations.push(ResidenceName::AddressContents(target));
                             }
                         }
-                        _ => {}
+                        ResidenceName::Storage(_) => {}
                     }
                 }
                 for destination in destinations.drain(..) {

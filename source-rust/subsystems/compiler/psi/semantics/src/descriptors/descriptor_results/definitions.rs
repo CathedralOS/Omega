@@ -96,7 +96,10 @@ impl<'a> Definitions<'a> {
                 StructuralPlaceKind::BlockParameter { .. } => needs_blocks = true,
                 StructuralPlaceKind::OperationResult { .. } => needs_producer = true,
                 StructuralPlaceKind::ByteSequenceLiteral { .. } => needs_literal = true,
-                _ => {}
+                StructuralPlaceKind::Parameter { .. }
+                | StructuralPlaceKind::Result
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
             }
         }
         let mut producers = if needs_producer {

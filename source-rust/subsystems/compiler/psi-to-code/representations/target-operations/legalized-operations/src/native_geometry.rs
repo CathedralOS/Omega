@@ -569,10 +569,6 @@ impl<'a> NativeFunction<'a> {
                     }
                     crate::LegalizedScalarTerminator::Return(returned)
                     | crate::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
-                        #[allow(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "only SharedDescriptor and OperationResult variants require a descriptor"
-                        )]
                         match &returned.value {
                             crate::LegalizedScalarReturnValue::SharedDescriptor { place } => {
                                 out.insert(place.get(), ());
@@ -585,7 +581,7 @@ impl<'a> NativeFunction<'a> {
                             } => {
                                 out.insert(result.place.get(), ());
                             }
-                            _ => {}
+                            crate::LegalizedScalarReturnValue::Unit | crate::LegalizedScalarReturnValue::StructuralParameter { .. } | crate::LegalizedScalarReturnValue::Structural { .. } | crate::LegalizedScalarReturnValue::Value { .. } => {}
                         }
                     }
                     crate::LegalizedScalarTerminator::EliminateEmpty { .. }
@@ -595,10 +591,6 @@ impl<'a> NativeFunction<'a> {
                     | crate::LegalizedScalarTerminator::StructuralCase { .. } => {}
                 }
                 for row in &block.instructions {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
-                    )]
                     match &row.kind {
                         crate::LegalizedScalarInstructionKind::Call(call) => {
                             for argument in call.arguments.iter() {
@@ -772,7 +764,84 @@ impl<'a> NativeFunction<'a> {
                         } => {
                             out.insert(value.get(), ());
                         }
-                        _ => {}
+                        crate::LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                        | crate::LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                        | crate::LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                        | crate::LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                        | crate::LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                        | crate::LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                        | crate::LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                        | crate::LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                        | crate::LegalizedScalarInstructionKind::CoreResidentProject { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                        | crate::LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                        | crate::LegalizedScalarInstructionKind::MachineAddress { .. }
+                        | crate::LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                        | crate::LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                        | crate::LegalizedScalarInstructionKind::RegisterAccess { .. }
+                        | crate::LegalizedScalarInstructionKind::PortWrite { .. }
+                        | crate::LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                        | crate::LegalizedScalarInstructionKind::AtomicFence { .. }
+                        | crate::LegalizedScalarInstructionKind::SelectMachine { .. }
+                        | crate::LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                        | crate::LegalizedScalarInstructionKind::AtomicAccess { .. }
+                        | crate::LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                        | crate::LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                        | crate::LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                        | crate::LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
+                        | crate::LegalizedScalarInstructionKind::BorrowAt { .. }
+                        | crate::LegalizedScalarInstructionKind::ReleaseReference { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                        | crate::LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                        | crate::LegalizedScalarInstructionKind::ByteSequenceStore { .. }
+                        | crate::LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
+                        | crate::LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore { .. }
+                        | crate::LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                        | crate::LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                        | crate::LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                        | crate::LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                        | crate::LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                        | crate::LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                        | crate::LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                        | crate::LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
+                        | crate::LegalizedScalarInstructionKind::ByteSequenceRead { .. }
+                        | crate::LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
+                        | crate::LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
+                        | crate::LegalizedScalarInstructionKind::EstablishElementView { .. }
+                        | crate::LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                        | crate::LegalizedScalarInstructionKind::ElementViewRead { .. }
+                        | crate::LegalizedScalarInstructionKind::Constant(_)
+                        | crate::LegalizedScalarInstructionKind::BooleanNot { .. }
+                        | crate::LegalizedScalarInstructionKind::IntegerWiden { .. }
+                        | crate::LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                        | crate::LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                        | crate::LegalizedScalarInstructionKind::BoundarySettlement(_)
+                        | crate::LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                        | crate::LegalizedScalarInstructionKind::TrappingBinary { .. }
+                        | crate::LegalizedScalarInstructionKind::TrappingConvert { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingRemainder { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingDivide { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingAdd { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingSubtract { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingMultiply { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
+                        | crate::LegalizedScalarInstructionKind::WrappingShiftRight { .. }
+                        | crate::LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                        | crate::LegalizedScalarInstructionKind::ExactShiftRight { .. }
+                        | crate::LegalizedScalarInstructionKind::ExactBinary { .. }
+                        | crate::LegalizedScalarInstructionKind::BitwiseAnd { .. }
+                        | crate::LegalizedScalarInstructionKind::BitwiseOr { .. }
+                        | crate::LegalizedScalarInstructionKind::BitwiseXor { .. }
+                        | crate::LegalizedScalarInstructionKind::BitwiseNot { .. }
+                        | crate::LegalizedScalarInstructionKind::BitOp { .. }
+                        | crate::LegalizedScalarInstructionKind::Compare { .. } => {}
                     }
                 }
             }

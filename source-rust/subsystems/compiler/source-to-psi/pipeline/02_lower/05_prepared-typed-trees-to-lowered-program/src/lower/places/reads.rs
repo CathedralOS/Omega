@@ -227,7 +227,7 @@ impl<'a> Lowering<'a> {
         for step in steps {
             let owner = match step {
                 Step::Referent { owner } | Step::Index { owner, .. } => *owner,
-                _ => continue,
+                Step::Field { .. } | Step::Payload { .. } => continue,
             };
             match self.record_type(owner)?.shape {
                 StorageShape::Reference { access, .. }
@@ -244,7 +244,16 @@ impl<'a> Lowering<'a> {
                         ..
                     },
                 ) => check(access)?,
-                _ => {}
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(_)
+                | StorageShape::Record(_)
+                | StorageShape::Sum(_)
+                | StorageShape::ByteSequence(_)
+                | StorageShape::ElementView { .. }
+                | StorageShape::FixedArray { .. }
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. } => {}
             }
         }
         Ok(())

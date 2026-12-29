@@ -1473,7 +1473,15 @@ pub(super) fn lower_scalar_term(
                             u64_scalar,
                         ));
                     }
-                    _ => {}
+                    StorageShape::Opaque
+                    | StorageShape::BorrowingOpaque { .. }
+                    | StorageShape::TypeParameter(_)
+                    | StorageShape::Record(_)
+                    | StorageShape::Sum(_)
+                    | StorageShape::Reference { .. }
+                    | StorageShape::FixedArray { .. }
+                    | StorageShape::AtomicCell(..)
+                    | StorageShape::PrimitiveScalar { .. } => {}
                 }
             }
             let Some(((root_place, path), field_ty)) =
@@ -1687,7 +1695,15 @@ pub(super) fn lower_scalar_term(
                                 .expect("0 fits in u64");
                             path.push(ScalarReadProjection::Index(Box::new(zero)));
                         }
-                        _ => {}
+                        StorageShape::Opaque
+                        | StorageShape::BorrowingOpaque { .. }
+                        | StorageShape::TypeParameter(_)
+                        | StorageShape::Record(_)
+                        | StorageShape::Sum(_)
+                        | StorageShape::ByteSequence(_)
+                        | StorageShape::FixedArray { .. }
+                        | StorageShape::AtomicCell(..)
+                        | StorageShape::PrimitiveScalar { .. } => {}
                     }
                 }
                 path.push(ScalarReadProjection::Alignment);
@@ -1725,7 +1741,31 @@ pub(super) fn lower_scalar_term(
                     Proposition::Falsehood => {
                         return Ok((ScalarTerm::Boolean(false), ScalarType::Boolean));
                     }
-                    _ => {}
+                    Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(_)
+                    | Proposition::Disjunction(_)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(_)
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {}
                 }
             }
             Err(

@@ -974,7 +974,9 @@ impl<'a> SideTableContext<'a> {
                         return Some(resolved);
                     }
                 }
-                _ => {}
+                PreparedCallTarget::Missing
+                | PreparedCallTarget::Machine { .. }
+                | PreparedCallTarget::Provider { .. } => {}
             }
         }
         if !self

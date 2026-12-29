@@ -180,7 +180,28 @@ pub fn may_overlap(
                 DescriptorPathSegment::FixedIndex(index),
                 DescriptorPathSegment::FixedRange { start, end },
             ) => return start >= end || (start..end).contains(&index),
-            _ => {}
+            (
+                DescriptorPathSegment::Field(..)
+                | DescriptorPathSegment::Case(..)
+                | DescriptorPathSegment::FixedIndex(..)
+                | DescriptorPathSegment::FixedRange { .. }
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::UnknownContents,
+                DescriptorPathSegment::Field(..)
+                | DescriptorPathSegment::Case(..)
+                | DescriptorPathSegment::FixedIndex(..)
+                | DescriptorPathSegment::FixedRange { .. }
+                | DescriptorPathSegment::RuntimeIndex { .. }
+                | DescriptorPathSegment::Extent
+                | DescriptorPathSegment::RepresentationView { .. }
+                | DescriptorPathSegment::Referent
+                | DescriptorPathSegment::AnyElement
+                | DescriptorPathSegment::UnknownContents,
+            ) => {}
         }
         // Two indices into the same array may select the same element, so keep
         // comparing deeper projections inside that shared element type.

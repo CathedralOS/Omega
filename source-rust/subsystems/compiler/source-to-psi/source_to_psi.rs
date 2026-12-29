@@ -1,6 +1,6 @@
 // Public facade for checking and publishing Omega source as portable Terminal Psi
 // (`PublishedPsi`) or target-bound programs (`PublishedTargetProgram`). Each entry point
-// (`check`, `compile`, `publish_product_source`, `compile_for_target`,
+// (`check`, `compile`, `compile_for_target`,
 // `inspect`) names its stopping point and delegates numbered stage transformations to
 // `driver/` while enforcing deployment-target selection, retained-declaration continuity,
 // and portable dependency admission.
@@ -106,16 +106,13 @@ pub fn compile(
     source: StageSource<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    compile_with_timings(source, advisories, None, &mut CompileTimings::default())
-}
-
-pub fn compile_with_timings(
-    source: StageSource<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    compile_with_proof_session(source, None, advisories, declaration_usage, timings)
+    compile_with_proof_session(
+        source,
+        None,
+        advisories,
+        None,
+        &mut CompileTimings::default(),
+    )
 }
 
 pub fn compile_with_proof_session(
@@ -149,9 +146,10 @@ pub fn compile_for_target(
     target: &str,
     advisories: Option<&mut Vec<Diagnostic>>,
 ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    compile_for_target_with_advisories(
+    compile_for_target_with_proof_session(
         source,
         target,
+        None,
         advisories,
         None,
         &mut CompileTimings::default(),
@@ -163,27 +161,11 @@ pub fn compile_for_target_with_proof_session(
     target: &str,
     session: Option<&ProofSession>,
     advisories: Option<&mut Vec<Diagnostic>>,
-) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    verify_deployment(&source, target)?;
-    publish_source(
-        source,
-        session,
-        advisories,
-        None,
-        &mut CompileTimings::default(),
-    )?
-    .for_target(target)
-}
-
-pub fn compile_for_target_with_advisories(
-    source: StageSource<'_>,
-    target: &str,
-    advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
     verify_deployment(&source, target)?;
-    publish_product_source(source, advisories, declaration_usage, timings)?.for_target(target)
+    publish_source(source, session, advisories, declaration_usage, timings)?.for_target(target)
 }
 
 /// One source judgment and its portable artifact. Each deployment settles its own
@@ -286,30 +268,33 @@ impl CheckedDeployments {
     }
 }
 
-impl StageSource<'_> {
-    pub fn compile_deployments(
+impl<'a> StageSource<'a> {
+    fn for_deployments<'targets>(
         self,
-        usage: Option<&mut DeclarationUsageAdvisories>,
-        timings: &mut CompileTimings,
-    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
-        self.compile_deployments_with_proof_session(None, usage, timings)
+        calling: &'targets [&'a str],
+        realization: &'targets [&'a str],
+    ) -> StageSource<'targets>
+    where
+        'a: 'targets,
+    {
+        StageSource {
+            parsed: self.parsed,
+            product: ProductSourceInputs {
+                calling_targets: calling,
+                realization_targets: realization,
+                ..self.product
+            },
+        }
     }
 
-    pub fn compile_deployments_with_proof_session(
+    pub fn compile_deployments(
         self,
         proof_session: Option<&ProofSession>,
         usage: Option<&mut DeclarationUsageAdvisories>,
         timings: &mut CompileTimings,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let targets = self.product.deployment_targets();
-        let mut source = StageSource {
-            parsed: self.parsed,
-            product: ProductSourceInputs {
-                calling_targets: &targets.calling,
-                realization_targets: &targets.realization,
-                ..self.product
-            },
-        };
+        let mut source = self.for_deployments(&targets.calling, &targets.realization);
         let mut compiled = compile_product::compile_product_via_side_tables_with_proof_session_mut(
             &mut source,
             proof_session,
@@ -337,15 +322,6 @@ impl StageSource<'_> {
             admissions,
         })
     }
-}
-
-pub fn publish_product_source(
-    source: StageSource<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    publish_source(source, None, advisories, declaration_usage, timings)
 }
 
 pub(crate) fn publish_product_source_with_origins(
@@ -389,14 +365,7 @@ fn publish_source_with_entry(
     let targets = source.product.deployment_targets();
     let subject = source.product.subject;
     let (artifact, checked) = driver::publish_stage(
-        StageSource {
-            parsed: source.parsed,
-            product: ProductSourceInputs {
-                realization_targets: &targets.realization,
-                calling_targets: &targets.calling,
-                ..source.product
-            },
-        },
+        source.for_deployments(&targets.calling, &targets.realization),
         entry,
         advisories,
         declaration_usage,

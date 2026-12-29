@@ -2251,7 +2251,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         }
                                     }
                                 }
-                                _ => {}
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::ArrayLiteral(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::StructLiteral(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => {}
                             }
                         }
                         let expected_field_type = self

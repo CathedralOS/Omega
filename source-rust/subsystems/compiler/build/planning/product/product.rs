@@ -522,7 +522,7 @@ impl<'a> ProductStage<'a> {
         } else {
             None
         };
-        source.compile_deployments_with_proof_session(stdlib_session.as_ref(), usage, timings)
+        source.compile_deployments(stdlib_session.as_ref(), usage, timings)
     }
 
     /// Loads verified zero-copy `mmap` Format 330 proof ledgers for any bundled
@@ -1223,6 +1223,8 @@ impl compiler::ComponentSuppliers for ProductStage<'_> {
             profile.target_name(),
             Some(&proof_session),
             None,
+            None,
+            &mut Default::default(),
         )?;
         if published.subject() != Some(package) {
             return Err(vec![

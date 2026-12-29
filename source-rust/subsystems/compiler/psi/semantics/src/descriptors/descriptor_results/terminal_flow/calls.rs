@@ -897,7 +897,9 @@ impl FlowAdapter<'_> {
                             prefix_has_runtime_index = true;
                         }
                     }
-                    _ => {}
+                    StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_) => {}
                 }
             }
             if has_forbidden_segment {

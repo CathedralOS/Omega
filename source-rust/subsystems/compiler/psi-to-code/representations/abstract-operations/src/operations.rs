@@ -1041,7 +1041,47 @@ macro_rules! visit_structural_paths {
                 .$iter()
                 .map(|argument| argument.path.$as())
                 .for_each(&mut $visit),
-            _ => {},
+            AbstractOperation::EstablishActivationClaim { .. }
+            | AbstractOperation::EstablishNativeCodeLayout { .. }
+            | AbstractOperation::MachineAddress { .. }
+            | AbstractOperation::EstablishScalarArray { .. }
+            | AbstractOperation::EstablishPrimitiveLocal { .. }
+            | AbstractOperation::PrimitiveLocalStore { .. }
+            | AbstractOperation::ByteSequenceStore { .. }
+            | AbstractOperation::EstablishByteSequenceLiteral { .. }
+            | AbstractOperation::EstablishTrivialAffineLocal { .. }
+            | AbstractOperation::EstablishZeroedStructural { .. }
+            | AbstractOperation::EstablishStructuralLocal { .. }
+            | AbstractOperation::SelectMachine { .. }
+            | AbstractOperation::PortWrite { .. }
+            | AbstractOperation::RegisterAccess { .. }
+            | AbstractOperation::Call { .. }
+            | AbstractOperation::IntegerConstant { .. }
+            | AbstractOperation::IeeeFloatConstant { .. }
+            | AbstractOperation::FloatResultPolicy { .. }
+            | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | AbstractOperation::IeeeFloatCompare { .. }
+            | AbstractOperation::BooleanConstant { .. }
+            | AbstractOperation::StructuralScalarFieldRead { .. }
+            | AbstractOperation::BooleanNot { .. }
+            | AbstractOperation::BooleanEqual { .. }
+            | AbstractOperation::IntegerEqual { .. }
+            | AbstractOperation::IntegerLessThan { .. }
+            | AbstractOperation::IntegerLessOrEqual { .. }
+            | AbstractOperation::IntegerBitwiseNot { .. }
+            | AbstractOperation::IntegerBitOp { .. }
+            | AbstractOperation::IntegerWiden { .. }
+            | AbstractOperation::IntegerExactCast { .. }
+            | AbstractOperation::ScalarRepresentationView { .. }
+            | AbstractOperation::IntegerBitwiseAnd { .. }
+            | AbstractOperation::IntegerBitwiseOr { .. }
+            | AbstractOperation::IntegerBitwiseXor { .. }
+            | AbstractOperation::IntegerShift { .. }
+            | AbstractOperation::IntegerArithmetic { .. }
+            | AbstractOperation::TrappingInteger { .. }
+            | AbstractOperation::BorrowAt { .. }
+            | AbstractOperation::Crash { .. }
+            | AbstractOperation::PrivilegeExit { .. } => {},
         }
     }};
 }

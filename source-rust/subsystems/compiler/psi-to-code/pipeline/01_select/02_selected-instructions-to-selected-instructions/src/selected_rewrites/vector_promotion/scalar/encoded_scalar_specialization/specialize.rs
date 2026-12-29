@@ -73,7 +73,6 @@ pub(crate) fn observe_encoded_scalar_function(
     let mut take_all = false;
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::ImageAddress {
                     reference:
@@ -99,7 +98,30 @@ pub(crate) fn observe_encoded_scalar_function(
                         taken_indices.push(function_index);
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }
@@ -515,7 +537,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
         let mut take_all = false;
         for block in &function.blocks {
             for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
                 match inst.kind {
                     SelectedInstructionKind::ImageAddress {
                         reference:
@@ -541,7 +562,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                             taken_indices.push(function_index);
                         }
                     }
-                    _ => {}
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
                 }
             }
         }
@@ -904,10 +950,6 @@ pub(super) fn lower_constant_codec_encoded_scalars(
         let old = std::mem::take(&mut block.instructions);
         let mut out = Vec::with_capacity(old.len() + 4);
         for inst in old {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "conservatively invalidate tracked local stores on all other selected instructions"
-            )]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
@@ -1013,16 +1055,68 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if inst.operands.len() == 1 => {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "outer arm matches only Store64/Store32Frame/Store16Frame/Store8Frame"
-                    )]
                     let byte_size = match inst.kind {
                         SelectedInstructionKind::Store8Frame { .. } => 1,
                         SelectedInstructionKind::Store16Frame { .. } => 2,
                         SelectedInstructionKind::Store32Frame { .. } => 4,
                         SelectedInstructionKind::Store64 { .. } => 8,
-                        _ => unreachable!(),
+                        SelectedInstructionKind::LoadPacked { .. }
+                        | SelectedInstructionKind::StorePacked { .. }
+                        | SelectedInstructionKind::Store { .. }
+                        | SelectedInstructionKind::AddressOffset { .. }
+                        | SelectedInstructionKind::ByteViewAddress
+                        | SelectedInstructionKind::Load8Indexed
+                        | SelectedInstructionKind::Load16Indexed
+                        | SelectedInstructionKind::Load32Indexed
+                        | SelectedInstructionKind::Load64Indexed
+                        | SelectedInstructionKind::LoadIndexed { .. }
+                        | SelectedInstructionKind::StoreIndexed { .. }
+                        | SelectedInstructionKind::CompareMemI64 { .. }
+                        | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                        | SelectedInstructionKind::AddMemI64 { .. }
+                        | SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load64Pair { .. }
+                        | SelectedInstructionKind::Store64Pair { .. }
+                        | SelectedInstructionKind::Load8 { .. }
+                        | SelectedInstructionKind::Load16 { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load8Frame { .. }
+                        | SelectedInstructionKind::Load16Frame { .. }
+                        | SelectedInstructionKind::Load32Frame { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::LoadFloat64Frame { .. }
+                        | SelectedInstructionKind::StoreFloat64Frame { .. }
+                        | SelectedInstructionKind::FrameAddress { .. }
+                        | SelectedInstructionKind::ImageAddress { .. }
+                        | SelectedInstructionKind::MaterializeI64 { .. }
+                        | SelectedInstructionKind::CopyI64
+                        | selected_instructions::selected_instruction_family!(packed_memory)
+                        | selected_instructions::selected_instruction_family!(packed_float)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_integer_arithmetic
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_shifts)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_width_changes
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_permutation)
+                        | selected_instructions::selected_instruction_family!(packed_bitwise)
+                        | selected_instructions::selected_instruction_family!(packed_register)
+                        | selected_instructions::selected_instruction_family!(scalar_float)
+                        | selected_instructions::selected_instruction_family!(system)
+                        | selected_instructions::selected_instruction_family!(byte_sequence)
+                        | selected_instructions::selected_instruction_family!(branch)
+                        | selected_instructions::selected_instruction_family!(call_return)
+                        | selected_instructions::selected_instruction_family!(comparison)
+                        | selected_instructions::selected_instruction_family!(bit_count)
+                        | selected_instructions::selected_instruction_family!(shift)
+                        | selected_instructions::selected_instruction_family!(extension)
+                        | selected_instructions::selected_instruction_family!(bitwise)
+                        | selected_instructions::selected_instruction_family!(division)
+                        | selected_instructions::selected_instruction_family!(integer_arithmetic) =>
+                        {
+                            unreachable!()
+                        }
                     };
                     let value_register = inst.operands[0].virtual_register;
                     if !multi_def.contains(&value_register) {
@@ -1228,7 +1322,30 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                         });
                     }
                 }
-                _ => {
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {
                     if is_call_like_inst(&inst.kind)
                         || pointer_access(&inst.kind).is_some_and(|(is_write, _, _)| is_write)
                         || direct_frame_access(&inst.kind)
@@ -1249,10 +1366,6 @@ pub(super) fn lower_constant_codec_encoded_scalars(
     }
     for (vreg, old_inst, new_inst, new_operand) in rehomed_origins {
         if let Some(register) = function.virtual_registers.get_mut(vreg.0 as usize) {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only instruction-owned virtual register origins reference instruction ids"
-            )]
             match &mut register.origin {
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction,
@@ -1269,7 +1382,16 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                 {
                     *instruction = new_inst;
                 }
-                _ => {}
+                VirtualRegisterOrigin::ActivationOwner
+                | VirtualRegisterOrigin::InstructionScratch { .. }
+                | VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::EntryParameter { .. }
+                | VirtualRegisterOrigin::BlockParameter { .. }
+                | VirtualRegisterOrigin::InstructionResult { .. } => {}
             }
         }
     }

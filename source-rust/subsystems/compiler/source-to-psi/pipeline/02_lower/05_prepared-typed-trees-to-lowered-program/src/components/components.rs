@@ -932,7 +932,20 @@ fn unchanged_inputs(body: &Body, signature: &Signature) -> Vec<bool> {
             | Statement::Bind { slot, .. }
             | Statement::Declare { slot, .. }
             | Statement::CaptureReference { slot, .. } => *slot,
-            _ => continue,
+            Statement::AssemblyRegister { .. }
+            | Statement::RegisterAccess { .. }
+            | Statement::GlobalDescriptorTable { .. }
+            | Statement::FxState { .. }
+            | Statement::PrivilegeExit { .. }
+            | Statement::AssemblyAdjacent { .. }
+            | Statement::AssemblyGraph { .. }
+            | Statement::Witness { .. }
+            | Statement::Decompose { .. }
+            | Statement::ProveCase { .. }
+            | Statement::Store { .. }
+            | Statement::Evaluate { .. }
+            | Statement::Dispatch { .. }
+            | Statement::Arm { .. } => continue,
         };
         if let Some(input) = unchanged.get_mut(slot) {
             *input = false;
@@ -992,7 +1005,20 @@ fn needs_separate_entry(
                 *slot
             }
             Statement::Bind { slot, .. } | Statement::Declare { slot, .. } => *slot,
-            _ => continue,
+            Statement::AssemblyRegister { .. }
+            | Statement::RegisterAccess { .. }
+            | Statement::GlobalDescriptorTable { .. }
+            | Statement::FxState { .. }
+            | Statement::PrivilegeExit { .. }
+            | Statement::AssemblyAdjacent { .. }
+            | Statement::AssemblyGraph { .. }
+            | Statement::Witness { .. }
+            | Statement::Decompose { .. }
+            | Statement::ProveCase { .. }
+            | Statement::Store { .. }
+            | Statement::Evaluate { .. }
+            | Statement::Dispatch { .. }
+            | Statement::Arm { .. } => continue,
         };
         if let Some(candidate) = candidates.get_mut(slot) {
             *candidate = false;

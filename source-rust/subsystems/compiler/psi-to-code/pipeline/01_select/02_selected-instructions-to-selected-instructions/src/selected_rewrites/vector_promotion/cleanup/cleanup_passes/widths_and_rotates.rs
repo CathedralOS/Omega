@@ -1158,10 +1158,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
         let mut saw_shr = false;
         let mut saw_comb = false;
         for inst in &block.instructions {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-            )]
             match inst.kind {
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                     if (1..=63).contains(&shift) =>
@@ -1181,7 +1177,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     saw_comb = true;
                     break;
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
         saw_shl && saw_shr && saw_comb
@@ -1366,10 +1385,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     && instruction_ref.operands[1].access == RegisterOperandAccess::Def
                     && !is_multi_def(op1)
                 {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "subset dispatch over full SelectedInstructionKind ISA catalog"
-                    )]
                     match instruction_ref.kind {
                         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
@@ -1396,7 +1411,34 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                                 shr_defs.insert(op1.0, entry);
                             }
                         }
-                        _ => {}
+                        SelectedInstructionKind::MaterializeI64 { .. }
+                        | selected_instructions::selected_instruction_family!(packed_memory)
+                        | selected_instructions::selected_instruction_family!(packed_float)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_integer_arithmetic
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_shifts)
+                        | selected_instructions::selected_instruction_family!(
+                            packed_width_changes
+                        )
+                        | selected_instructions::selected_instruction_family!(packed_permutation)
+                        | selected_instructions::selected_instruction_family!(packed_bitwise)
+                        | selected_instructions::selected_instruction_family!(packed_register)
+                        | selected_instructions::selected_instruction_family!(scalar_float)
+                        | selected_instructions::selected_instruction_family!(system)
+                        | selected_instructions::selected_instruction_family!(byte_sequence)
+                        | selected_instructions::selected_instruction_family!(frame_access)
+                        | selected_instructions::selected_instruction_family!(memory)
+                        | selected_instructions::selected_instruction_family!(branch)
+                        | selected_instructions::selected_instruction_family!(call_return)
+                        | selected_instructions::selected_instruction_family!(comparison)
+                        | selected_instructions::selected_instruction_family!(bit_count)
+                        | selected_instructions::selected_instruction_family!(shift)
+                        | selected_instructions::selected_instruction_family!(extension)
+                        | selected_instructions::selected_instruction_family!(bitwise)
+                        | selected_instructions::selected_instruction_family!(division)
+                        | selected_instructions::selected_instruction_family!(integer_arithmetic) =>
+                            {}
                     }
                 }
             }

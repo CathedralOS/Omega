@@ -1219,7 +1219,8 @@ pub(super) fn propagate_constants(
                 {
                     operation.kind = OperationKind::IntegerConstant { value };
                 }
-                _ => {}
+                Some(Fact::Unseen | Fact::Boolean(..) | Fact::Integer(..) | Fact::Varying)
+                | None => {}
             }
         }
     }

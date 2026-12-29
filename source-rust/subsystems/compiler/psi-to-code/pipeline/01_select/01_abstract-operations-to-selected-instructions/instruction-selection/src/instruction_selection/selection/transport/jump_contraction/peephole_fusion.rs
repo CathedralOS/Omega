@@ -741,10 +741,6 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
     let mut has_shl = false;
     let mut has_shr = false;
     for instruction in instructions {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
-        )]
         match instruction.kind {
             SelectedInstructionKind::ShiftLeftI64Immediate { .. } => has_shl = true,
             SelectedInstructionKind::ShiftRightU64Immediate { .. } => has_shr = true,
@@ -755,7 +751,44 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
             {
                 return true;
             }
-            _ => {}
+            SelectedInstructionKind::AddShiftedLeftI64 { .. }
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
+            | SelectedInstructionKind::ShiftedAluI32 { .. }
+            | SelectedInstructionKind::MaterializeI64 { .. }
+            | SelectedInstructionKind::CopyI64
+            | SelectedInstructionKind::WrappingShiftLeftI64
+            | SelectedInstructionKind::WrappingShiftRightI64
+            | SelectedInstructionKind::WrappingShiftRightU64
+            | SelectedInstructionKind::Bmi2WrappingShiftI64 { .. }
+            | SelectedInstructionKind::Bmi2ExactShiftI64 { .. }
+            | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightI64 { .. }
+            | SelectedInstructionKind::ExactShiftRightU64 { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::RotateRightI64Immediate { .. }
+            | SelectedInstructionKind::RotateRightI32Immediate { .. }
+            | SelectedInstructionKind::ExtractBitsU64 { .. }
+            | selected_instructions::selected_instruction_family!(packed_memory)
+            | selected_instructions::selected_instruction_family!(packed_float)
+            | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+            | selected_instructions::selected_instruction_family!(packed_shifts)
+            | selected_instructions::selected_instruction_family!(packed_width_changes)
+            | selected_instructions::selected_instruction_family!(packed_permutation)
+            | selected_instructions::selected_instruction_family!(packed_bitwise)
+            | selected_instructions::selected_instruction_family!(packed_register)
+            | selected_instructions::selected_instruction_family!(scalar_float)
+            | selected_instructions::selected_instruction_family!(system)
+            | selected_instructions::selected_instruction_family!(byte_sequence)
+            | selected_instructions::selected_instruction_family!(frame_access)
+            | selected_instructions::selected_instruction_family!(memory)
+            | selected_instructions::selected_instruction_family!(branch)
+            | selected_instructions::selected_instruction_family!(call_return)
+            | selected_instructions::selected_instruction_family!(comparison)
+            | selected_instructions::selected_instruction_family!(bit_count)
+            | selected_instructions::selected_instruction_family!(extension)
+            | selected_instructions::selected_instruction_family!(bitwise)
+            | selected_instructions::selected_instruction_family!(division)
+            | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
     }
     false

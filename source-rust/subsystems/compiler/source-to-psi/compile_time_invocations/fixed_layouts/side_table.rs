@@ -1264,7 +1264,27 @@ fn collect_private_fields_in_expression(
                 collect_private_fields_in_expression(syntax, dense_index, resolved, arm.value, out);
             }
         }
-        _ => {}
+        ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
 }
 
@@ -1308,7 +1328,13 @@ fn collect_private_fields_in_statements(
             StatementNode::Expression(expr) => {
                 collect_private_fields_in_expression(syntax, dense_index, resolved, *expr, out);
             }
-            _ => {}
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Call(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::AuthoredAssembly(_) => {}
         }
     }
 }

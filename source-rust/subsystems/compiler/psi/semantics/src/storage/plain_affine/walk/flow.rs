@@ -30,7 +30,15 @@ fn reaches_privilege_exit(
             match block.terminator {
                 Terminator::PrivilegeExit { .. } => return true,
                 Terminator::InvokeNoNormal { callee, .. } => pending.push(callee),
-                _ => {}
+                Terminator::EliminateEmpty { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. } => {}
             }
         }
     }

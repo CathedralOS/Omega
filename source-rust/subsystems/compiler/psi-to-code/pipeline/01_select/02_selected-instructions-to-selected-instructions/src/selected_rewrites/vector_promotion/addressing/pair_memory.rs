@@ -238,7 +238,6 @@ impl<'a> BlockDisjointInfo<'a> {
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
             for (i_idx, instruction) in block.instructions.iter().enumerate() {
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Outgoing-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
                 match instruction.kind {
                     SelectedInstructionKind::FrameAddress {
@@ -270,7 +269,32 @@ impl<'a> BlockDisjointInfo<'a> {
                             i_idx,
                         ));
                     }
-                    _ => {}
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
                 }
             }
         }
@@ -351,7 +375,6 @@ impl<'a> BlockDisjointInfo<'a> {
         let mut copies: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
         for block in &function.blocks {
             for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
                 // Local-slot pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
                 match inst.kind {
                     SelectedInstructionKind::FrameAddress {
@@ -374,7 +397,32 @@ impl<'a> BlockDisjointInfo<'a> {
                             inst.operands[1].virtual_register,
                         ));
                     }
-                    _ => {}
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | selected_instructions::selected_instruction_family!(packed_memory)
+                    | selected_instructions::selected_instruction_family!(packed_float)
+                    | selected_instructions::selected_instruction_family!(
+                        packed_integer_arithmetic
+                    )
+                    | selected_instructions::selected_instruction_family!(packed_shifts)
+                    | selected_instructions::selected_instruction_family!(packed_width_changes)
+                    | selected_instructions::selected_instruction_family!(packed_permutation)
+                    | selected_instructions::selected_instruction_family!(packed_bitwise)
+                    | selected_instructions::selected_instruction_family!(packed_register)
+                    | selected_instructions::selected_instruction_family!(scalar_float)
+                    | selected_instructions::selected_instruction_family!(system)
+                    | selected_instructions::selected_instruction_family!(byte_sequence)
+                    | selected_instructions::selected_instruction_family!(frame_access)
+                    | selected_instructions::selected_instruction_family!(memory)
+                    | selected_instructions::selected_instruction_family!(branch)
+                    | selected_instructions::selected_instruction_family!(call_return)
+                    | selected_instructions::selected_instruction_family!(comparison)
+                    | selected_instructions::selected_instruction_family!(bit_count)
+                    | selected_instructions::selected_instruction_family!(shift)
+                    | selected_instructions::selected_instruction_family!(extension)
+                    | selected_instructions::selected_instruction_family!(bitwise)
+                    | selected_instructions::selected_instruction_family!(division)
+                    | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
                 }
             }
         }
@@ -477,7 +525,6 @@ impl<'a> BlockDisjointInfo<'a> {
 
         // Track block-local FrameAddress(Outgoing/Local) definitions and copies.
         for (instruction_index, instruction) in instructions.iter().enumerate() {
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Block-local slot pointer tracking recognizes only FrameAddress/CopyI64/AddressOffset.
             match instruction.kind {
                 SelectedInstructionKind::FrameAddress { slot, byte_offset }
@@ -552,7 +599,30 @@ impl<'a> BlockDisjointInfo<'a> {
                         }
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
 
             // Record the first index where an Outgoing slot address escapes.
@@ -803,7 +873,6 @@ fn collect_global_non_escaping_local_ptrs(
     let mut edges: Vec<(VirtualRegisterId, VirtualRegisterId, u64)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Global local-pointer collection tracks only FrameAddress/CopyI64/AddressOffset.
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
@@ -834,7 +903,30 @@ fn collect_global_non_escaping_local_ptrs(
                         edges.push((source, destination, u64::from(byte_offset)));
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(frame_access)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }

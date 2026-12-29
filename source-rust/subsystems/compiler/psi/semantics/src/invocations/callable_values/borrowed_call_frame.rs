@@ -219,7 +219,9 @@ impl BorrowedCallFrame<'_> {
                                 return None;
                             }
                         }
-                        _ => {}
+                        ScalarType::BooleanBits(_)
+                        | ScalarType::Integer(_)
+                        | ScalarType::IeeeFloat(_) => {}
                     }
                     continue;
                 }

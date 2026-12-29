@@ -797,7 +797,7 @@ impl Program<'_> {
                 let name = target.profile.target_name();
                 source_to_psi::verify_deployment(&source, name)?;
                 let deployment = source
-                    .compile_deployments(declaration_usage, timings)?
+                    .compile_deployments(None, declaration_usage, timings)?
                     .for_target(name)?;
                 if let Some(advisories) = advisories {
                     advisories.extend(deployment.compiled.advisories.iter().cloned());
@@ -1499,7 +1499,7 @@ public machine start() { }
         );
         refused(
             fresh()
-                .compile_deployments(None, &mut timings)
+                .compile_deployments(None, None, &mut timings)
                 .err()
                 .expect("deployments need the exact Build occurrence"),
         );

@@ -195,7 +195,13 @@ fn intrinsic_qualifications(
                                 children_pool.push(element);
                             }
                         }
-                        _ => {}
+                        StorageShape::Opaque
+                        | StorageShape::BorrowingOpaque { .. }
+                        | StorageShape::TypeParameter(_)
+                        | StorageShape::Record(_)
+                        | StorageShape::Sum(_)
+                        | StorageShape::ByteSequence(_)
+                        | StorageShape::AtomicCell(..) => {}
                     }
                     if !direct_true && !matches!(declaration.shape, StorageShape::Reference { .. })
                     {
@@ -1028,7 +1034,16 @@ pub(crate) fn declare<'a, 'b>(
                 StructuralTypeShape::Record { fields, .. } => (fields, &mut []),
                 StructuralTypeShape::Sum { cases } => (&mut [], cases),
                 StructuralTypeShape::Mixed { fields, cases, .. } => (fields, cases),
-                _ => continue,
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => continue,
             };
             for field in fields
                 .iter_mut()

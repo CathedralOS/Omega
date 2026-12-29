@@ -668,7 +668,35 @@ pub(super) fn normal_children(
                 return Ok(second);
             }
         }
-        _ => {}
+        (
+            Term::Dummy
+            | Term::Variable(..)
+            | Term::Sort(..)
+            | Term::Pi { .. }
+            | Term::Lambda { .. }
+            | Term::Apply { .. }
+            | Term::Sigma { .. }
+            | Term::Pair { .. }
+            | Term::Fst { .. }
+            | Term::Snd { .. }
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::CaseTwo { .. }
+            | Term::Id { .. }
+            | Term::Refl { .. }
+            | Term::IdElim { .. }
+            | Term::Empty
+            | Term::EmptyElim { .. }
+            | Term::Squash { .. }
+            | Term::SquashIntro { .. }
+            | Term::SquashElim { .. }
+            | Term::Box { .. }
+            | Term::BoxIntro { .. }
+            | Term::BoxElim { .. }
+            | Term::Constant { .. },
+            _,
+        ) => {}
     }
     // A pair of both projections of one value is that value: the kernel
     // converts the two, and the search compares terms by their spelling.

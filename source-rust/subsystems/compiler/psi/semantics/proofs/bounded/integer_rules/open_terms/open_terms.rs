@@ -845,7 +845,26 @@ pub fn integer_subject_offset(
             ) => {
                 return Some((*value, *source_type, big_integer_literal(*lit)));
             }
-            _ => {}
+            (
+                IntegerMathTerm::IntegerLiteral(..)
+                | IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::Embed(..)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..),
+                IntegerMathTerm::IntegerLiteral(..)
+                | IntegerMathTerm::MathValue { .. }
+                | IntegerMathTerm::Embed(..)
+                | IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..),
+            ) => {}
         },
         IntegerMathTerm::Subtract(left, right) => {
             if let (

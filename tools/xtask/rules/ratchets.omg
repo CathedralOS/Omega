@@ -929,7 +929,8 @@ machine trim_end_whitespace_limit(
 }
 
 public machine count_fail_open_patterns_rust_clean(
-    clean: @[u8]
+    clean: @[u8],
+    silent_only: bool8
 ) -> u64
     crashes? Abort
     terminates?
@@ -942,7 +943,11 @@ public machine count_fail_open_patterns_rust_clean(
             mutable masked_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(clean.length +| 1u64);
             |hygiene|::mask_rust_comments_and_literals(clean, @mutable masked_buffer);
             let masked_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@masked_buffer);
-            let total: u64 = scan_arrows(masked_slice, 0u64, 0u64) +| scan_unwrap_or(masked_slice, 0u64, 0u64);
+            let arrows: u64 = scan_arrows(masked_slice, silent_only, 0u64, 0u64);
+            let total: u64 = match silent_only {
+                true -> arrows,
+                false -> arrows +| scan_unwrap_or(masked_slice, 0u64, 0u64)
+            };
             |byte_buffer|::buffer_release(move masked_buffer);
             total
         }
@@ -967,6 +972,25 @@ public machine count_fail_open_patterns_rust_clean(
         outcome
     }
 
+    machine silent_wildcard(
+        before_arrow: @[u8],
+        after_arrow: @[u8]
+    ) -> bool8
+        reaches none
+    {
+        let end: u64 = trim_end_whitespace_limit(before_arrow, before_arrow.length);
+        let start: u64 = |byte_buffer|::skip_ascii_whitespace(after_arrow, 0u64);
+        let body: @[u8] = @after_arrow[start..after_arrow.length];
+        let silent: bool8 = match body.length > 0u64 && body[0u64] == 123u8 {
+            false -> starts_with_keyword_slice(body, "continue"),
+            true -> {
+                let next: u64 = |byte_buffer|::skip_ascii_whitespace(body, 1u64);
+                next < body.length && body[next] == 125u8
+            }
+        };
+        end > 0u64 && before_arrow[end - 1u64] == 95u8 && silent
+    }
+
     machine rhs_is_fail_open_rust(
         after_arrow: @[u8]
     ) -> bool8
@@ -987,6 +1011,7 @@ public machine count_fail_open_patterns_rust_clean(
 
     machine scan_arrows(
         masked_slice: @[u8],
+        silent_only: bool8,
         scan_offset: u64,
         accumulated: u64
     ) -> u64
@@ -999,12 +1024,21 @@ public machine count_fail_open_patterns_rust_clean(
             true -> accumulated,
             false -> {
                 let after_start: u64 = |byte_buffer|::min_u64(arrow_offset +| 2u64, masked_slice.length);
-                let is_fail_open: bool8 = prev_token_is_fail_open_arm(@masked_slice[0..arrow_offset]) && rhs_is_fail_open_rust(@masked_slice[after_start..masked_slice.length]);
+                let before: @[u8] = @masked_slice[0..arrow_offset];
+                let after: @[u8] = @masked_slice[after_start..masked_slice.length];
+                let is_fail_open: bool8 = match prev_token_is_fail_open_arm(before) {
+                    false -> false,
+                    true ->
+                        match silent_only {
+                            true -> silent_wildcard(before, after),
+                            false -> rhs_is_fail_open_rust(after)
+                        }
+                };
                 let increment: u64 = match is_fail_open {
                     true -> 1u64,
                     false -> 0u64
                 };
-                scan_arrows(masked_slice, after_start, accumulated +| increment)
+                scan_arrows(masked_slice, silent_only, after_start, accumulated +| increment)
             }
         };
         outcome
@@ -1062,7 +1096,8 @@ public machine count_fail_open_patterns_rust_clean(
 }
 
 public machine count_fail_open_patterns_rust(
-    text: @[u8]
+    text: @[u8],
+    silent_only: bool8
 ) -> u64
     crashes? Abort
     terminates?
@@ -1070,7 +1105,7 @@ public machine count_fail_open_patterns_rust(
 {
     mutable clean_buffer: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(text.length +| 1u64);
     product_text(text, @mutable clean_buffer);
-    let count: u64 = count_fail_open_patterns_rust_clean(|byte_buffer|::buffer_as_bytes(@clean_buffer));
+    let count: u64 = count_fail_open_patterns_rust_clean(|byte_buffer|::buffer_as_bytes(@clean_buffer), silent_only);
     |byte_buffer|::buffer_release(move clean_buffer);
     count
 }
@@ -1119,77 +1154,36 @@ machine mask_omega_source(
         reaches |virtual_memory|::OsPageMemory
     {
         let finished: bool8 = offset >= text.length;
+        let current_byte: u8 = match finished {
+            true -> 0u8,
+            false -> text[offset]
+        };
+        let is_newline: bool8 = current_byte == 10u8;
+        let has_next: bool8 = !finished && offset + 1u64 < text.length;
+        let is_escaped_string: bool8 = !in_comment && in_string && current_byte == 92u8 && has_next && text[offset + 1u64] != 10u8;
+        let is_comment_start: bool8 = !in_comment && !in_string && current_byte == 47u8 && has_next && text[offset + 1u64] == 47u8;
+        let pair: bool8 = is_escaped_string || is_comment_start;
         match finished {
             true -> {},
-            false -> {
-                let current_byte: u8 = text[offset];
-                match current_byte == 10u8 {
-                    true -> {
-                        |byte_buffer|::buffer_append_byte(destination, 10u8);
-                    },
-                    false ->
-                        match in_comment {
-                            true -> |byte_buffer|::buffer_append_byte(destination, 32u8),
-                            false ->
-                                match in_string {
-                                    true ->
-                                        match current_byte == 92u8 && (offset + 1u64) < text.length && text[offset + 1u64] != 10u8 {
-                                            true -> |byte_buffer|::buffer_append_bytes(destination, "  "),
-                                            false -> |byte_buffer|::buffer_append_byte(destination, 32u8)
-                                        },
-                                    false ->
-                                        match current_byte == 47u8 && (offset + 1u64) < text.length && text[offset + 1u64] == 47u8 {
-                                            true -> |byte_buffer|::buffer_append_bytes(destination, "  "),
-                                            false ->
-                                                match current_byte == 34u8 {
-                                                    true -> |byte_buffer|::buffer_append_byte(destination, 32u8),
-                                                    false -> |byte_buffer|::buffer_append_byte(destination, current_byte)
-                                                }
-                                        }
-                                }
-                        }
-                };
-            }
-        };
-        transition finished {
-            true -> {},
-            false -> advance(text, offset, in_comment, in_string, destination)
-        }
-    }
-
-    machine advance(
-        text: @[u8],
-        offset: u64,
-        in_comment: bool8,
-        in_string: bool8,
-        destination: @mutable |byte_buffer|::ByteBuffer
-    )
-        requires offset < text.length
-        terminates by text.length - offset
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let current_byte: u8 = text[offset];
-        let is_newline: bool8 = current_byte == 10u8;
-        let is_escaped_string: bool8 = !is_newline && !in_comment && in_string && current_byte == 92u8 && (offset + 1u64) < text.length && text[offset + 1u64] != 10u8;
-        let is_comment_start: bool8 = !is_newline && !in_comment && !in_string && current_byte == 47u8 && (offset + 1u64) < text.length && text[offset + 1u64] == 47u8;
-        let next_offset: u64 = match is_escaped_string || is_comment_start {
-            true -> offset + 2u64,
-            false -> offset + 1u64
-        };
-        let next_comment: bool8 = match is_newline {
-            true -> false,
-            false -> in_comment || is_comment_start
-        };
-        let next_string: bool8 = match is_newline || in_comment || is_comment_start {
-            true -> false,
             false ->
-                match in_string {
-                    true -> is_escaped_string || current_byte != 34u8,
-                    false -> current_byte == 34u8
+                match pair {
+                    true -> |byte_buffer|::buffer_append_bytes(destination, "  "),
+                    false -> {
+                        let masked_byte: u8 = match !is_newline && (in_comment || in_string || current_byte == 34u8) {
+                            true -> 32u8,
+                            false -> current_byte
+                        };
+                        |byte_buffer|::buffer_append_byte(destination, masked_byte);
+                    }
                 }
         };
-        strip_step(text, next_offset, next_comment, next_string, destination)
+        let next_comment: bool8 = !is_newline && (in_comment || is_comment_start);
+        let next_string: bool8 = !is_newline && !next_comment && (is_escaped_string || in_string != (current_byte == 34u8));
+        transition {
+            finished -> {},
+            pair && has_next -> strip_step(text, offset + 2u64, next_comment, next_string, destination),
+            _ -> strip_step(text, offset + 1u64, next_comment, next_string, destination)
+        }
     }
 }
 
@@ -2009,7 +2003,10 @@ public machine compute_all_ratchet_counts(
                                         match in_compiler_or_interpreter {
                                             false -> {},
                                             true -> {
-                                                let fail_open_count: u64 = count_fail_open_patterns_rust_clean(|byte_buffer|::buffer_as_bytes(@clean_buffer));
+                                                let fail_open_count: u64 = count_fail_open_patterns_rust_clean(
+                                                    |byte_buffer|::buffer_as_bytes(@clean_buffer),
+                                                    false
+                                                );
                                                 match fail_open_count > 0u64 {
                                                     true -> |dynamic_storage|::count_map_set(@mutable maps.fail_open_patterns, relative_path, fail_open_count),
                                                     false -> {}
@@ -2259,7 +2256,7 @@ public machine compute_ratchet_counts(
                                         false ->
                                             match is_silent_drops {
                                                 true -> count_fail_open_is_none_or_rust(text),
-                                                false -> count_fail_open_patterns_rust(text)
+                                                false -> count_fail_open_patterns_rust(text, false)
                                             }
                                     };
                                     |byte_buffer|::buffer_release(move contents);

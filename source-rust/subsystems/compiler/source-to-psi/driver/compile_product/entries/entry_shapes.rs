@@ -52,7 +52,16 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     machines_by_symbol.insert(symbol.raw(), handle);
                 }
             }
-            _ => {}
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Use(_)
+            | Item::Trait(_)
+            | Item::TypeAlias(_) => {}
         }
     }
     let mut shapes = Vec::with_capacity(bindings.len());

@@ -1135,7 +1135,61 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             expr.result = Some(target_type);
                         }
                     }
-                    _ => {}
+                    ExpressionKind::CpuSupports(_)
+                    | ExpressionKind::Atomic(_)
+                    | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(_)
+                    | ExpressionKind::Applied { .. }
+                    | ExpressionKind::TheoremApplication { .. }
+                    | ExpressionKind::SavedSubject(_)
+                    | ExpressionKind::TestMembership { .. }
+                    | ExpressionKind::Integer(_)
+                    | ExpressionKind::WideInteger(_)
+                    | ExpressionKind::Float(_)
+                    | ExpressionKind::Boolean(_)
+                    | ExpressionKind::Zero
+                    | ExpressionKind::MachineValue { .. }
+                    | ExpressionKind::ByteLiteral(_)
+                    | ExpressionKind::StorageLocation { .. }
+                    | ExpressionKind::CollectionMeasure { .. }
+                    | ExpressionKind::PackedInteger { .. }
+                    | ExpressionKind::ByteSequencePredicate { .. }
+                    | ExpressionKind::ErasedApplication(_)
+                    | ExpressionKind::ScalarApplication { .. }
+                    | ExpressionKind::ByteElement { .. }
+                    | ExpressionKind::ByteWordLoad { .. }
+                    | ExpressionKind::CpuHint { .. }
+                    | ExpressionKind::ByteWordStore { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
+                    | ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::Array { .. }
+                    | ExpressionKind::Index { .. }
+                    | ExpressionKind::Slot(_)
+                    | ExpressionKind::OwnedTemporary { .. }
+                    | ExpressionKind::Record { .. }
+                    | ExpressionKind::Field { .. }
+                    | ExpressionKind::Case { .. }
+                    | ExpressionKind::Payload { .. }
+                    | ExpressionKind::IsCase { .. }
+                    | ExpressionKind::Match { .. }
+                    | ExpressionKind::Block { .. }
+                    | ExpressionKind::Not(_)
+                    | ExpressionKind::IntegerBitOp { .. }
+                    | ExpressionKind::Cast(_)
+                    | ExpressionKind::Requalify(_)
+                    | ExpressionKind::Establish { .. }
+                    | ExpressionKind::RequireValueIndices { .. }
+                    | ExpressionKind::ShortCircuit { .. }
+                    | ExpressionKind::Borrow { .. }
+                    | ExpressionKind::EstablishAccessReference { .. }
+                    | ExpressionKind::Referent(_)
+                    | ExpressionKind::NativeBorrow { .. }
+                    | ExpressionKind::EstablishActivationClaim { .. }
+                    | ExpressionKind::ReleaseActivationClaim { .. }
+                    | ExpressionKind::NativeCodeLayout { .. }
+                    | ExpressionKind::MachineAddress { .. }
+                    | ExpressionKind::Call { .. } => {}
                 }
             }
             (ExpressionNode::Binary(binary), ValueType::Scalar(ScalarType::Integer(_), _)) => {
@@ -1252,7 +1306,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
             }
-            _ => {}
+            (
+                ExpressionNode::Match(..)
+                | ExpressionNode::Block(..)
+                | ExpressionNode::SavedSubject(..)
+                | ExpressionNode::ArrayLiteral(..)
+                | ExpressionNode::Atomic(..)
+                | ExpressionNode::Binary(..)
+                | ExpressionNode::Boolean(..)
+                | ExpressionNode::Float(..)
+                | ExpressionNode::UndeterminedNaN(..)
+                | ExpressionNode::Indexed(..)
+                | ExpressionNode::Integer(..)
+                | ExpressionNode::Membership(..)
+                | ExpressionNode::Member(..)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(..)
+                | ExpressionNode::RequirementBinding(..)
+                | ExpressionNode::StructLiteral(..)
+                | ExpressionNode::String(..)
+                | ExpressionNode::Unary(..)
+                | ExpressionNode::TypeExpression(..)
+                | ExpressionNode::ZeroValue(..),
+                _,
+            ) => {}
         }
     }
 
@@ -1746,7 +1823,62 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 return expr;
             }
-            _ => {}
+            ExpressionKind::CpuSupports(_)
+            | ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
+            | ExpressionKind::DescriptorControl(_)
+            | ExpressionKind::Applied { .. }
+            | ExpressionKind::TheoremApplication { .. }
+            | ExpressionKind::SavedSubject(_)
+            | ExpressionKind::TestMembership { .. }
+            | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
+            | ExpressionKind::Float(_)
+            | ExpressionKind::Boolean(_)
+            | ExpressionKind::Zero
+            | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::ByteLiteral(_)
+            | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::CollectionMeasure { .. }
+            | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::ErasedApplication(_)
+            | ExpressionKind::ScalarApplication { .. }
+            | ExpressionKind::ByteElement { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::CpuHint { .. }
+            | ExpressionKind::ByteWordStore { .. }
+            | ExpressionKind::CollectionSubslice { .. }
+            | ExpressionKind::CollectionFixedArray { .. }
+            | ExpressionKind::CollectionView { .. }
+            | ExpressionKind::Array { .. }
+            | ExpressionKind::Index { .. }
+            | ExpressionKind::Slot(_)
+            | ExpressionKind::OwnedTemporary { .. }
+            | ExpressionKind::Record { .. }
+            | ExpressionKind::Field { .. }
+            | ExpressionKind::Case { .. }
+            | ExpressionKind::Payload { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::Block { .. }
+            | ExpressionKind::Strict { .. }
+            | ExpressionKind::Not(_)
+            | ExpressionKind::BitwiseNot(_)
+            | ExpressionKind::IntegerBitOp { .. }
+            | ExpressionKind::Cast(_)
+            | ExpressionKind::Requalify(_)
+            | ExpressionKind::Establish { .. }
+            | ExpressionKind::RequireValueIndices { .. }
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::Borrow { .. }
+            | ExpressionKind::EstablishAccessReference { .. }
+            | ExpressionKind::Referent(_)
+            | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::EstablishActivationClaim { .. }
+            | ExpressionKind::ReleaseActivationClaim { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
+            | ExpressionKind::Call { .. } => {}
         }
         if let Some(access) = self.return_reference_access {
             let expected_structural_access = match access {

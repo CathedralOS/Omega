@@ -170,7 +170,28 @@ fn validate_constant_domain_issuance(
                                 saw_only = true;
                             }
                         }
-                        _ => {}
+                        syntax_trees::expression::ExpressionNode::Match(_)
+                        | syntax_trees::expression::ExpressionNode::Block(_)
+                        | syntax_trees::expression::ExpressionNode::SavedSubject(_)
+                        | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                        | syntax_trees::expression::ExpressionNode::Atomic(_)
+                        | syntax_trees::expression::ExpressionNode::Binary(_)
+                        | syntax_trees::expression::ExpressionNode::Boolean(_)
+                        | syntax_trees::expression::ExpressionNode::Cast(_)
+                        | syntax_trees::expression::ExpressionNode::Call(_)
+                        | syntax_trees::expression::ExpressionNode::Float(_)
+                        | syntax_trees::expression::ExpressionNode::UndeterminedNaN(_)
+                        | syntax_trees::expression::ExpressionNode::Indexed(_)
+                        | syntax_trees::expression::ExpressionNode::Integer(_)
+                        | syntax_trees::expression::ExpressionNode::Membership(_)
+                        | syntax_trees::expression::ExpressionNode::Member(_)
+                        | syntax_trees::expression::ExpressionNode::Borrow(_)
+                        | syntax_trees::expression::ExpressionNode::Range(_)
+                        | syntax_trees::expression::ExpressionNode::RequirementBinding(_)
+                        | syntax_trees::expression::ExpressionNode::String(_)
+                        | syntax_trees::expression::ExpressionNode::Unary(_)
+                        | syntax_trees::expression::ExpressionNode::TypeExpression(_)
+                        | syntax_trees::expression::ExpressionNode::ZeroValue(_) => {}
                     },
                 );
             }
@@ -479,7 +500,13 @@ fn discover_type_arg_call_demands(
                 TypeReferenceNode::Slice { element_type } => stack.push(*element_type),
                 TypeReferenceNode::Reference { referee, .. } => stack.push(*referee),
                 TypeReferenceNode::Constrained { base_type, .. } => stack.push(*base_type),
-                _ => {}
+                TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
             }
         }
     };
@@ -602,7 +629,28 @@ fn order_and_check_demand_cycles(
                         }
                     }
                 }
-                _ => {}
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => {}
             }
         };
 

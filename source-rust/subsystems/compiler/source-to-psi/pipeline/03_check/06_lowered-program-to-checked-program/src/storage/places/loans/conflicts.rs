@@ -873,7 +873,12 @@ impl<'a> super::super::Storage<'a> {
                     {
                         return Ok(true);
                     }
-                    _ => {}
+                    Ok(
+                        terminal_semantics::BorrowedLoanSources::Single(..)
+                        | terminal_semantics::BorrowedLoanSources::Incoming(..)
+                        | terminal_semantics::BorrowedLoanSources::Selected(..),
+                    )
+                    | Err(_) => {}
                 }
                 continue;
             };

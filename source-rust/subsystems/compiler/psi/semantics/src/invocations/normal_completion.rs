@@ -230,7 +230,14 @@ impl<'machine> ReturnSources<'machine> {
                     return Err("structural return differs from the declared result");
                 }
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Crash { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
         Ok(())
     }

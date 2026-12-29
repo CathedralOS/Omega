@@ -155,7 +155,22 @@ impl<'a> CallCollector<'a> {
                         collector.parameters[*slot] = parameter;
                     }
                 }
-                _ => {}
+                Statement::AssemblyRegister { .. }
+                | Statement::RegisterAccess { .. }
+                | Statement::GlobalDescriptorTable { .. }
+                | Statement::FxState { .. }
+                | Statement::PrivilegeExit { .. }
+                | Statement::AssemblyAdjacent { .. }
+                | Statement::AssemblyGraph { .. }
+                | Statement::CaptureReference { .. }
+                | Statement::Witness { .. }
+                | Statement::Declare { .. }
+                | Statement::Decompose { .. }
+                | Statement::ProveCase { .. }
+                | Statement::Store { .. }
+                | Statement::Evaluate { .. }
+                | Statement::Dispatch { .. }
+                | Statement::Arm { .. } => {}
             }
         }
         Ok(collector)

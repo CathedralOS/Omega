@@ -418,7 +418,17 @@ impl<'a> Storage<'a> {
                             "source and target types are not representation-compatible",
                         ));
                     }
-                    _ => {}
+                    Some(
+                        terminal_psi::StructuralPathSegment::AllElements
+                        | terminal_psi::StructuralPathSegment::Case(..)
+                        | terminal_psi::StructuralPathSegment::Field(..)
+                        | terminal_psi::StructuralPathSegment::FixedIndex(..)
+                        | terminal_psi::StructuralPathSegment::FixedRange { .. }
+                        | terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                        | terminal_psi::StructuralPathSegment::RepresentationView { .. }
+                        | terminal_psi::StructuralPathSegment::Referent,
+                    )
+                    | None => {}
                 }
                 return Err(self.foreign(
                     concerns,

@@ -551,7 +551,7 @@ impl<'source> ByteScanner<'source> {
                         return Ok(());
                     }
                 }
-                _ => {}
+                (_, Some(_) | None) => {}
             }
         }
         Err(LexError::new(

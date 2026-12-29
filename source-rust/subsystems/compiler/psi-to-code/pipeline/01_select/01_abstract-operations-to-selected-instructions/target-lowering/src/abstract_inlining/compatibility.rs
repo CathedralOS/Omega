@@ -574,10 +574,6 @@ pub(super) fn find_next_inline_site(
             0
         };
         for (op_idx, operation) in block.operations.iter().enumerate().skip(first_op) {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "only Call and StructuralCall operations are inlining candidates"
-            )]
             let (callee_machine, scalar_args, structural_args, call_result_multiplicity) =
                 match operation {
                     AbstractOperation::Call {
@@ -610,7 +606,110 @@ pub(super) fn find_next_inline_site(
                             res_mult,
                         )
                     }
-                    _ => continue,
+                    AbstractOperation::EstablishActivationClaim { .. }
+                    | AbstractOperation::ReleaseActivationClaim { .. }
+                    | AbstractOperation::SplitActivationClaim { .. }
+                    | AbstractOperation::MergeActivationClaim { .. }
+                    | AbstractOperation::EstablishNativeCodeLayout { .. }
+                    | AbstractOperation::MachineAddress { .. }
+                    | AbstractOperation::ActivateTaskRegister { .. }
+                    | AbstractOperation::ReloadSegmentDescriptors { .. }
+                    | AbstractOperation::ReadSegmentSelector { .. }
+                    | AbstractOperation::ReadTaskRegister { .. }
+                    | AbstractOperation::GlobalDescriptorTable { .. }
+                    | AbstractOperation::FxState { .. }
+                    | AbstractOperation::ObserveStorageLocation { .. }
+                    | AbstractOperation::EstablishScalarArray { .. }
+                    | AbstractOperation::EstablishStructuralArray { .. }
+                    | AbstractOperation::EstablishPrimitiveLocal { .. }
+                    | AbstractOperation::PrimitiveLocalStore { .. }
+                    | AbstractOperation::PrimitiveScalarRead { .. }
+                    | AbstractOperation::StructuralCaseMembership { .. }
+                    | AbstractOperation::ByteSequenceSubslice { .. }
+                    | AbstractOperation::ByteSequenceRead { .. }
+                    | AbstractOperation::ByteSequencePredicate { .. }
+                    | AbstractOperation::ByteSequenceEqual { .. }
+                    | AbstractOperation::ByteSequenceWrite { .. }
+                    | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                    | AbstractOperation::ByteSequenceStore { .. }
+                    | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                    | AbstractOperation::StructuralByteViewFieldStore { .. }
+                    | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                    | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                    | AbstractOperation::ByteSequenceLength { .. }
+                    | AbstractOperation::EstablishElementView { .. }
+                    | AbstractOperation::ElementViewLength { .. }
+                    | AbstractOperation::ElementViewRead { .. }
+                    | AbstractOperation::ElementViewWrite { .. }
+                    | AbstractOperation::ElementViewSubslice { .. }
+                    | AbstractOperation::ElementViewFixedArray { .. }
+                    | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                    | AbstractOperation::StructuralScalarFieldStore { .. }
+                    | AbstractOperation::MoveStructuralField { .. }
+                    | AbstractOperation::MoveStructuralValue { .. }
+                    | AbstractOperation::DecomposeStructuralValue { .. }
+                    | AbstractOperation::TransformContent { .. }
+                    | AbstractOperation::PackedIntegerUnary { .. }
+                    | AbstractOperation::PackedIntegerBinary { .. }
+                    | AbstractOperation::PackedFloatUnary { .. }
+                    | AbstractOperation::PackedFloatBinary { .. }
+                    | AbstractOperation::PackedIntegerTernary { .. }
+                    | AbstractOperation::PackedFloatTernary { .. }
+                    | AbstractOperation::StructuralLeafCopy { .. }
+                    | AbstractOperation::StoreStructuralField { .. }
+                    | AbstractOperation::AtomicEvent { .. }
+                    | AbstractOperation::EstablishCase { .. }
+                    | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+                    | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                    | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                    | AbstractOperation::EstablishZeroedStructural { .. }
+                    | AbstractOperation::EstablishStructuralLocal { .. }
+                    | AbstractOperation::EstablishRecord { .. }
+                    | AbstractOperation::CallStructural { .. }
+                    | AbstractOperation::SelectMachine { .. }
+                    | AbstractOperation::BoundaryCall { .. }
+                    | AbstractOperation::PortWrite { .. }
+                    | AbstractOperation::RegisterAccess { .. }
+                    | AbstractOperation::Call { .. }
+                    | AbstractOperation::IntegerConstant { .. }
+                    | AbstractOperation::IeeeFloatConstant { .. }
+                    | AbstractOperation::FloatResultPolicy { .. }
+                    | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | AbstractOperation::IeeeFloatCompare { .. }
+                    | AbstractOperation::BooleanConstant { .. }
+                    | AbstractOperation::StructuralScalarFieldRead { .. }
+                    | AbstractOperation::BooleanNot { .. }
+                    | AbstractOperation::BooleanEqual { .. }
+                    | AbstractOperation::IntegerEqual { .. }
+                    | AbstractOperation::IntegerLessThan { .. }
+                    | AbstractOperation::IntegerLessOrEqual { .. }
+                    | AbstractOperation::IntegerBitwiseNot { .. }
+                    | AbstractOperation::IntegerBitOp { .. }
+                    | AbstractOperation::IntegerWiden { .. }
+                    | AbstractOperation::IntegerExactCast { .. }
+                    | AbstractOperation::ScalarRepresentationView { .. }
+                    | AbstractOperation::IntegerBitwiseAnd { .. }
+                    | AbstractOperation::IntegerBitwiseOr { .. }
+                    | AbstractOperation::IntegerBitwiseXor { .. }
+                    | AbstractOperation::IntegerShift { .. }
+                    | AbstractOperation::IntegerArithmetic { .. }
+                    | AbstractOperation::TrappingInteger { .. }
+                    | AbstractOperation::Jump { .. }
+                    | AbstractOperation::Conditional { .. }
+                    | AbstractOperation::StructuralCase { .. }
+                    | AbstractOperation::Return { .. }
+                    | AbstractOperation::ReturnUnit { .. }
+                    | AbstractOperation::ReturnStructural { .. }
+                    | AbstractOperation::EstablishAccessReference { .. }
+                    | AbstractOperation::BorrowAt { .. }
+                    | AbstractOperation::UpgradeMutability { .. }
+                    | AbstractOperation::EstablishReference { .. }
+                    | AbstractOperation::ReleaseReference { .. }
+                    | AbstractOperation::EliminateEmpty { .. }
+                    | AbstractOperation::InvokeNoNormal { .. }
+                    | AbstractOperation::ExternalCompletion { .. }
+                    | AbstractOperation::Crash { .. }
+                    | AbstractOperation::PrivilegeExit { .. } => continue,
                 };
             let Some(&callee_idx) = machine_index.get(&callee_machine) else {
                 continue;

@@ -268,7 +268,28 @@ pub(crate) fn reference_projection_regions<'path>(
                 borrowed,
             ) if borrowed.is_borrowed_byte_carrier() => (carrier, position),
             (StructuralPathSegment::Referent, _) => return None,
-            _ => continue,
+            (
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::Case(..)
+                | StructuralPathSegment::Field(..)
+                | StructuralPathSegment::FixedIndex(..)
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::RuntimeIndex { .. }
+                | StructuralPathSegment::RepresentationView { .. },
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(..)
+                | StructuralTypeShape::ByteSequence(..)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(..)
+                | StructuralTypeShape::TypeParameter,
+            ) => continue,
         };
         let scalar_descriptor = matches!(segment, StructuralPathSegment::Referent)
             && scalar_storage_type(next_root, declarations).is_some();

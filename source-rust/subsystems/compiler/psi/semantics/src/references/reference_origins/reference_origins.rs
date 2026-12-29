@@ -112,7 +112,14 @@ pub fn bind_reference_origin<'types, 'origin>(
             Exact(Referent) => {
                 last_crossing = Some(segment_index);
             }
-            _ => {}
+            Exact(
+                StructuralPathSegment::AllElements
+                | StructuralPathSegment::Case(..)
+                | StructuralPathSegment::Field(..)
+                | StructuralPathSegment::FixedRange { .. }
+                | StructuralPathSegment::RuntimeIndex { .. }
+                | StructuralPathSegment::RepresentationView { .. },
+            ) => {}
         }
     }
     // Split at the first index/element selection, except we must keep every
@@ -204,7 +211,7 @@ fn reference_origin_refines<'types>(
                     {
                         return false;
                     }
-                    _ => {}
+                    Exact(_) | Element => {}
                 }
             }
             !(actual.extent == WithinRegion

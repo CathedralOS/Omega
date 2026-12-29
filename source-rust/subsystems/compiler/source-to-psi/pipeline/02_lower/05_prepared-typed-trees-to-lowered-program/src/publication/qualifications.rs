@@ -1319,7 +1319,17 @@ impl Qualifications {
                                     }
                                 }
                             }
-                            _ => {}
+                            terminal_psi::StructuralTypeShape::Opaque
+                            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                            | terminal_psi::StructuralTypeShape::Reference { .. }
+                            | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                            | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                            | terminal_psi::StructuralTypeShape::ElementView { .. }
+                            | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                            | terminal_psi::StructuralTypeShape::Mixed { .. }
+                            | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                            | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                            | terminal_psi::StructuralTypeShape::TypeParameter => {}
                         }
                         if let SchemaNode::Declaration(decl) = &mut nodes[root.index()] {
                             decl.members = member_handles;
@@ -2006,7 +2016,14 @@ impl Qualifications {
                         collect(element, scalar_type, qualification);
                     }
                 }
-                _ => {}
+                crate::StorageShape::Opaque
+                | crate::StorageShape::BorrowingOpaque { .. }
+                | crate::StorageShape::TypeParameter(_)
+                | crate::StorageShape::Record(_)
+                | crate::StorageShape::Sum(_)
+                | crate::StorageShape::ByteSequence(_)
+                | crate::StorageShape::Reference { .. }
+                | crate::StorageShape::AtomicCell(..) => {}
             }
         }
         // Plain primitive scalar homes live in `declared.records.primitives`

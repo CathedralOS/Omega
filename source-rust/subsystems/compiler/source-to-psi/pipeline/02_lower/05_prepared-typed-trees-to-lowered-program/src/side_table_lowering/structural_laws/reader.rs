@@ -694,7 +694,9 @@ impl Reader<'_, '_, '_> {
                                         ));
                                     }
                                 }
-                                _ => continue,
+                                MatchPattern::Value(_)
+                                | MatchPattern::Destructure(_)
+                                | MatchPattern::Wildcard => continue,
                             }
                             return self.proof_value(arm.value?, &locals, depth + 1);
                         }

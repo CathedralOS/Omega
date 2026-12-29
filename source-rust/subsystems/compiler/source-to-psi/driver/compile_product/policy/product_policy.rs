@@ -112,7 +112,16 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
                     &machine.name
                 }
                 Item::Const(value) => &value.declaration.name,
-                _ => continue,
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => continue,
             };
             let source = name.source_span().source_id;
             if sources.source_is_selected(source)

@@ -31,7 +31,21 @@ pub(crate) fn argument_storage_is_closed(
             Some(StructuralTypeShape::ElementView { element, .. }) => {
                 return storage_cannot_retain_loan(types, *element, established);
             }
-            _ => {}
+            Some(
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(..)
+                | StructuralTypeShape::ByteSequence(..)
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(..)
+                | StructuralTypeShape::TypeParameter,
+            )
+            | None => {}
         }
     }
     storage_cannot_retain_loan(types, selected, established)

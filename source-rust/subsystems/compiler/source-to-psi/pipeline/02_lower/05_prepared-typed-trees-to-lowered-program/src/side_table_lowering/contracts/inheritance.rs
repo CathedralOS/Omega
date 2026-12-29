@@ -407,7 +407,16 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     .type_reference_handles(*arguments)
                     .to_vec(),
                 syntax_trees::types::TypeReferenceNode::Named(_) => Vec::new(),
-                _ => continue,
+                syntax_trees::types::TypeReferenceNode::Reference { .. }
+                | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+                | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+                | syntax_trees::types::TypeReferenceNode::Slice { .. }
+                | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+                | syntax_trees::types::TypeReferenceNode::Callable { .. }
+                | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+                | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+                | syntax_trees::types::TypeReferenceNode::Unit => continue,
             };
             let caller_const_bindings = const_bindings_from_type_params(
                 context,
@@ -764,7 +773,16 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     }
                                 }
                             }
-                            _ => {}
+                            syntax_trees::types::TypeReferenceNode::Reference { .. }
+                            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+                            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+                            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+                            | syntax_trees::types::TypeReferenceNode::Generic { .. }
+                            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+                            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+                            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+                            | syntax_trees::types::TypeReferenceNode::Unit => {}
                         }
                     }
                     let mut requires_clauses = signature.requires.to_vec();

@@ -234,7 +234,8 @@ impl FrameTypeMap {
             match segment {
                 CanonicalStructuralPathSegment::Field(id) => *id = self.field(*id),
                 CanonicalStructuralPathSegment::Case(id) => *id = self.case(*id),
-                _ => {}
+                CanonicalStructuralPathSegment::FixedIndex(_)
+                | CanonicalStructuralPathSegment::Referent => {}
             }
         }
     }
@@ -285,7 +286,22 @@ impl FrameTypeMap {
                     }
                     *case = self.case(*case);
                 }
-                _ => {}
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
             }
         }
         while let Some(term) = math.pop() {

@@ -1477,7 +1477,10 @@ impl<'a> Lowering<'a> {
             (Some(ValueType::Rigid(_)), _) | (_, Some(ValueType::Rigid(_))) => {
                 return Err(self.internal("a call changed its declared rigid result type"));
             }
-            _ => {}
+            (
+                Some(ValueType::Scalar(..) | ValueType::Record(..)) | None,
+                Some(ValueType::Scalar(..) | ValueType::Record(..)) | None,
+            ) => {}
         }
         if matches!(callee, CallTarget::Boundary { .. })
             && self.signature.termination != crate::Termination::Silent

@@ -729,7 +729,17 @@ macro_rules! append_scalar_operands {
             scalar_term_binary_operands!(left, right) => {
                 $operands.extend([left.$borrow(), right.$borrow()])
             }
-            _ => {}
+            ScalarTerm::Application { .. }
+            | ScalarTerm::IeeeFloatLiteral(..)
+            | ScalarTerm::Value { .. }
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(..)
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. } => {}
         }
     };
 }

@@ -421,7 +421,26 @@ impl Prover<'_> {
                     }
                     return best.map(|(candidate, _)| candidate);
                 }
-                _ => {}
+                (
+                    IntegerMathTerm::IntegerLiteral(..)
+                    | IntegerMathTerm::MathValue { .. }
+                    | IntegerMathTerm::Embed(..)
+                    | IntegerMathTerm::Add(..)
+                    | IntegerMathTerm::Subtract(..)
+                    | IntegerMathTerm::Multiply(..)
+                    | IntegerMathTerm::ShiftLeft { .. }
+                    | IntegerMathTerm::Quotient(..)
+                    | IntegerMathTerm::Remainder(..),
+                    IntegerMathTerm::IntegerLiteral(..)
+                    | IntegerMathTerm::MathValue { .. }
+                    | IntegerMathTerm::Embed(..)
+                    | IntegerMathTerm::Add(..)
+                    | IntegerMathTerm::Subtract(..)
+                    | IntegerMathTerm::Multiply(..)
+                    | IntegerMathTerm::ShiftLeft { .. }
+                    | IntegerMathTerm::Quotient(..)
+                    | IntegerMathTerm::Remainder(..),
+                ) => {}
             },
             IntegerMathTerm::Subtract(left, right) => match (left.as_ref(), right.as_ref()) {
                 (IntegerMathTerm::MathValue { value, .. }, IntegerMathTerm::IntegerLiteral(_))
@@ -443,7 +462,26 @@ impl Prover<'_> {
                     }
                     return best.map(|(candidate, _)| candidate);
                 }
-                _ => {}
+                (
+                    IntegerMathTerm::IntegerLiteral(..)
+                    | IntegerMathTerm::MathValue { .. }
+                    | IntegerMathTerm::Embed(..)
+                    | IntegerMathTerm::Add(..)
+                    | IntegerMathTerm::Subtract(..)
+                    | IntegerMathTerm::Multiply(..)
+                    | IntegerMathTerm::ShiftLeft { .. }
+                    | IntegerMathTerm::Quotient(..)
+                    | IntegerMathTerm::Remainder(..),
+                    IntegerMathTerm::IntegerLiteral(..)
+                    | IntegerMathTerm::MathValue { .. }
+                    | IntegerMathTerm::Embed(..)
+                    | IntegerMathTerm::Add(..)
+                    | IntegerMathTerm::Subtract(..)
+                    | IntegerMathTerm::Multiply(..)
+                    | IntegerMathTerm::ShiftLeft { .. }
+                    | IntegerMathTerm::Quotient(..)
+                    | IntegerMathTerm::Remainder(..),
+                ) => {}
             },
             IntegerMathTerm::IntegerLiteral(_)
             | IntegerMathTerm::Embed(_)
@@ -715,7 +753,34 @@ impl Prover<'_> {
                     | Proposition::IntegerMathLessThan(_, right),
                     Direction::Lower,
                 ) => right,
-                _ => continue,
+                (
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(..)
+                    | Proposition::CpuSupports(..)
+                    | Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Conjunction(..)
+                    | Proposition::Disjunction(..)
+                    | Proposition::Implication { .. }
+                    | Proposition::ContentConservation(..)
+                    | Proposition::FloatIntegerConversion(..)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::DeclarationIdentity(..)
+                    | Proposition::IsMere(..)
+                    | Proposition::Squash(..)
+                    | Proposition::Boxed(..)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. },
+                    Direction::Lower | Direction::Upper,
+                ) => continue,
             };
             if actual == term {
                 continue;

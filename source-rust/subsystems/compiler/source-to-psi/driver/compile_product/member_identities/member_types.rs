@@ -735,7 +735,20 @@ impl Encoder<'_> {
                                 });
                             }
                         }
-                        _ => {}
+                        Ok(
+                            Item::Capability(..)
+                            | Item::Conformance(..)
+                            | Item::Const(..)
+                            | Item::Data(..)
+                            | Item::Domain(..)
+                            | Item::Measure(..)
+                            | Item::Package(..)
+                            | Item::Use(..)
+                            | Item::Machine(..)
+                            | Item::Trait(..)
+                            | Item::TypeAlias(..),
+                        )
+                        | Err(_) => {}
                     }
                 }
                 self.check_arguments(reference, depth)?;

@@ -478,7 +478,12 @@ impl Instantiation {
             | (_, terminal_psi::TerminalMachineResult::Structural(_)) => {
                 return foreign("the specialization changes the structural result telescope");
             }
-            _ => {}
+            (
+                terminal_psi::TerminalMachineResult::Unit
+                | terminal_psi::TerminalMachineResult::Scalar(..),
+                terminal_psi::TerminalMachineResult::Unit
+                | terminal_psi::TerminalMachineResult::Scalar(..),
+            ) => {}
         }
         let (theirs, mine) = (&generic.contract, &specialization.contract);
         if (!theirs.membership_requires.is_empty()

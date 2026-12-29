@@ -1142,7 +1142,9 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                             return true;
                         }
                     }
-                    _ => {}
+                    UnfoldingMode::Equation { .. }
+                    | UnfoldingMode::Within { .. }
+                    | UnfoldingMode::FuelLaw { .. } => {}
                 }
             }
             if is_self_law_call
@@ -1373,7 +1375,25 @@ pub(super) fn collect_premise_calls(
                 collect_premise_calls(context, arm.value, out);
             }
         }
-        _ => {}
+        ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Cast(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
 }
 
@@ -1432,7 +1452,13 @@ pub(super) fn emit_call_premise_laws<'syntax>(
                     }
                 }
             }
-            _ => {}
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::LocalData(_)
+            | StatementNode::AuthoredAssembly(_) => {}
         }
     }
     if calls.is_empty() {

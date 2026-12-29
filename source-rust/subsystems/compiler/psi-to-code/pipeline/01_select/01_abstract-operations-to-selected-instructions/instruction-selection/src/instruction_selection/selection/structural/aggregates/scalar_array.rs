@@ -218,10 +218,6 @@ impl ByteSliceArrayAliasPlan {
         let mut written_byte_seqs: Vec<PlaceId> = Vec::new();
         for block in &function.blocks {
             for row in &block.instructions {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                )]
                 match &row.kind {
                     Kind::EstablishScalarArray {
                         elements, storage, ..
@@ -263,7 +259,113 @@ impl ByteSliceArrayAliasPlan {
                     Kind::ByteSequenceWrite { destination, .. } => {
                         written_byte_seqs.push(destination.place);
                     }
-                    _ => {}
+                    Kind::InstallStaticInterrupt { .. }
+                    | Kind::StaticInterrupt { .. }
+                    | Kind::AccessLifecycle { .. }
+                    | Kind::EstablishActivationClaim { .. }
+                    | Kind::ReleaseActivationClaim { .. }
+                    | Kind::SplitActivationClaim { .. }
+                    | Kind::MergeActivationClaim { .. }
+                    | Kind::CoreResidentStore { .. }
+                    | Kind::CoreResidentLoad { .. }
+                    | Kind::CoreResidentProject { .. }
+                    | Kind::EstablishNativeCodeLayout { .. }
+                    | Kind::ProgramImageAddress { .. }
+                    | Kind::MachineAddress { .. }
+                    | Kind::ObserveStorageLocation { .. }
+                    | Kind::ActivateTaskRegister { .. }
+                    | Kind::ReloadSegmentDescriptors { .. }
+                    | Kind::ReadSegmentSelector { .. }
+                    | Kind::ReadTaskRegister { .. }
+                    | Kind::GlobalDescriptorTable { .. }
+                    | Kind::FxState { .. }
+                    | Kind::RegisterAccess { .. }
+                    | Kind::PortWrite { .. }
+                    | Kind::AccessorScalarAccess { .. }
+                    | Kind::AtomicFence { .. }
+                    | Kind::SelectMachine { .. }
+                    | Kind::FloatResultPolicy { .. }
+                    | Kind::AtomicAccess { .. }
+                    | Kind::IeeeFloatCompare { .. }
+                    | Kind::IeeeFloatClassify { .. }
+                    | Kind::NearestIeeeFloatArithmetic { .. }
+                    | Kind::EstablishByteSequenceConcatenation { .. }
+                    | Kind::PackedIntegerUnary { .. }
+                    | Kind::PackedIntegerBinary { .. }
+                    | Kind::PackedFloatUnary { .. }
+                    | Kind::PackedFloatBinary { .. }
+                    | Kind::PackedIntegerTernary { .. }
+                    | Kind::PackedFloatTernary { .. }
+                    | Kind::EstablishStructuralArray { .. }
+                    | Kind::EstablishScalarArray { .. }
+                    | Kind::EstablishRecord { .. }
+                    | Kind::EstablishZeroedStructural { .. }
+                    | Kind::EstablishStructuralLocal { .. }
+                    | Kind::EstablishCase { .. }
+                    | Kind::EstablishAccessReference { .. }
+                    | Kind::ElementViewFixedArray { .. }
+                    | Kind::BorrowAt { .. }
+                    | Kind::UpgradeMutability { .. }
+                    | Kind::EstablishReference { .. }
+                    | Kind::ReleaseReference { .. }
+                    | Kind::EstablishPrimitiveLocal { .. }
+                    | Kind::PrimitiveLocalStore { .. }
+                    | Kind::PrimitiveScalarRead { .. }
+                    | Kind::StructuralScalarFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldLength { .. }
+                    | Kind::ByteSequenceStore { .. }
+                    | Kind::StructuralByteSequenceFieldStore { .. }
+                    | Kind::StructuralByteViewFieldStore { .. }
+                    | Kind::StructuralByteSequenceFieldByteStore { .. }
+                    | Kind::StructuralCaseMembership { .. }
+                    | Kind::StructuralLeafCopy { .. }
+                    | Kind::StoreStructuralField { .. }
+                    | Kind::DecomposeStructuralValue { .. }
+                    | Kind::EstablishTrivialAffineLocal { .. }
+                    | Kind::WriteOnlyPrimitiveStore { .. }
+                    | Kind::HostedWriteByteI32 { .. }
+                    | Kind::AlphaConsoleReadByte { .. }
+                    | Kind::AlphaConsoleWriteByte { .. }
+                    | Kind::StructuralScalarFieldStore { .. }
+                    | Kind::EstablishByteSequenceLiteral { .. }
+                    | Kind::ByteSequenceSubslice { .. }
+                    | Kind::ByteSequenceRead { .. }
+                    | Kind::ByteSequenceLength { .. }
+                    | Kind::ByteSequencePredicate { .. }
+                    | Kind::ByteSequenceEqual { .. }
+                    | Kind::EstablishElementView { .. }
+                    | Kind::ElementViewWrite { .. }
+                    | Kind::ElementViewSubslice { .. }
+                    | Kind::ElementViewRead { .. }
+                    | Kind::ElementViewLength { .. }
+                    | Kind::Constant(_)
+                    | Kind::BooleanNot { .. }
+                    | Kind::IntegerWiden { .. }
+                    | Kind::ScalarRepresentationView { .. }
+                    | Kind::IntegerExactCast { .. }
+                    | Kind::Call(_)
+                    | Kind::BoundarySettlement(_)
+                    | Kind::NormalizedForeignCall(_)
+                    | Kind::SaturatingBinary { .. }
+                    | Kind::TrappingBinary { .. }
+                    | Kind::TrappingConvert { .. }
+                    | Kind::WrappingRemainder { .. }
+                    | Kind::WrappingDivide { .. }
+                    | Kind::WrappingAdd { .. }
+                    | Kind::WrappingSubtract { .. }
+                    | Kind::WrappingMultiply { .. }
+                    | Kind::WrappingShiftLeft { .. }
+                    | Kind::WrappingShiftRight { .. }
+                    | Kind::ExactShiftLeft { .. }
+                    | Kind::ExactShiftRight { .. }
+                    | Kind::ExactBinary { .. }
+                    | Kind::BitwiseAnd { .. }
+                    | Kind::BitwiseOr { .. }
+                    | Kind::BitwiseXor { .. }
+                    | Kind::BitwiseNot { .. }
+                    | Kind::BitOp { .. }
+                    | Kind::Compare { .. } => {}
                 }
             }
         }
@@ -306,10 +408,6 @@ impl ByteSliceArrayAliasPlan {
             block_reads.clear();
             let mut block_reads_sorted = true;
             for row in &block.instructions {
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                )]
                 match &row.kind {
                     Kind::ByteSequenceRead {
                         source,
@@ -414,7 +512,112 @@ impl ByteSliceArrayAliasPlan {
                             elidable_reads.extend_from_slice(&read_ops);
                         }
                     }
-                    _ => {}
+                    Kind::InstallStaticInterrupt { .. }
+                    | Kind::StaticInterrupt { .. }
+                    | Kind::AccessLifecycle { .. }
+                    | Kind::EstablishActivationClaim { .. }
+                    | Kind::ReleaseActivationClaim { .. }
+                    | Kind::SplitActivationClaim { .. }
+                    | Kind::MergeActivationClaim { .. }
+                    | Kind::CoreResidentStore { .. }
+                    | Kind::CoreResidentLoad { .. }
+                    | Kind::CoreResidentProject { .. }
+                    | Kind::EstablishNativeCodeLayout { .. }
+                    | Kind::ProgramImageAddress { .. }
+                    | Kind::MachineAddress { .. }
+                    | Kind::ObserveStorageLocation { .. }
+                    | Kind::ActivateTaskRegister { .. }
+                    | Kind::ReloadSegmentDescriptors { .. }
+                    | Kind::ReadSegmentSelector { .. }
+                    | Kind::ReadTaskRegister { .. }
+                    | Kind::GlobalDescriptorTable { .. }
+                    | Kind::FxState { .. }
+                    | Kind::RegisterAccess { .. }
+                    | Kind::PortWrite { .. }
+                    | Kind::AccessorScalarAccess { .. }
+                    | Kind::AtomicFence { .. }
+                    | Kind::SelectMachine { .. }
+                    | Kind::FloatResultPolicy { .. }
+                    | Kind::AtomicAccess { .. }
+                    | Kind::IeeeFloatCompare { .. }
+                    | Kind::IeeeFloatClassify { .. }
+                    | Kind::NearestIeeeFloatArithmetic { .. }
+                    | Kind::EstablishByteSequenceConcatenation { .. }
+                    | Kind::PackedIntegerUnary { .. }
+                    | Kind::PackedIntegerBinary { .. }
+                    | Kind::PackedFloatUnary { .. }
+                    | Kind::PackedFloatBinary { .. }
+                    | Kind::PackedIntegerTernary { .. }
+                    | Kind::PackedFloatTernary { .. }
+                    | Kind::EstablishStructuralArray { .. }
+                    | Kind::EstablishRecord { .. }
+                    | Kind::EstablishZeroedStructural { .. }
+                    | Kind::EstablishStructuralLocal { .. }
+                    | Kind::EstablishCase { .. }
+                    | Kind::EstablishAccessReference { .. }
+                    | Kind::ElementViewFixedArray { .. }
+                    | Kind::BorrowAt { .. }
+                    | Kind::UpgradeMutability { .. }
+                    | Kind::EstablishReference { .. }
+                    | Kind::ReleaseReference { .. }
+                    | Kind::EstablishPrimitiveLocal { .. }
+                    | Kind::PrimitiveLocalStore { .. }
+                    | Kind::PrimitiveScalarRead { .. }
+                    | Kind::StructuralScalarFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldRead { .. }
+                    | Kind::StructuralByteSequenceFieldLength { .. }
+                    | Kind::ByteSequenceStore { .. }
+                    | Kind::StructuralByteSequenceFieldStore { .. }
+                    | Kind::StructuralByteViewFieldStore { .. }
+                    | Kind::StructuralByteSequenceFieldByteStore { .. }
+                    | Kind::StructuralCaseMembership { .. }
+                    | Kind::StructuralLeafCopy { .. }
+                    | Kind::StoreStructuralField { .. }
+                    | Kind::DecomposeStructuralValue { .. }
+                    | Kind::EstablishTrivialAffineLocal { .. }
+                    | Kind::WriteOnlyPrimitiveStore { .. }
+                    | Kind::HostedWriteByteI32 { .. }
+                    | Kind::AlphaConsoleReadByte { .. }
+                    | Kind::AlphaConsoleWriteByte { .. }
+                    | Kind::StructuralScalarFieldStore { .. }
+                    | Kind::EstablishByteSequenceLiteral { .. }
+                    | Kind::ByteSequenceSubslice { .. }
+                    | Kind::ByteSequenceWrite { .. }
+                    | Kind::ByteSequenceLength { .. }
+                    | Kind::ByteSequencePredicate { .. }
+                    | Kind::ByteSequenceEqual { .. }
+                    | Kind::EstablishElementView { .. }
+                    | Kind::ElementViewWrite { .. }
+                    | Kind::ElementViewSubslice { .. }
+                    | Kind::ElementViewRead { .. }
+                    | Kind::ElementViewLength { .. }
+                    | Kind::Constant(_)
+                    | Kind::BooleanNot { .. }
+                    | Kind::IntegerWiden { .. }
+                    | Kind::ScalarRepresentationView { .. }
+                    | Kind::IntegerExactCast { .. }
+                    | Kind::Call(_)
+                    | Kind::BoundarySettlement(_)
+                    | Kind::NormalizedForeignCall(_)
+                    | Kind::SaturatingBinary { .. }
+                    | Kind::TrappingBinary { .. }
+                    | Kind::TrappingConvert { .. }
+                    | Kind::WrappingRemainder { .. }
+                    | Kind::WrappingDivide { .. }
+                    | Kind::WrappingAdd { .. }
+                    | Kind::WrappingSubtract { .. }
+                    | Kind::WrappingMultiply { .. }
+                    | Kind::WrappingShiftLeft { .. }
+                    | Kind::WrappingShiftRight { .. }
+                    | Kind::ExactShiftLeft { .. }
+                    | Kind::ExactShiftRight { .. }
+                    | Kind::ExactBinary { .. }
+                    | Kind::BitwiseAnd { .. }
+                    | Kind::BitwiseOr { .. }
+                    | Kind::BitwiseXor { .. }
+                    | Kind::BitwiseNot { .. }
+                    | Kind::BitOp { .. }
+                    | Kind::Compare { .. } => {}
                 }
             }
         }

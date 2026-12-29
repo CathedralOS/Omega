@@ -19,10 +19,6 @@ pub(super) fn scalar_constant_definitions(
 ) -> Option<DenseIdMap<ValueId, &Operation>> {
     let mut definitions = DenseIdMap::new();
     for operation in operations.iter() {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 100+ variant operation catalog"
-        )]
         let value = match operation {
             Operation::IntegerConstant {
                 observed: None,
@@ -31,7 +27,108 @@ pub(super) fn scalar_constant_definitions(
             }
             | Operation::BooleanConstant { result, .. }
             | Operation::IeeeFloatConstant { result, .. } => *result,
-            _ => continue,
+            Operation::EstablishActivationClaim { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::SplitActivationClaim { .. }
+            | Operation::MergeActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::EstablishScalarArray { .. }
+            | Operation::EstablishStructuralArray { .. }
+            | Operation::EstablishPrimitiveLocal { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::PrimitiveScalarRead { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::ByteSequenceSubslice { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::EstablishElementView { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewSubslice { .. }
+            | Operation::ElementViewFixedArray { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::MoveStructuralField { .. }
+            | Operation::MoveStructuralValue { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::TransformContent { .. }
+            | Operation::PackedIntegerUnary { .. }
+            | Operation::PackedIntegerBinary { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::StructuralLeafCopy { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::AtomicEvent { .. }
+            | Operation::EstablishCase { .. }
+            | Operation::EstablishByteSequenceConcatenation { .. }
+            | Operation::EstablishByteSequenceLiteral { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::EstablishZeroedStructural { .. }
+            | Operation::EstablishStructuralLocal { .. }
+            | Operation::EstablishRecord { .. }
+            | Operation::CallStructural { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::PortWrite { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::Call { .. }
+            | Operation::IntegerConstant { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::BooleanNot { .. }
+            | Operation::BooleanEqual { .. }
+            | Operation::IntegerEqual { .. }
+            | Operation::IntegerLessThan { .. }
+            | Operation::IntegerLessOrEqual { .. }
+            | Operation::IntegerBitwiseNot { .. }
+            | Operation::IntegerBitOp { .. }
+            | Operation::IntegerWiden { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerBitwiseAnd { .. }
+            | Operation::IntegerBitwiseOr { .. }
+            | Operation::IntegerBitwiseXor { .. }
+            | Operation::IntegerShift { .. }
+            | Operation::IntegerArithmetic { .. }
+            | Operation::TrappingInteger { .. }
+            | Operation::Jump { .. }
+            | Operation::Conditional { .. }
+            | Operation::StructuralCase { .. }
+            | Operation::Return { .. }
+            | Operation::ReturnUnit { .. }
+            | Operation::ReturnStructural { .. }
+            | Operation::EstablishAccessReference { .. }
+            | Operation::BorrowAt { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::EstablishReference { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::EliminateEmpty { .. }
+            | Operation::InvokeNoNormal { .. }
+            | Operation::ExternalCompletion { .. }
+            | Operation::Crash { .. }
+            | Operation::PrivilegeExit { .. } => continue,
         };
         if definitions.insert(value, operation).is_some() {
             return None;
@@ -65,10 +162,6 @@ pub(super) fn analyze_shared_borrow_escapes<
         let mut forward: Vec<MachineId> = Vec::new();
         let mut reverse: Vec<u32> = Vec::new();
         for operation in ops.iter() {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 100+ variant operation catalog"
-            )]
             match operation {
                 Operation::ObserveStorageLocation { .. }
                 | Operation::UpgradeMutability { .. }
@@ -92,7 +185,104 @@ pub(super) fn analyze_shared_borrow_escapes<
                         reverse.push(callee_index);
                     }
                 }
-                _ => {}
+                Operation::EstablishActivationClaim { .. }
+                | Operation::ReleaseActivationClaim { .. }
+                | Operation::SplitActivationClaim { .. }
+                | Operation::MergeActivationClaim { .. }
+                | Operation::EstablishNativeCodeLayout { .. }
+                | Operation::MachineAddress { .. }
+                | Operation::ActivateTaskRegister { .. }
+                | Operation::ReloadSegmentDescriptors { .. }
+                | Operation::ReadSegmentSelector { .. }
+                | Operation::ReadTaskRegister { .. }
+                | Operation::GlobalDescriptorTable { .. }
+                | Operation::FxState { .. }
+                | Operation::EstablishScalarArray { .. }
+                | Operation::EstablishStructuralArray { .. }
+                | Operation::EstablishPrimitiveLocal { .. }
+                | Operation::PrimitiveLocalStore { .. }
+                | Operation::PrimitiveScalarRead { .. }
+                | Operation::StructuralCaseMembership { .. }
+                | Operation::ByteSequenceSubslice { .. }
+                | Operation::ByteSequenceRead { .. }
+                | Operation::ByteSequencePredicate { .. }
+                | Operation::ByteSequenceEqual { .. }
+                | Operation::ByteSequenceWrite { .. }
+                | Operation::StructuralByteSequenceFieldByteStore { .. }
+                | Operation::ByteSequenceStore { .. }
+                | Operation::StructuralByteSequenceFieldStore { .. }
+                | Operation::StructuralByteViewFieldStore { .. }
+                | Operation::StructuralByteSequenceFieldRead { .. }
+                | Operation::StructuralByteSequenceFieldLength { .. }
+                | Operation::ByteSequenceLength { .. }
+                | Operation::EstablishElementView { .. }
+                | Operation::ElementViewLength { .. }
+                | Operation::ElementViewRead { .. }
+                | Operation::ElementViewWrite { .. }
+                | Operation::ElementViewSubslice { .. }
+                | Operation::ElementViewFixedArray { .. }
+                | Operation::WriteOnlyPrimitiveStore { .. }
+                | Operation::StructuralScalarFieldStore { .. }
+                | Operation::MoveStructuralField { .. }
+                | Operation::MoveStructuralValue { .. }
+                | Operation::DecomposeStructuralValue { .. }
+                | Operation::TransformContent { .. }
+                | Operation::PackedIntegerUnary { .. }
+                | Operation::PackedIntegerBinary { .. }
+                | Operation::PackedFloatUnary { .. }
+                | Operation::PackedFloatBinary { .. }
+                | Operation::PackedIntegerTernary { .. }
+                | Operation::PackedFloatTernary { .. }
+                | Operation::StructuralLeafCopy { .. }
+                | Operation::StoreStructuralField { .. }
+                | Operation::AtomicEvent { .. }
+                | Operation::EstablishCase { .. }
+                | Operation::EstablishByteSequenceConcatenation { .. }
+                | Operation::EstablishByteSequenceLiteral { .. }
+                | Operation::EstablishTrivialAffineLocal { .. }
+                | Operation::EstablishZeroedStructural { .. }
+                | Operation::EstablishStructuralLocal { .. }
+                | Operation::EstablishRecord { .. }
+                | Operation::SelectMachine { .. }
+                | Operation::PortWrite { .. }
+                | Operation::RegisterAccess { .. }
+                | Operation::Call { .. }
+                | Operation::IntegerConstant { .. }
+                | Operation::IeeeFloatConstant { .. }
+                | Operation::FloatResultPolicy { .. }
+                | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | Operation::IeeeFloatCompare { .. }
+                | Operation::BooleanConstant { .. }
+                | Operation::StructuralScalarFieldRead { .. }
+                | Operation::BooleanNot { .. }
+                | Operation::BooleanEqual { .. }
+                | Operation::IntegerEqual { .. }
+                | Operation::IntegerLessThan { .. }
+                | Operation::IntegerLessOrEqual { .. }
+                | Operation::IntegerBitwiseNot { .. }
+                | Operation::IntegerBitOp { .. }
+                | Operation::IntegerWiden { .. }
+                | Operation::IntegerExactCast { .. }
+                | Operation::ScalarRepresentationView { .. }
+                | Operation::IntegerBitwiseAnd { .. }
+                | Operation::IntegerBitwiseOr { .. }
+                | Operation::IntegerBitwiseXor { .. }
+                | Operation::IntegerShift { .. }
+                | Operation::IntegerArithmetic { .. }
+                | Operation::TrappingInteger { .. }
+                | Operation::Jump { .. }
+                | Operation::Conditional { .. }
+                | Operation::StructuralCase { .. }
+                | Operation::Return { .. }
+                | Operation::ReturnUnit { .. }
+                | Operation::ReturnStructural { .. }
+                | Operation::EstablishAccessReference { .. }
+                | Operation::BorrowAt { .. }
+                | Operation::EstablishReference { .. }
+                | Operation::ReleaseReference { .. }
+                | Operation::EliminateEmpty { .. }
+                | Operation::Crash { .. }
+                | Operation::PrivilegeExit { .. } => {}
             }
         }
         (directly_escapes, forward, reverse)
@@ -265,16 +455,111 @@ pub(super) fn constant_aggregate_literals(
     let candidate_count = candidates.len();
     let mut producer_by_slot: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
     for (candidate_index, &(_, operation)) in candidates.iter().enumerate() {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 100+ variant operation catalog"
-        )]
         let result_place = match operation {
             Operation::EstablishScalarArray { result, .. }
             | Operation::EstablishRecord { result, .. }
             | Operation::EstablishStructuralArray { result, .. }
             | Operation::EstablishZeroedStructural { result, .. } => result.place,
-            _ => continue,
+            Operation::EstablishActivationClaim { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::SplitActivationClaim { .. }
+            | Operation::MergeActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::EstablishPrimitiveLocal { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::PrimitiveScalarRead { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::ByteSequenceSubslice { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::EstablishElementView { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewSubslice { .. }
+            | Operation::ElementViewFixedArray { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::MoveStructuralField { .. }
+            | Operation::MoveStructuralValue { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::TransformContent { .. }
+            | Operation::PackedIntegerUnary { .. }
+            | Operation::PackedIntegerBinary { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::StructuralLeafCopy { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::AtomicEvent { .. }
+            | Operation::EstablishCase { .. }
+            | Operation::EstablishByteSequenceConcatenation { .. }
+            | Operation::EstablishByteSequenceLiteral { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::EstablishStructuralLocal { .. }
+            | Operation::CallStructural { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::PortWrite { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::Call { .. }
+            | Operation::IntegerConstant { .. }
+            | Operation::IeeeFloatConstant { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::BooleanConstant { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::BooleanNot { .. }
+            | Operation::BooleanEqual { .. }
+            | Operation::IntegerEqual { .. }
+            | Operation::IntegerLessThan { .. }
+            | Operation::IntegerLessOrEqual { .. }
+            | Operation::IntegerBitwiseNot { .. }
+            | Operation::IntegerBitOp { .. }
+            | Operation::IntegerWiden { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerBitwiseAnd { .. }
+            | Operation::IntegerBitwiseOr { .. }
+            | Operation::IntegerBitwiseXor { .. }
+            | Operation::IntegerShift { .. }
+            | Operation::IntegerArithmetic { .. }
+            | Operation::TrappingInteger { .. }
+            | Operation::Jump { .. }
+            | Operation::Conditional { .. }
+            | Operation::StructuralCase { .. }
+            | Operation::Return { .. }
+            | Operation::ReturnUnit { .. }
+            | Operation::ReturnStructural { .. }
+            | Operation::EstablishAccessReference { .. }
+            | Operation::BorrowAt { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::EstablishReference { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::EliminateEmpty { .. }
+            | Operation::InvokeNoNormal { .. }
+            | Operation::ExternalCompletion { .. }
+            | Operation::Crash { .. }
+            | Operation::PrivilegeExit { .. } => continue,
         };
         producer_by_slot.insert(result_place, candidate_index as u32);
     }
@@ -289,10 +574,6 @@ pub(super) fn constant_aggregate_literals(
         seen_producers.clear();
         let producer_stamp = candidate_u32 + 1;
         let mut resolvable = true;
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 100+ variant operation catalog"
-        )]
         match operation {
             Operation::EstablishScalarArray { .. }
             | Operation::EstablishZeroedStructural { .. } => {}
@@ -338,7 +619,106 @@ pub(super) fn constant_aggregate_literals(
                     }
                 }
             }
-            _ => {
+            Operation::EstablishActivationClaim { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::SplitActivationClaim { .. }
+            | Operation::MergeActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::EstablishPrimitiveLocal { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::PrimitiveScalarRead { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::ByteSequenceSubslice { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::EstablishElementView { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewSubslice { .. }
+            | Operation::ElementViewFixedArray { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::MoveStructuralField { .. }
+            | Operation::MoveStructuralValue { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::TransformContent { .. }
+            | Operation::PackedIntegerUnary { .. }
+            | Operation::PackedIntegerBinary { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::StructuralLeafCopy { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::AtomicEvent { .. }
+            | Operation::EstablishCase { .. }
+            | Operation::EstablishByteSequenceConcatenation { .. }
+            | Operation::EstablishByteSequenceLiteral { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::EstablishStructuralLocal { .. }
+            | Operation::CallStructural { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::PortWrite { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::Call { .. }
+            | Operation::IntegerConstant { .. }
+            | Operation::IeeeFloatConstant { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::BooleanConstant { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::BooleanNot { .. }
+            | Operation::BooleanEqual { .. }
+            | Operation::IntegerEqual { .. }
+            | Operation::IntegerLessThan { .. }
+            | Operation::IntegerLessOrEqual { .. }
+            | Operation::IntegerBitwiseNot { .. }
+            | Operation::IntegerBitOp { .. }
+            | Operation::IntegerWiden { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerBitwiseAnd { .. }
+            | Operation::IntegerBitwiseOr { .. }
+            | Operation::IntegerBitwiseXor { .. }
+            | Operation::IntegerShift { .. }
+            | Operation::IntegerArithmetic { .. }
+            | Operation::TrappingInteger { .. }
+            | Operation::Jump { .. }
+            | Operation::Conditional { .. }
+            | Operation::StructuralCase { .. }
+            | Operation::Return { .. }
+            | Operation::ReturnUnit { .. }
+            | Operation::ReturnStructural { .. }
+            | Operation::EstablishAccessReference { .. }
+            | Operation::BorrowAt { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::EstablishReference { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::EliminateEmpty { .. }
+            | Operation::InvokeNoNormal { .. }
+            | Operation::ExternalCompletion { .. }
+            | Operation::Crash { .. }
+            | Operation::PrivilegeExit { .. } => {
                 resolvable = false;
             }
         }
@@ -366,10 +746,6 @@ pub(super) fn constant_aggregate_literals(
             continue;
         }
         let is_zeroed_only = matches!(operation, Operation::EstablishZeroedStructural { .. });
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 100+ variant operation catalog"
-        )]
         let encoded = match operation {
             Operation::EstablishScalarArray {
                 result, elements, ..
@@ -434,7 +810,106 @@ pub(super) fn constant_aggregate_literals(
                     result.structural_type,
                 )
             }
-            _ => None,
+            Operation::EstablishActivationClaim { .. }
+            | Operation::ReleaseActivationClaim { .. }
+            | Operation::SplitActivationClaim { .. }
+            | Operation::MergeActivationClaim { .. }
+            | Operation::EstablishNativeCodeLayout { .. }
+            | Operation::MachineAddress { .. }
+            | Operation::ActivateTaskRegister { .. }
+            | Operation::ReloadSegmentDescriptors { .. }
+            | Operation::ReadSegmentSelector { .. }
+            | Operation::ReadTaskRegister { .. }
+            | Operation::GlobalDescriptorTable { .. }
+            | Operation::FxState { .. }
+            | Operation::ObserveStorageLocation { .. }
+            | Operation::EstablishPrimitiveLocal { .. }
+            | Operation::PrimitiveLocalStore { .. }
+            | Operation::PrimitiveScalarRead { .. }
+            | Operation::StructuralCaseMembership { .. }
+            | Operation::ByteSequenceSubslice { .. }
+            | Operation::ByteSequenceRead { .. }
+            | Operation::ByteSequencePredicate { .. }
+            | Operation::ByteSequenceEqual { .. }
+            | Operation::ByteSequenceWrite { .. }
+            | Operation::StructuralByteSequenceFieldByteStore { .. }
+            | Operation::ByteSequenceStore { .. }
+            | Operation::StructuralByteSequenceFieldStore { .. }
+            | Operation::StructuralByteViewFieldStore { .. }
+            | Operation::StructuralByteSequenceFieldRead { .. }
+            | Operation::StructuralByteSequenceFieldLength { .. }
+            | Operation::ByteSequenceLength { .. }
+            | Operation::EstablishElementView { .. }
+            | Operation::ElementViewLength { .. }
+            | Operation::ElementViewRead { .. }
+            | Operation::ElementViewWrite { .. }
+            | Operation::ElementViewSubslice { .. }
+            | Operation::ElementViewFixedArray { .. }
+            | Operation::WriteOnlyPrimitiveStore { .. }
+            | Operation::StructuralScalarFieldStore { .. }
+            | Operation::MoveStructuralField { .. }
+            | Operation::MoveStructuralValue { .. }
+            | Operation::DecomposeStructuralValue { .. }
+            | Operation::TransformContent { .. }
+            | Operation::PackedIntegerUnary { .. }
+            | Operation::PackedIntegerBinary { .. }
+            | Operation::PackedFloatUnary { .. }
+            | Operation::PackedFloatBinary { .. }
+            | Operation::PackedIntegerTernary { .. }
+            | Operation::PackedFloatTernary { .. }
+            | Operation::StructuralLeafCopy { .. }
+            | Operation::StoreStructuralField { .. }
+            | Operation::AtomicEvent { .. }
+            | Operation::EstablishCase { .. }
+            | Operation::EstablishByteSequenceConcatenation { .. }
+            | Operation::EstablishByteSequenceLiteral { .. }
+            | Operation::EstablishTrivialAffineLocal { .. }
+            | Operation::EstablishStructuralLocal { .. }
+            | Operation::CallStructural { .. }
+            | Operation::SelectMachine { .. }
+            | Operation::BoundaryCall { .. }
+            | Operation::PortWrite { .. }
+            | Operation::RegisterAccess { .. }
+            | Operation::Call { .. }
+            | Operation::IntegerConstant { .. }
+            | Operation::IeeeFloatConstant { .. }
+            | Operation::FloatResultPolicy { .. }
+            | Operation::NearestIeeeFloatFusedMultiplyAdd { .. }
+            | Operation::IeeeFloatCompare { .. }
+            | Operation::BooleanConstant { .. }
+            | Operation::StructuralScalarFieldRead { .. }
+            | Operation::BooleanNot { .. }
+            | Operation::BooleanEqual { .. }
+            | Operation::IntegerEqual { .. }
+            | Operation::IntegerLessThan { .. }
+            | Operation::IntegerLessOrEqual { .. }
+            | Operation::IntegerBitwiseNot { .. }
+            | Operation::IntegerBitOp { .. }
+            | Operation::IntegerWiden { .. }
+            | Operation::IntegerExactCast { .. }
+            | Operation::ScalarRepresentationView { .. }
+            | Operation::IntegerBitwiseAnd { .. }
+            | Operation::IntegerBitwiseOr { .. }
+            | Operation::IntegerBitwiseXor { .. }
+            | Operation::IntegerShift { .. }
+            | Operation::IntegerArithmetic { .. }
+            | Operation::TrappingInteger { .. }
+            | Operation::Jump { .. }
+            | Operation::Conditional { .. }
+            | Operation::StructuralCase { .. }
+            | Operation::Return { .. }
+            | Operation::ReturnUnit { .. }
+            | Operation::ReturnStructural { .. }
+            | Operation::EstablishAccessReference { .. }
+            | Operation::BorrowAt { .. }
+            | Operation::UpgradeMutability { .. }
+            | Operation::EstablishReference { .. }
+            | Operation::ReleaseReference { .. }
+            | Operation::EliminateEmpty { .. }
+            | Operation::InvokeNoNormal { .. }
+            | Operation::ExternalCompletion { .. }
+            | Operation::Crash { .. }
+            | Operation::PrivilegeExit { .. } => None,
         };
         let Some((place, alignment, bytes)) = encoded else {
             continue;

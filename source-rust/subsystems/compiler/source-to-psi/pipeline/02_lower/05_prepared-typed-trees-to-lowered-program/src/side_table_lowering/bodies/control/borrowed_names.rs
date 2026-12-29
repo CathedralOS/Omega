@@ -62,7 +62,10 @@ pub(super) fn collect_borrowed_names_in_statement<'ctx>(
                 collect_borrowed_names_in_transition_target(context, arm.target, borrowed_names);
             }
         }
-        _ => {}
+        StatementNode::Assembly(_)
+        | StatementNode::RootBinding(_)
+        | StatementNode::AssemblyFact(_)
+        | StatementNode::AuthoredAssembly(_) => {}
     }
 }
 
@@ -193,6 +196,16 @@ pub(super) fn collect_borrowed_names_in_expression<'ctx>(
             collect_borrowed_names_in_expression(context, range.start, borrowed_names);
             collect_borrowed_names_in_expression(context, range.end, borrowed_names);
         }
-        _ => {}
+        ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
     }
 }

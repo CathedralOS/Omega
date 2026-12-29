@@ -320,7 +320,15 @@ impl BuildPreludeDeclarations {
                 }
                 Item::Domain(_) => domain_root_items.push(item_handle),
                 Item::Trait(_) => trait_root_items.push(item_handle),
-                _ => {}
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::TypeAlias(_) => {}
             }
         }
 
@@ -384,7 +392,76 @@ impl BuildPreludeDeclarations {
                 IntrinsicDeclaration::Signed => {
                     context.register_builtin_signed_width_symbol(owner.raw());
                 }
-                _ => {}
+                IntrinsicDeclaration::BuildFacet(_)
+                | IntrinsicDeclaration::BuildFacetMethod(_)
+                | IntrinsicDeclaration::CompositionMode
+                | IntrinsicDeclaration::TypeWitness
+                | IntrinsicDeclaration::Strict
+                | IntrinsicDeclaration::Binary32
+                | IntrinsicDeclaration::Binary64
+                | IntrinsicDeclaration::Old
+                | IntrinsicDeclaration::IntegerBounds
+                | IntrinsicDeclaration::IntegerCarrier
+                | IntrinsicDeclaration::FixedWidthInteger
+                | IntrinsicDeclaration::IntegerQuotient
+                | IntrinsicDeclaration::IntegerRemainder
+                | IntrinsicDeclaration::Wrapping
+                | IntrinsicDeclaration::Saturating
+                | IntrinsicDeclaration::Trapping
+                | IntrinsicDeclaration::MathematicalInteger
+                | IntrinsicDeclaration::Natural
+                | IntrinsicDeclaration::NaturalZero
+                | IntrinsicDeclaration::NaturalSuccessor
+                | IntrinsicDeclaration::FloatMeaning
+                | IntrinsicDeclaration::FloatClass
+                | IntrinsicDeclaration::FloatProjection32
+                | IntrinsicDeclaration::FloatProjection64
+                | IntrinsicDeclaration::FloatSemantics
+                | IntrinsicDeclaration::FloatComparison
+                | IntrinsicDeclaration::Proposition
+                | IntrinsicDeclaration::Identity
+                | IntrinsicDeclaration::Boolean
+                | IntrinsicDeclaration::Accessor
+                | IntrinsicDeclaration::LayoutStorage
+                | IntrinsicDeclaration::CodeLayout
+                | IntrinsicDeclaration::CodeLayoutRecord
+                | IntrinsicDeclaration::Predicate
+                | IntrinsicDeclaration::Snapshot
+                | IntrinsicDeclaration::Remainder
+                | IntrinsicDeclaration::Embed
+                | IntrinsicDeclaration::AddressBound
+                | IntrinsicDeclaration::Extent
+                | IntrinsicDeclaration::Address
+                | IntrinsicDeclaration::Reflection
+                | IntrinsicDeclaration::InspectRecordFields
+                | IntrinsicDeclaration::VisitRuntimeFields
+                | IntrinsicDeclaration::VisitRuntimeFieldsMut
+                | IntrinsicDeclaration::VisitActiveFields
+                | IntrinsicDeclaration::VisitActiveFieldsMut
+                | IntrinsicDeclaration::FieldInfo
+                | IntrinsicDeclaration::CaseInfo
+                | IntrinsicDeclaration::AtomicFence
+                | IntrinsicDeclaration::AtomicOutcome(_)
+                | IntrinsicDeclaration::Quantity
+                | IntrinsicDeclaration::IntervalSet
+                | IntrinsicDeclaration::MachineControl
+                | IntrinsicDeclaration::Resident
+                | IntrinsicDeclaration::EachQuantity
+                | IntrinsicDeclaration::Each
+                | IntrinsicDeclaration::EachAt
+                | IntrinsicDeclaration::SparseEach
+                | IntrinsicDeclaration::SparseEachAt
+                | IntrinsicDeclaration::ActivationClaim
+                | IntrinsicDeclaration::BorrowingOpaqueActivation
+                | IntrinsicDeclaration::IsMere
+                | IntrinsicDeclaration::MereEquivalence
+                | IntrinsicDeclaration::QuotientLift
+                | IntrinsicDeclaration::UnsafeAtom(_)
+                | IntrinsicDeclaration::BuildPlan
+                | IntrinsicDeclaration::AssemblyMachineControl
+                | IntrinsicDeclaration::AssemblyPortIo
+                | IntrinsicDeclaration::AssemblyInterruptControl
+                | IntrinsicDeclaration::CryptoRound(_) => {}
             }
         }
 
@@ -946,7 +1023,76 @@ pub(super) fn preregister_appended_builtin_atomics(
             IntrinsicDeclaration::Signed => {
                 context.register_builtin_signed_width_symbol(owner.raw());
             }
-            _ => {}
+            IntrinsicDeclaration::BuildFacet(_)
+            | IntrinsicDeclaration::BuildFacetMethod(_)
+            | IntrinsicDeclaration::CompositionMode
+            | IntrinsicDeclaration::TypeWitness
+            | IntrinsicDeclaration::Strict
+            | IntrinsicDeclaration::Binary32
+            | IntrinsicDeclaration::Binary64
+            | IntrinsicDeclaration::Old
+            | IntrinsicDeclaration::IntegerBounds
+            | IntrinsicDeclaration::IntegerCarrier
+            | IntrinsicDeclaration::FixedWidthInteger
+            | IntrinsicDeclaration::IntegerQuotient
+            | IntrinsicDeclaration::IntegerRemainder
+            | IntrinsicDeclaration::Wrapping
+            | IntrinsicDeclaration::Saturating
+            | IntrinsicDeclaration::Trapping
+            | IntrinsicDeclaration::MathematicalInteger
+            | IntrinsicDeclaration::Natural
+            | IntrinsicDeclaration::NaturalZero
+            | IntrinsicDeclaration::NaturalSuccessor
+            | IntrinsicDeclaration::FloatMeaning
+            | IntrinsicDeclaration::FloatClass
+            | IntrinsicDeclaration::FloatProjection32
+            | IntrinsicDeclaration::FloatProjection64
+            | IntrinsicDeclaration::FloatSemantics
+            | IntrinsicDeclaration::FloatComparison
+            | IntrinsicDeclaration::Proposition
+            | IntrinsicDeclaration::Identity
+            | IntrinsicDeclaration::Boolean
+            | IntrinsicDeclaration::Accessor
+            | IntrinsicDeclaration::LayoutStorage
+            | IntrinsicDeclaration::CodeLayout
+            | IntrinsicDeclaration::CodeLayoutRecord
+            | IntrinsicDeclaration::Predicate
+            | IntrinsicDeclaration::Snapshot
+            | IntrinsicDeclaration::Remainder
+            | IntrinsicDeclaration::Embed
+            | IntrinsicDeclaration::AddressBound
+            | IntrinsicDeclaration::Extent
+            | IntrinsicDeclaration::Address
+            | IntrinsicDeclaration::Reflection
+            | IntrinsicDeclaration::InspectRecordFields
+            | IntrinsicDeclaration::VisitRuntimeFields
+            | IntrinsicDeclaration::VisitRuntimeFieldsMut
+            | IntrinsicDeclaration::VisitActiveFields
+            | IntrinsicDeclaration::VisitActiveFieldsMut
+            | IntrinsicDeclaration::FieldInfo
+            | IntrinsicDeclaration::CaseInfo
+            | IntrinsicDeclaration::AtomicFence
+            | IntrinsicDeclaration::AtomicOutcome(_)
+            | IntrinsicDeclaration::Quantity
+            | IntrinsicDeclaration::IntervalSet
+            | IntrinsicDeclaration::MachineControl
+            | IntrinsicDeclaration::Resident
+            | IntrinsicDeclaration::EachQuantity
+            | IntrinsicDeclaration::Each
+            | IntrinsicDeclaration::EachAt
+            | IntrinsicDeclaration::SparseEach
+            | IntrinsicDeclaration::SparseEachAt
+            | IntrinsicDeclaration::ActivationClaim
+            | IntrinsicDeclaration::BorrowingOpaqueActivation
+            | IntrinsicDeclaration::IsMere
+            | IntrinsicDeclaration::MereEquivalence
+            | IntrinsicDeclaration::QuotientLift
+            | IntrinsicDeclaration::UnsafeAtom(_)
+            | IntrinsicDeclaration::BuildPlan
+            | IntrinsicDeclaration::AssemblyMachineControl
+            | IntrinsicDeclaration::AssemblyPortIo
+            | IntrinsicDeclaration::AssemblyInterruptControl
+            | IntrinsicDeclaration::CryptoRound(_) => {}
         }
     }
 }

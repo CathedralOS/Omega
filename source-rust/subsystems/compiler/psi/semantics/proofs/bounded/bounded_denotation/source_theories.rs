@@ -944,7 +944,7 @@ impl Denotation {
             let (strict, left_term, right_term) = match self.integer_relation(premise_prop) {
                 Some(IntegerRelation::LessOrEqual { left, right }) => (false, left, right),
                 Some(IntegerRelation::LessThan { left, right }) => (true, left, right),
-                _ => continue,
+                Some(IntegerRelation::Equality { .. }) | None => continue,
             };
             let ((lt, leq), (rt, req)) = (
                 self.source_normal_integer(left_term, 0)?,

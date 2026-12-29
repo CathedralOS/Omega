@@ -226,7 +226,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
-            #[allow(clippy::wildcard_enum_match_arm)]
             // Single pass collects pointer roots and CopyI64/AddressOffset propagation edges.
             match inst.kind {
                 SelectedInstructionKind::ImageAddress {
@@ -355,7 +354,38 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
                         ));
                     }
                 }
-                _ => {}
+                SelectedInstructionKind::Load8Frame { .. }
+                | SelectedInstructionKind::Load16Frame { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::Load64Frame { .. }
+                | SelectedInstructionKind::Store8Frame { .. }
+                | SelectedInstructionKind::Store16Frame { .. }
+                | SelectedInstructionKind::Store32Frame { .. }
+                | SelectedInstructionKind::LoadFloat64Frame { .. }
+                | SelectedInstructionKind::StoreFloat64Frame { .. }
+                | SelectedInstructionKind::MaterializeI64 { .. }
+                | SelectedInstructionKind::CopyI64
+                | selected_instructions::selected_instruction_family!(packed_memory)
+                | selected_instructions::selected_instruction_family!(packed_float)
+                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
+                | selected_instructions::selected_instruction_family!(packed_shifts)
+                | selected_instructions::selected_instruction_family!(packed_width_changes)
+                | selected_instructions::selected_instruction_family!(packed_permutation)
+                | selected_instructions::selected_instruction_family!(packed_bitwise)
+                | selected_instructions::selected_instruction_family!(packed_register)
+                | selected_instructions::selected_instruction_family!(scalar_float)
+                | selected_instructions::selected_instruction_family!(system)
+                | selected_instructions::selected_instruction_family!(byte_sequence)
+                | selected_instructions::selected_instruction_family!(memory)
+                | selected_instructions::selected_instruction_family!(branch)
+                | selected_instructions::selected_instruction_family!(call_return)
+                | selected_instructions::selected_instruction_family!(comparison)
+                | selected_instructions::selected_instruction_family!(bit_count)
+                | selected_instructions::selected_instruction_family!(shift)
+                | selected_instructions::selected_instruction_family!(extension)
+                | selected_instructions::selected_instruction_family!(bitwise)
+                | selected_instructions::selected_instruction_family!(division)
+                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
         }
     }

@@ -848,7 +848,7 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix(
     )
 }
 
-/// Zero-allocation variant of [`declaration_assumption_closure_count_beyond_prefix_delta`]
+/// Scratch-reusing traversal for [`declaration_assumption_closure_count_beyond_prefix_delta`]
 /// reusing `scratch.verified_sort_tys` and `scratch.stack.spines.args` after judgment checking.
 pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta_with_scratch(
     arena: &TermArena,
@@ -978,72 +978,15 @@ pub(crate) fn declaration_assumption_closure_count_beyond_prefix_delta(
     prefix_terms: u32,
     prefix_decls: usize,
 ) -> usize {
-    if extra_declarations.is_empty() || !extra_declarations.iter().any(Declaration::is_assumption) {
-        return 0;
-    }
-    let mut seen_terms = vec![0u64; (arena.delta_len() + 65) / 64];
-    let mut visited_decls = vec![0u64; extra_declarations.len().div_ceil(64)];
-    let mut term_stack = Vec::new();
-    let mut decl_stack = Vec::new();
-    let mut count = 0;
-
-    let drain_terms = |term_stack: &mut Vec<TermHandle>,
-                       seen_terms: &mut Vec<u64>,
-                       visited_decls: &mut Vec<u64>,
-                       decl_stack: &mut Vec<u32>| {
-        while let Some(term) = term_stack.pop() {
-            let slot = term.arena_index();
-            if slot <= prefix_terms {
-                continue;
-            }
-            if !mark_bitset(seen_terms, (slot - prefix_terms) as usize) {
-                continue;
-            }
-            let node = arena.node(term);
-            if let KernelTerm::Constant { declaration, .. } = node {
-                let index = declaration as usize;
-                if let Some(delta_index) = index.checked_sub(prefix_decls)
-                    && delta_index < extra_declarations.len()
-                    && mark_bitset(visited_decls, delta_index)
-                {
-                    decl_stack.push(delta_index as u32);
-                }
-            } else {
-                for child in node.children() {
-                    if child.arena_index() > prefix_terms {
-                        term_stack.push(child);
-                    }
-                }
-            }
-        }
-    };
-
-    term_stack.extend(roots);
-    drain_terms(
-        &mut term_stack,
-        &mut seen_terms,
-        &mut visited_decls,
-        &mut decl_stack,
-    );
-
-    while let Some(delta_index) = decl_stack.pop() {
-        let declaration = &extra_declarations[delta_index as usize];
-        if declaration.is_assumption() {
-            count += 1;
-        }
-        term_stack.push(declaration.ty);
-        if let Some(body) = declaration.body {
-            term_stack.push(body);
-        }
-        drain_terms(
-            &mut term_stack,
-            &mut seen_terms,
-            &mut visited_decls,
-            &mut decl_stack,
-        );
-    }
-
-    count
+    let mut pooled = crate::typing::VerifyScratch::acquire(arena);
+    declaration_assumption_closure_count_beyond_prefix_delta_with_scratch(
+        arena,
+        extra_declarations,
+        roots,
+        prefix_terms,
+        prefix_decls,
+        pooled.get_mut(),
+    )
 }
 
 pub fn assumption_closure(arena: &TermArena, signature: &Signature, roots: &[u32]) -> Vec<u32> {
