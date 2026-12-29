@@ -40,6 +40,7 @@ type ProjectedFunctionWithScalarSubstitutions<Body = LegalizedScalarFunction> = 
 
 pub(crate) struct SourceFunctionRosters {
     pub(super) uses: super::OperationUses,
+    pub scalar_slabs: Vec<legalized_operations::LegalizedSlab>,
     pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
     pub invariant_scalar_parameters: Vec<InvariantScalarParameter>, // Sorted by `(machine, parameter)` for deterministic output across parallel runs.
 }
@@ -223,7 +224,10 @@ fn project_function_taking(
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
     dominance: &mut invariant_block_parameters::CfgDominance,
-) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
+) -> Result<
+    ProjectedFunctionWithScalarSubstitutions<legalized_operations::LegalizedSlab>,
+    LegalizationError,
+> {
     let blocks_mut = &mut function.graph.blocks;
     let geometry = geometries
         .get(
@@ -235,6 +239,20 @@ fn project_function_taking(
         evidence.accepted_obligation_facts,
         target_meta.inlined_origins_for(function.machine),
     );
+    // Only the invariant solver needs mutable instruction lists. Publish
+    // directly into columns if there are no non-entry parameters to rewrite.
+    let rewrite_parameters = eliminate_invariant_block_parameters
+        && blocks_mut.len() > 1
+        && blocks_mut.iter().any(|block| {
+            block.block != function.graph.entry
+                && (!block.parameters.is_empty() || !block.structural_parameters.is_empty())
+        });
+    let mut columns = (!rewrite_parameters).then(|| {
+        legalized_operations::LegalizedSlab::with_capacity(
+            blocks_mut.len(),
+            blocks_mut.iter().map(|block| block.operations.len()).sum(),
+        )
+    });
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(blocks_mut.len());
     for block in blocks_mut {
@@ -243,7 +261,11 @@ fn project_function_taking(
                 .boundary_origins
                 .check_block_terminator(function.machine, block)?;
         }
-        let mut instructions = Vec::with_capacity(block.operations.len());
+        let mut instructions = Vec::with_capacity(if rewrite_parameters {
+            block.operations.len()
+        } else {
+            0
+        });
         for row in &mut block.operations {
             if let Some(checks) = validation {
                 checks
@@ -280,7 +302,14 @@ fn project_function_taking(
             if let Some(stolen) = stolen_result {
                 result_transfer::restore_result_vectors(&mut projected.kind, stolen);
             }
-            instructions.push(projected);
+            if let Some(slab) = &mut columns {
+                slab.push_owned(projected);
+            } else {
+                instructions.push(projected);
+            }
+        }
+        if let Some(slab) = &mut columns {
+            slab.finish_block();
         }
         let parameters = block
             .parameters
@@ -333,12 +362,15 @@ fn project_function_taking(
         entry_block: function.graph.entry,
         blocks,
     };
-    let eliminated = if eliminate_invariant_block_parameters {
-        dominance.eliminate(&mut legalized, Some(geometry.indexed()))
-    } else {
-        Vec::new()
-    };
-    Ok((legalized, eliminated, numeric_rows))
+    if let Some(slab) = columns {
+        return Ok((slab.finish(legalized), Vec::new(), numeric_rows));
+    }
+    let eliminated = dominance.eliminate(&mut legalized, Some(geometry.indexed()));
+    Ok((
+        legalized_operations::LegalizedSlab::take_function(legalized),
+        eliminated,
+        numeric_rows,
+    ))
 }
 
 /// Ordinary legalization consumes only target execution and immutable judgments.
@@ -486,16 +518,15 @@ impl<'a> Projection<'a> {
             abis.extend(range.abis);
             uses.installations.extend(range.uses.installations);
             uses.workers.extend(range.uses.workers);
-            projected.extend(
-                range
-                    .functions
-                    .into_iter()
-                    .map(|(body, substitutions, numeric)| {
-                        (body.into_function(), substitutions, numeric)
-                    }),
-            );
+            projected.extend(range.functions);
         }
-        let (rosters, numeric_rows) = finalize_rosters(uses.finish(), projected)?;
+        let (scalar_slabs, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
+        let rosters = SourceFunctionRosters {
+            uses: uses.finish(),
+            scalar_functions: Vec::new(),
+            scalar_slabs,
+            invariant_scalar_parameters,
+        };
         let module = self.inputs.origins.module;
         super::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
             &module.interfaces.boundary_machines,
@@ -503,11 +534,11 @@ impl<'a> Projection<'a> {
             &numeric_rows,
         )?;
         let published = self.target.publication.functions();
-        if published.len() != rosters.scalar_functions.len()
+        if published.len() != rosters.scalar_slabs.len()
             || published
                 .iter()
-                .zip(&rosters.scalar_functions)
-                .any(|(publication, function)| publication.machine != function.machine)
+                .zip(&rosters.scalar_slabs)
+                .any(|(publication, function)| publication.machine != function.header().machine)
         {
             return Err(LegalizationError::InstructionMetadata {
                 machine: None,
@@ -535,7 +566,7 @@ impl RangeProjector<'_> {
             boundary_origins: &shared.boundary_origins,
         });
         let projected = if retain_original {
-            project_function_borrowed(
+            let (body, substitutions, numeric) = project_function_borrowed(
                 shared.target,
                 shared.evidence,
                 shared.inputs.types,
@@ -544,7 +575,12 @@ impl RangeProjector<'_> {
                 shared.inputs.eliminate_invariants,
                 checks,
                 &mut self.dominance,
-            )?
+            )?;
+            (
+                legalized_operations::LegalizedSlab::take_function(body),
+                substitutions,
+                numeric,
+            )
         } else {
             project_function_taking(
                 shared.target,
@@ -560,12 +596,7 @@ impl RangeProjector<'_> {
         self.output
             .abis
             .push(super::close_function_abi(&function, shared.inputs.types)?);
-        let (body, substitutions, numeric) = projected;
-        self.output.functions.push((
-            legalized_operations::LegalizedSlab::take_function(body),
-            substitutions,
-            numeric,
-        ));
+        self.output.functions.push(projected);
         Ok(retain_original.then_some(function))
     }
 }
@@ -580,6 +611,25 @@ fn finalize_rosters(
     ),
     LegalizationError,
 > {
+    let (scalar_functions, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
+    Ok((
+        SourceFunctionRosters {
+            uses,
+            scalar_functions,
+            scalar_slabs: Vec::new(),
+            invariant_scalar_parameters,
+        },
+        numeric_rows,
+    ))
+}
+
+fn split_roster<Body>(
+    projected: Vec<ProjectedFunctionWithScalarSubstitutions<Body>>,
+) -> (
+    Vec<Body>,
+    Vec<InvariantScalarParameter>,
+    Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+) {
     let mut invariant_scalar_parameters = Vec::new();
     let mut numeric_rows = Vec::new();
     let scalar_functions = projected
@@ -591,12 +641,5 @@ fn finalize_rosters(
         })
         .collect();
     invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
-    Ok((
-        SourceFunctionRosters {
-            uses,
-            scalar_functions,
-            invariant_scalar_parameters,
-        },
-        numeric_rows,
-    ))
+    (scalar_functions, invariant_scalar_parameters, numeric_rows)
 }

@@ -247,6 +247,7 @@ pub(crate) fn promote_and_simplify_functions(
             search_policy,
             aegraph_emit_rows.as_ref(),
             promote_scratch,
+            None,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -1083,6 +1084,7 @@ pub(crate) fn promote_and_simplify_one_function(
     aegraph_emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     machines: &mut MachineContexts<'_>,
     scratch: &mut PackedPromotionWorkerScratch,
+    mut slab: Option<&mut selected_instructions::SelSlab>,
 ) -> Result<StreamedPromotionOutcome, StructuralRewriteError> {
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
     let mut outcome = StreamedPromotionOutcome {
@@ -1120,6 +1122,11 @@ pub(crate) fn promote_and_simplify_one_function(
         Some((contracts, machine))
     };
 
+    if let Some(rows) = slab.as_deref_mut()
+        && (outcome.may_have_mutated || rows.blocks.is_empty())
+    {
+        rows.fill(function);
+    }
     let (promoted_mutated, cfg_is_acyclic) = promote_function(
         function,
         environment,
@@ -1131,6 +1138,7 @@ pub(crate) fn promote_and_simplify_one_function(
         search_policy,
         aegraph_emit_rows,
         &mut scratch.promote,
+        slab,
     )?;
     outcome.may_have_mutated |= promoted_mutated;
     if isa != LoopIsa::Unavailable && !cfg_is_acyclic {

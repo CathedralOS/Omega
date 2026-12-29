@@ -564,6 +564,7 @@ fn collect_rewrite_facts(
     function: &SelectedFunction,
     scratch: &mut slot_analysis::MultiDefScratch,
     multi: &mut VregSet,
+    mut flags: Option<&mut FunctionOptFlags>,
 ) -> u32 {
     let mut mask = 0;
     multi.clear();
@@ -574,6 +575,12 @@ fn collect_rewrite_facts(
             multi.insert(register);
         },
         |block, index, instruction| {
+            if let Some(flags) = flags.as_deref_mut() {
+                flags.observe(&instruction.kind);
+                if index == block.instructions.len() {
+                    flags.observe_block(block, function.blocks.len() > 1);
+                }
+            }
             if index == block.instructions.len() {
                 mask |= branch_mask(block);
             } else {
@@ -842,6 +849,7 @@ pub(super) fn promote_function(
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
     emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     scratch: &mut PromoteScratch,
+    slab: Option<&mut selected_instructions::SelSlab>,
 ) -> Result<(bool, bool), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok((false, true));
@@ -885,12 +893,18 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
-    // Snapshot before mutable block access invalidates the ISel summary.
-    let flags = function.opt_flags();
+    let mut flags = FunctionOptFlags::default();
+    let classify = match &slab {
+        Some(rows) => {
+            flags = rows.opt_flags;
+            None
+        }
+        None => Some(&mut flags),
+    };
+    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set, classify);
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);
-    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set);
     let initial_has_probe = (op_mask & OP_CPU_PROBE) != 0;
     let has_foreign_call = (op_mask & OP_FOREIGN_CALL) != 0;
     let mut has_packed_op = flags.contains(FunctionOptFlags::HAS_PACKED);
@@ -937,13 +951,36 @@ pub(super) fn promote_function(
         });
     let mut mutated = false;
     let multi_def_vregs = multi_def_set;
-    mutated |= cleanup::fold_scalar_immediates_with_scratch(
-        function,
-        environment,
-        keys,
-        |v| multi_def_vregs.contains(&v),
-        scalar_imm_scratch,
-    );
+    slot_sizes.clear();
+    for slot in &function.local_storage_slots {
+        slot_sizes.insert(slot.id, slot.byte_size as usize);
+    }
+    let initial_slots = if function.local_storage_slots.is_empty() {
+        scratch.slots.empty()
+    } else {
+        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    };
+    let multiple = |register| multi_def_vregs.contains(&register);
+    let non_escaping = |slot| initial_slots.non_escaping_slots.contains(&slot);
+    mutated |= if let Some(slab) = slab {
+        super::promote_selected_slab(
+            slab,
+            function,
+            environment,
+            multiple,
+            non_escaping,
+            scalar_imm_scratch,
+        )
+    } else {
+        cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            multiple,
+            non_escaping,
+            scalar_imm_scratch,
+        )
+    };
     if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
@@ -953,13 +990,6 @@ pub(super) fn promote_function(
         )
     {
         mutated = true;
-        cleanup::fold_scalar_immediates_with_scratch(
-            function,
-            environment,
-            keys,
-            |v| multi_def_vregs.contains(&v),
-            scalar_imm_scratch,
-        );
     }
     let pre_ror = (op_mask & OP_SHIFT_IMM) != 0
         && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
@@ -1043,14 +1073,10 @@ pub(super) fn promote_function(
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    slot_sizes.clear();
-    for slot in &function.local_storage_slots {
-        slot_sizes.insert(slot.id, slot.byte_size as usize);
-    }
-    let pre_slot_analysis = if function.local_storage_slots.is_empty() {
-        scratch.slots.empty()
-    } else {
+    let pre_slot_analysis = if mutated && !function.local_storage_slots.is_empty() {
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    } else {
+        initial_slots
     };
     folded_ext_load_ids.clear();
     // Straight-line scalar bodies have no loop, edge or slot consumers
@@ -1275,14 +1301,6 @@ pub(super) fn promote_function(
             |v| multi_def_vregs.contains(&v),
         );
     let run_mid_scalar = dirty_for_machine || split_tbl || elided_mul;
-    let mid_fold = run_mid_scalar
-        && cleanup::fold_scalar_immediates_with_scratch(
-            function,
-            environment,
-            keys,
-            |v| multi_def_vregs.contains(&v),
-            scalar_imm_scratch,
-        );
     let mid_bool = run_mid_scalar
         && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
@@ -1306,7 +1324,7 @@ pub(super) fn promote_function(
         && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
             multi_def_vregs.contains(&v)
         });
-    let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const || mid_ror;
+    let mid_rewrote = split_tbl || elided_mul || mid_bool || mid_const || mid_ror;
     if mid_rewrote {
         mutated = true;
         machine_fresh = false;
@@ -1471,13 +1489,6 @@ pub(super) fn promote_function(
                 multi_def_scratch,
                 multi_def_vregs,
             );
-            let inner_fold1 = cleanup::fold_scalar_immediates_with_scratch(
-                function,
-                environment,
-                keys,
-                |v| multi_def_vregs.contains(&v),
-                scalar_imm_scratch,
-            );
             let inner_bool1 = (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
                 && cleanup::fold_boolean_branches_with_scratch(
                     function,
@@ -1497,15 +1508,7 @@ pub(super) fn promote_function(
                 &multi_def_vregs.membership(),
                 &folded_ext_load_ids.membership(),
             );
-            let inner_fold2 = (inner_bool1 || inner_dce1)
-                && cleanup::fold_scalar_immediates_with_scratch(
-                    function,
-                    environment,
-                    keys,
-                    |v| multi_def_vregs.contains(&v),
-                    scalar_imm_scratch,
-                );
-            let inner_bool2 = (inner_dce1 || inner_fold2)
+            let inner_bool2 = inner_dce1
                 && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
                 && cleanup::fold_boolean_branches_with_scratch(
                     function,
@@ -1545,17 +1548,15 @@ pub(super) fn promote_function(
                 function,
                 cfg_cleanup_scratch,
             );
-            let inner_mutated = inner_fold1
-                || inner_bool1
+            let inner_mutated = inner_bool1
                 || inner_dce1
-                || inner_fold2
                 || inner_bool2
                 || inner_const2
                 || inner_dce2
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+                op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -1603,13 +1604,6 @@ pub(super) fn promote_function(
                     },
                     &multi_def_vregs.membership(),
                     &folded_ext_load_ids.membership(),
-                );
-                cleanup::fold_scalar_immediates_with_scratch(
-                    function,
-                    environment,
-                    keys,
-                    |v| multi_def_vregs.contains(&v),
-                    scalar_imm_scratch,
                 );
                 if post_merge_split {
                     dce_scratch.run(
@@ -1861,7 +1855,7 @@ pub(super) fn promote_function(
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1930,7 +1924,7 @@ pub(super) fn promote_function(
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
     // dead address producers.
     if !multi_def_fresh {
-        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
         && (address_fold_scratch.fold_load_store_addressing_modes(
@@ -2039,7 +2033,7 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
     } else if folded_mem_alu {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }

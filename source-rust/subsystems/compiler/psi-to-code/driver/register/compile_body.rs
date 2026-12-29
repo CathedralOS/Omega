@@ -494,34 +494,26 @@ struct FunctionL2Mat {
     emission: placement::streaming::EmitScratch,
 }
 
-fn column_bytes<T>(column: &Vec<T>) -> usize {
-    column.capacity() * size_of::<T>()
-}
-
 impl FunctionL2Mat {
+    #[cfg(test)]
     fn retained_bytes(&self) -> usize {
-        let slab = &self.selected;
         size_of::<Self>()
+            + self.selected.retained_bytes()
             + self.allocation.retained_bytes()
             + self.emission.retained_bytes()
-            + column_bytes(&slab.instructions)
-            + column_bytes(&slab.operands)
-            + column_bytes(&slab.provenances)
-            + column_bytes(&slab.unit_triples)
-            + column_bytes(&slab.operand_overflow)
-            + column_bytes(&slab.wide_lengths)
-            + column_bytes(&slab.cold_exact)
-            + column_bytes(&slab.cold_accessors)
-            + column_bytes(&slab.cold_symbols)
-            + column_bytes(&slab.cold_bytes)
-            + column_bytes(&slab.cold_forms)
     }
     fn clear(&mut self) {
         self.selected.clear_retain_capacity();
         self.allocation.clear();
         self.emission.clear();
-        if self.retained_bytes() > RETAINED_MAT_BYTES {
-            *self = Self::default();
+        if self.selected.retained_bytes() > RETAINED_MAT_BYTES {
+            self.selected = Default::default();
+        }
+        if self.allocation.retained_bytes() > RETAINED_MAT_BYTES {
+            self.allocation = Default::default();
+        }
+        if self.emission.retained_bytes() > RETAINED_MAT_BYTES {
+            self.emission = Default::default();
         }
     }
 }
@@ -642,23 +634,11 @@ pub(crate) fn stream_physical_body(
                 }
             }
         };
-    let force_full_prepass = selection_session.needs_caller_ranges()
-        || need_call_summaries
-        || opt_session.pass0_needs_materialized_contracts();
     let mut sparse_observed: Option<Vec<bool>> = None;
-    let (call_summaries, mut stage05_summaries) = if force_full_prepass {
-        selection_session
-            .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
-                run_stage05_observer,
-                need_call_summaries,
-                opt_session.pass0_needs_materialized_contracts(),
-                || Ok(opt_session.new_pass0_worker()),
-                |worker, sorted_index, function, ranges| {
-                    opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
-                },
-            )
-            .map_err(map_prepass_error)?
-    } else if selection_session.has_dispatch() || run_stage05_observer {
+    let (call_summaries, mut stage05_summaries) = if selection_session.has_dispatch()
+        || run_stage05_observer
+        || need_call_summaries
+    {
         let check_encoded_scalar = run_stage05_observer && opt_session.has_packed_vector();
         let check_x86_probe_or_wide = selection_session.has_dispatch()
             || (run_stage05_observer && opt_session.needs_x86_probe_pass0());
@@ -668,27 +648,23 @@ pub(crate) fn stream_physical_body(
                 check_x86_probe_or_wide,
             )
             .map_err(map_selection_error)?;
-        let need_full_for_closed_encoded_scalar = check_encoded_scalar
-            && !opt_session.encoded_scalar_all_externally_callable()
-            && prescan.may_emit_encoded_scalar.iter().any(|&flag| flag);
-        if need_full_for_closed_encoded_scalar {
-            selection_session
-                .run_prepass::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
-                    run_stage05_observer,
-                    false,
-                    false,
-                    || Ok(opt_session.new_pass0_worker()),
-                    |worker, sorted_index, function, ranges| {
-                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
-                    },
-                )
-                .map_err(map_prepass_error)?
+        let call_summaries = if need_call_summaries {
+            selection_session.call_summaries(&prescan)
         } else {
+            Vec::new()
+        };
+        {
+            let mut codec_seeds = prescan.may_emit_encoded_scalar.clone();
+            if check_encoded_scalar
+                && !opt_session.encoded_scalar_all_externally_callable()
+                && codec_seeds.iter().any(|&flag| flag)
+            {
+                prescan.include_codec_callers(&mut codec_seeds);
+            }
             let mut seed_indices = Vec::new();
-            for index in 0..function_count {
-                if (check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index])
-                    || (check_encoded_scalar && prescan.may_emit_encoded_scalar[index])
-                {
+            for (index, &codec) in codec_seeds.iter().enumerate() {
+                let wide = check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index];
+                if wide || (check_encoded_scalar && codec) {
                     seed_indices.push(index);
                 }
             }
@@ -699,7 +675,7 @@ pub(crate) fn stream_physical_body(
                     run_stage05_observer,
                     || Ok(opt_session.new_pass0_worker()),
                     |worker, sorted_index, function, ranges| {
-                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges, prescan.has_x86_probe_or_wide[sorted_index])
                     },
                 )
                 .map_err(map_prepass_error)?;
@@ -735,9 +711,10 @@ pub(crate) fn stream_physical_body(
                     let updates = selection_session
                         .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                             &enc_callees,
+                        false,
                             || Ok(opt_session.new_pass0_worker()),
                             |worker, sorted_index, function, ranges| {
-                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
                             },
                         )
                         .map_err(map_prepass_error)?;
@@ -748,25 +725,12 @@ pub(crate) fn stream_physical_body(
                 }
             }
             sparse_observed = Some(observed);
-            (Vec::new(), summaries)
+            (call_summaries, summaries)
         }
     } else {
         (Vec::new(), Vec::new())
     };
     if run_stage05_observer && opt_session.needs_deferred_pass0_x86_promotion() {
-        let seed_indices = opt_session.pass0_seed_promotion_indices(&stage05_summaries);
-        if !seed_indices.is_empty() {
-            let updates = selection_session
-                .reselect_for_observer::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
-                    &seed_indices,
-                    || Ok(opt_session.new_pass0_worker()),
-                    |worker, sorted_index, function, ranges| {
-                        opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
-                    },
-                )
-                .map_err(map_prepass_error)?;
-            opt_session.apply_pass0_promotion_updates(&mut stage05_summaries, updates);
-        }
         if let Some(observed) = sparse_observed.as_mut() {
             loop {
                 let missing = opt_session
@@ -777,9 +741,10 @@ pub(crate) fn stream_physical_body(
                 let updates = selection_session
                     .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                         &missing,
+                        false,
                         || Ok(opt_session.new_pass0_worker()),
                         |worker, sorted_index, function, ranges| {
-                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
                         },
                     )
                     .map_err(map_prepass_error)?;
@@ -792,8 +757,9 @@ pub(crate) fn stream_physical_body(
         let followup_indices = opt_session.pass0_vzeroupper_followup_indices(&stage05_summaries);
         if !followup_indices.is_empty() {
             let updates = selection_session
-                .reselect_for_observer::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                     &followup_indices,
+                        true,
                     || Ok(opt_session.new_pass0_worker()),
                     |worker, sorted_index, function, ranges| {
                         opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
@@ -915,7 +881,7 @@ pub(crate) fn stream_physical_body(
         for sorted_index in 0..function_count {
             let source = raw_sources.take(sorted_index);
             let sel_out = selection_session
-                .select_wave_function(sorted_index, source, &mut pre_scratch)
+                .select_wave_function(sorted_index, source, &mut pre_scratch, None)
                 .map_err(map_selection_error)?;
             if let Some(ranges) = sel_out.selected_value_ranges.as_ref() {
                 initial_ranges.push((sel_out.function.machine, Arc::clone(ranges)));
@@ -1062,6 +1028,7 @@ pub(crate) fn stream_physical_body(
                                     sorted_index,
                                     source,
                                     &mut scratch.selection,
+                                    (opt_session.has_packed_vector() && !retain_stage_inputs).then_some(&mut scratch.mat.selected),
                                 )
                             },
                             |result| match result {
@@ -1094,6 +1061,7 @@ pub(crate) fn stream_physical_body(
                                     sel_out.selected_value_ranges,
                                     retain_stage_inputs,
                                     &mut scratch.optimization,
+                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {
@@ -1274,14 +1242,8 @@ pub(crate) fn stream_physical_body(
                 })();
 
                 scratch.mat.clear();
-                scratch.allocation.clear_function();
-                scratch.emission.clear_function();
-                if scratch.allocation.buffer_bytes() + scratch.emission.buffer_bytes()
-                    > RETAINED_MAT_BYTES
-                {
-                    scratch.allocation.release_buffers();
-                    scratch.emission = Default::default();
-                }
+                scratch.allocation.clear_function(RETAINED_MAT_BYTES);
+                scratch.emission.clear_function(RETAINED_MAT_BYTES);
                 match step_result {
                     Ok(item) => {
                         results.push(item);

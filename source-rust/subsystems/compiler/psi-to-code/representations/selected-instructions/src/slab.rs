@@ -102,6 +102,32 @@ pub struct SelSlab {
     pub crash_frontiers: Vec<semantic_vocabulary::ClaimId>,
 }
 impl SelSlab {
+    pub fn retained_bytes(&self) -> usize {
+        fn bytes<T>(column: &Vec<T>) -> usize {
+            column.capacity() * size_of::<T>()
+        }
+        bytes(&self.blocks)
+            + bytes(&self.instructions)
+            + bytes(&self.operands)
+            + bytes(&self.successors)
+            + bytes(&self.provenances)
+            + bytes(&self.unit_triples)
+            + bytes(&self.operand_overflow)
+            + bytes(&self.wide_lengths)
+            + bytes(&self.cold_exact)
+            + bytes(&self.cold_accessors)
+            + bytes(&self.cold_symbols)
+            + bytes(&self.cold_bytes)
+            + bytes(&self.cold_forms)
+            + bytes(&self.cold_term_meta)
+            + bytes(&self.cold_succ_meta)
+            + bytes(&self.edge_bindings)
+            + bytes(&self.structural_bindings)
+            + bytes(&self.edge_work)
+            + bytes(&self.crash_guards)
+            + bytes(&self.crash_frontiers)
+    }
+
     pub fn clear_retain_capacity(&mut self) {
         self.header = None;
         self.opt_flags = FunctionOptFlags::default();
@@ -247,6 +273,58 @@ impl SelSlab {
             },
         )
     }
+    /// Keep instruction and evidence positions stable. Most rewrites fit the
+    /// original span. GVN may replace a one-operand literal with a copy.
+    pub fn rewrite_scalar(
+        &mut self,
+        slot: usize,
+        kind: SelectedInstructionKind,
+        constraint: Option<RegisterConstraintKey>,
+        operands: &[SelectedOperand],
+        units: [RegisterUnitList; 3],
+    ) {
+        let mut row = self.instructions[slot];
+        if operands.len() > self.operands_of(&row).len() {
+            row.operands_start = offset(self.operands.len());
+            for &operand in operands {
+                let encoded = self.encode_operand(operand);
+                self.operands.push(encoded);
+            }
+            if operands.len() >= 255 {
+                self.wide_lengths
+                    .push((row.operands_start, offset(operands.len())));
+            }
+        } else {
+            let start = row.operands_start as usize;
+            for (index, &operand) in operands.iter().enumerate() {
+                self.operands[start + index] = self.encode_operand(operand);
+            }
+            if operands.len() >= 255 {
+                let wide = self
+                    .wide_lengths
+                    .binary_search_by_key(&row.operands_start, |pair| pair.0)
+                    .expect("wide operand span");
+                self.wide_lengths[wide].1 = offset(operands.len());
+            }
+        }
+        row.operands_len = u8::try_from(operands.len()).unwrap_or(u8::MAX);
+        if let Some(key) = constraint {
+            row.constraint_id = key.variant as u16;
+            row.aux_u16 = (key.variant >> 16) as u16;
+            row.flags = key.family.tag();
+        }
+        if self.unit_triples[row.unit_triple_id as usize] != units {
+            row.unit_triple_id = if units == [RegisterUnitList::EMPTY; 3] {
+                0
+            } else {
+                push(&mut self.unit_triples, units)
+            };
+        }
+        (row.op_tag, row.payload) = self.encode_kind(kind);
+        self.opt_flags.observe(&kind);
+        self.instructions[slot] = row;
+    }
+
     pub fn operands_of(&self, row: &SelInst) -> &[SelOperand] {
         let length = if row.operands_len == 255 {
             let index = self

@@ -212,6 +212,7 @@ impl LegalizedOperationPlan {
 /// a holder can tell that the plan it selects from is the one that was sealed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedExecutionPlan {
+    scalar_slabs: Vec<LegalizedSlab>,
     plan: LegalizedOperationPlan,
     receipt: PreparationReceipt,
     // The same immutable owner also lives in `plan`.
@@ -224,6 +225,17 @@ impl PreparedExecutionPlan {
         plan: LegalizedOperationPlan,
         validator: OptimizationValidatorIdentity,
     ) -> Result<Self, &'static str> {
+        Self::seal_with_slabs(plan, validator, Vec::new())
+    }
+
+    pub fn seal_with_slabs(
+        plan: LegalizedOperationPlan,
+        validator: OptimizationValidatorIdentity,
+        scalar_slabs: Vec<LegalizedSlab>,
+    ) -> Result<Self, &'static str> {
+        if !scalar_slabs.is_empty() && !plan.scalar_functions.is_empty() {
+            return Err("duplicate legalized function storage");
+        }
         let execution = plan
             .execution
             .as_ref()
@@ -247,9 +259,10 @@ impl PreparedExecutionPlan {
             optimization_unit: plan.optimization_unit,
             work_schedule: plan.work_schedule,
             target: plan.target,
-            function_count: plan.scalar_functions.len(),
+            function_count: plan.scalar_functions.len() + scalar_slabs.len(),
         };
         Ok(Self {
+            scalar_slabs,
             plan,
             receipt,
             execution,
@@ -260,11 +273,36 @@ impl PreparedExecutionPlan {
         &self.plan
     }
 
-    pub fn into_plan(self) -> LegalizedOperationPlan {
+    pub fn scalar_slabs(&self) -> &[LegalizedSlab] {
+        &self.scalar_slabs
+    }
+
+    pub fn materialize_scalar_functions<Workers: function_ranges::FunctionRanges>(&mut self) {
+        if !self.scalar_slabs.is_empty() {
+            self.plan.scalar_functions = function_ranges::ordered::<Workers, _, _>(
+                std::mem::take(&mut self.scalar_slabs).into_iter(),
+                LegalizedSlab::into_function,
+            );
+        }
+    }
+
+    pub fn into_streaming_parts(self) -> (LegalizedOperationPlan, Vec<LegalizedSlab>) {
+        (self.plan, self.scalar_slabs)
+    }
+
+    pub fn into_plan(mut self) -> LegalizedOperationPlan {
+        self.materialize_scalar_functions::<function_ranges::SingleRange>();
         self.plan
     }
 
     pub fn target_operation_count(&self) -> u64 {
+        if !self.scalar_slabs.is_empty() {
+            return self
+                .scalar_slabs
+                .iter()
+                .map(|function| function.ops.len() as u64)
+                .sum();
+        }
         self.plan
             .scalar_functions
             .iter()
@@ -307,19 +345,22 @@ impl PreparedExecutionPlan {
     ) -> Option<&terminal_semantics::callable_values::ReachableCallableInvocations> {
         let summary = self.execution.callable_invocations_from(entry)?;
         let probe = entry.get().saturating_sub(1) as usize;
-        if self
-            .plan
-            .scalar_functions
-            .get(probe)
-            .is_some_and(|function| function.machine == entry)
-        {
-            return Some(summary);
-        }
-        self.plan
-            .scalar_functions
-            .iter()
-            .any(|function| function.machine == entry)
-            .then_some(summary)
+        let contains_entry = if self.scalar_slabs.is_empty() {
+            let functions = &self.plan.scalar_functions;
+            functions
+                .get(probe)
+                .is_some_and(|body| body.machine == entry)
+                || functions.iter().any(|body| body.machine == entry)
+        } else {
+            self.scalar_slabs
+                .get(probe)
+                .is_some_and(|body| body.header().machine == entry)
+                || self
+                    .scalar_slabs
+                    .iter()
+                    .any(|body| body.header().machine == entry)
+        };
+        contains_entry.then_some(summary)
     }
 }
 

@@ -82,7 +82,11 @@ pub fn select_instructions(
                     true,
                 )
             }
-            Err(prepared) => {
+            Err(mut prepared) => {
+                if !prepared.scalar_slabs().is_empty() {
+                    std::sync::Arc::make_mut(&mut prepared)
+                        .materialize_scalar_functions::<legalized_operations::function_ranges::SingleRange>();
+                }
                 retained_plan = prepared;
                 let target = retained_plan.plan();
                 (

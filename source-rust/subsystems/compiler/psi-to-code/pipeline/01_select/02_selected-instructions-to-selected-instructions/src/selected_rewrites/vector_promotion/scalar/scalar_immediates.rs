@@ -77,7 +77,7 @@ fn is_work_motion_barrier(instruction: &SelectedInstruction) -> bool {
 }
 
 #[inline]
-fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
+fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &walk::ScalarRow<'_>) -> bool {
     row.implicit_uses == existing.implicit_uses
         && existing
             .implicit_defs
@@ -306,7 +306,7 @@ fn commute_branch_for_swapped_compare(
 }
 
 /// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
-pub(crate) struct ScalarImmScratch {
+pub struct ScalarImmScratch {
     order: walk::Order,
     use_count: StampMap<usize>,
     external_uses: StampSet,
@@ -365,11 +365,17 @@ pub(super) fn fold_scalar_immediates(
 ) -> bool {
     let mut scratch = ScalarImmScratch::default();
     let multi = slot_analysis::collect_multi_def_vregs(function);
+    let mut sizes = SlotMap::new();
+    for slot in &function.local_storage_slots {
+        sizes.insert(slot.id, slot.byte_size as usize);
+    }
+    let slots = slot_analysis::analyze_non_escaping_slots(function, &sizes, &multi);
     fold_scalar_immediates_with_scratch(
         function,
         environment,
         keys,
         |register| is_multi_def(register) || multi.contains(&register),
+        |slot| slots.non_escaping_slots.contains(&slot),
         &mut scratch,
     )
 }
@@ -384,4 +390,5 @@ pub(super) use fold::fold_scalar_immediates_with_scratch;
 
 #[path = "scalar_immediates/walk.rs"]
 mod walk;
-pub use walk::{OptScratch, promote_selected_slab};
+pub use ScalarImmScratch as OptScratch;
+pub use walk::promote_selected_slab;

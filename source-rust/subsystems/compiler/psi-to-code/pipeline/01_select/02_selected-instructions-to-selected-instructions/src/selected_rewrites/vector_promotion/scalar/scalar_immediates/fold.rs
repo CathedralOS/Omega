@@ -7,6 +7,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
     fold_rows(
@@ -14,6 +15,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
         environment,
         keys,
         is_multi_def,
+        non_escaping,
         scratch,
     )
 }
@@ -23,6 +25,7 @@ pub(super) fn fold_rows(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
@@ -53,7 +56,7 @@ pub(super) fn fold_rows(
     }
     let can_rewrite = |row: &RegisterInstructionConstraint,
                        expected_len: usize,
-                       existing: &SelectedInstruction|
+                       existing: &walk::ScalarRow<'_>|
      -> bool {
         (!has_mem_accesses || !mem_access_insts.contains(existing.id.0))
             && row.operands.len() == expected_len
@@ -104,6 +107,10 @@ pub(super) fn fold_rows(
             RegisterConstraintKey,
             &RegisterInstructionConstraint,
         )> = None;
+        let edge_transfer = matches!(
+            rows.function_mut().blocks[b_idx].origin,
+            SelectedBlockOrigin::EdgeTransfer { .. }
+        );
         changed |= rows.visit(b_idx, use_count, |i_idx, inst, rewritten, contracts| {
             if pending_commuted_compare.is_some()
                 && (inst.kind.effect().touches_flags
@@ -134,8 +141,15 @@ pub(super) fn fold_rows(
                 }) && !multi_def_vregs.contains(&register)
             };
             if !contracts.local_storage_slots.is_empty() {
-                if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
-                    && matches!(slot, FrameStorageSlotId::Local(_))
+                if edge_transfer || !cleanup::is_pure_provenance(inst.provenance)
+                    || mem_access_insts.contains(inst.id.0)
+                    || inst.operands.iter().any(|operand| contracts.virtual_registers.get(operand.virtual_register.0 as usize)
+                        .is_some_and(|register| matches!(register.origin, VirtualRegisterOrigin::StructuralObservation { .. })))
+                {
+                    slot_values.clear();
+                } else if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
+                    && let FrameStorageSlotId::Local(local) = slot
+                    && non_escaping(local)
                     && let [source, scratch_defs @ ..] = inst.operands.as_slice()
                     && source.access == RegisterOperandAccess::Use
                     && source.fixed_view.is_none() && source.tied_to.is_none() && !source.early_clobber
@@ -147,7 +161,6 @@ pub(super) fn fold_rows(
                     && let [destination] = inst.operands.as_slice()
                     && destination.access == RegisterOperandAccess::Def && !has_fixed_or_tied
                     && plain(destination.virtual_register)
-                    && cleanup::is_pure_provenance(&inst.provenance)
                     && let Some(&(offset, source)) = slot_values.get(&slot)
                     && offset == byte_offset
                     && contracts.virtual_registers[source.0 as usize].class == destination.class
@@ -158,7 +171,6 @@ pub(super) fn fold_rows(
                     return;
                 } else if inst.kind.is_call_or_barrier()
                     || inst.kind.memory_effect() != selected_instructions::MemoryEffect::None
-                    || mem_access_insts.contains(inst.id.0)
                 {
                     slot_values.clear();
                 }
@@ -180,12 +192,12 @@ pub(super) fn fold_rows(
                 inst.operands[0].virtual_register = base;
                 *rewritten = true;
             }
-            let mut rewrite = |inst: &mut SelectedInstruction,
+            let mut rewrite = |inst: &mut walk::ScalarRow<'_>,
                                kind: SelectedInstructionKind,
                                key: RegisterConstraintKey,
                                row: &RegisterInstructionConstraint,
                                vregs: &[VirtualRegisterId]| {
-                for operand in &inst.operands {
+                for operand in inst.operands.iter() {
                     if matches!(
                         operand.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
@@ -196,8 +208,8 @@ pub(super) fn fold_rows(
                     }
                 }
                 inst.kind = kind;
-                inst.constraint = key;
-                inst.operands = make_operands(row, vregs).into();
+                inst.constraint = Some(key);
+                *inst.operands = make_operands(row, vregs).into();
                 inst.implicit_uses = (row.implicit_uses).as_slice().into();
                 inst.implicit_defs = (row.implicit_defs).as_slice().into();
                 inst.clobbers = (row.clobbers).as_slice().into();
@@ -205,7 +217,7 @@ pub(super) fn fold_rows(
             };
             // Number only untied, total GPR expressions. Keep the result ID
             // and provenance here. Reverse cleanup owns any eventual deletion.
-            if is_work_motion_barrier(inst) || !inst.implicit_defs.is_empty()
+            if inst.kind.is_call_or_barrier() || inst.kind.effect().may_trap || inst.provenance.has_any_obligations() || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty() || !inst.clobbers.is_empty()
                 || mem_access_insts.contains(inst.id.0)
             {
@@ -213,8 +225,8 @@ pub(super) fn fold_rows(
             } else if !has_fixed_or_tied
                 && contracts.boundary_settlements.is_empty()
                 && contracts.normalized_foreign_calls.is_empty()
-                && cleanup::is_pure_provenance(&inst.provenance)
-                && let Some(key) = Key::scalar(inst)
+                && cleanup::is_pure_provenance(inst.provenance)
+                && let Some(key) = Key::scalar(inst.kind, inst.operands.as_slice())
                 && let Some(destination) = inst.operands.last()
                 && inst.operands.iter().all(|operand| !multi_def_vregs.contains(&operand.virtual_register))
                 && let Some(row) = copy_row
@@ -2133,7 +2145,7 @@ pub(super) fn fold_rows(
                                 Some((base_ptr, linear_off))
                             });
                             if let Some((base_ptr, reassoc_offset)) = reassoc
-                                && is_pure_scalar_provenance(&inst.provenance)
+                                && is_pure_scalar_provenance(inst.provenance)
                             {
                                 if reassoc_offset == 0
                                     && let Some(row) = copy_row
@@ -2569,7 +2581,7 @@ pub(super) fn fold_rows(
                     }
                 }
             }
-            for operand in &inst.operands {
+            for operand in inst.operands.iter() {
                 if matches!(
                     operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -2583,8 +2595,7 @@ pub(super) fn fold_rows(
         });
         if let Some((cmp_idx, lhs_const, right_register, new_kind, new_key, new_row)) =
             pending_commuted_compare
-            && let walk::Rows::Function(function) = &mut rows
-            && let Some(block) = function.blocks.get_mut(b_idx)
+            && let Some(block) = rows.function_mut().blocks.get_mut(b_idx)
             && commute_branch_for_swapped_compare(
                 &mut block.terminator,
                 &block.instructions[cmp_idx].implicit_defs,
@@ -2608,9 +2619,8 @@ pub(super) fn fold_rows(
         }
     }
 
-    if (!folded_into.is_empty() || !folded_mask6_into.is_empty())
-        && let walk::Rows::Function(function) = rows
-    {
+    if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
+        let function = rows.function_mut();
         let external = &mut scratch.external_uses;
         cleanup::collect_storage_uses(function, external);
         for block in &function.blocks {

@@ -269,6 +269,70 @@ pub(crate) fn build(
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    build_with_facts(
+        function,
+        source,
+        geometry,
+        context,
+        cleanup_scratch,
+        instructions,
+        None,
+    )
+}
+
+struct BodyFacts {
+    float: bool,
+    call: bool,
+    power_of_two: bool,
+}
+
+pub(crate) fn build_from_slab(
+    function: usize,
+    slab: legalized_operations::LegalizedSlab,
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    context: SelectionContext<'_>,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
+    let facts = BodyFacts {
+        call: !slab.cold_calls.is_empty()
+            || !slab.cold_foreign_calls.is_empty()
+            || slab.has_interrupt_install,
+        float: context.target_facts.float_reg_keys.is_some() && slab.has_float_result,
+        power_of_two: context.input.remainder_mask && slab.has_unsigned_power_of_two,
+    };
+    // The native geometry and scoped range indexes borrow instruction rows.
+    // Keep their owner local to this worker and move deferred contracts once.
+    let mut source = slab.into_function();
+    let mut bundle = build_with_facts(
+        function,
+        &source,
+        geometry,
+        context,
+        cleanup_scratch,
+        instructions,
+        Some(facts),
+    )?;
+    let contracts = std::sync::Arc::get_mut(&mut bundle.function.contracts)
+        .expect("freshly selected function contracts must be unique");
+    if context.defer_contracts.provenance {
+        contracts.provenance = std::mem::take(&mut source.provenance);
+    }
+    if context.defer_contracts.structural {
+        contracts.structural = source.structural.take();
+    }
+    Ok(bundle)
+}
+
+fn build_with_facts(
+    function: usize,
+    source: &legalized_operations::LegalizedScalarFunction,
+    geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
+    context: SelectionContext<'_>,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
+    instructions: &mut Vec<SelectedInstruction>,
+    facts: Option<BodyFacts>,
+) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
     let result = select_function(
@@ -278,6 +342,7 @@ pub(crate) fn build(
         &mut current_operation,
         cleanup_scratch,
         instructions,
+        facts,
     )
     .map_err(|error| error.attributed(source.machine, current_operation));
     // Published blocks own their instruction rows. Rewind the instruction and
@@ -294,13 +359,14 @@ pub(crate) fn build(
     result
 }
 
-pub(crate) fn select_function(
+fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     context: SelectionContext<'_>,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
+    facts: Option<BodyFacts>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let SelectionContext {
         constraints,
@@ -400,8 +466,9 @@ pub(crate) fn select_function(
                 semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
             )
         });
-    let mut has_call_or_invoke = false;
-    let mut has_u64_pow2_const = false;
+    has_any_scalar_float |= facts.as_ref().is_some_and(|facts| facts.float);
+    let mut has_call_or_invoke = facts.as_ref().is_some_and(|facts| facts.call);
+    let mut has_u64_pow2_const = facts.as_ref().is_some_and(|facts| facts.power_of_two);
     let mut has_conditional_terminator = false;
     let check_float = target_facts.float_reg_keys.is_some();
     for block in &source.blocks {
@@ -431,6 +498,9 @@ pub(crate) fn select_function(
             )
         {
             has_call_or_invoke = true;
+        }
+        if facts.is_some() {
+            continue;
         }
         for row in &block.instructions {
             if check_float
@@ -1711,7 +1781,7 @@ pub(crate) fn select_function(
     }
     builder.current_operation_id = None;
     builder.current_inlined_machine = None;
-    let blocks =
+    let (blocks, candidates) =
         operation_control::finish_blocks(builder.pending_blocks, &mut builder.instructions)?;
     crate::instruction_selection::selection::storage_origin_input::resolve_memory_origins(
         source,
@@ -1875,7 +1945,6 @@ pub(crate) fn select_function(
     if input.target_instruction_fusion {
         use selected_instructions::FunctionOptFlags;
         // These fusions can only remove candidates for the next two.
-        let candidates = selected.opt_flags();
         if candidates.contains(FunctionOptFlags::HAS_COND_BRANCH) {
             crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
                 &mut selected,
@@ -1963,9 +2032,6 @@ pub(crate) fn select_function(
             })?;
     }
 
-    // Publish eligibility after all block and edge rewrites. A later
-    // mutation invalidates the summary on the detached block roster.
-    selected.opt_flags();
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         local_wide_features,

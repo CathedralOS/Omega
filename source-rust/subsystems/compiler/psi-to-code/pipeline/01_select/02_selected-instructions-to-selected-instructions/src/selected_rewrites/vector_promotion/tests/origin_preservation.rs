@@ -1246,10 +1246,18 @@ fn dce_and_copy_prop_preserves_edge_transfer_structural_observation_load64() {
     pointer.blocks[0].instructions.remove(0);
     pointer.virtual_registers[0] = entry_param_vreg(0, gpr_class, 0);
     for mut function in [function, pointer] {
-        let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
-        let mut scratch = crate::OptScratch::new(&env, &function.contracts, function.entry_block);
-        crate::promote_selected_slab(&mut slab, &mut scratch);
-        assert_eq!(slab.materialize_selected_function(), function);
+        let mut slab = selected_instructions::SelSlab::default();
+        let mut from_slab = function.clone();
+        let mut scratch = crate::OptScratch::default();
+        crate::promote_selected_slab(
+            &mut slab,
+            &mut from_slab,
+            &env,
+            |_| false,
+            |_| false,
+            &mut scratch,
+        );
+        assert_eq!(from_slab, function);
         super::cleanup::dce_and_copy_prop(
             &mut function,
             &super::SlotMap::new(),
@@ -1312,20 +1320,37 @@ fn scalar_walk_forwards_only_the_matching_frame_word() {
             SelectedInstructionId(4),
             fixture.keys.return_unit,
         );
-        let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
-        let mut scratch = crate::OptScratch::new(
+        let mut slab = selected_instructions::SelSlab::default();
+        let mut from_slab = function.clone();
+        let mut scratch = crate::OptScratch::default();
+        let mut escaped = function.clone();
+        crate::promote_selected_slab(
+            &mut slab,
+            &mut escaped,
             &fixture.environment,
-            &function.contracts,
-            function.entry_block,
+            |_| false,
+            |_| false,
+            &mut scratch,
         );
-        crate::promote_selected_slab(&mut slab, &mut scratch);
+        assert_eq!(
+            escaped.blocks[0].instructions[3].kind,
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 }
+        );
+        crate::promote_selected_slab(
+            &mut slab,
+            &mut from_slab,
+            &fixture.environment,
+            |_| false,
+            |candidate| candidate == slot,
+            &mut scratch,
+        );
         super::scalar_immediates::fold_scalar_immediates(
             &mut function,
             &fixture.environment,
             &fixture.keys,
             |_| false,
         );
-        assert_eq!(slab.materialize_selected_function(), function);
+        assert_eq!(from_slab, function);
         let result = function.blocks[0].instructions[3].kind;
         if offset == 0 {
             assert_eq!(

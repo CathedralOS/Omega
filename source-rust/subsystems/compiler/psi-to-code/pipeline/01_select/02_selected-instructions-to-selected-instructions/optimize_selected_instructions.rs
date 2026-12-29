@@ -905,6 +905,7 @@ mod tests {
                         .shared_selected_value_ranges(function.machine),
                     true,
                     &mut scratch,
+                    &mut selected_instructions::SelSlab::default(),
                 )
                 .unwrap();
             snapshots.push(output.snapshots.unwrap());
