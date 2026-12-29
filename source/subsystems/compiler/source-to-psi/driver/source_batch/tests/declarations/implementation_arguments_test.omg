@@ -66,9 +66,9 @@ machine check_application(
             let supplied: u32 = |resolve_batch|::symbol_at(@symbols, bindings[0].root_syms, 6);
             let local: u32 = |resolve_batch|::symbol_at(@symbols, first.root_syms, 2);
             |test_helpers|::require_true(supplied != 0);
-            |test_helpers|::require_true((supplied as u64) <= |resolved_table|::MAX_SYMBOLS);
+            |test_helpers|::require_true((supplied as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
             |test_helpers|::require_true(local != 0);
-            |test_helpers|::require_true((local as u64) <= |resolved_table|::MAX_SYMBOLS);
+            |test_helpers|::require_true((local as u64) <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
             |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, (supplied - 1) as u64) == |resolved_table|::KIND_CONFORMANCE);
             |test_helpers|::require_true(|resolved_table|::symbol_kind_get(@symbols, (local - 1) as u64) == |resolved_table|::KIND_CONFORMANCE);
             |test_helpers|::require_true(refers(@symbols, @first, supplied, first.type_syms.length));

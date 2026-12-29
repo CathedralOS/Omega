@@ -126,7 +126,7 @@ public machine prepare(
     };
     let page: |retained|::RetainedSourceEntry = |retained|::owner_lookup(@tables.text, handle);
     let outcome: bool8 = match {
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length ->
+        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length ->
             false,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) ->
             false,
@@ -140,7 +140,7 @@ public machine prepare(
             let at: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             match {
-                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
+                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::SYMBOL_HANDLE_LIMIT || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
                     false,
                 product.active_module == 0 || |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_DATA || |symbols|::symbol_parent_get(product, outer) != product.active_module || |symbols|::symbol_is_public_get(product, outer) != definition.is_public ->
                     false,
@@ -207,7 +207,7 @@ machine field(
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
     let outcome: bool8 = match {
-        slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_FIELD -> false,
+        slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_FIELD -> false,
         !authored(value.name, file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot)) -> false,
         _ -> {
             child.name = value.name.source_span;
@@ -252,12 +252,12 @@ public machine prepare_member(
     rows[2] = |answers|::Declaration { .. };
     let slot: u64 = (selected as u64) -| 1;
     let outcome: u64 = match {
-        selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+        selected == 0 || selected > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         _ -> {
             let parent: u32 = |symbols|::symbol_parent_get(product, slot);
             let owner: u64 = (parent as u64) -| 1;
             match {
-                parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> 0,
+                parent <= |symbols|::ROOT_SYMBOL || parent > product.symbol_count || owner >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
                 |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_VARIANT ->
                     match prepare(file, source_pool, product, typed, tables, definition, selected, rows, identities) {
                         true -> 2,
@@ -315,13 +315,13 @@ machine payload_field(
     let slot: u64 = (selected as u64) -| 1;
     let base: u64 = (payload.start.arena_index as u64) -| 1;
     let end: u64 = base + (payload.count as u64);
-    let at: u64 = match slot < |symbols|::MAX_SYMBOLS {
+    let at: u64 = match slot < |symbols|::SYMBOL_HANDLE_LIMIT {
         true -> |symbols|::symbol_decl_index_get(product, slot) as u64,
         false -> 0
     };
     let path: |records|::ByteSpan = enclosing[1].identity;
     let outcome: u64 = match {
-        selected == 0 || slot >= |symbols|::MAX_SYMBOLS || payload.start.arena_index == 0 || payload.start.generation != generation -> 0,
+        selected == 0 || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || payload.start.arena_index == 0 || payload.start.generation != generation -> 0,
         end > tables.payload_field_count || end > tables.payload_fields.length || at < base || at >= end || at >= tables.payload_fields.length -> 0,
         path.len == 0 || path.start > identities.length || path.len > identities.length - path.start -> 0,
         _ -> {

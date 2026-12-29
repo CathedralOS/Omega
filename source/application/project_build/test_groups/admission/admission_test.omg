@@ -911,7 +911,7 @@ machine run_registrations_in_workspace(
     prepare(pool, true, 170, @mutable build, build_ws);
     let name: u32 = |symbols|::lookup_name_id(@build_ws.resolved.names, "build");
     let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build_ws.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
-    check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
+    check(issuer > 0 && (issuer as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     check(build_ws.typed.selection_count == 2 && build_ws.resolved.build_plan != 0);
     match |installed|::allocate_session_buffers() {
         |installed|::SessionBuffersOutcome::Failed -> {

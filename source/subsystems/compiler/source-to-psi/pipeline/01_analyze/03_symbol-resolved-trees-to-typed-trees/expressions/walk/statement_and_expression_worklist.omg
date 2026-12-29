@@ -1811,7 +1811,7 @@ machine record_assign_local_lifetimes(
     target_ty: u32,
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    match target_sym > 0u32 && ((target_sym - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+    match target_sym > 0u32 && ((target_sym - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
             resolved,
             (target_sym - 1u32) as u64
         ) == |resolved_syntax_side_table|::KIND_LOCAL {

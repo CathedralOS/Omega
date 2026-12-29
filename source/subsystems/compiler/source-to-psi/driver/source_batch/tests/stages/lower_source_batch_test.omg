@@ -5689,7 +5689,7 @@ machine check_default_call(
                         crash Trap;
                     }
                 };
-                match spec > 0 && spec <= |prep|::MAX_SPECS && first < work.typed.pool.args.length {
+                match spec > 0 && spec <= |prep|::SPEC_HANDLE_LIMIT && first < work.typed.pool.args.length {
                     false -> check(false),
                     true -> {
                         let start: u64 = |prep|::spec_arg_start_get(@work.prepared.specs, spec - 1) as u64;

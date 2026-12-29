@@ -843,7 +843,7 @@ public machine set_field_offset(
 {
     require_ok(field_symbol > 0u32);
     let symbol_slot: u64 = (field_symbol - 1u32) as u64;
-    require_ok(symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS);
+    require_ok(symbol_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |prepared_syntax_side_table|::sym_field_offset_set(prepared, symbol_slot, byte_offset);
 }
 

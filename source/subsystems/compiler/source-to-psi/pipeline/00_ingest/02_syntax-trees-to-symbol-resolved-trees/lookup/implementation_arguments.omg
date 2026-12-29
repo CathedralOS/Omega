@@ -104,7 +104,7 @@ machine accepts_subject(
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
     let outcome: bool8 = match {
-        symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS -> false,
+        symbol_id == 0 || symbol_id > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         |symbols|::symbol_kind_get(resolved, symbol_id - 1) == |symbols|::KIND_CONFORMANCE -> true,
         |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_GENERIC_PARAM -> false,
         _ -> {
@@ -194,7 +194,7 @@ public machine trait_symbol(
         declaration_id == 0 || declaration_id > resolved.implementation_heads.length -> 0,
         _ -> {
             let target: u32 = resolve(resolved, declaration, |symbols|::implementation_heads_get(resolved, declaration_id - 1), |symbols|::NS_TYPE);
-            match target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
+            match target != 0 && (target as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
                 true -> target,
                 false -> 0
             }
@@ -217,7 +217,7 @@ public machine argument(
     let owner: u64 = target as u64;
     let index: u64 = reference.arena_index as u64;
     let outcome: bool8 = match {
-        owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
+        owner == 0 || owner > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_DATA && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TRAIT && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TYPE_ALIAS ->
             false,
         reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
@@ -283,7 +283,7 @@ machine forwarded(
     name: |symbols|::ImplementationHead
 ) -> bool8 {
     let target: u32 = resolve(resolved, scope, name, |symbols|::NS_TYPE);
-    target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_GENERIC_PARAM
+    target > 0 && (target as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_GENERIC_PARAM
 }
 
 machine argument_span(

@@ -53,7 +53,7 @@ machine substitute(
     let instance: u64 = caller.spec_id as u64;
     let outcome: u32 = match {
         |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_PARAM -> declared,
-        instance == 0 || instance >(specs.count as u64) || instance > |prepared_types|::MAX_SPECS || |prepared_types|::spec_template_sym_get(specs, instance - 1) != caller.sym_id ->
+        instance == 0 || instance >(specs.count as u64) || instance > |prepared_types|::SPEC_HANDLE_LIMIT || |prepared_types|::spec_template_sym_get(specs, instance - 1) != caller.sym_id ->
             |types|::TYPE_NONE,
         _ -> {
             let binder: u32 = |types|::type_data_a(@typed.pool, declared);

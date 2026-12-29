@@ -26,7 +26,7 @@ public machine seed_build_prelude_specs(
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let declaration_indices: @[u32] = |resolved_syntax_side_table|::symbol_decl_index_slice(resolved);
     match |resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |resolved_syntax_side_table|::SYMBOL_NONE
-            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= kinds.length && limit <= declaration_indices.length && |prepared_syntax_side_table|::is_ok(prepared) {
+            && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= kinds.length && limit <= declaration_indices.length && |prepared_syntax_side_table|::is_ok(prepared) {
         false -> {},
         true -> walk(resolved, kinds, declaration_indices, typed, 0u64, limit, prepared)
     };
@@ -40,7 +40,7 @@ public machine seed_build_prelude_specs(
         limit: u64,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= kinds.length && limit <= decl_indices.length
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= kinds.length && limit <= decl_indices.length
         terminates by limit - slot
     {
         match slot < limit && |prepared_syntax_side_table|::is_ok(prepared) {
@@ -165,7 +165,7 @@ public machine symbol_is_copyable_type(
         true -> false,
         false -> {
             let symbol_slot: u64 = (type_symbol - 1u32) as u64;
-            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_slot < resolved.symbol_kind.length {
+            match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && symbol_slot < resolved.symbol_kind.length {
                 false -> false,
                 true -> {
                     let symbol_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
@@ -178,7 +178,7 @@ public machine symbol_is_copyable_type(
                                 true -> false,
                                 false -> {
                                     let target_slot: u64 = (target_symbol - 1u32) as u64;
-                                    match target_slot < (resolved.symbol_count as u64) && target_slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+                                    match target_slot < (resolved.symbol_count as u64) && target_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                                             && target_slot < resolved.symbol_kind.length {
                                         false -> false,
                                         true -> {
@@ -248,7 +248,7 @@ machine alias_expansion_is_copyable(
         true -> false,
         false -> {
             let alias_slot: u64 = (alias_sym - 1u32) as u64;
-            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 false -> false,
                 true -> {
                     let named_target: u32 = |resolved_syntax_side_table|::alias_targets_get(resolved, alias_slot).named_symbol;
@@ -293,7 +293,7 @@ public machine prepare_type_alias_layout(
         true -> {},
         false -> {
             let alias_slot: u64 = (alias_sym - 1u32) as u64;
-            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && alias_slot < resolved.symbol_kind.length
+            match alias_slot < (resolved.symbol_count as u64) && alias_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && alias_slot < resolved.symbol_kind.length
                     && |resolved_syntax_side_table|::symbol_kind_get(resolved, alias_slot) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
                 false ->
                     |prepared_syntax_side_table|::record_refusal(
@@ -1168,7 +1168,7 @@ public machine prepare_machine_spec(
             };
             _ = |prepared_syntax_side_table|::ensure_sym_len(prepared, needed_symbols);
             let symbol_slot: u64 = (machine_sym - 1u32) as u64;
-            let resolved_kind: u8 = match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::MAX_SYMBOLS {
+            let resolved_kind: u8 = match symbol_slot < (resolved.symbol_count as u64) && symbol_slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                 true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot),
                 false -> |resolved_syntax_side_table|::KIND_MACHINE
             };

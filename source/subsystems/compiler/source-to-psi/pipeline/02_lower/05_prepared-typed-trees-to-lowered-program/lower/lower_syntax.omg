@@ -2218,7 +2218,7 @@ machine emit_literal(
     };
     let limit: u64 = resolved.symbol_count as u64;
     let outcome: u32 = match {
-        owner == 0 || owner > resolved.symbol_count || limit > |resolved_syntax_side_table|::MAX_SYMBOLS || (!variant && !constructor_matches_owner(resolved, typed, constructor, owner)) || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base -> {
+        owner == 0 || owner > resolved.symbol_count || limit > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || (!variant && !constructor_matches_owner(resolved, typed, constructor, owner)) || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lowered_program|::VALUE_NONE
         },
@@ -2304,7 +2304,8 @@ machine emit_literal(
                     child
                 ) != |lowered_program|::VALUE_NONE || !valid_binding(resolved, typed, child, struct_literal_field.value);
                 match {
-                    child == 0 || (child as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS || value == |lowered_program|::VALUE_NONE || dup_or_bad -> false,
+                    child == 0 || (child as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || value == |lowered_program|::VALUE_NONE || dup_or_bad ->
+                        false,
                     _ -> {
                         _ = land_integer_destination(tables, typed, prepared, struct_literal_field.value, value, get_sym_type(typed, child), program);
                         let mutable_operands: @mutable [FieldOperand] = |dynamic_buffer|::as_mut_slice::<FieldOperand>(@mutable values.operands);
@@ -2367,7 +2368,7 @@ machine emit_literal(
         limit: u64,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         match slot == 0 && |resolved_syntax_side_table|::child_list_ready(resolved) {
             true ->
@@ -2407,7 +2408,7 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let supplied: u32 = operand_probe_lookup(probe_header, probe, operands, (slot + 1) as u32);
         let operand: u32 = match {
@@ -2440,7 +2441,7 @@ machine emit_literal(
         limit: u64,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by remaining
     {
         match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && remaining > 0 && |lowered_program|::is_ok(program) {
@@ -2488,7 +2489,7 @@ machine emit_literal(
         limit: u64,
         program: @mutable |lowered_program|::LoweredProgram
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit && |lowered_program|::is_ok(program) {
@@ -2514,7 +2515,7 @@ machine emit_literal(
         slot: u64,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> u32
-        requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let field_symbol: u32 = (slot + 1) as u32;
         let is_generic_instance: bool8 = !variant && |typed_syntax_side_table|::type_kind(@typed.pool, record_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE;
@@ -5230,7 +5231,8 @@ machine implementation_signature(
     member: u64
 ) -> u32 {
     let outcome: u32 = match {
-        requirement == 0 || requirement > |resolved_syntax_side_table|::MAX_SYMBOLS || member == 0 || member > |resolved_syntax_side_table|::MAX_SYMBOLS -> 0,
+        requirement == 0 || requirement > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || member == 0 || member > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+            0,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, requirement - 1) != |resolved_syntax_side_table|::KIND_STATE || !operation_record(resolved, |resolved_syntax_side_table|::symbol_parent_get(resolved, requirement - 1)) ->
             0,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, member - 1) != |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_name_get(resolved, member - 1) != |resolved_syntax_side_table|::symbol_name_get(resolved, requirement - 1) ->
@@ -5575,7 +5577,7 @@ machine finish_lower_expr(
                                     let name: |identifiers|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                                     let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
                                     let is_builtin_ordering_symbol: bool8 = symbol_id == |resolved_syntax_side_table|::SYMBOL_NONE || (symbol_id > 0u32
-                                        && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+                                        && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                                         resolved,
                                         (symbol_id - 1u32) as u64
                                     ) == |resolved_syntax_side_table|::KIND_CONSTANT && |resolved_syntax_side_table|::symbol_decl_index_get(
@@ -5732,7 +5734,7 @@ machine finish_lower_expr(
                                                 false -> {
                                                     // Direct calls expand only their arguments. A machine name
                                                     // reaching this path is itself a value, including across files.
-                                                    let kind: u8 = match symbol_id > 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
+                                                    let kind: u8 = match symbol_id > 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
                                                         true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol_id - 1u32) as u64),
                                                         false -> 0u8
                                                     };
@@ -5787,7 +5789,7 @@ machine finish_lower_expr(
                                                             );
                                                             |lowered_program|::VALUE_NONE
                                                         },
-                                                        kind == |resolved_syntax_side_table|::KIND_STATE || kind == |resolved_syntax_side_table|::KIND_TRAIT || is_callable_type_parameter || (kind == |resolved_syntax_side_table|::KIND_CONSTANT && symbol_id > 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_decl_index_get(resolved, (symbol_id - 1u32) as u64) == |resolved_syntax_side_table|::NO_ROOT_DECLARATION) ->
+                                                        kind == |resolved_syntax_side_table|::KIND_STATE || kind == |resolved_syntax_side_table|::KIND_TRAIT || is_callable_type_parameter || (kind == |resolved_syntax_side_table|::KIND_CONSTANT && symbol_id > 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_decl_index_get(resolved, (symbol_id - 1u32) as u64) == |resolved_syntax_side_table|::NO_ROOT_DECLARATION) ->
                                                             |lowered_program|::VALUE_NONE,
                                                         _ -> {
                                                             |lowered_program|::record_refusal(
@@ -10475,7 +10477,7 @@ machine lower_single_machine(
                 declaration.span.span.end as u64,
                 machine_sym
             ),
-        count > prepared.specs.template_sym.length || count > |prepared_syntax_side_table|::MAX_SPECS ->
+        count > prepared.specs.template_sym.length || count > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
         !ensure_spec_index(resolved, prepared, val_map) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
@@ -10526,7 +10528,7 @@ machine lower_single_machine(
         nexts: @mutable [u32],
         remaining: u64
     )
-        requires remaining <= nexts.length && remaining <= |prepared_syntax_side_table|::MAX_SPECS
+        requires remaining <= nexts.length && remaining <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by remaining
     {
         match remaining > 0u64 {
@@ -10556,11 +10558,11 @@ machine lower_single_machine(
     ) -> bool8 {
         let count: u64 = prepared.specs.count as u64;
         let symbol_count: u64 = resolved.symbol_count as u64;
-        let first_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::MAX_SPECS {
+        let first_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT {
             true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, 0u64),
             false -> 0u32
         };
-        let last_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::MAX_SPECS {
+        let last_sym: u32 = match count > 0u64 && count <= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT {
             true -> |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, count - 1u64),
             false -> 0u32
         };
@@ -10569,7 +10571,7 @@ machine lower_single_machine(
         let outcome: bool8 = match already_built {
             true -> true,
             false ->
-                match count > |prepared_syntax_side_table|::MAX_SPECS || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
+                match count > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
                         @mutable val_map.spec_head_by_sym,
                         symbol_count
                     ) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable val_map.spec_next_by_slot, count) {
@@ -10636,7 +10638,7 @@ machine lower_single_machine(
         terminates by remaining
     {
         let slot: u64 = (slot_one_based as u64) -| 1u64;
-        match slot_one_based != 0u32 && remaining > 0u64 && slot < (prepared.specs.count as u64) && slot < |prepared_syntax_side_table|::MAX_SPECS
+        match slot_one_based != 0u32 && remaining > 0u64 && slot < (prepared.specs.count as u64) && slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
                 && |lowered_program|::is_ok(program) {
             false -> {},
             true -> {
@@ -10733,14 +10735,14 @@ public machine closed_instance(
     owner: u64,
     slot: u64
 ) -> bool8
-    requires slot < |prepared_syntax_side_table|::MAX_SPECS
+    requires slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, slot) as u64;
     let count: u64 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, slot) as u64;
     let used: u64 = prepared.specs.type_args_count as u64;
     let outer: |instance_types|::EnclosingArguments = |instance_types|::enclosing_arguments(resolved, @prepared.specs, slot);
     let outcome: bool8 = match {
-        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> false,
+        owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || owner >(resolved.symbol_count as u64) -> false,
         !|prepared_syntax_side_table|::valid_operand_extents(resolved.symbol_count as u64, prepared.specs.count as u64) -> false,
         used > prepared.specs.type_args.length || start > used || count > used - start || outer.count > count -> false,
         _ -> {
@@ -10749,7 +10751,7 @@ public machine closed_instance(
             let captured: bool8 = match outer.count > 0 {
                 false -> true,
                 true ->
-                    outer.owner > 0 && outer.owner <= |resolved_syntax_side_table|::MAX_SYMBOLS && outer.owner <= (resolved.symbol_count as u64)
+                    outer.owner > 0 && outer.owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && outer.owner <= (resolved.symbol_count as u64)
                         && closed_arguments(
                         resolved,
                         typed,
@@ -10919,7 +10921,7 @@ public machine closed_instance(
                     structure != |typed_syntax_side_table|::TYPE_NONE ->
                         symbol == |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, structure) == structure,
                     symbol_id > resolved.symbol_count as u64 -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
-                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> false,
                     |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count != 0 ->
                         !plain_types && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_MACHINE
                             && get_sym_type(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE && peel_callable_machine_type(

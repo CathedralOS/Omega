@@ -1272,8 +1272,8 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
     let variant: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_VARIANT, owner, "Set");
     let payload: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, variant, "feature");
     let feature: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, root, "Feature");
-    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::MAX_SYMBOLS, (owner as u64) <= fixture.typed.data_parameters.length, feature > 0);
-    |helpers|::require_all_3((feature as u64) <= |lowered|::MAX_SYMBOLS, variant > 0, (variant as u64) <= fixture.typed.variant_owner.length);
+    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, (owner as u64) <= fixture.typed.data_parameters.length, feature > 0);
+    |helpers|::require_all_3((feature as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, variant > 0, (variant as u64) <= fixture.typed.variant_owner.length);
     |helpers|::require_all_2(parameter > 0, (parameter as u64) <= fixture.resolved.symbol_parent.length);
     let concrete: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, feature, 0, 0);
     let declared: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, parameter, 0, 0);
@@ -1962,7 +1962,7 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     let value: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, owner, "value");
     let record_type: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
     let slot: u64 = owner as u64;
-    |helpers|::require_all_2(slot > 0, slot <= |lowered|::MAX_SYMBOLS);
+    |helpers|::require_all_2(slot > 0, slot <= |lowered|::SYMBOL_HANDLE_LIMIT);
     |helpers|::set_symbol_type(@mutable fixture.typed, value, |typed_table|::TYPE_U64);
     |lowered_ir|::set_record_at(@mutable fixture.program, slot - 1, |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 });
     _ = |lowered_ir|::set_fields_at(@mutable fixture.program, 0, |lowered_ir|::SourceField { symbol: value, type_id: |typed_table|::TYPE_U64,.. });
@@ -2064,7 +2064,7 @@ public machine test_zeroed_record_place(
     let value: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, owner, "value");
     let record_type: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
     let slot: u64 = owner as u64;
-    |helpers|::require_all_2(slot > 0, slot <= |lowered|::MAX_SYMBOLS);
+    |helpers|::require_all_2(slot > 0, slot <= |lowered|::SYMBOL_HANDLE_LIMIT);
     |helpers|::set_symbol_type(@mutable fixture.typed, value, |typed_table|::TYPE_U64);
     |lowered_ir|::set_record_at(@mutable fixture.program, slot - 1, |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 });
     _ = |lowered_ir|::set_fields_at(@mutable fixture.program, 0, |lowered_ir|::SourceField { symbol: value, type_id: |typed_table|::TYPE_U64,.. });
@@ -3026,7 +3026,7 @@ public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent(
     let policies: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Policies");
     let first: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, policies, "first");
     let second: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, policies, "second");
-    |helpers|::require_all_4(setting > 0, (setting as u64) <= |lowered|::MAX_SYMBOLS, unset > 0, (unset as u64) <= fixture.typed.variant_owner.length);
+    |helpers|::require_all_4(setting > 0, (setting as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, unset > 0, (unset as u64) <= fixture.typed.variant_owner.length);
     let element: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, setting, 0, 0);
     let short: u32 = |helpers|::fixed_array_type(@mutable fixture.typed, element, 5);
     let long: u32 = |helpers|::fixed_array_type(@mutable fixture.typed, element, 19);
@@ -3116,7 +3116,7 @@ public machine test_byte_domain_addition_checks_the_literal_and_constructor_fiel
     let field: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, owner, "text");
     let domain: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DOMAIN, scope, "[u8]::Text");
     let other: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DOMAIN, scope, "[u8]::Other");
-    |helpers|::require_all_3(owner > 0, (owner as u64) <= |lowered|::MAX_SYMBOLS, (owner as u64) <= fixture.typed.data_parameters.length);
+    |helpers|::require_all_3(owner > 0, (owner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, (owner as u64) <= fixture.typed.data_parameters.length);
     |helpers|::require_typed_symbol(@fixture.typed, field);
     |helpers|::require_all_3(domain > 0, (domain as u64) <= fixture.typed.domain_predicates.length, other > 0);
     |helpers|::require_ok((other as u64) <= fixture.typed.domain_predicates.length);
@@ -3175,7 +3175,7 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     let owner: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Options");
     let arguments: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, owner, "arguments");
     let label: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, owner, "label");
-    |helpers|::require_all_3(owner > 0, (owner as u64) <= |lowered|::MAX_SYMBOLS, (owner as u64) <= fixture.typed.data_parameters.length);
+    |helpers|::require_all_3(owner > 0, (owner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, (owner as u64) <= fixture.typed.data_parameters.length);
     |helpers|::require_typed_symbol(@fixture.typed, arguments);
     |helpers|::require_typed_symbol(@fixture.typed, label);
     let bytes: u32 = |helpers|::shared_slice(@mutable fixture.typed, |typed_table|::TYPE_U8);
@@ -4719,7 +4719,7 @@ public machine test_match_joins_copyable_and_affine_values_on_structural_edges(
     _ = record_pair(@mutable fixture.resolved, @mutable fixture.typed, @mutable fixture.program, |typed_table|::REF_ACCESS_SHARED);
     let record_type: u32 = |lowered_ir|::fields_at(@fixture.program, 0).type_id;
     let owner: u64 = |typed_table|::type_data_a(@fixture.typed.pool, record_type) as u64;
-    |helpers|::require_all_3(owner > 0, owner <= |lowered|::MAX_SYMBOLS, owner <= fixture.resolved.multiplicity.length);
+    |helpers|::require_all_3(owner > 0, owner <= |lowered|::SYMBOL_HANDLE_LIMIT, owner <= fixture.resolved.multiplicity.length);
     |resolved_table|::multiplicity_set(@mutable fixture.resolved, owner - 1, |semantics|::MULTIPLICITY_UNRESTRICTED);
     |lowered_ir|::set_zeroable_record(@mutable fixture.program, owner - 1, true);
     let left: u32 = |lowered_ir|::append_block(@mutable fixture.program);
@@ -5345,7 +5345,7 @@ public machine test_record_parameters_publish_child_storage_once(
     let inner: u32 = |typed_table|::type_data_a(@fixture.typed.pool, child);
     let payload: u32 = |lowered_ir|::fields_at(@fixture.program, 0).symbol;
     let code: u32 = |lowered_ir|::fields_at(@fixture.program, 1).symbol;
-    |helpers|::require_all_3(inner > 0, (inner as u64) <= |lowered|::MAX_SYMBOLS, (inner as u64) <= fixture.resolved.multiplicity.length);
+    |helpers|::require_all_3(inner > 0, (inner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, (inner as u64) <= fixture.resolved.multiplicity.length);
     _ = |lowered_ir|::append_local(@mutable fixture.program, 100, borrow, true, false);
     _ = |lowered_ir|::append_local(@mutable fixture.program, 101, child, true, false);
     |helpers|::set_machine_counts(@mutable fixture.program, 0, 2, 2);
@@ -5446,7 +5446,7 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     let payload: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, full, "value");
     let record_type: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, 0, 0);
     let bytes: u32 = |helpers|::shared_slice(@mutable fixture.typed, |typed_table|::TYPE_U8);
-    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::MAX_SYMBOLS, empty > 0, (empty as u64) <= fixture.typed.variant_owner.length);
+    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, empty > 0, (empty as u64) <= fixture.typed.variant_owner.length);
     |helpers|::require_all_2(full > 0, (full as u64) <= fixture.typed.variant_owner.length);
     |helpers|::require_typed_symbol(@fixture.typed, payload);
     |helpers|::require_ok((owner as u64) <= fixture.typed.data_parameters.length);
@@ -5553,7 +5553,7 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     let full: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_VARIANT, owner, "Full");
     let payload: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_FIELD, full, "value");
     let record_type: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
-    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::MAX_SYMBOLS, empty > 0, (empty as u64) <= fixture.typed.variant_owner.length);
+    |helpers|::require_all_4(owner > 0, (owner as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, empty > 0, (empty as u64) <= fixture.typed.variant_owner.length);
     |helpers|::require_all_2(full > 0, (full as u64) <= fixture.typed.variant_owner.length);
     |typed_table|::variant_owner_set(@mutable fixture.typed, (empty - 1) as u64, owner);
     |typed_table|::variant_owner_set(@mutable fixture.typed, (full - 1) as u64, owner);
@@ -6142,9 +6142,9 @@ public machine test_publish_build_prelude_product_target_and_stub_call()
     let build_machine: u32 = |helpers|::declare_root_machine(@mutable fixture.resolved, "build");
     let builder_param: u32 = |helpers|::declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_PARAMETER, build_machine, "builder");
     let artifact_machine: u32 = |helpers|::declare_root_machine(@mutable fixture.resolved, "artifact_only");
-    |helpers|::require_all_2(product_symbol > 0u32, (product_symbol as u64) <= |lowered|::MAX_SYMBOLS);
+    |helpers|::require_all_2(product_symbol > 0u32, (product_symbol as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT);
     |helpers|::require_all_2((product_symbol as u64) <= fixture.typed.data_parameters.length, target_symbol > 0u32);
-    |helpers|::require_all_2((target_symbol as u64) <= |lowered|::MAX_SYMBOLS, product_field > 0u32);
+    |helpers|::require_all_2((target_symbol as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT, product_field > 0u32);
     |helpers|::require_all_2((product_field as u64) <= fixture.typed.sym_types.length, application_variant > 0u32);
     |helpers|::require_all_2((application_variant as u64) <= fixture.typed.sym_types.length, app_name_field > 0u32);
     |helpers|::require_ok((app_name_field as u64) <= fixture.typed.sym_types.length);
@@ -7339,7 +7339,7 @@ public machine test_fixed_byte_window_reference_recast_publishes_and_fails_close
     let pair_slot: u64 = (pair_sym as u64) -| 1;
     let first_slot: u64 = (first_symbol as u64) -| 1;
     let second_slot: u64 = (second_symbol as u64) -| 1;
-    match pair_sym > 0 && first_symbol > 0 && second_symbol > 0 && main_symbol > 0 && pair_slot < fixture.resolved.multiplicity.length && pair_slot < |lowered|::MAX_SYMBOLS
+    match pair_sym > 0 && first_symbol > 0 && second_symbol > 0 && main_symbol > 0 && pair_slot < fixture.resolved.multiplicity.length && pair_slot < |lowered|::SYMBOL_HANDLE_LIMIT
             && first_slot < fixture.typed.sym_types.length && second_slot < fixture.typed.sym_types.length {
         false -> |helpers|::require_ok(false),
         true -> {
@@ -7875,7 +7875,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         let item_record: |helpers|::DeclaredRecord = |helpers|::declare_record_type(@mutable fixture, "Item", |semantics|::MULTIPLICITY_UNRESTRICTED);
         _ = |helpers|::append_source_field(@mutable fixture, item_record.symbol, "key", |typed_table|::TYPE_U32);
         |helpers|::bind_record_fields(@mutable fixture.program, item_record.symbol, 0u32, 1u32);
-        |helpers|::require_all_2(item_record.symbol > 0u32, (item_record.symbol as u64) <= |lowered|::MAX_SYMBOLS);
+        |helpers|::require_all_2(item_record.symbol > 0u32, (item_record.symbol as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT);
         |lowered_ir|::set_zeroable_record(@mutable fixture.program, (item_record.symbol - 1u32) as u64, zeroable_element);
         let array_type: u32 = |helpers|::fixed_array_type(@mutable fixture.typed, item_record.type_id, 2u64);
         let machine_type: u32 = |helpers|::machine_type_0(@mutable fixture.typed, |typed_table|::TYPE_U32);
@@ -8682,7 +8682,7 @@ machine fixture_entry(
 )
     crashes? Trap
 {
-    match symbol > 0 && (symbol as u64) <= |lowered|::MAX_SYMBOLS {
+    match symbol > 0 && (symbol as u64) <= |lowered|::SYMBOL_HANDLE_LIMIT {
         true -> {
             |helpers|::require_ok(|lowered|::set_declaration(
                 @mutable program.types,

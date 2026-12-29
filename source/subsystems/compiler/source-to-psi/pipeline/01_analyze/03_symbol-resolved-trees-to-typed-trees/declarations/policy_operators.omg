@@ -552,7 +552,7 @@ machine local_candidate(
     let index: u64 = target as u64;
     let outcome: u32 = match {
         target == 0 -> found,
-        remaining == 0 || target > resolved.symbol_count || index > |symbols|::MAX_SYMBOLS || index > typed.sym_types.length -> INVALID,
+        remaining == 0 || target > resolved.symbol_count || index > |symbols|::SYMBOL_HANDLE_LIMIT || index > typed.sym_types.length -> INVALID,
         _ -> {
             let row: u64 = index - 1;
             let header: |symbols|::MachineOverload = |symbols|::machine_overloads_get(resolved, row);

@@ -157,10 +157,10 @@ public machine test_qualified_overloads_keep_the_full_machine_path()
         slot: u64,
         total: u64
     ) -> u64
-        requires slot <= |symbols|::MAX_SYMBOLS
-        terminates by |symbols|::MAX_SYMBOLS - slot
+        requires slot <= |symbols|::SYMBOL_HANDLE_LIMIT
+        terminates by |symbols|::SYMBOL_HANDLE_LIMIT - slot
     {
-        let outcome: u64 = match slot < |symbols|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+        let outcome: u64 = match slot < |symbols|::SYMBOL_HANDLE_LIMIT && slot < (resolved.symbol_count as u64) {
             false -> total,
             true -> {
                 let next: u64 = match |symbols|::symbol_name_get(resolved, slot) == name && |symbols|::machine_overloads_get(resolved, slot).group != 0 {

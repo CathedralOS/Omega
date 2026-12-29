@@ -295,7 +295,7 @@ public machine test_array_equation_expression_extent_twins()
     let owner: u32 = |support|::declare_machine(@mutable resolved, "capacity", 0u32, 0u64, 8u64);
     let collection: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Collection", 0u32, 9u64, 19u64);
     let extent_param: u32 = |support|::declare_generic_parameter(@mutable resolved, owner, "Count", 1u32, 20u64, 25u64);
-    |support|::require_ok(owner > 0u32 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
+    |support|::require_ok(owner > 0u32 && (owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     |symbols|::type_parameters_set(@mutable resolved, (owner - 1u32) as u64, |support|::make_span(0u64, 2u64));
     |symbols|::expr_syms_set(@mutable resolved, 0u64, collection);
 

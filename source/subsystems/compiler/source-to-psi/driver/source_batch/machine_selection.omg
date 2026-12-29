@@ -271,7 +271,7 @@ machine scan(
             let row: |lowered|::LoweredMachine = |lowered|::machines_at(program, slot);
             let symbol: u32 = row.sym_id;
             let index: u64 = (symbol as u64) -| 1u64;
-            let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
+            let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::SYMBOL_HANDLE_LIMIT
                 && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_MACHINE;
             match {
                 !candidate || symbol == found_symbol || !matches_path(resolved, symbol, resolved.symbol_count as u64, requested, requested.length != 0, false) ->

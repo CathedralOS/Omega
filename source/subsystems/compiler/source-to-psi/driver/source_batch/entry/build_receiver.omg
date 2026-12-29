@@ -37,7 +37,7 @@ machine inspect(
 ) -> |receiver|::SourceReceiverOutcome {
     let absent: |receiver|::SourceReceiverOutcome = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
     let outcome: |receiver|::SourceReceiverOutcome = match {
-        !|symbols|::is_ok(resolved) || !|typed|::is_ok(info) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS ->
+        !|symbols|::is_ok(resolved) || !|typed|::is_ok(info) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::SYMBOL_HANDLE_LIMIT ->
             absent,
         page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
         _ -> {
@@ -85,7 +85,7 @@ machine admit_machine(
     symbol: u32,
     declaration: |machines|::Machine
 ) -> |receiver|::SourceReceiverOutcome
-    requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS
+    requires symbol > 0 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT
 {
     let slot: u64 = (symbol - 1) as u64;
     let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);

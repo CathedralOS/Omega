@@ -841,7 +841,7 @@ machine cli_parameter(
     let parameter: u64 = row.param_start as u64;
     let symbol: u64 = row.sym_id as u64;
     let outcome: bool8 = match {
-        symbol == 0 || symbol > checked.typed.sym_types.length || symbol > |symbols|::MAX_SYMBOLS -> false,
+        symbol == 0 || symbol > checked.typed.sym_types.length || symbol > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         machine_index >= checked.lowered.machine_meta.length || |ir|::residual_requires_at(@checked.lowered, machine_index) -> false,
         row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
         parameter >= checked.lowered.locals.length || parameter >= (checked.lowered.local_count as u64) -> false,
@@ -853,7 +853,7 @@ machine cli_parameter(
             match {
                 argument == |types|::TYPE_NONE || !local_row.is_param || local_row.is_mutable || local_row.type_id != argument -> false,
                 !(|ir|::local_entry_range_at(@checked.lowered, parameter) in |ir|::EntryRange::Unrestricted) -> false,
-                formal == 0 || formal >(checked.resolved.symbol_count as u64) || formal > |symbols|::MAX_SYMBOLS || formal > checked.typed.sym_types.length ->
+                formal == 0 || formal >(checked.resolved.symbol_count as u64) || formal > |symbols|::SYMBOL_HANDLE_LIMIT || formal > checked.typed.sym_types.length ->
                     false,
                 |symbols|::symbol_kind_get(@checked.resolved, formal - 1) != |symbols|::KIND_PARAMETER || |symbols|::symbol_parent_get(@checked.resolved, formal - 1) != row.sym_id || |types|::sym_types_get(@checked.typed, formal - 1) != argument ->
                     false,
@@ -879,7 +879,7 @@ machine entry_id(
 ) -> u64 {
     let outcome: u64 = match {
         !|ir|::is_ok(@checked.lowered) || checked.verdict.checked_machine_count != checked.lowered.machine_count -> 0,
-        !checked.verdict.admitted || symbol == 0 || symbol >(checked.resolved.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS -> 0,
+        !checked.verdict.admitted || symbol == 0 || symbol >(checked.resolved.symbol_count as u64) || symbol > |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         _ -> {
             let index: u64 = symbol - 1;
             let root: u64 = |symbols|::symbol_decl_index_get(@checked.resolved, index) as u64;

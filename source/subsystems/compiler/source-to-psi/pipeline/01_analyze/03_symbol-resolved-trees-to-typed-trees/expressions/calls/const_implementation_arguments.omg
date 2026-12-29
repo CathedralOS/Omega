@@ -299,7 +299,8 @@ machine matches_provider(
 ) -> bool8 {
     let selected: u64 = provider as u64;
     let outcome: bool8 = match {
-        formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::MAX_SYMBOLS -> false,
+        formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::SYMBOL_HANDLE_LIMIT ->
+            false,
         |symbols|::type_parameters_get(resolved, selected - 1).count != 1 || |symbols|::type_parameters_get(resolved, selected - 1).start.generation != tables.text.sources[0].generation ->
             false,
         _ -> {

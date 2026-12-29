@@ -123,7 +123,7 @@ machine author(
         position.span.start as u64,
         position.span.end as u64
     );
-    |pages|::check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
+    |pages|::check(id > 0 && (id as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     |symbols|::machine_name_spans_set(@mutable input.resolved, (id - 1) as u64, position);
 }
 

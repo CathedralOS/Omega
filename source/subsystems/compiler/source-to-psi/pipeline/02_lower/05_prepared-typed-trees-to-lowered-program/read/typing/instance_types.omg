@@ -134,7 +134,7 @@ public machine bind_into(
     bindings.valid = false;
     bindings.limit = 0u64;
     match {
-        destination == 0u64 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0u64 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_U32_AS_U64 -> {},
+        destination == 0u64 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || specialization_id == 0u64 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || count > |typed_syntax_side_table|::MAX_U32_AS_U64 -> {},
         |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1u64) == 0u32 -> {
             bindings.active = false;
         },
@@ -232,7 +232,7 @@ public machine resolve(
     let index: u64 = declared as u64;
     let outcome: u32 = match {
         !bindings.active -> declared,
-        !bindings.valid || index == 0u64 || index > bindings.limit || bindings.limit > |typed_syntax_side_table|::MAX_U32_AS_U64 || bindings.spec >= |prepared_syntax_side_table|::MAX_SPECS || bindings.destination >= |prepared_syntax_side_table|::MAX_SPECS ->
+        !bindings.valid || index == 0u64 || index > bindings.limit || bindings.limit > |typed_syntax_side_table|::MAX_U32_AS_U64 || bindings.spec >= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || bindings.destination >= |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT ->
             |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
             let slot: u64 = index - 1u64;
@@ -290,8 +290,8 @@ public machine resolve(
         fuel: u64
     )
         requires limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
-            && spec < |prepared_syntax_side_table|::MAX_SPECS
-            && destination < |prepared_syntax_side_table|::MAX_SPECS
+            && spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+            && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         reaches |virtual_memory|::OsPageMemory
         terminates by fuel
     {
@@ -483,7 +483,7 @@ public machine applied_type(
     let specialization_id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     let outcome: u32 = match {
-        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id > prepared.specs.count as u64 || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || specialization_id == 0 || specialization_id > prepared.specs.count as u64 || specialization_id > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT || count > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
             |typed_syntax_side_table|::TYPE_NONE,
         |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1) == 0 -> declared,
         declared == 0 || declared as u64 > count -> |typed_syntax_side_table|::TYPE_NONE,
@@ -659,8 +659,8 @@ public machine applied_type(
         mapped: @mutable [u32]
     ) -> u32
         requires limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
-            && spec < |prepared_syntax_side_table|::MAX_SPECS
-            && destination < |prepared_syntax_side_table|::MAX_SPECS
+            && spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+            && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by remaining
     {
         let slot: u64 = (current as u64) -| 1;
@@ -805,7 +805,7 @@ machine array_image(
     slot: u64,
     child: u32
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let outcome: u32 = match child == |typed_syntax_side_table|::TYPE_NONE {
         true -> |typed_syntax_side_table|::TYPE_NONE,
@@ -843,7 +843,7 @@ machine applies_data(
     let owner: u64 = |typed_syntax_side_table|::pool_data_a_get(pool, slot) as u64;
     let outcome: bool8 = match {
         |typed_syntax_side_table|::pool_kind_get(pool, slot) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> false,
-        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner > resolved.symbol_count as u64 -> false,
+        owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || owner > resolved.symbol_count as u64 -> false,
         _ -> |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) == |resolved_syntax_side_table|::KIND_DATA
     };
     outcome
@@ -863,8 +863,8 @@ machine childless_image(
 ) -> u32
     requires slot < limit
         && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
-        && spec < |prepared_syntax_side_table|::MAX_SPECS
-        && destination < |prepared_syntax_side_table|::MAX_SPECS
+        && spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+        && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
     let first: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
@@ -875,7 +875,8 @@ machine childless_image(
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
             let owner: u64 = first as u64;
             match {
-                owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |typed_syntax_side_table|::TYPE_NONE,
+                owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || owner >(resolved.symbol_count as u64) ->
+                    |typed_syntax_side_table|::TYPE_NONE,
                 |typed_syntax_side_table|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
                 |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_CONFORMANCE || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count != |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) ->
                     |typed_syntax_side_table|::TYPE_NONE,
@@ -909,7 +910,7 @@ machine generic_param_image(
     spec: u64,
     binder: u32
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
     let binder_slot: u64 = binder as u64;
@@ -921,12 +922,10 @@ machine generic_param_image(
         true -> {
             let arg_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position);
             let arg_slot: u64 = arg_sym as u64;
-            match arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= (resolved.symbol_count as u64) && |resolved_syntax_side_table|::symbol_kind_get(
-                    resolved,
-                    arg_slot - 1u64
-                ) == |resolved_syntax_side_table|::KIND_VARIANT {
+            match arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && arg_slot <= (resolved.symbol_count as u64)
+                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT {
                 true ->
-                    match binder_slot > 0u64 && binder_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && binder_slot <= resolved.parameter_role.length
+                    match binder_slot > 0u64 && binder_slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && binder_slot <= resolved.parameter_role.length
                             && binder_slot <= typed.sym_types.length && arg_slot <= typed.sym_types.length && |resolved_syntax_side_table|::parameter_role_get(
                             resolved,
                             binder_slot - 1u64
@@ -960,7 +959,7 @@ machine parametric_int_image(
     spec: u64,
     slot: u64
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let sign: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
     let binder: u32 = |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot);
@@ -983,7 +982,7 @@ machine boolean_image(
     spec: u64,
     slot: u64
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let start: u64 = |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64;
     let outcome: u32 = match {
@@ -1028,8 +1027,8 @@ machine implementation_image(
     requires source < limit
         && candidate <= limit
         && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
-        && spec < |prepared_syntax_side_table|::MAX_SPECS
-        && destination < |prepared_syntax_side_table|::MAX_SPECS
+        && spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+        && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let kinds: @[u8] = |typed_syntax_side_table|::pool_kind_slice(@typed.pool);
     let data_a: @[u32] = |typed_syntax_side_table|::pool_data_a_slice(@typed.pool);
@@ -1074,8 +1073,8 @@ machine implementation_image(
     ) -> u32
         requires candidate <= limit
             && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
-            && spec < |prepared_syntax_side_table|::MAX_SPECS
-            && destination < |prepared_syntax_side_table|::MAX_SPECS
+            && spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
+            && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by limit - candidate
     {
         let outcome: u32 = match candidate < limit {
@@ -1143,7 +1142,7 @@ machine provider_argument(
     spec: u64,
     argument: u32
 ) -> ProviderArgument
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let outcome: ProviderArgument = match |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
         false -> closed_argument(resolved, @typed.pool, argument),
@@ -1179,7 +1178,7 @@ machine provider_argument(
                         false -> {
                             let arg_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, index);
                             let arg_slot: u64 = arg_sym as u64;
-                            match arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= typed.sym_types.length
+                            match arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && arg_slot <= typed.sym_types.length
                                     && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT
                                     && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                                     resolved,
@@ -1231,7 +1230,7 @@ machine closed_argument(
         kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
             let sym: u32 = |typed_syntax_side_table|::type_data_a(pool, id);
             let sym_slot: u64 = sym as u64;
-            match sym_slot > 0u64 && sym_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+            match sym_slot > 0u64 && sym_slot <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
                     resolved,
                     sym_slot - 1u64
                 ) == |resolved_syntax_side_table|::KIND_VARIANT {
@@ -1266,7 +1265,7 @@ machine matching_indices(
     right: u64,
     remaining: u64
 ) -> bool8
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && destination < |prepared_syntax_side_table|::MAX_SPECS
+    requires spec < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && destination < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
     terminates by remaining
 {
     let outcome: bool8 = match {
@@ -1506,18 +1505,18 @@ public machine enclosing_arguments(
     specs: @|prepared_syntax_side_table|::SpecializationTable,
     slot: u64
 ) -> EnclosingArguments
-    requires slot < |prepared_syntax_side_table|::MAX_SPECS
+    requires slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let member: u64 = |prepared_syntax_side_table|::spec_template_sym_get(specs, slot) as u64;
     let index: u64 = member -| 1;
     let outcome: EnclosingArguments = match {
-        index >= |resolved_syntax_side_table|::MAX_SYMBOLS || member == 0 -> EnclosingArguments { .. },
+        index >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || member == 0 -> EnclosingArguments { .. },
         |prepared_syntax_side_table|::spec_provider_get(specs, slot) == 0 && (|prepared_syntax_side_table|::spec_arg_count_get(specs, slot) == 0 || |resolved_syntax_side_table|::type_parameters_get(resolved, index).count != 0) ->
             EnclosingArguments { .. },
         _ -> {
             let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, index) as u64;
             let enclosing: u64 = parent -| 1;
-            match enclosing < |resolved_syntax_side_table|::MAX_SYMBOLS && parent > 0 {
+            match enclosing < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && parent > 0 {
                 false -> EnclosingArguments { .. },
                 true -> EnclosingArguments {
                         owner: parent,
@@ -1535,14 +1534,14 @@ public machine argument_position(
     slot: u64,
     parameter: u32
 ) -> u64
-    requires slot < |prepared_syntax_side_table|::MAX_SPECS
+    requires slot < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
 {
     let parameter_id: u64 = parameter as u64;
     let binder: u64 = parameter_id -| 1;
     let outer: EnclosingArguments = enclosing_arguments(resolved, specs, slot);
     let member: u64 = |prepared_syntax_side_table|::spec_template_sym_get(specs, slot) as u64;
     let outcome: u64 = match {
-        binder >= |resolved_syntax_side_table|::MAX_SYMBOLS || parameter_id == 0 || parameter_id >(resolved.symbol_count as u64) || member == 0 || member > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        binder >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || parameter_id == 0 || parameter_id >(resolved.symbol_count as u64) || member == 0 || member > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
         |resolved_syntax_side_table|::symbol_kind_get(resolved, binder) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
             |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
@@ -1554,7 +1553,7 @@ public machine argument_position(
                 false -> 0
             };
             match {
-                scope >= |resolved_syntax_side_table|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) ->
+                scope >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || owner == 0 || (owner != member && owner != outer.owner) ->
                     |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT,
                 _ -> {
                     let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, scope);
@@ -1590,7 +1589,8 @@ public machine name_constant(
         symbol_id == 0 || symbol_id > resolved.symbol_kind.length -> |prepared_syntax_side_table|::const_none(),
         |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
             |prepared_syntax_side_table|::get_sym_const(prepared, symbol),
-        owner == 0 || owner > prepared.specs.count as u64 || owner > |prepared_syntax_side_table|::MAX_SPECS -> |prepared_syntax_side_table|::const_none(),
+        owner == 0 || owner > prepared.specs.count as u64 || owner > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT ->
+            |prepared_syntax_side_table|::const_none(),
         _ -> argument_constant(@typed.pool, prepared, argument_position(resolved, @prepared.specs, owner - 1, symbol))
     };
     outcome

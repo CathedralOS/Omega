@@ -45,7 +45,7 @@ public machine complete_stored_fields(
     let limit: u64 = typed.pool.count as u64;
     match {
         !|typed_syntax_side_table|::is_ok(typed) || (typed.symbol_dirty & |typed_syntax_side_table|::COLD_DATA_PARAMETERS) == 0u32 -> {},
-        count > |resolved_syntax_side_table|::MAX_SYMBOLS || limit > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
+        count > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || limit > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> apply_with_closure(resolved, typed, limit)
     };
@@ -161,7 +161,7 @@ public machine complete_stored_fields(
         let slot: u64 = (member as u64) -| 1;
         match {
             member == |resolved_syntax_side_table|::SYMBOL_NONE || !|typed_syntax_side_table|::is_ok(typed) -> {},
-            remaining == 0 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT ->
+            remaining == 0 || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || slot >= |typed_syntax_side_table|::TYPED_SYMBOL_HANDLE_LIMIT ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
                 // Generic parameters and nested declarations store nothing here.
@@ -205,7 +205,7 @@ public machine complete_stored_fields(
         let slot: u64 = (member as u64) -| 1;
         match {
             member == |resolved_syntax_side_table|::SYMBOL_NONE || !|typed_syntax_side_table|::is_ok(typed) -> {},
-            remaining == 0 || slot >= |resolved_syntax_side_table|::MAX_SYMBOLS ->
+            remaining == 0 || slot >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
                 match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_FIELD {

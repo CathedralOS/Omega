@@ -217,7 +217,7 @@ machine declaration(
 {
     let slot: u64 = (scope as u64) -| 1;
     let outcome: u64 = match {
-        remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
+        remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> |symbols|::SYMBOL_HANDLE_LIMIT,
         _ -> {
             let kind: u8 = |symbols|::symbol_kind_get(table, slot);
             match {
@@ -241,7 +241,7 @@ public machine report_resolution(
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
     let outcome: bool8 = match {
         location.length == 0 || location.length > location.bytes.length -> false,
-        refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE && owner < |symbols|::MAX_SYMBOLS -> {
+        refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE && owner < |symbols|::SYMBOL_HANDLE_LIMIT -> {
             let context: @[u8] = match |symbols|::symbol_kind_get(table, owner) {
                 |symbols|::KIND_TRAIT -> "trait",
                 |symbols|::KIND_DATA -> "data declaration",
@@ -260,7 +260,7 @@ public machine report_resolution(
             )
         },
         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> {
-            let owner_name: u32 = match owner < |symbols|::MAX_SYMBOLS {
+            let owner_name: u32 = match owner < |symbols|::SYMBOL_HANDLE_LIMIT {
                 true -> |symbols|::symbol_name_get(table, owner),
                 false -> 0u32
             };

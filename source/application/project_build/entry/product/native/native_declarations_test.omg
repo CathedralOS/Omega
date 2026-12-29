@@ -95,7 +95,7 @@ machine verify(
     page.roots[0] = owner;
     let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
     |fixtures|::check(owner > 0);
-    |fixtures|::check((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    |fixtures|::check((owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     |fixtures|::check(symbol > 0);
     |fixtures|::check((symbol as u64) <= page.typed.boundary_owner.length);
     let outer: u64 = (owner - 1) as u64;

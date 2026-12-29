@@ -150,7 +150,7 @@ machine parameter(
     let owner: u64 = |types|::type_data_a(pool, receiver) as u64;
     let param: u64 = symbol as u64;
     let outcome: u32 = match {
-        owner == 0 || owner > |symbols|::MAX_SYMBOLS || param == 0 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        owner == 0 || owner > |symbols|::SYMBOL_HANDLE_LIMIT || param == 0 || param > |symbols|::SYMBOL_HANDLE_LIMIT -> |types|::TYPE_NONE,
         (|symbols|::symbol_parent_get(resolved, param - 1) as u64) != owner -> original,
         // Receiver arguments can never bind the hidden storage type.
         |symbols|::parameter_role_get(resolved, param - 1) == |symbols|::PARAMETER_WITNESS -> original,
@@ -214,7 +214,7 @@ machine substitute_array(
                     match |types|::type_kind(pool, binding) == |types|::TY_KIND_GENERIC_PARAM {
                         true -> {
                             let target_sym: u32 = |types|::type_data_a(pool, binding);
-                            match target_sym > 0u32 && (target_sym as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::parameter_role_get(
+                            match target_sym > 0u32 && (target_sym as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::parameter_role_get(
                                     resolved,
                                     (target_sym - 1u32) as u64
                                 ) == |symbols|::PARAMETER_VALUE {

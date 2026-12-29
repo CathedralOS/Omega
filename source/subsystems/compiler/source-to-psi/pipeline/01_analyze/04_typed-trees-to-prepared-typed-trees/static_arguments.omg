@@ -93,7 +93,7 @@ public machine canonical_type_symbol(
     symbol: u32
 ) -> u32 {
     let symbol_id: u64 = symbol as u64;
-    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64)
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && symbol_id <= (resolved.symbol_count as u64)
             && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
         false -> symbol,
         true -> {
@@ -121,7 +121,7 @@ public machine concrete_type_symbol(
     symbol: u32
 ) -> u32 {
     let symbol_id: u64 = symbol as u64;
-    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
+    let outcome: u32 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && symbol_id <= (resolved.symbol_count as u64) {
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
@@ -158,7 +158,8 @@ public machine enclosing_generic_owner(
         terminates by remaining_steps
     {
         let symbol_id: u64 = current_symbol as u64;
-        let outcome: u32 = match remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
+        let outcome: u32 = match remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                || symbol_id >(resolved.symbol_count as u64) {
             true -> |resolved_syntax_side_table|::SYMBOL_NONE,
             false -> {
                 let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(
@@ -170,8 +171,8 @@ public machine enclosing_generic_owner(
                     false -> {
                         let parent_symbol: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1u64);
                         let parent_id: u64 = parent_symbol as u64;
-                        let parent_is_trait_or_conf: bool8 = parent_id > 0u64 && parent_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && parent_id <= (resolved.symbol_count as u64)
-                            && (|resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) == |resolved_syntax_side_table|::KIND_TRAIT
+                        let parent_is_trait_or_conf: bool8 = parent_id > 0u64 && parent_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                            && parent_id <= (resolved.symbol_count as u64) && (|resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) == |resolved_syntax_side_table|::KIND_TRAIT
                             || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_id - 1u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE);
                         match |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_STATE
                                 || (|resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64) == |resolved_syntax_side_table|::KIND_MACHINE
@@ -193,7 +194,7 @@ public machine caller_binder(
     symbol: u32
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    let outcome: bool8 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::MAX_SYMBOLS && symbol_id <= (resolved.symbol_count as u64) {
+    let outcome: bool8 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && symbol_id <= (resolved.symbol_count as u64) {
         true -> {
             let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
             let binder_parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, symbol_id - 1);
@@ -302,9 +303,9 @@ machine find_generic_param_symbol(
     let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let next_siblings: @[u32] = |resolved_syntax_side_table|::parent_child_next_slice(resolved);
-    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> resolved.symbol_count as u64,
-        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
     let cap_p: u64 = match symbol_count <= parents.length {
         true -> symbol_count,
@@ -315,7 +316,7 @@ machine find_generic_param_symbol(
         false -> kinds.length
     };
     let outcome: u32 = match {
-        owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+        owner == |resolved_syntax_side_table|::SYMBOL_NONE || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
         |resolved_syntax_side_table|::child_list_ready(resolved) ->
             walk_children(
@@ -327,7 +328,7 @@ machine find_generic_param_symbol(
                 0u64,
                 target_offset,
                 scan_limit,
-                |resolved_syntax_side_table|::MAX_SYMBOLS
+                |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
             ),
         _ -> walk_all(parents, kinds, owner, 0u64, 0u64, target_offset, scan_limit)
     };
@@ -377,7 +378,7 @@ machine find_generic_param_symbol(
         target_offset: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= parents.length && limit <= kinds.length
+        requires index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= parents.length && limit <= kinds.length
         terminates by limit - index
     {
         let outcome: u32 = match {
@@ -401,9 +402,9 @@ machine inferred_builtin_symbol(
     let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
     let symbol_types: @[u32] = |typed_syntax_side_table|::sym_types_slice(typed);
     let next_siblings: @[u32] = |resolved_syntax_side_table|::parent_child_next_slice(resolved);
-    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let symbol_count: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> resolved.symbol_count as u64,
-        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
     let cap_k: u64 = match symbol_count <= kinds.length {
         true -> symbol_count,
@@ -425,7 +426,7 @@ machine inferred_builtin_symbol(
                         type_id,
                         |resolved_syntax_side_table|::first_child_symbol(resolved, |resolved_syntax_side_table|::ROOT_SYMBOL),
                         scan_limit,
-                        |resolved_syntax_side_table|::MAX_SYMBOLS
+                        |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                     ),
                 false -> scan_all(kinds, symbol_types, type_id, 0u64, scan_limit)
             }
@@ -468,7 +469,7 @@ machine inferred_builtin_symbol(
         index: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= kinds.length && limit <= sym_types.length
+        requires index <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && limit <= kinds.length && limit <= sym_types.length
         terminates by limit - index
     {
         transition {

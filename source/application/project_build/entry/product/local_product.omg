@@ -367,7 +367,8 @@ machine check_bindings(
             let symbol: u64 = rows[index].implementation_symbol_id;
             match {
                 slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists || |imported|::slot_id(slot.slot) != rows[index].slot_id -> Selection::Refused,
-                symbol == 0 || symbol >(product.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS || symbol > typed.sym_types.length -> Selection::Refused,
+                symbol == 0 || symbol >(product.symbol_count as u64) || symbol > |symbols|::SYMBOL_HANDLE_LIMIT || symbol > typed.sym_types.length ->
+                    Selection::Refused,
                 _ -> {
                     let actual: u32 = |symbols|::machine_overloads_get(product, symbol - 1).parameter_count;
                     let signature: u32 = |types|::sym_types_get(typed, symbol - 1);

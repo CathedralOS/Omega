@@ -58,7 +58,7 @@ machine attached(
 {
     let owner: u64 = (carrier as u64) -| 1;
     let outcome: bool8 = match {
-        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_DATA ->
+        leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_DATA ->
             false,
         remaining == 0 -> found,
         remaining > product.domains.length -> false,
@@ -66,7 +66,7 @@ machine attached(
             let row: |symbols|::MembershipDomain = |symbols|::domains_get(product, remaining - 1);
             let slot: u64 = (row.symbol as u64) -| 1;
             match {
-                row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+                row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
                 row.leaf_name != leaf || |symbols|::symbol_parent_get(product, slot) != scope || row.owner_scope != |symbols|::symbol_parent_get(product, owner) || row.owner_name != |symbols|::symbol_name_get(product, owner) ->
                     attached(product, scope, carrier, leaf, found, remaining - 1),
                 found || row.generic || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DOMAIN || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION ->

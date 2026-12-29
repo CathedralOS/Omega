@@ -37,8 +37,8 @@ machine checked(
     let slot: u64 = (symbol as u64) -| 1;
     let outer: u64 = (owner as u64) -| 1;
     let outcome: bool8 = match {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
+        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         |symbols|::symbol_parent_get(product, outer) != module_scope || (|symbols|::symbol_decl_index_get(product, outer) as u64) != root -> false,
         // Stage 03 only sets boundary_owner for an executable call. A
         // checked requirement with caller obligations can still be named
@@ -117,7 +117,7 @@ machine requirement_in_scope(
     let base: u64 = (first.arena_index as u64) -| 1;
     let limit: u64 = base + (definition.machines.count as u64);
     let outcome: Requirement = match {
-        !checked(product, typed, root, owner, symbol, expected, module_scope) || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
+        !checked(product, typed, root, owner, symbol, expected, module_scope) || outer >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= |symbols|::SYMBOL_HANDLE_LIMIT ->
             Requirement::Invalid,
         |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || |symbols|::symbol_parent_get(product, slot) != owner -> Requirement::Invalid,
         |symbols|::find_child_by_decl_and_kind(product, owner, |symbols|::symbol_decl_index_get(product, slot), |symbols|::KIND_STATE) != symbol ->
@@ -158,7 +158,7 @@ machine matches(
     let path: |syntax|::PageHandleSpan = declaration.path;
     let at: u64 = (path.start.arena_index as u64) -| 1;
     let outcome: bool8 = match {
-        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary != (boundary == true) || path.count != 1 -> false,
+        slot >= |symbols|::SYMBOL_HANDLE_LIMIT || declaration.boundary != (boundary == true) || path.count != 1 -> false,
         path.start.generation != generation || path.start.arena_index == 0 || at >= names.length -> false,
         _ -> {
             let span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, slot);

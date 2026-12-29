@@ -167,7 +167,7 @@ machine resolve(
     let name: u32 = |symbols|::intern_name(@mutable page.resolved.names, "build");
     let id: u32 = |symbols|::insert_symbol_raw(@mutable page.resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, name, true, 0, 56, 61);
     check(id > 0);
-    check((id as u64) <= |symbols|::MAX_SYMBOLS);
+    check((id as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     let slot: u64 = (id - 1) as u64;
     |symbols|::machine_name_spans_set(@mutable page.resolved, slot, span(56, 61));
     let requirement: |groups|::Role = |groups|::Role::Requirement;

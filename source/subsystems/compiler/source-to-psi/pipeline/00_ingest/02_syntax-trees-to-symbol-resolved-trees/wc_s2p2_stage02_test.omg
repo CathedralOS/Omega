@@ -145,7 +145,7 @@ machine set_alias_target(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    match alias_sym > 0u32 && (alias_sym as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match alias_sym > 0u32 && (alias_sym as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             let slot: u64 = (alias_sym - 1u32) as u64;
             |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_ALIAS_TARGETS, slot);

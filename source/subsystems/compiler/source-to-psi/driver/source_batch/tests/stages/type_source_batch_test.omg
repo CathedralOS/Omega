@@ -1874,7 +1874,7 @@ public machine test_domain_arithmetic_keeps_the_selected_operator_result()
     |test_helpers|::require_true(end <= workspace.prepared.calls.length);
     let spec: u64 = |prepared|::machine_spec(|prepared|::calls_get(@workspace.prepared, end - 1)) as u64;
     |test_helpers|::require_true(spec > 0);
-    |test_helpers|::require_true(spec <= |prepared|::MAX_SPECS);
+    |test_helpers|::require_true(spec <= |prepared|::SPEC_HANDLE_LIMIT);
     |test_helpers|::require_true(|prepared|::spec_template_sym_get(@workspace.prepared.specs, spec - 1) == target);
     |envelope|::stage04_workspace_release(move workspace);
 }

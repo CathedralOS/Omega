@@ -768,7 +768,7 @@ machine author(
         _ -> {
             let symbol: u64 = |ir|::machines_at(@build.lowered, id - 1).sym_id as u64;
             match {
-                symbol == 0 || symbol > build.resolved.symbol_count as u64 || symbol > |symbols|::MAX_SYMBOLS -> false,
+                symbol == 0 || symbol > build.resolved.symbol_count as u64 || symbol > |symbols|::SYMBOL_HANDLE_LIMIT -> false,
                 _ -> {
                     let at: u64 = symbol - 1;
                     match {

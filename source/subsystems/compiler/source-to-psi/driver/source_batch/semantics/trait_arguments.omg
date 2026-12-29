@@ -32,7 +32,7 @@ machine local_root(
 ) -> u64 {
     let selected_id: u64 = selected as u64;
     let outcome: u64 = match {
-        selected_id == 0 || selected_id > table.symbol_count as u64 || selected_id > |symbols|::MAX_SYMBOLS -> root_count,
+        selected_id == 0 || selected_id > table.symbol_count as u64 || selected_id > |symbols|::SYMBOL_HANDLE_LIMIT -> root_count,
         |symbols|::symbol_parent_get(table, selected_id - 1) != table.active_module || |symbols|::symbol_kind_get(table, selected_id - 1) != kind -> root_count,
         _ -> {
             // A shared namespace can include multiple syntax pages. Only a

@@ -13,7 +13,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 
 // One-based specialization IDs and argument spans have u32 carriers.
-public const MAX_SPECS: u64 = 4294967295u64;
+public const SPEC_HANDLE_LIMIT: u64 = 4294967295u64;
 public const SPEC_ARG_U32_LIMIT: u64 = 4294967295u64;
 const INITIAL_HASH_BUCKETS: u64 = 1024u64;
 
@@ -197,7 +197,7 @@ public machine valid_operand_extents(
     symbol_count: u64,
     specializations: u64
 ) -> bool8 {
-    symbol_count <= |symbols|::MAX_SYMBOLS && specializations <= MAX_SPECS - symbol_count
+    symbol_count <= |symbols|::SYMBOL_HANDLE_LIMIT && specializations <= SPEC_HANDLE_LIMIT - symbol_count
 }
 
 public machine callback_argument(
@@ -1951,7 +1951,7 @@ public machine rebuild_spec_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SPECS
+        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -2043,7 +2043,10 @@ public machine needs_call(
     symbol: u32
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    |symbols|::uses_body_demand(resolved) && symbol_id > 0 && symbol_id <= |symbols|::MAX_SYMBOLS && |symbols|::call_demanded_get(resolved, symbol_id - 1)
+    |symbols|::uses_body_demand(resolved) && symbol_id > 0 && symbol_id <= |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::call_demanded_get(
+        resolved,
+        symbol_id - 1
+    )
 }
 
 public machine body_prepared(
@@ -2066,7 +2069,7 @@ public machine find_monomorphic_spec(
     let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
     let argument_counts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.arg_count);
     let outcome: u32 = match {
-        limit > MAX_SPECS || template_sym == 0u32 -> SPEC_NONE,
+        limit > SPEC_HANDLE_LIMIT || template_sym == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && mono_buckets.length > 0u64 ->
             probe(
                 mono_buckets,
@@ -2094,7 +2097,7 @@ public machine find_monomorphic_spec(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires buckets.length > 0u64 && limit <= MAX_SPECS && bucket < buckets.length && steps <= buckets.length
+        requires buckets.length > 0u64 && limit <= SPEC_HANDLE_LIMIT && bucket < buckets.length && steps <= buckets.length
         terminates by buckets.length - steps
     {
         let outcome: u32 = match steps == buckets.length {
@@ -2132,7 +2135,7 @@ public machine find_monomorphic_spec(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SPECS
+        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -2163,7 +2166,7 @@ public machine register_monomorphic_spec(
         true -> existing,
         false -> {
             let slot: u64 = prepared.specs.count as u64;
-            match slot < MAX_SPECS {
+            match slot < SPEC_HANDLE_LIMIT {
                 false -> {
                     record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_sym);
                     SPEC_NONE
@@ -2349,7 +2352,7 @@ machine find_application(
     let mono_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.mono_buckets);
     let app_buckets: @[u64] = |dynamic_buffer|::as_slice::<u64>(@specs.app_buckets);
     let outcome: u32 = match {
-        limit > MAX_SPECS || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
+        limit > SPEC_HANDLE_LIMIT || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && type_args.length == 0u64 && mono_buckets.length > 0u64 ->
             probe(
                 mono_buckets,
@@ -2396,7 +2399,7 @@ machine find_application(
         slot: u64,
         limit: u64
     ) -> bool8
-        requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length
+        requires slot < limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
     {
         let template_symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.template_sym);
         let providers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@specs.provider);
@@ -2431,7 +2434,7 @@ machine find_application(
         bucket: u64,
         steps: u64
     ) -> u32
-        requires buckets.length > 0u64 && limit <= MAX_SPECS && limit <= spec_hashes.length && bucket < buckets.length && steps <= buckets.length
+        requires buckets.length > 0u64 && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length && bucket < buckets.length && steps <= buckets.length
         terminates by buckets.length - steps
     {
         let outcome: u32 = match steps == buckets.length {
@@ -2489,7 +2492,7 @@ machine find_application(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= MAX_SPECS && limit <= spec_hashes.length
+        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT && limit <= spec_hashes.length
         terminates by limit - slot
     {
         let outcome: u32 = match slot < limit {
@@ -2593,7 +2596,7 @@ public machine register_specialization(
         _ -> {
             let slot: u64 = prepared.specs.count as u64;
             let argument_base: u64 = prepared.specs.type_args_count as u64;
-            match slot < MAX_SPECS && argument_base <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - argument_base {
+            match slot < SPEC_HANDLE_LIMIT && argument_base <= SPEC_ARG_U32_LIMIT && type_args.length <= SPEC_ARG_U32_LIMIT - argument_base {
                 false -> {
                     record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, template_symbol);
                     SPEC_NONE
@@ -2976,7 +2979,7 @@ public machine rebuild_closed_call_index(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_SPECS
+        requires slot <= limit && limit <= SPEC_HANDLE_LIMIT
         terminates by limit - slot
     {
         match slot < limit {
@@ -3052,7 +3055,7 @@ public machine append_closed_call(
     reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = prepared.closed_count as u64;
-    let outcome: bool8 = match slot < MAX_SPECS {
+    let outcome: bool8 = match slot < SPEC_HANDLE_LIMIT {
         false -> false,
         true -> {
             match |dynamic_buffer|::ensure_len_zeroed_in_place::<ClosedCall>(@mutable prepared.closed_calls, slot + 1u64) {
@@ -3190,7 +3193,7 @@ machine link_open_call_entry(
         true -> {
             column_set::<u32>(@mutable prepared.open_call_next, slot, 0u32);
             let caller_u64: u64 = caller as u64;
-            match caller_u64 > 0u64 && caller_u64 <= |symbols|::MAX_SYMBOLS {
+            match caller_u64 > 0u64 && caller_u64 <= |symbols|::SYMBOL_HANDLE_LIMIT {
                 false -> {},
                 true -> {
                     let caller_slot: u64 = caller_u64 - 1u64;
@@ -3296,7 +3299,7 @@ public machine first_open_call_for_caller(
 ) -> u32 {
     let caller_u64: u64 = caller as u64;
     let index_ready: bool8 = open_call_index_ready(prepared);
-    transition index_ready && caller_u64 > 0u64 && caller_u64 <= |symbols|::MAX_SYMBOLS {
+    transition index_ready && caller_u64 > 0u64 && caller_u64 <= |symbols|::SYMBOL_HANDLE_LIMIT {
         false -> 0u32,
         true -> epoch_stamped_entry(@prepared.open_call_first, prepared.open_call_epoch, caller_u64 - 1u64)
     }

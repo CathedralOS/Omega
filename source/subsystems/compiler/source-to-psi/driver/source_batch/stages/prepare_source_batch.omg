@@ -173,7 +173,7 @@ machine prepare_page(
                     }
             }
         },
-        _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |resolved_syntax_side_table|::MAX_SYMBOLS)
+        _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT)
     };
 
     machine run_prepare_consts(
@@ -1703,7 +1703,7 @@ public machine prepare_with_scratch(
                     @mutable coverage,
                     restored,
                     @mutable loaded,
-                    |resolved_syntax_side_table|::MAX_SYMBOLS
+                    |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                 )
         };
         let bodies: ModuleResult = match constants in ModuleResult::Complete {
@@ -1753,7 +1753,7 @@ public machine prepare_with_scratch(
                     output,
                     restored,
                     @mutable loaded,
-                    |resolved_syntax_side_table|::MAX_SYMBOLS
+                    |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                 )
         }
     }

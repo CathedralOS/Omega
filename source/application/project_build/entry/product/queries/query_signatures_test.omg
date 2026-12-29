@@ -272,9 +272,9 @@ machine check_formal(
     check(|typing|::ensure_type_ref_len(@mutable typed, 2u64));
     check(left.arena_index == 1 && right.arena_index == 2);
     check(owner > 0);
-    check((owner as u64) <= |symbols|::MAX_SYMBOLS);
+    check((owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     check(requirement > 0);
-    check((requirement as u64) <= |symbols|::MAX_SYMBOLS);
+    check((requirement as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
     check((requirement as u64) <= typed.sym_types.length && (requirement as u64) <= typed.boundary_owner.length);
     check(seed > 0);
     check((seed as u64) <= typed.sym_types.length);

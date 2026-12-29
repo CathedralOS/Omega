@@ -207,7 +207,7 @@ public machine build_constant_add_program(
     );
     |typed_table|::init_typed_side_table(typed);
     |lowered_ir|::init_lowered_program(program);
-    match main_symbol > 0 && (main_symbol as u64) <= |lowered_types|::MAX_SYMBOLS {
+    match main_symbol > 0 && (main_symbol as u64) <= |lowered_types|::SYMBOL_HANDLE_LIMIT {
         true -> {
             _ = |lowered_types|::set_declaration(
                 @mutable program.types,
@@ -682,7 +682,7 @@ public machine declare_record_type(
     crashes? Trap
 {
     let symbol: u32 = declare_symbol(@mutable fixture.resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, text);
-    require_all_3(symbol > 0u32, (symbol as u64) <= fixture.resolved.multiplicity.length, (symbol as u64) <= |lowered_types|::MAX_SYMBOLS);
+    require_all_3(symbol > 0u32, (symbol as u64) <= fixture.resolved.multiplicity.length, (symbol as u64) <= |lowered_types|::SYMBOL_HANDLE_LIMIT);
     require_typed_symbol(@fixture.typed, symbol);
     |resolved_table|::multiplicity_set(@mutable fixture.resolved, (symbol - 1u32) as u64, multiplicity);
     let type_id: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_DATA, symbol, 0u32, 0u32);
@@ -718,7 +718,7 @@ public machine bind_record_fields(
     crashes? Trap
 {
     require_ok(owner_symbol > 0u32);
-    require_ok((owner_symbol as u64) <= |lowered_types|::MAX_SYMBOLS);
+    require_ok((owner_symbol as u64) <= |lowered_types|::SYMBOL_HANDLE_LIMIT);
     |lowered_ir|::set_record_at(program, (owner_symbol - 1u32) as u64, |lowered_ir|::SourceRecord::Fields { first: first_field, count: field_count });
 }
 

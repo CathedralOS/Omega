@@ -474,7 +474,7 @@ public machine test_named_openings_bind_only_in_their_own_scope_and_witness_slot
     let scope: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MACHINE, root, 0, false, 1);
     require_ok(scope > 0);
     let storage: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(@resolved, reader, 0, |resolved_syntax_side_table|::KIND_GENERIC_PARAM);
-    match reader > 0 && (reader as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && storage > 0 && (storage as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match reader > 0 && (reader as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && storage > 0 && (storage as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> require_ok(|resolved_syntax_side_table|::parameter_role_get(@resolved, (storage - 1) as u64) == |resolved_syntax_side_table|::PARAMETER_WITNESS),
         false -> {
             crash Trap;
@@ -1248,7 +1248,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
         @mutable resolved
     );
     require_ok(|resolver|::is_ok(@resolved) && add_symbol != |resolver|::SYMBOL_NONE);
-    match add_symbol > 0 && (add_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match add_symbol > 0 && (add_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             let name: |relocation|::SyntaxSourceSpan = |resolved_syntax_side_table|::machine_name_spans_get(@resolved, (add_symbol - 1u32) as u64);
             require_ok(name.source_id == 4294967295u64 && name.span.start == 0 && name.span.end == 3);
@@ -1441,7 +1441,7 @@ public machine test_root_data_overrides_implicit_core_type()
     require_ok(|resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE) == symbol);
     require_ok(|resolved_syntax_side_table|::find_direct_child_in_namespace(@resolved, root, name, |resolver|::NS_TYPE) == symbol);
     require_ok(|resolved_syntax_side_table|::find_direct_child_in_namespace(@resolved, root, name, |resolver|::NS_VALUE) == symbol);
-    match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> {
             let slot: u64 = (symbol - 1) as u64;
             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, slot) == |resolved_syntax_side_table|::KIND_DATA && |resolved_syntax_side_table|::symbol_decl_index_get(
@@ -1485,7 +1485,7 @@ public machine test_standard_builtins_and_conformance_member_lookup()
     // MachineControl is seeded as a boundary trait in NS_TYPE.
     let mc_name: u32 = |resolver|::lookup_name_id(@resolved.names, "MachineControl");
     let mc_symbol: u32 = |resolver|::lookup_lexical(@resolved, |resolved_syntax_side_table|::ROOT_SYMBOL, mc_name, |resolver|::NS_TYPE);
-    match mc_symbol > 0u32 && (mc_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && (mc_symbol as u64) <= resolved.symbol_is_boundary_trait.length {
+    match mc_symbol > 0u32 && (mc_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (mc_symbol as u64) <= resolved.symbol_is_boundary_trait.length {
         true -> {
             let mc_index: u64 = (mc_symbol - 1u32) as u64;
             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, mc_index) == |resolved_syntax_side_table|::KIND_TRAIT);
@@ -1592,7 +1592,7 @@ public machine test_const_generic_call_arguments_and_unimported_nat_rankings()
     let parameter_symbol: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, apply_symbol, "Step", false, 0u32, 0, 0);
     let witness_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MACHINE, "witness", true, 1u32, 0, 0);
     require_ok(parameter_symbol > 0u32 && witness_symbol > 0u32);
-    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> {
             crash Trap;
         },
@@ -2992,8 +2992,8 @@ public machine test_quotient_builtins_lift_and_define_twins()
     tables.expressions.count = 3u64;
 
     let lift_symbol: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), |resolver|::ROOT_SYMBOL, @mutable resolved);
-    require_ok(|resolver|::is_ok(@resolved) && lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
-    match lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    require_ok(|resolver|::is_ok(@resolved) && lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
+    match lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true ->
             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, (lift_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION),
         false -> {
@@ -3010,8 +3010,9 @@ public machine test_quotient_builtins_lift_and_define_twins()
         |resolver|::ROOT_SYMBOL,
         @mutable resolved
     );
-    require_ok(|resolver|::is_ok(@resolved) && define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && define_symbol != lift_symbol);
-    match define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    require_ok(|resolver|::is_ok(@resolved) && define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        && define_symbol != lift_symbol);
+    match define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true ->
             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, (define_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION),
         false -> {
@@ -3973,7 +3974,7 @@ public machine test_nested_generic_state_call_resolves_static_args_twins()
         14u64
     );
     require_ok(inner_symbol > 0u32);
-    require_ok((inner_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+    require_ok((inner_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT);
     |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (inner_symbol - 1u32) as u64, make_span(0u64, 1u64));
     |resolved_syntax_side_table|::generic_binders_set(
         @mutable resolved,
@@ -4079,8 +4080,8 @@ public machine test_boundary_requirement_const_generic_call_arguments()
     );
     require_ok(env_symbol > 0u32 && get_symbol > 0u32 && capacity_symbol > 0u32 && plain_symbol > 0u32 && plain_get_symbol > 0u32);
 
-    match env_symbol > 0u32 && get_symbol > 0u32 && plain_get_symbol > 0u32 && (env_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
-            && (get_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && (plain_get_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match env_symbol > 0u32 && get_symbol > 0u32 && plain_get_symbol > 0u32 && (env_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+            && (get_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (plain_get_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> {
             crash Trap;
         },
@@ -4766,7 +4767,7 @@ public machine test_static_argument_walks_nested_member_chain_twins()
     );
     require_ok(apply_symbol > 0u32 && step_symbol > 0u32 && packet_symbol > 0u32 && u8_symbol > 0u32);
     require_ok(payload_decoy > 0u32 && item_symbol > 0u32 && leaf_decoy > 0u32 && tag_symbol > 0u32);
-    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    match apply_symbol > 0u32 && (apply_symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         false -> {
             crash Trap;
         },

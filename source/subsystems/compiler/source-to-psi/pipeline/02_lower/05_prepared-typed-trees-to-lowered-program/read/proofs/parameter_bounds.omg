@@ -41,7 +41,7 @@ public machine substituted_expr_type(
     declared: u32
 ) -> u32 {
     let instance: u64 = target.spec_id as u64;
-    let outcome: u32 = match instance == 0u64 || instance >(prepared.specs.count as u64) || instance > |prepared_syntax_side_table|::MAX_SPECS
+    let outcome: u32 = match instance == 0u64 || instance >(prepared.specs.count as u64) || instance > |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
             || |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, instance - 1u64) != target.sym_id {
         true -> declared,
         false -> |instance_types|::applied_type(resolved, typed, prepared, target.spec_id, target.spec_id, declared)
@@ -5893,7 +5893,7 @@ machine retain_align_of_set_disjunction(
             false -> {
                 let binder: u64 = (|typed_syntax_side_table|::type_data_a(@typed.pool, field_ty) as u64) -| 1u64;
                 let scope: u64 = (owner_sym as u64) -| 1u64;
-                match arg_count == 0u64 || owner_sym == 0u32 || scope >= |resolved_syntax_side_table|::MAX_SYMBOLS || binder >= |resolved_syntax_side_table|::MAX_SYMBOLS
+                match arg_count == 0u64 || owner_sym == 0u32 || scope >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || binder >= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
                         || |resolved_syntax_side_table|::symbol_kind_get(resolved, binder) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM
                         || |resolved_syntax_side_table|::symbol_parent_get(resolved, binder) != owner_sym {
                     true -> 0u32,

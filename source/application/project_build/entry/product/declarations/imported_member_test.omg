@@ -59,7 +59,7 @@ machine declare(
 {
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
-    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && source <= 4294967295u64 && (8 +| name.length) <= 4294967295u64);
+    check(symbol > 0 && (symbol as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && source <= 4294967295u64 && (8 +| name.length) <= 4294967295u64);
     let index: u64 = (symbol - 1) as u64;
     mutable name_span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, index);
     name_span.source_id = source as u32;

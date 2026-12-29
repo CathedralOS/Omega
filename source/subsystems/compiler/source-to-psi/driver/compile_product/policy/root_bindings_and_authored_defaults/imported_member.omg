@@ -17,11 +17,11 @@ public machine candidates(
     index: u64
 )
     requires 2 <= rows.length
-    requires index <= |symbols|::MAX_SYMBOLS
-    terminates by |symbols|::MAX_SYMBOLS - index
+    requires index <= |symbols|::SYMBOL_HANDLE_LIMIT
+    terminates by |symbols|::SYMBOL_HANDLE_LIMIT - index
 {
     match {
-        index >= (product.symbol_count as u64) || index == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
+        index >= (product.symbol_count as u64) || index == |symbols|::SYMBOL_HANDLE_LIMIT || rows[1].in_scope -> {},
         _ -> {
             // An unrelated module with the same spelling is not a hidden
             // member of this file. Preserve same-file visibility failures.

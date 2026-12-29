@@ -706,10 +706,10 @@ public machine test_domain_declarations_keep_carriers_and_generic_scope()
     let right: u64 = child(@workspace.resolved, |resolved_table|::ROOT_SYMBOL, "B::Point", |resolved_table|::KIND_DOMAIN) as u64;
     |test_helpers|::require_true(left != right);
     |test_helpers|::require_true(left > 0);
-    |test_helpers|::require_true(left <= |resolved_table|::MAX_SYMBOLS);
+    |test_helpers|::require_true(left <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(|resolved_table|::symbol_is_public_get(@workspace.resolved, left - 1));
     |test_helpers|::require_true(right > 0);
-    |test_helpers|::require_true(right <= |resolved_table|::MAX_SYMBOLS);
+    |test_helpers|::require_true(right <= |resolved_table|::SYMBOL_HANDLE_LIMIT);
     |test_helpers|::require_true(!|resolved_table|::symbol_is_public_get(@workspace.resolved, right - 1));
     expect_refused("domain u64::Point; domain u64 :: Point;", |resolved_table|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
     expect_refused("domain<T> T::Selected; domain<U> U::Selected;", |resolved_table|::REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);

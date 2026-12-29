@@ -1024,7 +1024,7 @@ machine lookup_in_page(
     let module_slot: u64 = (scope as u64) -| 1;
     let outcome: u32 = match {
         (!allow_headers_only && page.headers_only) || page.source_id != index || page.generation == 0 || (scope == |symbols|::ROOT_SYMBOL) != (index == 0) -> 0,
-        scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS -> 0,
+        scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
         (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(resolved, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(resolved, module_slot) ->
             0,
         _ -> {
@@ -1032,7 +1032,7 @@ machine lookup_in_page(
             let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, id, kind);
             let slot: u64 = (symbol as u64) -| 1;
             match {
-                id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
+                id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
                 |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind ->
                     0,
                 |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,

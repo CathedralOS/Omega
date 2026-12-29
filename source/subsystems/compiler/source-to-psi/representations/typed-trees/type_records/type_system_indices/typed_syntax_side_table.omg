@@ -47,7 +47,7 @@ public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
 public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
 public const COLD_QUOTIENT_CARRIERS: u32 = 1u32 << 23u32;
 
-public const TYPED_SYMBOL_HANDLE_LIMIT: u64 = |symbols|::MAX_SYMBOLS;
+public const TYPED_SYMBOL_HANDLE_LIMIT: u64 = |symbols|::SYMBOL_HANDLE_LIMIT;
 // Typed columns can grow to the one-based page handle limit.
 public const PAGE_ROW_LIMIT: u64 = |values|::EXPRESSION_SLOT_LIMIT;
 
@@ -5704,8 +5704,8 @@ public machine select_record_layout(
             let requirement: u64 = type_data_b(pool, policy) as u64;
             match {
                 type_kind(pool, policy) != TY_KIND_CONST_IMPLEMENTATION || type_data_c(pool, policy) != carrier -> none,
-                provider == 0 || provider > resolved.symbol_count as u64 || provider > |symbols|::MAX_SYMBOLS -> none,
-                requirement == 0 || requirement > resolved.symbol_count as u64 || requirement > |symbols|::MAX_SYMBOLS -> none,
+                provider == 0 || provider > resolved.symbol_count as u64 || provider > |symbols|::SYMBOL_HANDLE_LIMIT -> none,
+                requirement == 0 || requirement > resolved.symbol_count as u64 || requirement > |symbols|::SYMBOL_HANDLE_LIMIT -> none,
                 |symbols|::symbol_kind_get(resolved, provider - 1) != |symbols|::KIND_CONFORMANCE || |symbols|::symbol_kind_get(resolved, requirement - 1) != |symbols|::KIND_TRAIT ->
                     none,
                 |symbols|::implementation_heads_get(resolved, provider - 1).selected_trait != requirement as u32 -> none,
@@ -7067,16 +7067,16 @@ machine argument_edges(
         kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER ->
             ArgumentEdges::Leaf,
         kind == TY_KIND_CONST_INTEGER && left == (TYPE_U64 as u64) && !root -> ArgumentEdges::Leaf,
-        kind == TY_KIND_POLICY_INTEGER && !boundary && (right as u64) > 0 && (right as u64) <= |symbols|::MAX_SYMBOLS && (right as u64) <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, (right as u64) - 1) == |symbols|::KIND_DOMAIN ->
+        kind == TY_KIND_POLICY_INTEGER && !boundary && (right as u64) > 0 && (right as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && (right as u64) <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, (right as u64) - 1) == |symbols|::KIND_DOMAIN ->
             ArgumentEdges::Child { id: left },
-        kind == TY_KIND_CONST_IMPLEMENTATION && !boundary && !root && left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE && (right as u64) > 0 && (right as u64) <= |symbols|::MAX_SYMBOLS && (right as u64) <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, (right as u64) - 1) == |symbols|::KIND_TRAIT ->
+        kind == TY_KIND_CONST_IMPLEMENTATION && !boundary && !root && left > 0 && left <= |symbols|::SYMBOL_HANDLE_LIMIT && left <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE && (right as u64) > 0 && (right as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && (right as u64) <= (resolved.symbol_count as u64) && |symbols|::symbol_kind_get(resolved, (right as u64) - 1) == |symbols|::KIND_TRAIT ->
             match count == 0u32 {
                 true -> ArgumentEdges::Leaf,
                 false -> ArgumentEdges::Child { id: count as u64 }
             },
         kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC || (kind == TY_KIND_REFERENCE && !boundary && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE)) || (kind == TY_KIND_ARRAY && array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal) ->
             ArgumentEdges::Child { id: left },
-        (kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE) && left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && (|symbols|::symbol_kind_get(resolved, left - 1) == owner || (!boundary && !root && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE)) && |symbols|::type_parameters_get(resolved, left - 1).count == count ->
+        (kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE) && left > 0 && left <= |symbols|::SYMBOL_HANDLE_LIMIT && left <= (resolved.symbol_count as u64) && (|symbols|::symbol_kind_get(resolved, left - 1) == owner || (!boundary && !root && |symbols|::symbol_kind_get(resolved, left - 1) == |symbols|::KIND_CONFORMANCE)) && |symbols|::type_parameters_get(resolved, left - 1).count == count ->
             ArgumentEdges::Span { start: right as u64, count: count as u64 },
         _ -> ArgumentEdges::Invalid
     };

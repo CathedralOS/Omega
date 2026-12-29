@@ -119,9 +119,9 @@ public machine collect_file_root_syms(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     out_syms: @mutable [u32]
 ) {
-    let limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+    let limit: u64 = match (resolved.symbol_count as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
         true -> resolved.symbol_count as u64,
-        false -> |resolved_syntax_side_table|::MAX_SYMBOLS
+        false -> |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     };
     fill_loop(resolved, 0u64, limit, out_syms)
 
@@ -131,7 +131,7 @@ public machine collect_file_root_syms(
         limit: u64,
         out_syms: @mutable [u32]
     )
-        requires slot <= limit && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
         terminates by limit - slot
     {
         match {
@@ -2285,7 +2285,7 @@ public machine lookup_root(
             match symbol_id > 0 && symbol_id <= resolved.symbol_count {
                 true -> {
                     let slot: u64 = (symbol_id - 1) as u64;
-                    match slot < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_parent_get(resolved, slot) == resolved.active_module
+                    match slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_parent_get(resolved, slot) == resolved.active_module
                             && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == kind && (|resolved_syntax_side_table|::symbol_decl_index_get(
                             resolved,
                             slot
@@ -3983,7 +3983,7 @@ public machine type_imports(
                     @phases[..],
                     0,
                     @mutable work,
-                    |resolved_syntax_side_table|::MAX_SYMBOLS + 5
+                    |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT + 5
                 );
                 alias_work_release(move work);
                 result

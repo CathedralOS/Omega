@@ -217,7 +217,7 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
                             check(plan != 0);
                             check(entry > 0);
                             check(entry != plan);
-                            check((entry as u64) <= |side|::MAX_SYMBOLS);
+                            check((entry as u64) <= |side|::SYMBOL_HANDLE_LIMIT);
                             check(bindings[0].source_id == 1);
                             check(bindings[0].generation == 9);
                             check(bindings[1].source_id == 2);
@@ -605,7 +605,7 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
         check(refusal.span_end - at == 5);
         let prior: u32 = refusal.existing_symbol;
         check(prior > 0);
-        check((prior as u64) <= |side|::MAX_SYMBOLS);
+        check((prior as u64) <= |side|::SYMBOL_HANDLE_LIMIT);
         check(|side|::symbol_kind_get(@workspace.resolved, (prior - 1) as u64) == |side|::KIND_FIELD);
     }
 }

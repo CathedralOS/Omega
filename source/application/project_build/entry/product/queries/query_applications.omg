@@ -105,13 +105,13 @@ machine installed(
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     let outcome: bool8 = match {
-        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         |symbols|::symbol_kind_get(product, slot) != kind || |symbols|::type_parameters_get(product, slot).count != arity || |symbols|::generic_binders_get(product, slot).lifetimes != 0 ->
             false,
         _ -> {
             let scope: u32 = |symbols|::symbol_parent_get(product, slot);
             let at: u64 = (scope as u64) -| 1;
-            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(product, at) == |symbols|::KIND_MODULE
+            scope > |symbols|::ROOT_SYMBOL && scope <= product.symbol_count && at < |symbols|::SYMBOL_HANDLE_LIMIT && |symbols|::symbol_kind_get(product, at) == |symbols|::KIND_MODULE
                 && |symbols|::module_is_toolchain_get(product, at) && !|symbols|::module_in_build_scope_get(product, at) && !|symbols|::module_contract_get(
                 product,
                 at
@@ -131,7 +131,7 @@ machine checked_subject(
     let start: u64 = |typing|::type_data_b(@typed.pool, instance) as u64;
     let count: u64 = typed.pool.args_count as u64;
     let outcome: u32 = match {
-        slot >= |symbols|::MAX_SYMBOLS || slot >= product.provider_aliases.length || !installed(product, template, |symbols|::KIND_TYPE_ALIAS, 1) -> 0,
+        slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= product.provider_aliases.length || !installed(product, template, |symbols|::KIND_TYPE_ALIAS, 1) -> 0,
         |typing|::type_kind(@typed.pool, instance) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(@typed.pool, instance) != 2 -> 0,
         count > typed.pool.args.length || start >= count || start +| 1 >= count || start +| 1 >= typed.pool.args.length -> 0,
         _ -> {
@@ -144,12 +144,12 @@ machine checked_subject(
             match {
                 !installed(product, proof.owner, |symbols|::KIND_DATA, 2) || !installed(product, proof.provider, |symbols|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |symbols|::KIND_TRAIT, 1) ->
                     0,
-                at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(product, at) != |symbols|::symbol_parent_get(product, slot) || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
+                at >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_parent_get(product, at) != |symbols|::symbol_parent_get(product, slot) || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
                     0,
                 |typing|::type_kind(@typed.pool, implementation) != |typing|::TY_KIND_CONST_IMPLEMENTATION || |typing|::type_data_a(@typed.pool, implementation) != proof.provider ->
                     0,
                 |typing|::type_data_b(@typed.pool, implementation) != proof.requirement || |typing|::type_data_c(@typed.pool, implementation) != argument -> 0,
-                |typing|::type_kind(@typed.pool, argument) != |typing|::TY_KIND_DATA || subject <= |symbols|::ROOT_SYMBOL || subject > product.symbol_count || id >= |symbols|::MAX_SYMBOLS ->
+                |typing|::type_kind(@typed.pool, argument) != |typing|::TY_KIND_DATA || subject <= |symbols|::ROOT_SYMBOL || subject > product.symbol_count || id >= |symbols|::SYMBOL_HANDLE_LIMIT ->
                     0,
                 id >= typed.sym_types.length || id >= typed.data_parameters.length || |typing|::sym_types_get(typed, id) != argument || |symbols|::symbol_kind_get(product, id) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, id) == |symbols|::NO_ROOT_DECLARATION ->
                     0,
@@ -212,7 +212,7 @@ machine expansion(
 ) -> bool8 {
     let slot: u64 = (subject as u64) -| 1;
     let outcome: bool8 = match {
-        subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
+        subject == 0 || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> false,
         _ -> {
             let id: u32 = |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot));
             let path: @[u8] = |symbols|::name_path(@product.names, id);
@@ -292,7 +292,7 @@ machine simple(
             let alias: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (alias as u64) -| 1;
             match {
-                alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
+                alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
                     Base { carrier: 0, spelling: absent.spelling, err: 5u8 },
                 |typing|::direct_provider_targets_get(typed, slot) != 0 || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TYPE_ALIAS || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, slot) != expected ->
                     Base { carrier: 0, spelling: absent.spelling, err: 6u8 },
