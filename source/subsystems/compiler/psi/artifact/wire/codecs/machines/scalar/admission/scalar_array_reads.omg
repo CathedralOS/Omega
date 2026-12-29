@@ -7,6 +7,7 @@ use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar/admission/scalar_flow_analysis.omg as flow_analysis;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
+use codecs/machines/scalar/storage/scalar_element_views.omg as element_views;
 
 public data StorageDefinitions {
     blocks: [u64; |sets|::CAPACITY];
@@ -476,10 +477,30 @@ public machine check_array_reads(
                         runtime.measurement
                     );
                     let source: u64 = |crash_guards|::producer(operations, index, runtime.measurement);
+                    let byte_write_width: u64 = match view_write && runtime.byte_word_width != 0u64 {
+                        true ->
+                            |element_views|::byte_sequence_word_bytes(|value_checks|::visible_type(
+                                block_rows,
+                                block_parameters,
+                                slot,
+                                params,
+                                body,
+                                operations,
+                                index,
+                                operation.right
+                            )),
+                        false -> runtime.byte_word_width
+                    };
+                    let byte_write_ok: bool8 = !view_write || runtime.byte_word_width == 0u64 || byte_write_width != 0u64;
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable operations[index].runtime_index_slot, updated_rt)
-                        && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && |scalar|::same_type(length, carrier) && (!slice || |scalar|::same_type(
+                    updated_rt.byte_word_width = byte_write_width;
+                    byte_write_ok && |scalar|::alloc_runtime_index(
+                        @mutable table.runtime_indices,
+                        rt_rows,
+                        @mutable operations[index].runtime_index_slot,
+                        updated_rt
+                    ) && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && |scalar|::same_type(length, carrier) && (!slice || |scalar|::same_type(
                         |value_checks|::visible_type(block_rows, block_parameters, slot, params, body, operations, index, runtime.end),
                         carrier
                     )) && is_view_measurement(

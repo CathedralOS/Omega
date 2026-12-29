@@ -552,6 +552,7 @@ machine emit_byte_word_read_row(
     index_val: u64,
     word_bytes: u64,
     word_scalar: |scalar_body|::ScalarType,
+    guarded_length: u64,
     measured_id: u64,
     min_len: u64,
     bound: |facts|::OperandFact,
@@ -566,7 +567,7 @@ machine emit_byte_word_read_row(
     let outcome: |block_state|::MachineBlockState = match {
         argument >= workspace.input.struct_args.length || argument > 4294967295u64 || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, word_bytes, 0u64) ->
+        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, word_bytes, guarded_length) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             let operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
@@ -668,8 +669,13 @@ machine emit_byte_word_after_measure(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    // A strict `< len` comparison guard covers one byte only, so multi-byte
-    // word accesses pass guarded_length = 0 and require index + word_bytes <= min_len.
+    // Stage 06 records guarded_index for OP_BYTE_WORD_READ/WRITE only after
+    // proving the full multi-byte window `embed(index) + word_bytes <= embed(length)`.
+    let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
+    let guarded_length: u64 = match guard.collection == inst.arg_a && guard.index == inst.arg_b {
+        true -> measured_id,
+        false -> 0u64
+    };
     let minimum_length: u64 = |checked_verdict|::index_minimum_length_at(verdict, slot);
     let bound: |facts|::OperandFact = |evidence|::fact(
         verdict,
@@ -685,9 +691,22 @@ machine emit_byte_word_after_measure(
         |block_state|::increment_u64_clamped(state.next_value_id)
     );
     transition {
-        minimum_length < word_bytes -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        guarded_length == 0u64 && minimum_length < word_bytes -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         !is_write ->
-            emit_byte_word_read_row(slot, argument, index_val, word_bytes, word_scalar, measured_id, minimum_length, bound, after_measure, workspace, arenas),
+            emit_byte_word_read_row(
+                slot,
+                argument,
+                index_val,
+                word_bytes,
+                word_scalar,
+                guarded_length,
+                measured_id,
+                minimum_length,
+                bound,
+                after_measure,
+                workspace,
+                arenas
+            ),
         _ ->
             emit_measured_byte_write(
                 source,
@@ -695,7 +714,7 @@ machine emit_byte_word_after_measure(
                 index_val,
                 write_val,
                 word_bytes,
-                0,
+                guarded_length,
                 measured_id,
                 minimum_length,
                 bound,

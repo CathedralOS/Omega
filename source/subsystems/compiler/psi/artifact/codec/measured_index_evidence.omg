@@ -69,8 +69,8 @@ public machine prove_element(
     prove_access(input, machine_id, index, obligation, length, minimum, selector, 1u64, guarded_length)
 }
 
-// A strict comparison guard covers a single element only. Wider
-// operations need the offset and full access width to fit together.
+// A guarded access cites the width-exact relation proved by Stage 06
+// (`index < length` for 1 byte, or `embed(index) + width <= embed(length)` for 4/8-byte words).
 public machine prove_access(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
@@ -113,15 +113,20 @@ public machine encode_goal(
     index: |scalar|::RuntimeIndex
 ) -> bool8 {
     let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let access_width: u64 = match index.byte_word_width == 0u64 {
+        true -> 1u64,
+        false -> index.byte_word_width
+    };
     payload.cursor = |bytes|::WriteResult { ok: false, next_pos: 0u64 };
     payload.carrier = index.carrier;
     let outcome: bool8 = match {
         index.value == 0u64 || index.measurement == 0u64 || index.measurement == index.value || index.extent != 0u64 -> false,
+        access_width != 1u64 && access_width != 4u64 && access_width != 8u64 -> false,
         !|scalar|::same_type(index.carrier, u64_type) -> false,
         _ -> {
             mutable arena: |terms|::CompactTermArena;
             |terms|::arena_reset(@mutable arena);
-            let goal_h: u32 = push_u64_rel(@mutable arena, true, index.value, 0i128, index.measurement, 0i128);
+            let goal_h: u32 = push_comparison_prop(@mutable arena, access_width, true, index.value, 0i128, index.measurement, 0i128);
             |integer|::write_goal_to_payload(@arena, goal_h, payload)
         }
     };
@@ -209,7 +214,7 @@ machine seal_access(
         machine_id == 0u64 || obligation == 0u64 || index == 0u64 || length == 0u64 || index == length -> false,
         input.evidence_seal_count >= input.evidence_seals.length -> false,
         width != 1u64 && width != 4u64 && width != 8u64 -> false,
-        guarded_length != 0u64 && (guarded_length != length || width != 1u64) -> false,
+        guarded_length != 0u64 && guarded_length != length -> false,
         guarded_length == 0u64 && (!upper.known || !lower.known || lower.constant || upper.endpoint < 0i128 || upper.endpoint > 18446744073709551615i128 || upper.endpoint + (width as i128) > lower.endpoint) ->
             false,
         _ -> {
@@ -220,7 +225,7 @@ machine seal_access(
             payload.right = length;
             let identity: u64 = input.evidence_seal_count + 1u64;
             let ok: bool8 = match guarded_length != 0u64 {
-                true -> encode_from_guard(@mutable payload, index, length, identity),
+                true -> encode_from_guard(@mutable payload, index, length, width, identity),
                 false -> encode_from_bounds(@mutable payload, index, length, identity, upper, lower.endpoint, width)
             };
             let used: u64 = payload.cursor.next_pos;
@@ -237,13 +242,14 @@ machine encode_from_guard(
     payload: @mutable |integer|::Payload,
     index: u64,
     length: u64,
+    width: u64,
     identity: u64
 ) -> bool8 {
     mutable arena: |terms|::CompactTermArena;
     |terms|::arena_reset(@mutable arena);
     mutable proofs: |oracle|::OracleProofArena;
     |oracle|::proof_arena_reset(@mutable proofs);
-    let goal_h: u32 = push_u64_rel(@mutable arena, true, index, 0i128, length, 0i128);
+    let goal_h: u32 = push_comparison_prop(@mutable arena, width, true, index, 0i128, length, 0i128);
     let root_h: u32 = |oracle|::proof_make_assumption(@mutable proofs, goal_h, 0u64);
     let assumptions: [u32; 1] = [goal_h];
     let empty_axioms: [u32; 0] = [];

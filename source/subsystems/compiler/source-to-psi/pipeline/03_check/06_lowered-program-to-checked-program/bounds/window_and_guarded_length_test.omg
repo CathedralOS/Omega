@@ -1030,3 +1030,69 @@ public machine test_coupled_unsigned_entry_bounds_at_construction()
         check_and_release(move program)
     }
 }
+
+public machine test_window_fit_records_guarded_index_for_byte_word_twins()
+    satisfies WindowAndGuardedLengthTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    check_case(8u64, true);
+    check_case(9u64, false);
+
+    machine check_case(
+        delta: u64,
+        expect_admitted: bool8
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        |fixture_types|::seed(@mutable program.types);
+        let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+        let shared_slice: u32 = |fixture_types|::intern_type(
+            @mutable program.types.pool,
+            |lowered_types|::TY_KIND_REFERENCE,
+            slice_ty,
+            |lowered_types|::REF_ACCESS_SHARED,
+            0u32
+        );
+        |lpir|::init_lowered_program(@mutable program);
+        let bytes_local: u32 = |lpir|::append_local(@mutable program, 1u32, shared_slice, true, false);
+        let offset_local: u32 = |lpir|::append_local(@mutable program, 2u32, |lowered_types|::TYPE_U64, true, false);
+        let entry: u32 = |lpir|::append_block(@mutable program);
+        |lpir|::begin_block_insts(@mutable program, entry);
+        let bytes_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, shared_slice, bytes_local, 0u32, 0u64);
+        let offset_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, offset_local, 0u32, 0u64);
+        let delta_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, delta);
+        let index_val: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, offset_val, delta_val, 0u64);
+        let word_read: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BYTE_WORD_READ, |lowered_types|::TYPE_U64, bytes_val, index_val, 0u64);
+        |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, word_read, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(
+            @mutable program,
+            0u64,
+            |fixture|::row(10u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 1u32))
+        );
+        program.machine_count = 1u32;
+        require_ok(|lpir|::append_guard(
+            @mutable program,
+            |lpir|::EntryGuard {
+                machine_id: 1u32,
+                carrier: |lowered_types|::TYPE_U64,
+                predicate: |lpir|::ScalarGuard::Window { start: offset_local, buffer: bytes_local, count: 16u64 }
+            },
+            10u32
+        ));
+        mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+        |checker|::check_lowered_program(@program, @mutable verdict);
+        let read_slot: u64 = (word_read as u64) -| 1u64;
+        let guard: |cverdict|::GuardedIndex = |cverdict|::guarded_index_at(@verdict, read_slot);
+        match expect_admitted {
+            true -> require_ok(verdict.admitted && guard.collection == bytes_val && guard.index == index_val),
+            false ->
+                require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS && guard.collection == 0u32
+                    && guard.index == 0u32)
+        };
+        |cverdict|::verdict_release(move verdict);
+        |lpir|::lowered_program_release(move program);
+    }
+}

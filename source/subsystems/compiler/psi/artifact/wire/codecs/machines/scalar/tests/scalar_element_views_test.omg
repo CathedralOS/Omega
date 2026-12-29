@@ -1862,3 +1862,86 @@ public machine test_wide_boolean_element_view_strides_and_wire_twins()
     ));
     |support|::require_true(cursor_position.offset == write_wire.length && ok_write.constant == 2u64 && ok_write.right == 7u64);
 }
+
+public machine test_byte_sequence_word_read_and_write_widths_twins()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap
+{
+    |support|::require_true(|element_views|::byte_sequence_word_bytes(|body|::unsigned_type(8)) == 1u64);
+    |support|::require_true(|element_views|::byte_sequence_word_bytes(|body|::unsigned_type(32)) == 4u64);
+    |support|::require_true(|element_views|::byte_sequence_word_bytes(|body|::unsigned_type(64)) == 8u64);
+    |support|::require_true(|element_views|::byte_sequence_word_bytes(|body|::unsigned_type(16)) == 0u64);
+    |support|::require_true(|element_views|::byte_sequence_word_bytes(|body|::signed_type(32)) == 0u64);
+
+    mutable locals: |homes|::Locals;
+    locals.count = 1u64;
+    locals.slots[0u64] = |homes|::Place {
+        storage: 3u64,
+        order: 1u64,
+        count: 2u64,
+        element_storage: 1u64,
+        view_element: |body|::scalar_type_to_wire(|body|::unsigned_type(8)),
+        byte_view: true,
+        view_mutable: true,
+        live: true,
+        ..
+    };
+
+    // OP_BYTE_SEQUENCE_READ (151u8) wire: place=1(8B), access=shared(1B), path_len=0(4B), index=4(8B), length=5(8B), obligation=9(8B) = 37B.
+    mutable read_wire: [u8; 37];
+    read_wire[0u64] = 1u8;
+    read_wire[8u64] = |tags|::ACCESS_SHARED_BORROW;
+    read_wire[13u64] = 4u8;
+    read_wire[21u64] = 5u8;
+    read_wire[29u64] = 9u8;
+    mutable runtime_store: |support|::RuntimeIndexStore;
+    mutable cursor_position: |cursor|::Cursor;
+
+    // Positive twins: u32 and u64 word loads over @[u8] decode with byte_word_width 4 and 8.
+    mutable read_u32: |body|::ScalarOperation = |support|::typed_operation(30u64, 10u64, |body|::unsigned_type(32), |structural|::OP_BYTE_SEQUENCE_READ);
+    |support|::require_true(|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable read_u32,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+    let rt_u32: |body|::RuntimeIndex = |support|::runtime_index_at(@runtime_store, read_u32.runtime_index_slot);
+    |support|::require_true(cursor_position.offset == read_wire.length && rt_u32.byte_word_width == 4u64 && rt_u32.value == 4u64 && rt_u32.measurement == 5u64);
+
+    cursor_position.offset = 0u64;
+    mutable read_u64: |body|::ScalarOperation = |support|::typed_operation(31u64, 11u64, |body|::unsigned_type(64), |structural|::OP_BYTE_SEQUENCE_READ);
+    |support|::require_true(|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable read_u64,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+    let rt_u64: |body|::RuntimeIndex = |support|::runtime_index_at(@runtime_store, read_u64.runtime_index_slot);
+    |support|::require_true(cursor_position.offset == read_wire.length && rt_u64.byte_word_width == 8u64);
+
+    // Negative twins: u16 and signed i32 results on OP_BYTE_SEQUENCE_READ fail closed.
+    cursor_position.offset = 0u64;
+    mutable bad_u16: |body|::ScalarOperation = |support|::typed_operation(32u64, 12u64, |body|::unsigned_type(16), |structural|::OP_BYTE_SEQUENCE_READ);
+    |support|::require_true(!|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable bad_u16,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+    cursor_position.offset = 0u64;
+    mutable bad_i32: |body|::ScalarOperation = |support|::typed_operation(33u64, 13u64, |body|::signed_type(32), |structural|::OP_BYTE_SEQUENCE_READ);
+    |support|::require_true(!|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable bad_i32,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+}

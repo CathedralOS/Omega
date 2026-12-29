@@ -52,6 +52,20 @@ public machine view_stride(
     outcome
 }
 
+// Plain unsigned byte-sequence access widths admitted by ByteSequenceRead and
+// ByteSequenceWrite (`u8` = 1, `u32` = 4, `u64` = 8); zero fails closed.
+public machine byte_sequence_word_bytes(
+    carrier: |scalar|::ScalarType
+) -> u64 {
+    let outcome: u64 = match {
+        |scalar|::same_qualified_type(carrier, |scalar|::unsigned_type(8)) -> 1u64,
+        |scalar|::same_qualified_type(carrier, |scalar|::unsigned_type(32)) -> 4u64,
+        |scalar|::same_qualified_type(carrier, |scalar|::unsigned_type(64)) -> 8u64,
+        _ -> 0u64
+    };
+    outcome
+}
+
 // Keep the array source for dominance checking even at zero extent.
 // A borrowed byte count is the second native input of its descriptor.
 // Only this operation can select it, never a user field projection.
@@ -131,14 +145,17 @@ public machine read_collection(
                     let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    let expected: |scalar|::ScalarType = match element_view_read {
-                        true -> view_scalar_type(home),
-                        false -> |scalar|::unsigned_type(8)
+                    let word_bytes: u64 = match element_view_read {
+                        true -> 0u64,
+                        false -> byte_sequence_word_bytes(operation.result.scalar_type)
+                    };
+                    let expected: |scalar|::ScalarType = view_scalar_type(home);
+                    let type_ok: bool8 = match element_view_read {
+                        true -> view_stride(expected) != 0 && |scalar|::same_qualified_type(operation.result.scalar_type, expected),
+                        false -> word_bytes != 0u64 && |scalar|::same_qualified_type(expected, |scalar|::unsigned_type(8))
                     };
                     match {
-                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_qualified_type(operation.result.scalar_type, expected) ->
-                            false,
-                        !element_view_read && !|scalar|::same_qualified_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
+                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || !type_ok -> false,
                         index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                             false,
                         _ -> {
@@ -153,6 +170,7 @@ public machine read_collection(
                                     value: index.value,
                                     measurement: length.value,
                                     obligation: obligation.value,
+                                    byte_word_width: word_bytes,
                                     ..
                                 }
                             )
@@ -398,6 +416,10 @@ public machine write_element_view(
                                     value: index.value,
                                     measurement: length.value,
                                     obligation: obligation.value,
+                                    byte_word_width: match byte_write {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    },
                                     ..
                                 }
                             )

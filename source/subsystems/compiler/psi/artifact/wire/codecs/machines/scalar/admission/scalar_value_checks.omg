@@ -1098,7 +1098,7 @@ machine valid_ops(
                     false,
                 operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && runtime_index.field != 0 && !|scalar|::same_qualified_type(operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right), |field_layout|::local_field_type(@body.layout, operation.left, runtime_index.field - 1)) ->
                     false,
-                operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @operation, runtime_index.field, operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right)) ->
+                operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @operation, runtime_index.field, runtime_index.byte_word_width, operand_type(definitions, block_rows, block_parameters, block_slot, parameters, body, ops, index, operation.right)) ->
                     false,
                 operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE && operation.constant != 0 && !dominating_zero_offset(definitions, block_rows, block_slot, body, ops, index, operation.constant) ->
                     false,
@@ -1184,6 +1184,7 @@ machine valid_element_view_write(
     locals: @|local_records|::Locals,
     operation: @|scalar|::ScalarOperation,
     rt_field: u64,
+    byte_word_width: u64,
     value_type: |scalar|::ScalarType
 ) -> bool8 {
     let outcome: bool8 = match operation.left == 0 || operation.left > locals.slots.length {
@@ -1192,11 +1193,16 @@ machine valid_element_view_write(
             let home: |local_records|::Place = locals.slots[operation.left - 1];
             match {
                 !home.byte_view || !home.view_mutable -> false,
-                home.view_field_count == 0 -> rt_field == 0 && |scalar|::same_qualified_type(value_type, |element_views|::view_scalar_type(home)),
+                home.view_field_count == 0 ->
+                    rt_field == 0 && match byte_word_width == 0u64 {
+                        true -> |scalar|::same_qualified_type(value_type, |element_views|::view_scalar_type(home)),
+                        false ->
+                            |scalar|::same_type(|element_views|::view_scalar_type(home), |scalar|::unsigned_type(8)) && |element_views|::byte_sequence_word_bytes(value_type) == byte_word_width
+                    },
                 _ -> {
                     let field_slot: u64 = rt_field -| 1;
-                    rt_field > 0 && field_slot >= home.view_field_first && field_slot < home.view_field_first +| home.view_field_count && field_slot < locals.view_field_count
-                        && field_slot < locals.view_fields.length && |scalar|::same_qualified_type(
+                    byte_word_width == 0u64 && rt_field > 0 && field_slot >= home.view_field_first && field_slot < home.view_field_first +| home.view_field_count
+                        && field_slot < locals.view_field_count && field_slot < locals.view_fields.length && |scalar|::same_qualified_type(
                         value_type,
                         |element_views|::view_field_type(locals.view_fields[field_slot])
                     )

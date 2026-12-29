@@ -932,6 +932,52 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     check(|indexed_access|::emit_byte_word_access(@types, @verdict, @program, 9u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
     check(|indexed_access|::emit_byte_word_access(@types, @verdict, @program, 10u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
+    // Guarded dynamic byte-word read & write (minimum_length = 0, unknown index range, matching GuardedIndex).
+    reset_workspace(@mutable workspace);
+    workspace.input.ops[0] = |scalar_body|::integer_constant(
+        1u64,
+        |scalar_body|::ScalarValue { id: 1u64, scalar_type: |scalar_body|::unsigned_type(64) },
+        0u64,
+        0u64
+    );
+    workspace.input.ops[1] = |scalar_body|::integer_constant(
+        2u64,
+        |scalar_body|::ScalarValue { id: 2u64, scalar_type: |scalar_body|::unsigned_type(32) },
+        42u64,
+        0u64
+    );
+    workspace.input.op_count = 2u64;
+    |cverdict|::set_value_range(@mutable verdict, 3u32, |cverdict|::Interval { .. });
+    |cverdict|::set_index_minimum_length(@mutable verdict, 9u64, 0u64);
+    |cverdict|::set_index_minimum_length(@mutable verdict, 10u64, 0u64);
+    |cverdict|::set_guarded_index(@mutable verdict, 9u64, |cverdict|::GuardedIndex { collection: 1u32, index: 3u32 });
+    |cverdict|::set_guarded_index(@mutable verdict, 10u64, |cverdict|::GuardedIndex { collection: 2u32, index: 3u32 });
+    let guarded_read_state: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(
+        @types,
+        @verdict,
+        @program,
+        9u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(guarded_read_state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.evidence_seal_count == 1u64);
+    let guarded_write_state: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(
+        @types,
+        @verdict,
+        @program,
+        10u64,
+        guarded_read_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(guarded_write_state.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.evidence_seal_count == 2u64);
+    // Negative twins: mismatched GuardedIndex collection/index fails closed when minimum_length < word_bytes.
+    |cverdict|::set_guarded_index(@mutable verdict, 9u64, |cverdict|::GuardedIndex { collection: 2u32, index: 3u32 });
+    |cverdict|::set_guarded_index(@mutable verdict, 10u64, |cverdict|::GuardedIndex { collection: 2u32, index: 4u32 });
+    check(|indexed_access|::emit_byte_word_access(@types, @verdict, @program, 9u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|indexed_access|::emit_byte_word_access(@types, @verdict, @program, 10u64, fresh_state(), @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
     // Atomic load (Receive), store (Publish), fetch_add (GlobalOrder), compare_exchange, and negative twins.
     reset_workspace(@mutable workspace);
     let load_arguments: u32 = program.arg_count;
