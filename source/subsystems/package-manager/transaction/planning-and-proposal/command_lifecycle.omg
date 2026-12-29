@@ -29,7 +29,7 @@ public const ADMIT_ERR_PROJECT_FILES_CHANGED: u8 = 9u8;
 public const ADMIT_ERR_PROJECT_SOURCE_CHANGED: u8 = 10u8;
 public const ADMIT_ERR_INVALID_COMMAND: u8 = 11u8;
 
-public const MAX_UNBOUNDED_TARGETS: u64 = 4294967295u64;
+public const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public const TARGET_RESOLVE_OK: u8 = 0u8;
 public const TARGET_RESOLVE_ERR_TOO_MANY: u8 = 1u8;
@@ -331,8 +331,8 @@ machine merge_sorted_targets_loop(
     output: @mutable [u64],
     out_count: u64
 ) -> TargetResolveOutcome
-    requires request_count <= requested.length && request_count <= MAX_UNBOUNDED_TARGETS
-    requires accepted.length <= MAX_UNBOUNDED_TARGETS
+    requires request_count <= requested.length && request_count <= MAX_U32_AS_U64
+    requires accepted.length <= MAX_U32_AS_U64
     requires request_index <= request_count
     requires accepted_index <= accepted.length
     requires out_count <= output.length
@@ -410,8 +410,8 @@ machine fits_merged_targets_loop(
     accepted_index: u64,
     remaining: u64
 ) -> bool8
-    requires request_count <= requested.length && request_count <= MAX_UNBOUNDED_TARGETS && request_index <= request_count
-    requires accepted.length <= MAX_UNBOUNDED_TARGETS && accepted_index <= accepted.length
+    requires request_count <= requested.length && request_count <= MAX_U32_AS_U64 && request_index <= request_count
+    requires accepted.length <= MAX_U32_AS_U64 && accepted_index <= accepted.length
     terminates by request_count - request_index + accepted.length - accepted_index
 {
     let outcome: bool8 = match request_index < request_count && accepted_index < accepted.length {
@@ -455,7 +455,7 @@ public machine resolve_command_targets_into(
 ) -> TargetResolveOutcome
     ensures result.count <= output.length
 {
-    let outcome: TargetResolveOutcome = match requested.length > MAX_UNBOUNDED_TARGETS || accepted.length > MAX_UNBOUNDED_TARGETS {
+    let outcome: TargetResolveOutcome = match requested.length > MAX_U32_AS_U64 || accepted.length > MAX_U32_AS_U64 {
         true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
         false -> {
             match strictly_ascending_targets_loop(accepted, 0u64) {

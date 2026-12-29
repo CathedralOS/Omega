@@ -7,7 +7,7 @@
 
 use runtime/ipc_wire.omg as wire;
 
-public const MAX_SPONSOR_TIMEOUT_MS: u64 = 3600000u64;
+public const SPONSOR_TIMEOUT_MS_LIMIT: u64 = 3600000u64;
 public const PARAMETER_GEOMETRY_MIN_BYTES: u64 = 17u64;
 public const INLINE_ARGUMENT_POINTER_SLOTS: u64 = 8u64;
 
@@ -81,7 +81,7 @@ public data NativeValueLayoutResult [copy] {
 public machine validate_sponsor_timeout_ms(
     timeout_millis: u64
 ) -> bool8 {
-    timeout_millis > 0u64 && timeout_millis <= MAX_SPONSOR_TIMEOUT_MS
+    timeout_millis > 0u64 && timeout_millis <= SPONSOR_TIMEOUT_MS_LIMIT
 }
 
 public machine classify_worker_request_tag(

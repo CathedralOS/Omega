@@ -22,7 +22,7 @@ public const CHANGE_ADDED: u8 = 0u8;
 public const CHANGE_REMOVED: u8 = 1u8;
 public const CHANGE_MODIFIED: u8 = 2u8;
 
-public const MAX_UNBOUNDED_MERGE_LEN: u64 = 4294967295u64;
+public const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data PackagePolicyChangeLimits [copy] {
     maximum_packages: u64;
@@ -298,7 +298,7 @@ machine count_row_changes_step(
     ri: u64,
     accumulator: @mutable CountBytesAcc
 ) -> bool8
-    requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN && candidate.length <= MAX_UNBOUNDED_MERGE_LEN && li <= baseline.length && ri <= candidate.length
+    requires baseline.length <= MAX_U32_AS_U64 && candidate.length <= MAX_U32_AS_U64 && li <= baseline.length && ri <= candidate.length
     reaches none
     terminates by baseline.length - li + candidate.length - ri
 {
@@ -373,8 +373,8 @@ machine emit_row_changes_step(
     output: @mutable [PackagePolicyRowChange],
     width: u64
 ) -> MergeRowsSliceResult
-    requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN
-        && candidate.length <= MAX_UNBOUNDED_MERGE_LEN
+    requires baseline.length <= MAX_U32_AS_U64
+        && candidate.length <= MAX_U32_AS_U64
         && li <= baseline.length
         && ri <= candidate.length
         && width <= output.length
@@ -593,7 +593,7 @@ machine emit_row_changes_step(
 }
 
 // Unbounded slice-backed acceptance row merge. Fails closed with `COMPARE_ERR_ALLOCATION_FAILED`
-// if `out` cannot hold every emitted change or input lengths exceed `MAX_UNBOUNDED_MERGE_LEN`.
+// if `out` cannot hold every emitted change or input lengths exceed `MAX_U32_AS_U64`.
 public machine merge_acceptance_rows_into(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
@@ -607,7 +607,7 @@ public machine merge_acceptance_rows_into(
 ) -> MergeRowsSliceResult
     reaches none
 {
-    let outcome: MergeRowsSliceResult = match baseline.length > MAX_UNBOUNDED_MERGE_LEN || candidate.length > MAX_UNBOUNDED_MERGE_LEN {
+    let outcome: MergeRowsSliceResult = match baseline.length > MAX_U32_AS_U64 || candidate.length > MAX_U32_AS_U64 {
         true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
         _ -> {
             let occurrence_changed: bool8 = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
@@ -705,11 +705,7 @@ machine count_binding_replacements(
     ni: u64,
     accumulator: u64
 ) -> u64
-    requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN
-        && new_b.length <= MAX_UNBOUNDED_MERGE_LEN
-        && oi <= old_b.length
-        && ni <= new_b.length
-        && accumulator <= 1u64 + oi
+    requires old_b.length <= MAX_U32_AS_U64 && new_b.length <= MAX_U32_AS_U64 && oi <= old_b.length && ni <= new_b.length && accumulator <= 1u64 + oi
     reaches none
     terminates by old_b.length - oi + new_b.length - ni
 {
@@ -745,11 +741,7 @@ machine emit_binding_replacements(
     output: @mutable [SourceReplacement],
     width: u64
 ) -> ReplacementsSliceResult
-    requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN
-        && new_b.length <= MAX_UNBOUNDED_MERGE_LEN
-        && oi <= old_b.length
-        && ni <= new_b.length
-        && width <= output.length
+    requires old_b.length <= MAX_U32_AS_U64 && new_b.length <= MAX_U32_AS_U64 && oi <= old_b.length && ni <= new_b.length && width <= output.length
     reaches none
     terminates by old_b.length - oi + new_b.length - ni
 {
@@ -809,7 +801,7 @@ public machine compare_source_replacements_into(
     let outcome: ReplacementsSliceResult = match !has_baseline {
         true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_OK },
         _ -> {
-            match old_bindings.length > MAX_UNBOUNDED_MERGE_LEN || new_bindings.length > MAX_UNBOUNDED_MERGE_LEN {
+            match old_bindings.length > MAX_U32_AS_U64 || new_bindings.length > MAX_U32_AS_U64 {
                 true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                 _ -> {
                     let root_changed: bool8 = old_root != new_root;

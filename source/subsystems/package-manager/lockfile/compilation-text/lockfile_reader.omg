@@ -8,7 +8,7 @@
 const ASCII_ZERO: u8 = 48u8;
 const ASCII_NINE: u8 = 57u8;
 const U64_DIV_TEN: u64 = 1844674407370955161u64;
-const MAX_SAFE_ACCUMULATED: u64 = 1000000000u64;
+const LOCKFILE_ACCUMULATED_COUNT_LIMIT: u64 = 1000000000u64;
 
 public const LOCK_PURPOSE_PRODUCT: u8 = 0u8;
 public const LOCK_PURPOSE_BUILD: u8 = 1u8;
@@ -140,7 +140,7 @@ public machine observe_occurrence(
                             scan.verdict = LockReaderVerdict::InvalidFraming;
                         },
                         false ->
-                            match scan.count == 18446744073709551615u64 || (fresh && scan.identity_hash_count >= MAX_SAFE_ACCUMULATED) {
+                            match scan.count == 18446744073709551615u64 || (fresh && scan.identity_hash_count >= LOCKFILE_ACCUMULATED_COUNT_LIMIT) {
                                 true -> {
                                     scan.verdict = LockReaderVerdict::CountLimitExceeded;
                                 },
@@ -210,8 +210,8 @@ public machine observe_target(
     let decisions: u64 = totals.total_decisions +| section.decision_count;
     let hashes: u64 = totals.identity_hash_count +| scan.identity_hash_count;
     let verdict: LockReaderVerdict = check_section(state, section, scan);
-    let overflow: bool8 = packages > MAX_SAFE_ACCUMULATED || total_requests > MAX_SAFE_ACCUMULATED || decisions > MAX_SAFE_ACCUMULATED || hashes > MAX_SAFE_ACCUMULATED
-        || totals.targets_validated >= MAX_SAFE_ACCUMULATED;
+    let overflow: bool8 = packages > LOCKFILE_ACCUMULATED_COUNT_LIMIT || total_requests > LOCKFILE_ACCUMULATED_COUNT_LIMIT || decisions > LOCKFILE_ACCUMULATED_COUNT_LIMIT
+        || hashes > LOCKFILE_ACCUMULATED_COUNT_LIMIT || totals.targets_validated >= LOCKFILE_ACCUMULATED_COUNT_LIMIT;
     match is_reader_ok(verdict) && overflow {
         true -> {
             state.outcome = failed_recovery(LockReaderVerdict::CountLimitExceeded);
@@ -267,8 +267,9 @@ machine check_counts(
     section: LockTargetSectionInput,
     scan: OccurrenceScan
 ) -> LockReaderVerdict {
-    let outcome: LockReaderVerdict = match section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED
-            || section.authored_request_count > MAX_SAFE_ACCUMULATED || section.decision_count > MAX_SAFE_ACCUMULATED || section.occurrence_count > section.package_count *| 2 {
+    let outcome: LockReaderVerdict = match section.package_count > LOCKFILE_ACCUMULATED_COUNT_LIMIT || section.dependency_request_count > LOCKFILE_ACCUMULATED_COUNT_LIMIT
+            || section.authored_request_count > LOCKFILE_ACCUMULATED_COUNT_LIMIT || section.decision_count > LOCKFILE_ACCUMULATED_COUNT_LIMIT
+            || section.occurrence_count > section.package_count *| 2 {
         true -> LockReaderVerdict::CountLimitExceeded,
         false ->
             match is_reader_ok(scan.verdict) && scan.count != section.occurrence_count {

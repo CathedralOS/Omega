@@ -22,9 +22,9 @@ use {omega}/language/core/collections/byte_observation.omg;
 use summary.omg;
 
 public const FORMAT_VERSION_LEN: u64 = 32u64;
-public const MAX_MEASUREMENT_BYTES: u64 = 4194304u64;
-public const MAX_BINARY_BYTES: u64 = 536870912u64;
-public const MAX_METADATA_BYTES: u64 = 512u64;
+public const MEASUREMENT_PAYLOAD_BYTE_LIMIT: u64 = 4194304u64;
+public const MEASURED_BINARY_BYTE_LIMIT: u64 = 536870912u64;
+public const MEASUREMENT_METADATA_BYTE_LIMIT: u64 = 512u64;
 const DECIMAL_SCALE: u64 = 1000u64;
 const SCALED_DECIMAL_UPPER_BOUND: u64 = 1000000000000000u64;
 const FLOOR_NS_SCALED: u64 = 10000000u64;
@@ -521,7 +521,7 @@ machine validate_metadata_line(
         true -> {
             let prefix: @[u8] = @line[0u64..tab];
             let value: @[u8] = @line[tab + 1u64..line.length];
-            match bytes_equal(prefix, field_name) && !all_whitespace_loop(value, 0u64) && value.length <= MAX_METADATA_BYTES && !has_invalid_utf8_or_control_loop(
+            match bytes_equal(prefix, field_name) && !all_whitespace_loop(value, 0u64) && value.length <= MEASUREMENT_METADATA_BYTE_LIMIT && !has_invalid_utf8_or_control_loop(
                     value,
                     0u64
                 ) {
@@ -2045,7 +2045,7 @@ public machine compare_measurements(
 ) -> MeasurementCompareResult
     ensures result.written <= out.length
 {
-    let outcome: MeasurementCompareResult = match text.length > MAX_MEASUREMENT_BYTES {
+    let outcome: MeasurementCompareResult = match text.length > MEASUREMENT_PAYLOAD_BYTE_LIMIT {
         true -> fail_comparison(MeasurementErrorKind::FileTooLarge, 0u64),
         false -> {
             let identity_headers: HeaderCursorResult = validate_measurement_identity_headers(text, identity_pool, expected);

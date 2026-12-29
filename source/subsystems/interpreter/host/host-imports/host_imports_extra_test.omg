@@ -1314,7 +1314,7 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
     ) == |program_launch_policy|::WRITEBACK_OUT_ERR_BUDGET_EXCEEDED);
 
     // 4. compute_capture_drain_ceiling and classify_launch_outcome.
-    require_true(|program_launch_policy|::compute_capture_drain_ceiling(1024u64, 1024u64) == |program_launch_policy|::MAX_CAPTURE_DRAIN_BYTES);
+    require_true(|program_launch_policy|::compute_capture_drain_ceiling(1024u64, 1024u64) == |program_launch_policy|::CAPTURE_DRAIN_BYTE_LIMIT);
     require_true(|program_launch_policy|::compute_capture_drain_ceiling(50000000u64, 50000000u64) == 100000000u64);
 
     let output_exited: |program_launch_policy|::LaunchOutcomeSummary = |program_launch_policy|::classify_launch_outcome(|program_launch_policy|::LaunchOutcomeInput {

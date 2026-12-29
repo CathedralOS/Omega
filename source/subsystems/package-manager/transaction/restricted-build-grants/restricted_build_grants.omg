@@ -12,7 +12,7 @@ Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 
 use {wire}/hashes/digest_encoder.omg;
 
-public const MAX_UNBOUNDED_REQUEST_ROWS: u64 = 4294967295u64;
+public const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public const GRANT_OK: u8 = 0;
 public const ERR_CAPACITY: u8 = 1;
@@ -223,8 +223,8 @@ machine merge_sorted_requests_pass(
     merged_count: u64,
     dry_run: bool8
 ) -> UpsertResult
-    requires existing_count <= existing.length, existing_count <= MAX_UNBOUNDED_REQUEST_ROWS
-    requires incoming_count <= incoming.length, incoming_count <= MAX_UNBOUNDED_REQUEST_ROWS
+    requires existing_count <= existing.length, existing_count <= MAX_U32_AS_U64
+    requires incoming_count <= incoming.length, incoming_count <= MAX_U32_AS_U64
     requires existing_index <= existing_count
     requires incoming_index <= incoming_count
     requires merged_count <= merged.length
@@ -357,7 +357,7 @@ public machine merge_sorted_requests_into(
     requires incoming_count <= incoming.length
 {
     let outcome: UpsertResult = match {
-        existing_count > MAX_UNBOUNDED_REQUEST_ROWS || incoming_count > MAX_UNBOUNDED_REQUEST_ROWS -> UpsertResult { err: ERR_CAPACITY, .. },
+        existing_count > MAX_U32_AS_U64 || incoming_count > MAX_U32_AS_U64 -> UpsertResult { err: ERR_CAPACITY, .. },
         !(rows_strictly_ascending_loop(existing, existing_count, 0u64) && rows_strictly_ascending_loop(incoming, incoming_count, 0u64)) ->
             UpsertResult { err: ERR_INVALID_ORDER, .. },
         _ -> {

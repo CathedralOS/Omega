@@ -2205,7 +2205,7 @@ public machine test_membership_framing_owner_labels_and_topology(
         maximum_identity_nodes: 1024u64,
         maximum_depth: 32u64
     });
-    assert_true(limit.maximum_owned_bytes == |text_encoder_and_membership|::MAX_MEMBERSHIP_OWNED_BYTES);
+    assert_true(limit.maximum_owned_bytes == |text_encoder_and_membership|::MEMBERSHIP_OWNED_BYTE_LIMIT);
 
     mutable membership_state: |text_encoder_and_membership|::MembershipState = |text_encoder_and_membership|::MembershipState {
         limits: limit,
@@ -2561,7 +2561,7 @@ public machine test_membership_worklist_with_scratch_exceeds_128_frames(
         maximum_depth: 128u64
     });
 
-    // Build a depth-127 topology (< MAX_MEMBERSHIP_DEPTH = 128) whose worklist stack
+    // Build a depth-127 topology (< MEMBERSHIP_GRAPH_DEPTH_LIMIT = 128) whose worklist stack
     // reaches 129 frames (> legacy 128-frame stack): 125 nested `generic` wrappers around
     // a `constrained` leaf with a `declared-domain` constraint.
     let inner: @[u8] = "11:constrained5:named109:99:15:declared-domain72:package:11111111111111111111111111111111111111111111111111111111111111114:Item5:named";

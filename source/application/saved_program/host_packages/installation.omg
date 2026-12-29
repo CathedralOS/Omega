@@ -126,8 +126,8 @@ public machine project(
         maximum_request_bytes: 1048576u64
     };
     let policy: |historical_decisions|::PolicyLimits = |historical_decisions|::PolicyLimits {
-        maximum_bytes: |historical_decisions|::MAX_POLICY_BYTES_CAP,
-        maximum_decisions: |historical_decisions|::MAX_POLICY_DECISIONS_CAP
+        maximum_bytes: |historical_decisions|::HISTORICAL_POLICY_BYTE_LIMIT,
+        maximum_decisions: |historical_decisions|::HISTORICAL_POLICY_DECISION_LIMIT
     };
     let owned: u64 = 268435456u64;
     let elements: u64 = 1048576u64;

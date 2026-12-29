@@ -9,9 +9,9 @@ public const ERR_REQUEST_IDENTITY_MISMATCH: u64 = 2u64;
 public const ERR_REQUEST_MODE_INVALID: u64 = 3u64;
 public const ERR_REQUEST_ALLOC_EXHAUSTED: u64 = 4u64;
 
-public const MAX_OPEN_DIRECTORIES: u64 = 256u64;
-public const MAX_WORKERS_UNIX: u64 = 8u64;
-public const MAX_WORKERS_WINDOWS: u64 = 4u64;
+public const OPEN_DIRECTORY_HANDLE_LIMIT: u64 = 256u64;
+public const CAPTURE_WORKER_LIMIT_UNIX: u64 = 8u64;
+public const CAPTURE_WORKER_LIMIT_WINDOWS: u64 = 4u64;
 public const PARALLEL_SWEEP_THRESHOLD: u64 = 32u64;
 public const BATCH_REQUEST_MAX_ATTEMPTS: u64 = 128u64;
 public const PRIVATE_FILE_MODE_0600: u64 = 384u64;
@@ -66,8 +66,8 @@ machine platform_worker_cap(
     is_windows: bool8
 ) -> u64 {
     transition (is_windows) {
-        true -> MAX_WORKERS_WINDOWS,
-        false -> MAX_WORKERS_UNIX
+        true -> CAPTURE_WORKER_LIMIT_WINDOWS,
+        false -> CAPTURE_WORKER_LIMIT_UNIX
     }
 }
 
@@ -140,7 +140,7 @@ public machine directory_cache_size_after_insert(
     let outcome: u64 = match (already_cached) {
         true -> current_length,
         false -> {
-            match (current_length >= MAX_OPEN_DIRECTORIES) {
+            match (current_length >= OPEN_DIRECTORY_HANDLE_LIMIT) {
                 true -> 1u64,
                 false -> current_length + 1u64
             }

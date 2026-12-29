@@ -12,7 +12,7 @@
 use snapshot.omg;
 
 public const CONTEXT_LINES: u64 = 3u64;
-public const MAX_UNBOUNDED_SIDE_LINES: u64 = 1048576u64;
+public const DIFF_SIDE_LINE_LIMIT: u64 = 1048576u64;
 
 public const AUDIT_OK: u8 = 0u8;
 public const AUDIT_ERR_PACKAGE_KEY_MISMATCH: u8 = 1u8;
@@ -178,12 +178,12 @@ public machine bounded_output_push_byte(
     buffer: @mutable [u8],
     byte: u8
 ) -> u8 {
-    let outcome: u8 = match
-    state.len < state.maximum_bytes && state.len < buffer.length {
+    let outcome: u8 = match state.len < state.maximum_bytes && state.len < buffer.length {
         false -> {
             state.required_at_least = sat_add_u64(state.len, 1u64);
             AUDIT_ERR_OUTPUT_EXCEEDED
-        }, _ -> {
+        },
+        _ -> {
             match state.measure_only {
                 true -> {},
                 _ -> {
@@ -193,8 +193,7 @@ public machine bounded_output_push_byte(
             state.len = state.len + 1u64;
             AUDIT_OK
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -205,12 +204,12 @@ public machine bounded_output_push(
 ) -> u8 {
     let current: u64 = state.len;
     let add: u64 = bytes.length;
-    let outcome: u8 = match current <=
-    state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
+    let outcome: u8 = match current <= state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
         false -> {
             state.required_at_least = sat_add_u64(current, add);
             AUDIT_ERR_OUTPUT_EXCEEDED
-        }, _ -> {
+        },
+        _ -> {
             match state.measure_only {
                 true -> {},
                 _ -> {
@@ -220,8 +219,7 @@ public machine bounded_output_push(
             state.len = current + add;
             AUDIT_OK
         }
-    }
-    ;
+    };
     outcome
 
     machine copy_bytes(
@@ -365,23 +363,24 @@ public machine bounded_output_push_escaped(
 ) -> u8 {
     let measured: EscapedMeasure = measure_escaped_bytes(bytes);
     let current: u64 = state.len;
-    let outcome: u8 = match measured.overflow || current >
-    state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length || measured.bytes > buffer.length - current {
+    let outcome: u8 = match measured.overflow || current > state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length
+            || measured.bytes > buffer.length - current {
         true -> {
             state.required_at_least = match measured.overflow {
                 true -> 18446744073709551615u64,
                 _ -> sat_add_u64(current, measured.bytes)
             };
             AUDIT_ERR_OUTPUT_EXCEEDED
-        }, _ -> match
-        state.measure_only {
-            true -> {
-                state.len = current + measured.bytes;
-                AUDIT_OK
-            }, _ -> step(state, buffer, bytes, 0u64)
-        }
-    }
-    ;
+        },
+        _ ->
+            match state.measure_only {
+                true -> {
+                    state.len = current + measured.bytes;
+                    AUDIT_OK
+                },
+                _ -> step(state, buffer, bytes, 0u64)
+            }
+    };
     outcome
 
     machine step(
@@ -686,7 +685,7 @@ public machine myers_diff_into(
     requires base_n <= base_lines.length && cand_n <= cand_lines.length
 {
     out_edit_count.value = 0u64;
-    let outcome: u8 = match base_n > MAX_UNBOUNDED_SIDE_LINES || cand_n > MAX_UNBOUNDED_SIDE_LINES {
+    let outcome: u8 = match base_n > DIFF_SIDE_LINE_LIMIT || cand_n > DIFF_SIDE_LINE_LIMIT {
         true -> AUDIT_ERR_CAPACITY,
         _ -> {
             let maximum: u64 = base_n + cand_n;
@@ -836,8 +835,8 @@ public machine myers_diff_into(
         budget: @mutable DiffBudget,
         frontier: @mutable [u64]
     ) -> DiagResult
-        requires base_n <= MAX_UNBOUNDED_SIDE_LINES
-            && cand_n <= MAX_UNBOUNDED_SIDE_LINES
+        requires base_n <= DIFF_SIDE_LINE_LIMIT
+            && cand_n <= DIFF_SIDE_LINE_LIMIT
             && base_n <= base_lines.length
             && cand_n <= cand_lines.length
             && maximum == base_n + cand_n
@@ -966,8 +965,8 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> u8
-        requires base_n <= MAX_UNBOUNDED_SIDE_LINES
-            && cand_n <= MAX_UNBOUNDED_SIDE_LINES
+        requires base_n <= DIFF_SIDE_LINE_LIMIT
+            && cand_n <= DIFF_SIDE_LINE_LIMIT
             && base_n <= base_lines.length
             && cand_n <= cand_lines.length
             && maximum == base_n + cand_n
@@ -1050,8 +1049,8 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> u8
-        requires base_n <= MAX_UNBOUNDED_SIDE_LINES
-            && cand_n <= MAX_UNBOUNDED_SIDE_LINES
+        requires base_n <= DIFF_SIDE_LINE_LIMIT
+            && cand_n <= DIFF_SIDE_LINE_LIMIT
             && maximum == base_n + cand_n
             && width == maximum + maximum + 1u64
             && final_distance <= maximum
@@ -1165,9 +1164,9 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> u8
-        requires first_value <= MAX_UNBOUNDED_SIDE_LINES
-            && second_value <= MAX_UNBOUNDED_SIDE_LINES
-            && maximum <= MAX_UNBOUNDED_SIDE_LINES * 2u64
+        requires first_value <= DIFF_SIDE_LINE_LIMIT
+            && second_value <= DIFF_SIDE_LINE_LIMIT
+            && maximum <= DIFF_SIDE_LINE_LIMIT * 2u64
             && width == maximum + maximum + 1u64
             && depth <= maximum
         terminates by depth
@@ -1224,7 +1223,7 @@ public machine myers_diff_into(
                                     true -> px_p1 - 1u64,
                                     _ -> 0u64
                                 };
-                                match prior_x <= MAX_UNBOUNDED_SIDE_LINES && prior_x + maximum >= prior_index && (prior_x + maximum - prior_index) <= MAX_UNBOUNDED_SIDE_LINES {
+                                match prior_x <= DIFF_SIDE_LINE_LIMIT && prior_x + maximum >= prior_index && (prior_x + maximum - prior_index) <= DIFF_SIDE_LINE_LIMIT {
                                     false -> AUDIT_ERR_CAPACITY,
                                     _ -> {
                                         let prior_y: u64 = prior_x + maximum - prior_index;
@@ -1234,7 +1233,7 @@ public machine myers_diff_into(
                                             _ ->
                                                 match sn.x == prior_x {
                                                     true ->
-                                                        match sn.y > 0u64 && sn.x <= MAX_UNBOUNDED_SIDE_LINES && (sn.y - 1u64) <= MAX_UNBOUNDED_SIDE_LINES {
+                                                        match sn.y > 0u64 && sn.x <= DIFF_SIDE_LINE_LIMIT && (sn.y - 1u64) <= DIFF_SIDE_LINE_LIMIT {
                                                             true -> {
                                                                 let ny: u64 = sn.y - 1u64;
                                                                 let st: u8 = push_edit(
@@ -1250,7 +1249,7 @@ public machine myers_diff_into(
                                                             _ -> AUDIT_ERR_CAPACITY
                                                         },
                                                     _ ->
-                                                        match sn.x > 0u64 && (sn.x - 1u64) <= MAX_UNBOUNDED_SIDE_LINES && sn.y <= MAX_UNBOUNDED_SIDE_LINES {
+                                                        match sn.x > 0u64 && (sn.x - 1u64) <= DIFF_SIDE_LINE_LIMIT && sn.y <= DIFF_SIDE_LINE_LIMIT {
                                                             true -> {
                                                                 let nx: u64 = sn.x - 1u64;
                                                                 let st: u8 = push_edit(

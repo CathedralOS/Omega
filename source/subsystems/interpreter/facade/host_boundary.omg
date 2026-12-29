@@ -22,7 +22,7 @@ use {interpreter_host_imports}/host_imports.omg as hhi_ep;
 use {interpreter_host_imports}/hosted_entry_and_execution.omg as hhi_hee;
 
 public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 30000u64;
-public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 600000u64;
+public const RUNTIME_PROGRAM_TIMEOUT_MS_LIMIT: u64 = 600000u64;
 public const U64_QUANTUM_BOUND: u64 = 18446744073709551615u64;
 
 public const DELEGATION_UNPROVIDED: u8 = 0u8;
@@ -165,7 +165,7 @@ public machine require_containable(
 public machine hosted_terminal_program_prepare(
     request: @TerminalRuntimeRequest
 ) -> HostedTerminalProgram {
-    let outcome: HostedTerminalProgram = match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+    let outcome: HostedTerminalProgram = match request.timeout_ms > RUNTIME_PROGRAM_TIMEOUT_MS_LIMIT {
         true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
         false -> {
             let effective_timeout: u64 = match request.timeout_ms == 0u64 {

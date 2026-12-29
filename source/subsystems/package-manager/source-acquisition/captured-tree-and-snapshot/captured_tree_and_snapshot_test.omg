@@ -135,7 +135,7 @@ public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
     mutable open_dirs: [u64; 8] = zero_value::<[u64; 8]>();
     assert_true(|captured_source_tree|::tree_verify_parents_monotonic_stack_slice(@miss_header, miss_pool, @miss_entries[..], @mutable open_dirs[..]) == |captured_source_tree|::ERR_INVALID_INPUT);
 
-    // Symlink cycle ("l1" -> "l2", "l2" -> "l1") hits MAX_SYMLINK_HOPS -> ERR_INVALID_DATA.
+    // Symlink cycle ("l1" -> "l2", "l2" -> "l1") hits SYMLINK_HOP_LIMIT -> ERR_INVALID_DATA.
     // Pool layout: "ok" (0..2), "l1" (2..4), "l2" (4..6), "gl" (6..8)
     let link_pool: @[u8] = "okl1l2gl";
     mutable link_header: |captured_source_tree|::CapturedTreeHeader = |captured_source_tree|::tree_header_new();
@@ -175,7 +175,7 @@ public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
 
     let r_cyc: |captured_source_tree|::SpanResolveResult = |captured_source_tree|::tree_resolve_slice(link_pool, @link_entries[..], link_header.len, "l1");
     assert_true(r_cyc.err == |captured_source_tree|::ERR_INVALID_DATA);
-    assert_true(r_cyc.link_hops == |captured_source_tree|::MAX_SYMLINK_HOPS);
+    assert_true(r_cyc.link_hops == |captured_source_tree|::SYMLINK_HOP_LIMIT);
 
     // O(N) monotonic open-directory stack: multi-level tree a -> a/b -> a/b/c -> a/d passes with 0 searches.
     // Pool layout: "a" (0..1), "a/b" (0..3), "a/b/c" (0..5), "a/d" (5..8)

@@ -22,7 +22,7 @@ const ASCII_NINE: u8 = 57u8;
 const ASCII_LOWER_A: u8 = 97u8;
 const ASCII_LOWER_F: u8 = 102u8;
 const U64_DIV_TEN: u64 = 1844674407370955161u64;
-const MAX_SAFE_BUFFER_BYTES: u64 = 1073741824u64;
+const JOURNAL_BUFFER_BYTE_LIMIT: u64 = 1073741824u64;
 
 public data JournalByteSpan [copy] {
     offset: u64;
@@ -142,7 +142,7 @@ machine matches_prefix_loop(
     prefix: @[u8],
     prefix_index: u64
 ) -> bool8
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires offset <= input.length && prefix.length <= input.length - offset
     requires prefix_index <= prefix.length
     terminates by prefix.length - prefix_index
@@ -163,7 +163,7 @@ machine has_prefix_at(
     offset: u64,
     prefix: @[u8]
 ) -> bool8 {
-    transition input.length <= MAX_SAFE_BUFFER_BYTES && offset <= input.length && prefix.length <= input.length - offset {
+    transition input.length <= JOURNAL_BUFFER_BYTE_LIMIT && offset <= input.length && prefix.length <= input.length - offset {
         false -> false,
         true -> matches_prefix_loop(input, offset, prefix, 0u64)
     }
@@ -180,7 +180,7 @@ machine verify_hex_digest_loop(
     offset: u64,
     hex_index: u64
 ) -> bool8
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires offset <= input.length && 64u64 <= input.length - offset
     requires hex_index <= 64u64
     terminates by 64u64 - hex_index
@@ -272,7 +272,7 @@ machine read_payload_span(
     offset: u64,
     maximum_file_bytes: u64
 ) -> PayloadParseResult
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     ensures result.next_offset <= input.length
 {
     let outcome: PayloadParseResult = match offset > input.length {
@@ -296,7 +296,7 @@ machine read_payload_bytes_after_length(
     newline_offset: u64,
     maximum_file_bytes: u64
 ) -> PayloadParseResult
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires offset < newline_offset && newline_offset < input.length
     ensures result.next_offset <= input.length
 {
@@ -328,7 +328,7 @@ machine read_prefixed_payload_span(
     prefix: @[u8],
     maximum_file_bytes: u64
 ) -> PayloadParseResult
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires offset <= input.length
     ensures result.next_offset <= input.length
 {
@@ -345,7 +345,7 @@ machine read_optional_prefixed_payload_span(
     prefix: @[u8],
     maximum_file_bytes: u64
 ) -> OptionalPayloadParseResult
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires offset <= input.length
     ensures result.next_offset <= input.length
 {
@@ -384,7 +384,7 @@ machine read_optional_prefixed_payload_span(
 machine parse_journal_header_and_digest(
     input: @[u8]
 ) -> JournalHeaderParse
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     ensures result.rows_offset <= input.length
 {
     let header: [u8; 28] = header_bytes();
@@ -455,7 +455,7 @@ machine recover_journal_rows(
     header: JournalHeaderParse,
     maximum_file_bytes: u64
 ) -> RecoveredJournalView
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires header.rows_offset <= input.length
 {
     let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
@@ -486,7 +486,7 @@ machine recover_journal_lock_rows(
     after_build_row: PayloadParseResult,
     maximum_file_bytes: u64
 ) -> RecoveredJournalView
-    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires input.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires after_build_row.next_offset <= input.length
 {
     let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
@@ -526,7 +526,7 @@ public machine recover_publication_journal(
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64
 ) -> RecoveredJournalView {
-    let outcome: RecoveredJournalView = match input.length > maximum_journal_bytes || input.length > MAX_SAFE_BUFFER_BYTES {
+    let outcome: RecoveredJournalView = match input.length > maximum_journal_bytes || input.length > JOURNAL_BUFFER_BYTE_LIMIT {
         true -> invalid_recovered_journal(JOURNAL_ERR_BYTE_LIMIT),
         false -> {
             let header: JournalHeaderParse = parse_journal_header_and_digest(input);
@@ -545,7 +545,7 @@ machine copy_bytes_loop(
     destination: @mutable [u8],
     destination_offset: u64
 )
-    requires destination.length <= MAX_SAFE_BUFFER_BYTES
+    requires destination.length <= JOURNAL_BUFFER_BYTE_LIMIT
     requires destination_offset <= destination.length && source.length <= destination.length - destination_offset
     requires source_index <= source.length
     terminates by source.length - source_index
@@ -564,7 +564,7 @@ machine append_bytes(
     cursor_offset: u64,
     source: @[u8]
 ) -> u64 {
-    let outcome: u64 = match destination.length <= MAX_SAFE_BUFFER_BYTES && cursor_offset <= destination.length && source.length <= destination.length - cursor_offset {
+    let outcome: u64 = match destination.length <= JOURNAL_BUFFER_BYTE_LIMIT && cursor_offset <= destination.length && source.length <= destination.length - cursor_offset {
         false -> cursor_offset,
         true -> {
             copy_bytes_loop(source, 0u64, destination, cursor_offset);
@@ -727,7 +727,7 @@ public machine encode_publication_journal(
                 true -> JournalEncodeResult { status: JOURNAL_ERR_INVALID_DIGEST, bytes_written: 0u64 },
                 false ->
                     match before_build.length > maximum_file_bytes || after_build.length > maximum_file_bytes || (has_before_lock && before_lock.length > maximum_file_bytes)
-                            || after_lock.length > maximum_file_bytes || output.length > MAX_SAFE_BUFFER_BYTES {
+                            || after_lock.length > maximum_file_bytes || output.length > JOURNAL_BUFFER_BYTE_LIMIT {
                         true -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
                         false -> {
                             let command_length: u64 = match command_kind == COMMAND_INSTALL {

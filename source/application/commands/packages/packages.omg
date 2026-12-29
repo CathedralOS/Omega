@@ -50,10 +50,10 @@ const STREAM_CHUNK_BUFFER_BYTES: u64 = 262144u64;
 const INITIAL_AUDIT_PATH_BYTES: u64 = 65536u64;
 const INITIAL_ENTRY_CAPACITY: u64 = 1024u64;
 // LocalSourceLimits::default() in the package resolver.
-const MAX_TREE_DEPTH: u64 = 64u64;
+const PACKAGE_TREE_DEPTH_LIMIT: u64 = 64u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 // Matches GIT_REVISION_BYTE_LIMIT in source-acquisition/limits.rs.
-const MAX_GIT_REVISION_BYTES: u64 = 1024u64;
+const GIT_REVISION_BYTE_LIMIT: u64 = 1024u64;
 
 public data PackageAuditScratch {
     entry_count: u64;
@@ -746,7 +746,7 @@ machine commit_remembered_entry(
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = scratch.entry_count;
-    let outcome: bool8 = match count < 18446744073709551615u64 && (!directory || within_directory_depth(rel_slice, 0u64, MAX_TREE_DEPTH)) {
+    let outcome: bool8 = match count < 18446744073709551615u64 && (!directory || within_directory_depth(rel_slice, 0u64, PACKAGE_TREE_DEPTH_LIMIT)) {
         false -> {
             |stderr|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
@@ -1843,7 +1843,7 @@ machine run_hardened_git_source_audit(
         config_nosystem_env: true
     };
     let policy_status: u64 = |package_manager|::pm_verify_hardened_git_policy(policy, transport, transport, false);
-    let rev_invalid: bool8 = has_rev && |git_policy|::validate_git_revision_slice(rev, MAX_GIT_REVISION_BYTES).err != |git_policy|::REV_OK;
+    let rev_invalid: bool8 = has_rev && |git_policy|::validate_git_revision_slice(rev, GIT_REVISION_BYTE_LIMIT).err != |git_policy|::REV_OK;
     let outcome: i32 = match policy_status != |git_policy|::HARDENED_OK || rev_invalid {
         true -> {
             |stderr|::ErrorConsole::write_line("cannot inspect package source: Git transport, revision, or launch policy refused");
@@ -2064,7 +2064,7 @@ public machine run_source_audit(
         true -> {
             let request: |package_driver|::SourceAuditRequestSummary = |package_driver|::check_source_audit_request("git", locator, has_rev);
             let rev_check: |git_policy|::RevisionCheckResult = match has_rev {
-                true -> |git_policy|::validate_git_revision_slice(rev, MAX_GIT_REVISION_BYTES),
+                true -> |git_policy|::validate_git_revision_slice(rev, GIT_REVISION_BYTE_LIMIT),
                 false -> |git_policy|::RevisionCheckResult { err: |git_policy|::REV_OK, passes: 0u64 }
             };
             match {

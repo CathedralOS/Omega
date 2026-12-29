@@ -3,8 +3,8 @@
 // Mirrors `source-rust/subsystems/interpreter/memory/primitives/scalar_slots.rs`.
 
 public const DENSE_LIMIT: u64 = 65536u64;
-public const MAX_POOLED_SLABS: u64 = 64u64;
-public const MAX_POOLED_SLAB_CAP: u64 = 4096u64;
+public const POOLED_SLAB_CACHE_WATERMARK: u64 = 64u64;
+public const POOLED_SLAB_RETENTION_LIMIT: u64 = 4096u64;
 
 public const SLOT_OK: u8 = 0u8;
 public const SLOT_STORAGE_EXHAUSTED: u8 = 1u8;
@@ -51,7 +51,7 @@ public machine can_recycle_slab(
     pool_len: u64,
     slab_cap: u64
 ) -> bool8 {
-    pool_len < MAX_POOLED_SLABS && slab_cap > 0u64 && slab_cap <= MAX_POOLED_SLAB_CAP
+    pool_len < POOLED_SLAB_CACHE_WATERMARK && slab_cap > 0u64 && slab_cap <= POOLED_SLAB_RETENTION_LIMIT
 }
 
 public machine scalar_slot_get_dense(
