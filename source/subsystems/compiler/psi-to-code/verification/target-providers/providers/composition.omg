@@ -1,7 +1,8 @@
 // Provider realization inventories, composition validation, folded-constant dependencies,
 // and canonical selected service schema verification.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/target-providers/composition.rs` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
+use {omega}/language/core/collections/slice.omg;
 use providers/synchronous_invocations.omg;
 use providers/selections.omg;
 
@@ -332,267 +333,29 @@ public machine resolve_service_entry_identity(
     outcome
 }
 
-machine u64_nondecreasing_loop(
-    array: @[u64],
-    byte_length: u64,
-    index: u64
-) -> bool8
-    requires byte_length <= array.length && index <= byte_length && index >= 1u64
-    terminates by byte_length - index
-{
-    let outcome: bool8 = match index < byte_length {
-        true -> {
-            match array[index] < array[index - 1u64] {
-                true -> false,
-                false -> u64_nondecreasing_loop(array, byte_length, index + 1u64)
-            }
-        },
-        false -> true
-    };
-    outcome
-}
-
-machine u64_strictly_sorted_loop(
-    array: @[u64],
-    byte_length: u64,
-    index: u64
-) -> bool8
-    requires byte_length <= array.length && index <= byte_length && index >= 1u64
-    terminates by byte_length - index
-{
-    let outcome: bool8 = match index < byte_length {
-        true -> {
-            match array[index] <= array[index - 1u64] {
-                true -> false,
-                false -> u64_strictly_sorted_loop(array, byte_length, index + 1u64)
-            }
-        },
-        false -> true
-    };
-    outcome
-}
-
-machine sift_down_u64(
-    array: @mutable [u64],
-    root_index: u64,
-    heap_size: u64
-)
-    requires heap_size <= array.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    match root_index < remaining_after_root {
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match array[left_child] < array[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
-                true -> {
-                    let saved_root: u64 = array[root_index];
-                    array[root_index] = array[largest_child];
-                    array[largest_child] = saved_root;
-                    sift_down_u64(array, largest_child, heap_size)
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    };
-}
-
-machine build_heap_u64(
-    array: @mutable [u64],
-    heap_size: u64,
-    remaining_roots: u64
-)
-    requires heap_size <= array.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
-    match remaining_roots > 0u64 {
-        true -> {
-            let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u64(array, root_index, heap_size);
-            build_heap_u64(array, heap_size, root_index)
-        },
-        false -> {}
-    };
-}
-
-machine drain_heap_u64(
-    array: @mutable [u64],
-    heap_size: u64
-)
-    requires heap_size <= array.length
-    terminates by heap_size
-{
-    match heap_size > 1u64 {
-        true -> {
-            let last_index: u64 = heap_size - 1u64;
-            let saved_root: u64 = array[0u64];
-            array[0u64] = array[last_index];
-            array[last_index] = saved_root;
-            sift_down_u64(array, 0u64, last_index);
-            drain_heap_u64(array, last_index)
-        },
-        false -> {}
-    };
-}
-
-machine heapsort_u64(
-    array: @mutable [u64],
-    byte_length: u64
-)
-    requires byte_length <= array.length
-{
-    match byte_length > 1u64 {
-        true -> {
-            match !u64_nondecreasing_loop(@array[..], byte_length, 1u64) {
-                true -> {
-                    build_heap_u64(array, byte_length, byte_length / 2u64);
-                    drain_heap_u64(array, byte_length);
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    };
-}
-
-machine dedup_sorted_u64_loop(
-    array: @mutable [u64],
-    byte_length: u64,
-    read: u64,
-    write: u64
-) -> u64
-    requires byte_length <= array.length && read <= byte_length && write <= read && write >= 1u64
-    terminates by byte_length - read
-{
-    let outcome: u64 = match read < byte_length {
-        true -> {
-            let current: u64 = array[read];
-            match current == array[write - 1u64] {
-                true -> dedup_sorted_u64_loop(array, byte_length, read + 1u64, write),
-                false -> {
-                    array[write] = current;
-                    dedup_sorted_u64_loop(array, byte_length, read + 1u64, write + 1u64)
-                }
-            }
-        },
-        false -> write
-    };
-    outcome
-}
-
-machine sort_and_dedup_u64(
-    array: @mutable [u64],
-    count: @mutable u64
-) {
-    let total_count: u64 = $count;
-    match total_count > 1u64 && total_count <= array.length {
-        true -> {
-            match !u64_strictly_sorted_loop(@array[..], total_count, 1u64) {
-                true -> {
-                    heapsort_u64(array, total_count);
-                    $count = dedup_sorted_u64_loop(array, total_count, 1u64, 1u64);
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    };
-}
-
-machine binary_search_u64_loop(
-    array: @[u64],
-    low_index: u64,
-    high_index: u64,
-    target: u64
-) -> bool8
-    requires low_index <= high_index && high_index <= array.length
-    terminates by high_index - low_index
-{
-    let outcome: bool8 = match low_index < high_index {
-        true -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            match mid_index >= low_index && mid_index < high_index {
-                true -> {
-                    let current_value: u64 = array[mid_index];
-                    match current_value == target {
-                        true -> true,
-                        false -> {
-                            match target < current_value {
-                                true -> binary_search_u64_loop(array, low_index, mid_index, target),
-                                false -> {
-                                    let next_low: u64 = mid_index + 1u64;
-                                    match next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> binary_search_u64_loop(array, next_low, high_index, target),
-                                        false -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> false
-            }
-        },
-        false -> false
-    };
-    outcome
-}
-
 machine append_unique_u64_buffered(
     array: @mutable [u64],
     count: @mutable u64,
     value: u64
 ) -> u8 {
-    let total_count: u64 = $count;
-    let outcome: u8 = match total_count > array.length {
-        true -> COMP_ERR_CAPACITY,
-        false -> {
-            match total_count < array.length {
-                true -> {
-                    match total_count > 0u64 && array[total_count - 1u64] == value {
-                        true -> COMP_OK,
-                        false -> {
-                            array[total_count] = value;
-                            $count = total_count + 1u64;
-                            COMP_OK
-                        }
-                    }
-                },
-                false -> {
-                    sort_and_dedup_u64(array, count);
-                    let new_n: u64 = $count;
-                    match new_n > array.length {
-                        true -> COMP_ERR_CAPACITY,
-                        false -> {
-                            match binary_search_u64_loop(@array[..], 0u64, new_n, value) {
-                                true -> COMP_OK,
-                                false -> {
-                                    match new_n >= array.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        false -> {
-                                            array[new_n] = value;
-                                            $count = new_n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let capacity: u64 = array.length;
+    let full: bool8 = $count == capacity;
+    match full {
+        true -> {
+            $count = |slice_ordering|::sort_and_dedup_u64_prefix(array, capacity);
+        },
+        false -> {}
+    };
+    let used: u64 = $count;
+    let outcome: u8 = match {
+        used > array.length -> COMP_ERR_CAPACITY,
+        full && |slice_ordering|::binary_search_u64_prefix(@array[..], used, value) -> COMP_OK,
+        used == array.length -> COMP_ERR_CAPACITY,
+        used > 0u64 && array[used - 1u64] == value -> COMP_OK,
+        _ -> {
+            array[used] = value;
+            $count = used + 1u64;
+            COMP_OK
         }
     };
     outcome
@@ -821,546 +584,319 @@ machine append_unique_entry_buffered(
     count: @mutable u64,
     item: |synchronous_invocations|::SynchronousEntryIdentity
 ) -> u8 {
-    let total_count: u64 = $count;
-    let outcome: u8 = match total_count > array.length {
-        true -> COMP_ERR_CAPACITY,
-        false -> {
-            match total_count < array.length {
-                true -> {
-                    match total_count > 0u64 && |synchronous_invocations|::entry_eq(array[total_count - 1u64], item) {
-                        true -> COMP_OK,
-                        false -> {
-                            array[total_count] = item;
-                            $count = total_count + 1u64;
-                            COMP_OK
-                        }
-                    }
-                },
-                false -> {
-                    sort_and_dedup_entries(array, count);
-                    let new_n: u64 = $count;
-                    match new_n > array.length {
-                        true -> COMP_ERR_CAPACITY,
-                        false -> {
-                            match binary_search_entry_loop(@array[..], 0u64, new_n, item) {
-                                true -> COMP_OK,
-                                false -> {
-                                    match new_n >= array.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        false -> {
-                                            array[new_n] = item;
-                                            $count = new_n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine find_machine_node_loop(
-    machines: @[MachineCallNode],
-    start: u64,
-    byte_length: u64,
-    machine_id: u64,
-    index: u64
-) -> u64
-    requires start <= machines.length && byte_length <= machines.length - start && index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: u64 = match index < byte_length {
+    let full: bool8 = $count == array.length;
+    match full {
         true -> {
-            match machines[start + index].machine_id == machine_id {
-                true -> index,
-                false -> find_machine_node_loop(machines, start, byte_length, machine_id, index + 1u64)
-            }
-        },
-        false -> byte_length
-    };
-    outcome
-}
-
-machine find_boundary_decl_loop(
-    boundaries: @[BoundaryDeclSpec],
-    start: u64,
-    byte_length: u64,
-    boundary_id: u64,
-    index: u64,
-    found_count: u64,
-    found_index: u64
-) -> u64
-    requires start <= boundaries.length && byte_length <= boundaries.length - start && index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: u64 = match boundary_id == 0u64 {
-        true -> boundaries.length,
-        false -> {
-            match index < byte_length {
-                true -> {
-                    match boundaries[start + index].boundary_id == boundary_id {
-                        true -> {
-                            match found_count == 0u64 {
-                                true -> find_boundary_decl_loop(boundaries, start, byte_length, boundary_id, index + 1u64, 1u64, start + index),
-                                false -> boundaries.length
-                            }
-                        },
-                        false -> find_boundary_decl_loop(boundaries, start, byte_length, boundary_id, index + 1u64, found_count, found_index)
-                    }
-                },
-                false -> {
-                    match found_count == 1u64 {
-                        true -> found_index,
-                        false -> boundaries.length
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine collect_service_entries_loop(
-    svc_ids: @[u64],
-    start: u64,
-    byte_length: u64,
-    index: u64,
-    services: @[ServiceDeclSpec],
-    svc_start: u64,
-    svc_length: u64,
-    schemas: @[ServiceSchemaEntry],
-    sch_start: u64,
-    sch_length: u64,
-    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
-    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
-    output_entry_count: @mutable u64
-) -> u8
-    requires start <= svc_ids.length && byte_length <= svc_ids.length - start && index <= byte_length
-    terminates by byte_length - index
-{
-    let selected_outcome: u8 = match index < byte_length {
-        true -> {
-            let sid: u64 = svc_ids[start + index];
-            let outcome: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_length, schemas, sch_start, sch_length, receivers, sid);
-            match outcome.status != COMP_OK {
-                true -> outcome.status,
-                false -> {
-                    let status: u8 = append_unique_entry_buffered(output_entries, output_entry_count, outcome.entry);
-                    match status != COMP_OK {
-                        true -> status,
-                        false ->
-                            collect_service_entries_loop(
-                                svc_ids,
-                                start,
-                                byte_length,
-                                index + 1u64,
-                                services,
-                                svc_start,
-                                svc_length,
-                                schemas,
-                                sch_start,
-                                sch_length,
-                                receivers,
-                                output_entries,
-                                output_entry_count
-                            )
-                    }
-                }
-            }
-        },
-        false -> COMP_OK
-    };
-    selected_outcome
-}
-
-machine collect_machine_boundaries_loop(
-    boundary_ids: @[u64],
-    b_start: u64,
-    b_len: u64,
-    bi: u64,
-    boundaries: @[BoundaryDeclSpec],
-    bdecl_start: u64,
-    bdecl_length: u64,
-    sync_service_ids: @[u64],
-    services: @[ServiceDeclSpec],
-    svc_start: u64,
-    svc_length: u64,
-    schemas: @[ServiceSchemaEntry],
-    sch_start: u64,
-    sch_length: u64,
-    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
-    output_slots: @mutable [u64],
-    output_slot_count: @mutable u64,
-    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
-    output_entry_count: @mutable u64
-) -> u8
-    requires b_start <= boundary_ids.length && b_len <= boundary_ids.length - b_start && bi <= b_len
-    requires bdecl_start <= boundaries.length && bdecl_length <= boundaries.length - bdecl_start
-    terminates by b_len - bi
-{
-    let outcome: u8 = match bi < b_len {
-        true -> {
-            let bid: u64 = boundary_ids[b_start + bi];
-            let index: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_length, bid, 0u64, 0u64, 0u64);
-            match index >= boundaries.length {
-                true -> COMP_ERR_UNKNOWN_BOUNDARY,
-                false -> {
-                    let decl: BoundaryDeclSpec = boundaries[index];
-                    match decl.identity_id == 0u64 {
-                        true -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
-                        false -> {
-                            let s_st: u8 = append_unique_u64_buffered(output_slots, output_slot_count, decl.identity_id);
-                            match s_st != COMP_OK {
-                                true -> s_st,
-                                false -> {
-                                    let se_start: u64 = decl.sync_entries_start;
-                                    let se_length: u64 = decl.sync_entries_len;
-                                    match se_start > sync_service_ids.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        false -> {
-                                            match se_length > sync_service_ids.length - se_start {
-                                                true -> COMP_ERR_CAPACITY,
-                                                false -> {
-                                                    let e_st: u8 = collect_service_entries_loop(
-                                                        sync_service_ids,
-                                                        se_start,
-                                                        se_length,
-                                                        0u64,
-                                                        services,
-                                                        svc_start,
-                                                        svc_length,
-                                                        schemas,
-                                                        sch_start,
-                                                        sch_length,
-                                                        receivers,
-                                                        output_entries,
-                                                        output_entry_count
-                                                    );
-                                                    match e_st != COMP_OK {
-                                                        true -> e_st,
-                                                        false ->
-                                                            collect_machine_boundaries_loop(
-                                                                boundary_ids,
-                                                                b_start,
-                                                                b_len,
-                                                                bi + 1u64,
-                                                                boundaries,
-                                                                bdecl_start,
-                                                                bdecl_length,
-                                                                sync_service_ids,
-                                                                services,
-                                                                svc_start,
-                                                                svc_length,
-                                                                schemas,
-                                                                sch_start,
-                                                                sch_length,
-                                                                receivers,
-                                                                output_slots,
-                                                                output_slot_count,
-                                                                output_entries,
-                                                                output_entry_count
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        false -> COMP_OK
-    };
-    outcome
-}
-
-machine push_callees_loop(
-    callee_ids: @[u64],
-    c_start: u64,
-    c_len: u64,
-    ci: u64,
-    machines: @[MachineCallNode],
-    m_start: u64,
-    m_len: u64,
-    stack: @mutable [u64],
-    stack_top: @mutable u64
-) -> bool8
-    requires c_start <= callee_ids.length && c_len <= callee_ids.length - c_start && ci <= c_len
-    requires m_start <= machines.length && m_len <= machines.length - m_start
-    terminates by c_len - ci
-{
-    let outcome: bool8 = match ci < c_len {
-        true -> {
-            let cid: u64 = callee_ids[c_start + ci];
-            let local_index: u64 = find_machine_node_loop(machines, m_start, m_len, cid, 0u64);
-            match local_index < m_len {
-                true -> {
-                    let top: u64 = $stack_top;
-                    match top < stack.length {
-                        true -> {
-                            stack[top] = local_index;
-                            $stack_top = top + 1u64;
-                            push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
-                        },
-                        false -> false
-                    }
-                },
-                false -> push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
-            }
-        },
-        false -> true
-    };
-    outcome
-}
-
-machine init_zero_u8_loop(
-    array: @mutable [u8],
-    count: u64,
-    index: u64
-)
-    requires count <= array.length && index <= count
-    terminates by count - index
-{
-    match index < count {
-        true -> {
-            array[index] = 0u8;
-            init_zero_u8_loop(array, count, index + 1u64)
+            sort_and_dedup_entries(array, count);
         },
         false -> {}
     };
+    let used: u64 = $count;
+    let outcome: u8 = match {
+        used > array.length -> COMP_ERR_CAPACITY,
+        full && binary_search_entry_loop(@array[..], 0u64, used, item) -> COMP_OK,
+        used == array.length -> COMP_ERR_CAPACITY,
+        used > 0u64 && |synchronous_invocations|::entry_eq(array[used - 1u64], item) -> COMP_OK,
+        _ -> {
+            array[used] = item;
+            $count = used + 1u64;
+            COMP_OK
+        }
+    };
+    outcome
+}
+
+// A concrete call must name one body in this module. An absent or
+// ambiguous machine cannot establish an empty invocation inventory.
+machine find_machine_node(
+    machines: @[MachineCallNode],
+    machine_id: u64,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition {
+        index == machines.length -> found,
+        machines[index].machine_id != machine_id -> find_machine_node(machines, machine_id, index + 1u64, found),
+        found != machines.length -> machines.length,
+        _ -> find_machine_node(machines, machine_id, index + 1u64, index)
+    }
+}
+
+machine find_boundary_decl(
+    boundaries: @[BoundaryDeclSpec],
+    boundary_id: u64,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= boundaries.length
+    terminates by boundaries.length - index
+{
+    transition {
+        boundary_id == 0u64 -> boundaries.length,
+        index == boundaries.length -> found,
+        boundaries[index].boundary_id != boundary_id -> find_boundary_decl(boundaries, boundary_id, index + 1u64, found),
+        found != boundaries.length -> boundaries.length,
+        _ -> find_boundary_decl(boundaries, boundary_id, index + 1u64, index)
+    }
+}
+
+machine collect_service_entries(
+    ids: @[u64],
+    start: u64,
+    count: u64,
+    services: @[ServiceDeclSpec],
+    schemas: @[ServiceSchemaEntry],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
+    entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    entry_count: @mutable u64
+) -> u8
+    terminates by count
+{
+    let status: u8 = match {
+        count == 0u64 && start <= ids.length -> COMP_OK,
+        start >= ids.length || count > ids.length - start -> COMP_ERR_CAPACITY,
+        _ -> {
+            let resolved: ServiceEntryResult = resolve_service_entry_identity(
+                services,
+                0u64,
+                services.length,
+                schemas,
+                0u64,
+                schemas.length,
+                receivers,
+                ids[start]
+            );
+            match resolved.status == COMP_OK {
+                true -> append_unique_entry_buffered(entries, entry_count, resolved.entry),
+                false -> resolved.status
+            }
+        }
+    };
+    transition status == COMP_OK && count > 0u64 && start < ids.length {
+        true -> collect_service_entries(ids, start + 1u64, count - 1u64, services, schemas, receivers, entries, entry_count),
+        false -> status
+    }
+}
+
+machine collect_machine_boundaries(
+    ids: @[u64],
+    start: u64,
+    count: u64,
+    boundaries: @[BoundaryDeclSpec],
+    sync_service_ids: @[u64],
+    services: @[ServiceDeclSpec],
+    schemas: @[ServiceSchemaEntry],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
+    slots: @mutable [u64],
+    slot_count: @mutable u64,
+    entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    entry_count: @mutable u64
+) -> u8
+    terminates by count
+{
+    let status: u8 = match {
+        count == 0u64 && start <= ids.length -> COMP_OK,
+        start >= ids.length || count > ids.length - start -> COMP_ERR_CAPACITY,
+        _ -> {
+            let index: u64 = find_boundary_decl(boundaries, ids[start], 0u64, boundaries.length);
+            match {
+                index >= boundaries.length -> COMP_ERR_UNKNOWN_BOUNDARY,
+                boundaries[index].identity_id == 0u64 -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
+                _ -> {
+                    let declaration: BoundaryDeclSpec = boundaries[index];
+                    let added: u8 = append_unique_u64_buffered(slots, slot_count, declaration.identity_id);
+                    match added == COMP_OK {
+                        true ->
+                            collect_service_entries(
+                                sync_service_ids,
+                                declaration.sync_entries_start,
+                                declaration.sync_entries_len,
+                                services,
+                                schemas,
+                                receivers,
+                                entries,
+                                entry_count
+                            ),
+                        false -> added
+                    }
+                }
+            }
+        }
+    };
+    transition status == COMP_OK && count > 0u64 && start < ids.length {
+        true ->
+            collect_machine_boundaries(
+                ids,
+                start + 1u64,
+                count - 1u64,
+                boundaries,
+                sync_service_ids,
+                services,
+                schemas,
+                receivers,
+                slots,
+                slot_count,
+                entries,
+                entry_count
+            ),
+        false -> status
+    }
+}
+
+// Mark a machine as soon as it enters the worklist. Recursive edges and
+// repeated call sites then consume no additional stack space.
+machine push_callees(
+    callees: @[u64],
+    index: u64,
+    machines: @[MachineCallNode],
+    visited: @mutable [u8],
+    stack: @mutable [u64],
+    top: @mutable u64
+) -> u8
+    requires index <= callees.length
+    terminates by callees.length - index
+{
+    let status: u8 = match {
+        index == callees.length -> COMP_OK,
+        index > 0u64 && callees[index] == callees[index - 1u64] -> COMP_OK,
+        _ -> {
+            let callee: u64 = find_machine_node(machines, callees[index], 0u64, machines.length);
+            let position: u64 = $top;
+            match {
+                callee >= machines.length -> COMP_ERR_INVALID_SPAN,
+                callee >= visited.length -> COMP_ERR_CAPACITY,
+                visited[callee] != 0u8 -> COMP_OK,
+                position >= stack.length -> COMP_ERR_CAPACITY,
+                _ -> {
+                    visited[callee] = 1u8;
+                    stack[position] = callee;
+                    $top = position + 1u64;
+                    COMP_OK
+                }
+            }
+        }
+    };
+    transition status == COMP_OK && index < callees.length {
+        true -> push_callees(callees, index + 1u64, machines, visited, stack, top),
+        false -> status
+    }
 }
 
 machine derive_inventory_dfs_loop(
     machines: @[MachineCallNode],
-    m_start: u64,
-    m_len: u64,
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
     boundaries: @[BoundaryDeclSpec],
-    bdecl_start: u64,
-    bdecl_length: u64,
     services: @[ServiceDeclSpec],
-    svc_start: u64,
-    svc_length: u64,
     schemas: @[ServiceSchemaEntry],
-    sch_start: u64,
-    sch_length: u64,
     receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     visited: @mutable [u8],
     stack: @mutable [u64],
-    stack_stride: u64,
-    stack_top: @mutable u64,
-    output_slots: @mutable [u64],
-    output_slot_count: @mutable u64,
-    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
-    output_entry_count: @mutable u64,
-    rem_unvisited: u64,
-    current_top: u64
+    slots: @mutable [u64],
+    slot_count: @mutable u64,
+    entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    entry_count: @mutable u64,
+    remaining: u64,
+    top: u64
 ) -> u8
-    requires m_start <= machines.length && m_len <= machines.length - m_start
-    requires bdecl_start <= boundaries.length && bdecl_length <= boundaries.length - bdecl_start
-    requires stack.length <= INVENTORY_DFS_MAX_STACK && stack_stride == stack.length + 1u64
-    requires rem_unvisited <= INVENTORY_DFS_MAX_NODES && current_top <= stack.length
-    terminates by stack_stride * rem_unvisited + current_top
+    terminates by remaining
 {
-    let outcome: u8 = match current_top == 0u64 {
-        true -> COMP_OK,
-        false -> {
-            let next_top: u64 = current_top - 1u64;
-            let local_index: u64 = stack[next_top];
-            $stack_top = next_top;
-            match local_index >= m_len || local_index >= visited.length {
-                true -> COMP_ERR_CAPACITY,
-                false -> {
-                    match visited[local_index] != 0u8 {
+    mutable next_top: u64 = 0u64;
+    let status: u8 = match {
+        top == 0u64 -> COMP_OK,
+        top > stack.length || remaining == 0u64 -> COMP_ERR_CAPACITY,
+        _ -> {
+            next_top = top - 1u64;
+            let machine_index: u64 = stack[top - 1u64];
+            match machine_index < machines.length {
+                false -> COMP_ERR_INVALID_SPAN,
+                true -> {
+                    let node: MachineCallNode = machines[machine_index];
+                    let direct: u8 = collect_service_entries(
+                        sync_service_ids,
+                        node.sync_entries_start,
+                        node.sync_entries_len,
+                        services,
+                        schemas,
+                        receivers,
+                        entries,
+                        entry_count
+                    );
+                    let callbacks: u8 = match direct == COMP_OK {
                         true ->
-                            derive_inventory_dfs_loop(
-                                machines,
-                                m_start,
-                                m_len,
-                                callee_ids,
-                                boundary_call_ids,
+                            collect_service_entries(
                                 sync_service_ids,
-                                boundaries,
-                                bdecl_start,
-                                bdecl_length,
+                                node.callback_entries_start,
+                                node.callback_entries_len,
                                 services,
-                                svc_start,
-                                svc_length,
                                 schemas,
-                                sch_start,
-                                sch_length,
                                 receivers,
-                                visited,
-                                stack,
-                                stack_stride,
-                                stack_top,
-                                output_slots,
-                                output_slot_count,
-                                output_entries,
-                                output_entry_count,
-                                rem_unvisited,
-                                next_top
+                                entries,
+                                entry_count
                             ),
-                        false -> {
-                            visited[local_index] = 1u8;
-                            let machine_entry: MachineCallNode = machines[m_start + local_index];
-                            let m_se_s: u64 = machine_entry.sync_entries_start;
-                            let m_se_l: u64 = machine_entry.sync_entries_len;
-                            let m_cb_s: u64 = machine_entry.callback_entries_start;
-                            let m_cb_l: u64 = machine_entry.callback_entries_len;
-                            let m_bd_s: u64 = machine_entry.boundaries_start;
-                            let m_bd_l: u64 = machine_entry.boundaries_len;
-                            let m_cl_s: u64 = machine_entry.callees_start;
-                            let m_cl_l: u64 = machine_entry.callees_len;
-                            match m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length || m_cl_s > callee_ids.length {
-                                true -> COMP_ERR_CAPACITY,
-                                false -> {
-                                    match m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s || m_bd_l > boundary_call_ids.length - m_bd_s
-                                            || m_cl_l > callee_ids.length - m_cl_s {
-                                        true -> COMP_ERR_CAPACITY,
-                                        false -> {
-                                            let st1: u8 = collect_service_entries_loop(
-                                                sync_service_ids,
-                                                m_se_s,
-                                                m_se_l,
-                                                0u64,
-                                                services,
-                                                svc_start,
-                                                svc_length,
-                                                schemas,
-                                                sch_start,
-                                                sch_length,
-                                                receivers,
-                                                output_entries,
-                                                output_entry_count
-                                            );
-                                            match st1 != COMP_OK {
-                                                true -> st1,
-                                                false -> {
-                                                    let st2: u8 = collect_service_entries_loop(
-                                                        sync_service_ids,
-                                                        m_cb_s,
-                                                        m_cb_l,
-                                                        0u64,
-                                                        services,
-                                                        svc_start,
-                                                        svc_length,
-                                                        schemas,
-                                                        sch_start,
-                                                        sch_length,
-                                                        receivers,
-                                                        output_entries,
-                                                        output_entry_count
-                                                    );
-                                                    match st2 != COMP_OK {
-                                                        true -> st2,
-                                                        false -> {
-                                                            let st3: u8 = collect_machine_boundaries_loop(
-                                                                boundary_call_ids,
-                                                                m_bd_s,
-                                                                m_bd_l,
-                                                                0u64,
-                                                                boundaries,
-                                                                bdecl_start,
-                                                                bdecl_length,
-                                                                sync_service_ids,
-                                                                services,
-                                                                svc_start,
-                                                                svc_length,
-                                                                schemas,
-                                                                sch_start,
-                                                                sch_length,
-                                                                receivers,
-                                                                output_slots,
-                                                                output_slot_count,
-                                                                output_entries,
-                                                                output_entry_count
-                                                            );
-                                                            match st3 != COMP_OK {
-                                                                true -> st3,
-                                                                false -> {
-                                                                    let push_ok: bool8 = push_callees_loop(
-                                                                        callee_ids,
-                                                                        m_cl_s,
-                                                                        m_cl_l,
-                                                                        0u64,
-                                                                        machines,
-                                                                        m_start,
-                                                                        m_len,
-                                                                        stack,
-                                                                        stack_top
-                                                                    );
-                                                                    let pushed_top: u64 = $stack_top;
-                                                                    match !push_ok {
-                                                                        true -> COMP_ERR_CAPACITY,
-                                                                        false -> {
-                                                                            match rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + current_top) {
-                                                                                true ->
-                                                                                    derive_inventory_dfs_loop(
-                                                                                        machines,
-                                                                                        m_start,
-                                                                                        m_len,
-                                                                                        callee_ids,
-                                                                                        boundary_call_ids,
-                                                                                        sync_service_ids,
-                                                                                        boundaries,
-                                                                                        bdecl_start,
-                                                                                        bdecl_length,
-                                                                                        services,
-                                                                                        svc_start,
-                                                                                        svc_length,
-                                                                                        schemas,
-                                                                                        sch_start,
-                                                                                        sch_length,
-                                                                                        receivers,
-                                                                                        visited,
-                                                                                        stack,
-                                                                                        stack_stride,
-                                                                                        stack_top,
-                                                                                        output_slots,
-                                                                                        output_slot_count,
-                                                                                        output_entries,
-                                                                                        output_entry_count,
-                                                                                        rem_unvisited - 1u64,
-                                                                                        pushed_top
-                                                                                    ),
-                                                                                false -> COMP_ERR_CAPACITY
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> direct
+                    };
+                    let calls: u8 = match callbacks == COMP_OK {
+                        true ->
+                            collect_machine_boundaries(
+                                boundary_call_ids,
+                                node.boundaries_start,
+                                node.boundaries_len,
+                                boundaries,
+                                sync_service_ids,
+                                services,
+                                schemas,
+                                receivers,
+                                slots,
+                                slot_count,
+                                entries,
+                                entry_count
+                            ),
+                        false -> callbacks
+                    };
+                    let first: u64 = node.callees_start;
+                    let length: u64 = node.callees_len;
+                    match {
+                        calls != COMP_OK -> calls,
+                        first > callee_ids.length || length > callee_ids.length - first -> COMP_ERR_CAPACITY,
+                        _ -> push_callees(@callee_ids[first..first + length], 0u64, machines, visited, stack, @mutable next_top)
                     }
                 }
             }
         }
     };
-    outcome
+    transition status == COMP_OK && next_top != 0u64 && remaining > 0u64 {
+        true ->
+            derive_inventory_dfs_loop(
+                machines,
+                callee_ids,
+                boundary_call_ids,
+                sync_service_ids,
+                boundaries,
+                services,
+                schemas,
+                receivers,
+                visited,
+                stack,
+                slots,
+                slot_count,
+                entries,
+                entry_count,
+                remaining - 1u64,
+                next_top
+            ),
+        false -> status
+    }
 }
 
 public const INVENTORY_DFS_MAX_NODES: u64 = 1048576u64;
 public const INVENTORY_DFS_MAX_STACK: u64 = 1048576u64;
 
-// Unbounded caller-slice provider realization inventory derivation without `InventoryScratch` 128-machine / 64-slot caps.
+// Inventory the concrete calls and callbacks of this provider's checked root.
 public machine derive_provider_realization_inventory_slices(
     candidate_machine_id: u64,
     machines: @[MachineCallNode],
@@ -1388,63 +924,55 @@ public machine derive_provider_realization_inventory_slices(
 ) -> u8 {
     $out_slot_count = 0u64;
     $out_entry_count = 0u64;
-    let outcome: u8 = match svc_start > services.length || svc_len > services.length - svc_start || sch_start > schemas.length || sch_len > schemas.length - sch_start {
-        true -> COMP_ERR_INVALID_SPAN,
-        false -> {
-            match m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
-                    || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK {
-                true -> COMP_ERR_CAPACITY,
-                false -> {
-                    let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
-                    match root_local >= m_len {
-                        true -> COMP_OK,
-                        false -> {
-                            init_zero_u8_loop(visited_scratch, m_len, 0u64);
-                            stack_scratch[0u64] = root_local;
-                            mutable stack_top: u64 = 1u64;
-                            let dfs_st: u8 = derive_inventory_dfs_loop(
-                                machines,
-                                m_start,
-                                m_len,
-                                callee_ids,
-                                boundary_call_ids,
-                                sync_service_ids,
-                                boundaries,
-                                bdecl_start,
-                                bdecl_len,
-                                services,
-                                svc_start,
-                                svc_len,
-                                schemas,
-                                sch_start,
-                                sch_len,
-                                receivers,
-                                visited_scratch,
-                                stack_scratch,
-                                stack_scratch.length + 1u64,
-                                @mutable stack_top,
-                                out_slots,
-                                out_slot_count,
-                                out_entries,
-                                out_entry_count,
-                                m_len,
-                                1u64
-                            );
-                            match dfs_st != COMP_OK {
-                                true -> {
-                                    $out_slot_count = 0u64;
-                                    $out_entry_count = 0u64;
-                                    dfs_st
-                                },
-                                false -> {
-                                    sort_and_dedup_u64(out_slots, out_slot_count);
-                                    sort_and_dedup_entries(out_entries, out_entry_count);
-                                    dfs_st
-                                }
-                            }
-                        }
-                    }
+    let status: u8 = match {
+        svc_start > services.length || svc_len > services.length - svc_start || sch_start > schemas.length || sch_len > schemas.length - sch_start ->
+            COMP_ERR_INVALID_SPAN,
+        m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK ->
+            COMP_ERR_CAPACITY,
+        _ -> {
+            let module_machines: @[MachineCallNode] = @machines[m_start..m_start + m_len];
+            let root: u64 = find_machine_node(module_machines, candidate_machine_id, 0u64, m_len);
+            match {
+                root >= m_len -> COMP_ERR_INVALID_SPAN,
+                _ -> {
+                    |slice|::fill_bytes(@mutable visited_scratch[..m_len], 0u8);
+                    visited_scratch[root] = 1u8;
+                    stack_scratch[0u64] = root;
+                    derive_inventory_dfs_loop(
+                        module_machines,
+                        callee_ids,
+                        boundary_call_ids,
+                        sync_service_ids,
+                        @boundaries[bdecl_start..bdecl_start + bdecl_len],
+                        @services[svc_start..svc_start + svc_len],
+                        @schemas[sch_start..sch_start + sch_len],
+                        receivers,
+                        visited_scratch,
+                        stack_scratch,
+                        out_slots,
+                        out_slot_count,
+                        out_entries,
+                        out_entry_count,
+                        m_len,
+                        1u64
+                    )
                 }
+            }
+        }
+    };
+    let used: u64 = $out_slot_count;
+    let outcome: u8 = match status == COMP_OK && used <= out_slots.length && $out_entry_count <= out_entries.length {
+        true -> {
+            $out_slot_count = |slice_ordering|::sort_and_dedup_u64_prefix(out_slots, used);
+            sort_and_dedup_entries(out_entries, out_entry_count);
+            COMP_OK
+        },
+        false -> {
+            $out_slot_count = 0u64;
+            $out_entry_count = 0u64;
+            match status == COMP_OK {
+                true -> COMP_ERR_CAPACITY,
+                false -> status
             }
         }
     };
@@ -1472,28 +1000,6 @@ machine find_independent_by_digest_loop(
             }
         },
         false -> independent.length
-    };
-    outcome
-}
-
-machine u64_in_slice_loop(
-    array: @[u64],
-    start: u64,
-    byte_length: u64,
-    value: u64,
-    index: u64
-) -> bool8
-    requires start <= array.length && byte_length <= array.length - start && index <= byte_length
-    terminates by byte_length - index
-{
-    let outcome: bool8 = match index < byte_length {
-        true -> {
-            match array[start + index] == value {
-                true -> true,
-                false -> u64_in_slice_loop(array, start, byte_length, value, index + 1u64)
-            }
-        },
-        false -> false
     };
     outcome
 }
@@ -1675,7 +1181,7 @@ machine check_slot_in_outgoing(
         false -> {
             match output_start > outgoing.length || output_length > outgoing.length - output_start {
                 true -> false,
-                false -> u64_in_slice_loop(outgoing, output_start, output_length, slot_req, 0u64)
+                false -> |slice_ordering|::contains_u64_linear(@outgoing[output_start..output_start + output_length], slot_req)
             }
         }
     };
@@ -3102,7 +2608,7 @@ public machine validate_provider_composition_slices(
     let outcome: CompositionResult = match rows.length > fused_row_has_proj_scratch.length {
         true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, rows.length),
         false -> {
-            init_zero_u8_loop(fused_row_has_proj_scratch, rows.length, 0u64);
+            |slice|::fill_bytes(@mutable fused_row_has_proj_scratch[..rows.length], 0u8);
             mutable fused_position_count: u64 = 0u64;
             mutable req_slot_count: u64 = 0u64;
             let index_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
@@ -3444,44 +2950,23 @@ machine append_unique_digest_buffered(
     count: @mutable u64,
     item: |synchronous_invocations|::Digest32
 ) -> u8 {
-    let total_count: u64 = $count;
-    let outcome: u8 = match total_count > array.length {
-        true -> COMP_ERR_CAPACITY,
-        false -> {
-            match total_count < array.length {
-                true -> {
-                    match total_count > 0u64 && |synchronous_invocations|::digest_eq(array[total_count - 1u64], item) {
-                        true -> COMP_OK,
-                        false -> {
-                            array[total_count] = item;
-                            $count = total_count + 1u64;
-                            COMP_OK
-                        }
-                    }
-                },
-                false -> {
-                    sort_and_dedup_digests(array, count);
-                    let new_n: u64 = $count;
-                    match new_n > array.length {
-                        true -> COMP_ERR_CAPACITY,
-                        false -> {
-                            match binary_search_digest_loop(@array[..], 0u64, new_n, item) {
-                                true -> COMP_OK,
-                                false -> {
-                                    match new_n >= array.length {
-                                        true -> COMP_ERR_CAPACITY,
-                                        false -> {
-                                            array[new_n] = item;
-                                            $count = new_n + 1u64;
-                                            COMP_OK
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let full: bool8 = $count == array.length;
+    match full {
+        true -> {
+            sort_and_dedup_digests(array, count);
+        },
+        false -> {}
+    };
+    let used: u64 = $count;
+    let outcome: u8 = match {
+        used > array.length -> COMP_ERR_CAPACITY,
+        full && binary_search_digest_loop(@array[..], 0u64, used, item) -> COMP_OK,
+        used == array.length -> COMP_ERR_CAPACITY,
+        used > 0u64 && |synchronous_invocations|::digest_eq(array[used - 1u64], item) -> COMP_OK,
+        _ -> {
+            array[used] = item;
+            $count = used + 1u64;
+            COMP_OK
         }
     };
     outcome

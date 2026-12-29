@@ -1,8 +1,7 @@
 // Retained native Build bindings digest, uniqueness, contract admission, and
 // structural result erasure checks.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.rs`
-// and `result_erasure.rs` 1:1.
 
+use {compiler_foundation}/numerics/slice_ordering.omg;
 use {backend_target}/target_profile.omg as native_target;
 use {target_vocabulary}/calling/boundary.omg;
 use {wire}/hashes/digest_encoder.omg;
@@ -239,115 +238,6 @@ machine copy_boundaries(
     };
 }
 
-machine sort_u64_heapsort(
-    xs: @mutable [u64],
-    count: u64
-)
-    requires count <= xs.length
-{
-    match count <= 1u64 {
-        true -> {},
-        false -> {
-            build_heap(xs, count, count / 2u64);
-            extract_heap(xs, count);
-        }
-    };
-
-    machine sift_down(
-        array: @mutable [u64],
-        root_index: u64,
-        heap_size: u64
-    )
-        requires root_index < heap_size && heap_size <= array.length
-        terminates by heap_size - root_index
-    {
-        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        match root_index < remaining_after_root {
-            true -> {
-                let tail_count: u64 = remaining_after_root - root_index;
-                let left_child: u64 = heap_size - tail_count;
-                let largest_child: u64 = match tail_count > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_size - (tail_count - 1u64);
-                        match array[left_child] < array[right_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                match heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
-                    true -> {
-                        let saved_root: u64 = array[root_index];
-                        array[root_index] = array[largest_child];
-                        array[largest_child] = saved_root;
-                        sift_down(array, largest_child, heap_size)
-                    },
-                    false -> {}
-                }
-            },
-            false -> {}
-        };
-    }
-
-    machine build_heap(
-        array: @mutable [u64],
-        heap_size: u64,
-        remaining: u64
-    )
-        requires heap_size <= array.length && remaining <= heap_size
-        terminates by remaining
-    {
-        match remaining > 0u64 {
-            true -> {
-                let root_index: u64 = remaining - 1u64;
-                sift_down(array, root_index, heap_size);
-                build_heap(array, heap_size, root_index)
-            },
-            false -> {}
-        };
-    }
-
-    machine extract_heap(
-        array: @mutable [u64],
-        heap_size: u64
-    )
-        requires heap_size <= array.length
-        terminates by heap_size
-    {
-        match heap_size > 1u64 {
-            true -> {
-                let last_index: u64 = heap_size - 1u64;
-                let saved_root: u64 = array[0u64];
-                array[0u64] = array[last_index];
-                array[last_index] = saved_root;
-                sift_down(array, 0u64, last_index);
-                extract_heap(array, last_index)
-            },
-            false -> {}
-        };
-    }
-}
-
-machine u64_sorted_has_dup(
-    xs: @[u64],
-    index: u64,
-    count: u64
-) -> bool8
-    requires index >= 1u64 && index <= count && count <= xs.length
-    terminates by count - index
-{
-    let outcome: bool8 = match index < count {
-        true ->
-            match xs[index - 1u64] == xs[index] {
-                true -> true,
-                false -> u64_sorted_has_dup(xs, index + 1u64, count)
-            },
-        false -> false
-    };
-    outcome
-}
-
 // Inspect the same rows that contribute to the native Build binding digest.
 public machine check_unique_boundaries(
     rows: @[RetainedNativeBinding],
@@ -365,8 +255,8 @@ public machine check_unique_boundaries(
         count > scratch.length -> BOUNDARY_UNIQUE_CAPACITY,
         _ -> {
             copy_boundaries(rows, scratch, 0, count);
-            sort_u64_heapsort(scratch, count);
-            match u64_sorted_has_dup(@scratch[..], 1, count) {
+            |slice_ordering|::heapsort_u64_prefix_if_unsorted(scratch, count);
+            match |slice_ordering|::u64_prefix_has_adjacent_duplicate(@scratch[..], count) {
                 true -> BOUNDARY_UNIQUE_DUPLICATE,
                 false -> BOUNDARY_UNIQUE_OK
             }

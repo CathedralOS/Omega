@@ -1039,6 +1039,58 @@ public machine test_folded_constants_schemas_and_admission(
     ).status == |target_providers|::TP_ERR_NO_TARGET);
 }
 
+// One pending slot suffices for a call chain, even with repeats and back edges.
+machine check_inventory_stack(
+    machines: @[|composition|::MachineCallNode],
+    callees: @[u64],
+    expected: u8
+)
+    crashes? Trap
+{
+    let boundaries: [|composition|::BoundaryDeclSpec; 1] = [|test_support|::make_boundary_decl(1u64, 777u64, 0u64, 0u64)];
+    let boundary_calls: [u64; 1] = [1u64];
+    let no_services: [|composition|::ServiceDeclSpec; 0] = [];
+    let no_schemas: [|composition|::ServiceSchemaEntry; 0] = [];
+    let no_receivers: [|synchronous_invocations|::ReceiverApplicationSpec; 0] = [];
+    let no_calls: [u64; 0] = [];
+    mutable visited: [u8; 3];
+    mutable stack: [u64; 1];
+    mutable slots: [u64; 1];
+    mutable entries: [|synchronous_invocations|::SynchronousEntryIdentity; 1];
+    mutable slot_count: u64 = 99u64;
+    mutable entry_count: u64 = 99u64;
+    let status: u8 = |composition|::derive_provider_realization_inventory_slices(
+        10u64,
+        machines,
+        0u64,
+        machines.length,
+        callees,
+        @boundary_calls[..],
+        @no_calls[..],
+        @boundaries[..],
+        0u64,
+        1u64,
+        @no_services[..],
+        0u64,
+        0u64,
+        @no_schemas[..],
+        0u64,
+        0u64,
+        @no_receivers[..],
+        @mutable visited[..],
+        @mutable stack[..],
+        @mutable slots[..],
+        @mutable slot_count,
+        @mutable entries[..],
+        @mutable entry_count
+    );
+    require_true(status == expected && entry_count == 0u64);
+    match status == |composition|::COMP_OK {
+        true -> require_true(slot_count == 1u64 && slots[0u64] == 777u64),
+        false -> require_true(slot_count == 0u64)
+    };
+}
+
 public machine test_target_providers_fail_closed_guards(
     bufs: @mutable TargetProvidersTestBufs
 )
@@ -1157,27 +1209,33 @@ public machine test_target_providers_fail_closed_guards(
         @mutable inv_entry_count
     ) == |composition|::COMP_ERR_CAPACITY);
 
-    // 6. derive_provider_realization_inventory fails closed when callee push overflows the 128-entry DFS stack.
-    let overflow_machines: [|composition|::MachineCallNode; 2] = [
+    // 6. Repeated calls to the same helper and its back edge use one pending slot.
+    let recursive: [|composition|::MachineCallNode; 2] = [
         |test_support|::make_machine_node(10u64, 0u64, 129u64, 0u64, 0u64, 0u64, 0u64),
-        |test_support|::make_machine_node(11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+        |test_support|::make_machine_node(11u64, 129u64, 1u64, 0u64, 1u64, 0u64, 0u64)
     ];
-    mutable many_callees: [u64; 129];
+    mutable many_callees: [u64; 130];
     |test_support|::fill_u64_value(@mutable many_callees[..], 0u64, 11u64);
-    require_true(|test_support|::run_derive_provider_realization_inventory(
-        10u64,
-        @overflow_machines[..],
-        @many_callees[..],
-        @empty_u64[..],
-        @empty_u64[..],
-        @empty_boundaries[..],
-        @empty_services[..],
-        0u64,
-        @valid_receivers[..],
-        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
-        @mutable inv_slot_count,
-        @mutable inv_entry_count
-    ) == |composition|::COMP_ERR_CAPACITY && inv_slot_count == 0u64 && inv_entry_count == 0u64);
+    many_callees[129u64] = 10u64;
+    check_inventory_stack(@recursive[..], @many_callees[..], |composition|::COMP_OK);
+    many_callees[64u64] = 10u64;
+    check_inventory_stack(@recursive[..], @many_callees[..], |composition|::COMP_OK);
+
+    // Distinct pending helpers need separate slots. Missing and ambiguous
+    // concrete bodies must never publish the root's partial boundary list.
+    let root: |composition|::MachineCallNode = |test_support|::make_machine_node(10u64, 0u64, 2u64, 0u64, 1u64, 0u64, 0u64);
+    let helper: |composition|::MachineCallNode = |test_support|::make_machine_node(11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let branches: [|composition|::MachineCallNode; 3] = [
+        root,
+        helper,
+        |test_support|::make_machine_node(12u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+    ];
+    let branch_calls: [u64; 2] = [11u64, 12u64];
+    check_inventory_stack(@branches[..], @branch_calls[..], |composition|::COMP_ERR_CAPACITY);
+    check_inventory_stack(@branches[..2u64], @branch_calls[..], |composition|::COMP_ERR_INVALID_SPAN);
+    check_inventory_stack(@branches[1u64..], @branch_calls[..], |composition|::COMP_ERR_INVALID_SPAN);
+    let ambiguous: [|composition|::MachineCallNode; 3] = [root, helper, helper];
+    check_inventory_stack(@ambiguous[..], @many_callees[..2u64], |composition|::COMP_ERR_INVALID_SPAN);
 
     // 7. derive_provider_realization_inventory resets slot/entry counts to 0 when a later machine fails.
     let partial_boundaries: [|composition|::BoundaryDeclSpec; 1] = [|test_support|::make_boundary_decl(1u64, 777u64, 0u64, 0u64)];
