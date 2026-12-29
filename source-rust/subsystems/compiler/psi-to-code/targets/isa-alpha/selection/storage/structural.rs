@@ -29,6 +29,151 @@ fn push_scratch_offset(code: &mut Vec<Instruction>, offset: u32) {
     ]);
 }
 
+fn u8_closed_scalar() -> ClosedScalarType {
+    ClosedScalarType::try_from(semantic_vocabulary::ScalarType::Integer(
+        IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+    ))
+    .expect("u8 is a closed scalar")
+}
+
+enum IndexedContainer {
+    Element {
+        element: StructuralTypeId,
+        stride: u32,
+        element_byte_size: u32,
+        extent: Option<u64>,
+        is_view: bool,
+        inline_data_offset: u32,
+    },
+    Byte {
+        extent: Option<u64>,
+        is_view: bool,
+        inline_data_offset: u32,
+    },
+}
+
+fn resolve_byte_sequence_container(carrier: ByteSequenceCarrier) -> IndexedContainer {
+    match carrier {
+        ByteSequenceCarrier::BoundedOwned { capacity } => IndexedContainer::Byte {
+            extent: Some(capacity),
+            is_view: false,
+            inline_data_offset: WORD_BYTES as u32,
+        },
+        ByteSequenceCarrier::BoundedView { capacity, .. } => IndexedContainer::Byte {
+            extent: Some(capacity),
+            is_view: true,
+            inline_data_offset: 0,
+        },
+        ByteSequenceCarrier::BorrowedView { .. } => IndexedContainer::Byte {
+            extent: None,
+            is_view: true,
+            inline_data_offset: 0,
+        },
+    }
+}
+
+fn resolve_indexed_container(
+    resolver: &StructuralLayoutResolver<'_>,
+    native_geometry: Option<&NativeGeometry<'_>>,
+    current_type: Option<StructuralTypeId>,
+    leaf_byte_carrier: Option<ByteSequenceCarrier>,
+    segment_name: &str,
+    require_fixed_extent: bool,
+) -> Result<IndexedContainer, String> {
+    let Some(ty) = current_type else {
+        return match leaf_byte_carrier {
+            Some(carrier) => Ok(resolve_byte_sequence_container(carrier)),
+            None => Err("Alpha path continues past a scalar leaf".into()),
+        };
+    };
+    let decl = resolver
+        .declaration(ty)
+        .map_err(|error| format!("unknown Alpha array type {ty:?}: {error:?}"))?;
+    let (element, extent, is_view, inline_data_offset) = match decl.shape {
+        StructuralTypeShape::FixedArray { element, length } => {
+            let extent = if require_fixed_extent {
+                Some(
+                    length
+                        .literal()
+                        .ok_or("unclosed Alpha fixed array extent in path")?,
+                )
+            } else {
+                length.literal()
+            };
+            (element, extent, false, 0)
+        }
+        StructuralTypeShape::ElementView { element, access } => {
+            if access.is_none()
+                && let Some(geometry) = native_geometry
+                && let Ok(layout) = geometry.owned_sequence(ty)
+            {
+                (
+                    element,
+                    Some(layout.capacity),
+                    false,
+                    layout.elements_offset,
+                )
+            } else {
+                (element, None, true, 0)
+            }
+        }
+        StructuralTypeShape::ByteSequence(carrier) => {
+            return Ok(resolve_byte_sequence_container(carrier));
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {
+            return Err(format!("Alpha {segment_name} on non-array type {ty:?}"));
+        }
+    };
+    let elem_shape = resolver
+        .shape(element)
+        .map_err(|error| format!("invalid Alpha array element shape: {error:?}"))?;
+    let stride = calling_conventions::terminal_layout::checked_align_up_u32(
+        elem_shape.byte_size,
+        u32::from(elem_shape.alignment),
+    )
+    .ok_or("Alpha array stride overflow")?;
+    Ok(IndexedContainer::Element {
+        element,
+        stride,
+        element_byte_size: elem_shape.byte_size,
+        extent,
+        is_view,
+        inline_data_offset,
+    })
+}
+
+fn resolved_type_byte_size(
+    resolver: &StructuralLayoutResolver<'_>,
+    ty: StructuralTypeId,
+    label: &str,
+) -> Result<u32, String> {
+    if let Ok(shape) = resolver.shape(ty) {
+        return Ok(shape.byte_size);
+    }
+    if resolver.declaration(ty).ok().is_some_and(|decl| {
+        matches!(
+            decl.shape,
+            StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+        )
+    }) {
+        return Ok(16);
+    }
+    resolver
+        .shape(ty)
+        .map(|shape| shape.byte_size)
+        .map_err(|error| format!("invalid Alpha {label} shape for {ty:?}: {error:?}"))
+}
+
 impl Selector<'_> {
     pub(super) fn raw_local_slot_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
@@ -96,20 +241,7 @@ impl Selector<'_> {
                 };
                 Some(carrier)
             });
-        let mut leaf_byte_size = if resolver.declaration(root_type).ok().is_some_and(|decl| {
-            matches!(
-                decl.shape,
-                StructuralTypeShape::ElementView { .. }
-                    | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-            )
-        }) {
-            16
-        } else {
-            resolver
-                .shape(root_type)
-                .map_err(|error| format!("invalid Alpha root shape for {root_type:?}: {error:?}"))?
-                .byte_size
-        };
+        let mut leaf_byte_size = resolved_type_byte_size(resolver, root_type, "root")?;
         // Accumulate consecutive static offsets in `pending_static` and flush
         // them as one add before any dynamic index, pointer dereference, or
         // path end.
@@ -120,9 +252,15 @@ impl Selector<'_> {
         let mut runtime_cursor = 0usize;
 
         for segment in path {
-            let ty = current_type.ok_or("Alpha path continues past a scalar leaf")?;
             match segment {
                 StructuralPathSegment::Case(case_id) => {
+                    let ty = current_type.ok_or_else(|| {
+                        if leaf_byte_carrier.is_some() {
+                            "Alpha Case segment on byte sequence".to_owned()
+                        } else {
+                            "Alpha path continues past a scalar leaf".to_owned()
+                        }
+                    })?;
                     let decl = resolver
                         .declaration(ty)
                         .map_err(|error| format!("unknown Alpha sum type {ty:?}: {error:?}"))?;
@@ -134,6 +272,13 @@ impl Selector<'_> {
                     }
                 }
                 StructuralPathSegment::Field(identity) => {
+                    let ty = current_type.ok_or_else(|| {
+                        if leaf_byte_carrier.is_some() {
+                            "Alpha Field segment on byte sequence".to_owned()
+                        } else {
+                            "Alpha path continues past a scalar leaf".to_owned()
+                        }
+                    })?;
                     let resolved =
                         resolve_container_field(resolver, ty, active_case.take(), |field| {
                             field.identity == *identity
@@ -153,42 +298,33 @@ impl Selector<'_> {
                     if active_case.is_some() {
                         return Err("Alpha Case segment followed by FixedIndex".into());
                     }
-                    let decl = resolver
-                        .declaration(ty)
-                        .map_err(|error| format!("unknown Alpha array type {ty:?}: {error:?}"))?;
-                    let (element, is_view) = match decl.shape {
-                        StructuralTypeShape::FixedArray { element, length } => {
-                            let extent = length
-                                .literal()
-                                .ok_or("unclosed Alpha fixed array extent in path")?;
-                            if *ordinal >= extent {
-                                return Err("Alpha FixedIndex out of bounds".into());
-                            }
-                            (element, false)
-                        }
-                        StructuralTypeShape::ElementView { element, .. } => (element, true),
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::PrimitiveScalar(_)
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::AtomicCell(_)
-                        | StructuralTypeShape::TypeParameter => {
-                            return Err(format!("Alpha FixedIndex on non-array type {ty:?}"));
-                        }
+                    let container = resolve_indexed_container(
+                        resolver,
+                        self.native_geometry.as_ref(),
+                        current_type,
+                        leaf_byte_carrier,
+                        "FixedIndex",
+                        true,
+                    )?;
+                    let (stride, extent, is_view, inline_data_offset) = match container {
+                        IndexedContainer::Element {
+                            stride,
+                            extent,
+                            is_view,
+                            inline_data_offset,
+                            ..
+                        } => (stride, extent, is_view, inline_data_offset),
+                        IndexedContainer::Byte {
+                            extent,
+                            is_view,
+                            inline_data_offset,
+                        } => (1, extent, is_view, inline_data_offset),
                     };
-                    let elem_shape = resolver
-                        .shape(element)
-                        .map_err(|error| format!("invalid Alpha array element shape: {error:?}"))?;
-                    let stride = calling_conventions::terminal_layout::checked_align_up_u32(
-                        elem_shape.byte_size,
-                        u32::from(elem_shape.alignment),
-                    )
-                    .ok_or("Alpha array stride overflow")?;
+                    if let Some(limit) = extent
+                        && *ordinal >= limit
+                    {
+                        return Err("Alpha FixedIndex out of bounds".into());
+                    }
                     let delta = u32::try_from(*ordinal)
                         .ok()
                         .and_then(|index| index.checked_mul(stride))
@@ -201,27 +337,50 @@ impl Selector<'_> {
                         has_dynamic = true;
                         pending_static = delta;
                     } else {
-                        pending_static = pending_static
+                        let step_offset = inline_data_offset
                             .checked_add(delta)
+                            .ok_or("Alpha FixedIndex byte offset overflow")?;
+                        pending_static = pending_static
+                            .checked_add(step_offset)
                             .ok_or("Alpha projected path static offset overflow")?;
                         total_static = total_static
-                            .checked_add(delta)
+                            .checked_add(step_offset)
                             .ok_or("Alpha projected path total offset overflow")?;
                     }
-                    current_type = Some(element);
-                    leaf_scalar = resolver.declaration(element).ok().and_then(|elem_decl| {
-                        let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
-                            return None;
-                        };
-                        ClosedScalarType::try_from(scalar).ok()
-                    });
-                    leaf_byte_carrier = resolver.declaration(element).ok().and_then(|elem_decl| {
-                        let StructuralTypeShape::ByteSequence(carrier) = elem_decl.shape else {
-                            return None;
-                        };
-                        Some(carrier)
-                    });
-                    leaf_byte_size = elem_shape.byte_size;
+                    match container {
+                        IndexedContainer::Element {
+                            element,
+                            element_byte_size,
+                            ..
+                        } => {
+                            current_type = Some(element);
+                            leaf_scalar =
+                                resolver.declaration(element).ok().and_then(|elem_decl| {
+                                    let StructuralTypeShape::PrimitiveScalar(scalar) =
+                                        elem_decl.shape
+                                    else {
+                                        return None;
+                                    };
+                                    ClosedScalarType::try_from(scalar).ok()
+                                });
+                            leaf_byte_carrier =
+                                resolver.declaration(element).ok().and_then(|elem_decl| {
+                                    let StructuralTypeShape::ByteSequence(carrier) =
+                                        elem_decl.shape
+                                    else {
+                                        return None;
+                                    };
+                                    Some(carrier)
+                                });
+                            leaf_byte_size = element_byte_size;
+                        }
+                        IndexedContainer::Byte { .. } => {
+                            current_type = None;
+                            leaf_scalar = Some(u8_closed_scalar());
+                            leaf_byte_carrier = None;
+                            leaf_byte_size = 1;
+                        }
+                    }
                 }
                 StructuralPathSegment::RuntimeIndex { index, .. } => {
                     if active_case.is_some() {
@@ -234,43 +393,44 @@ impl Selector<'_> {
                     if runtime.operand.value != *index {
                         return Err("Alpha RuntimeIndex operand mismatch".into());
                     }
-                    let decl = resolver
-                        .declaration(ty)
-                        .map_err(|error| format!("unknown Alpha array type {ty:?}: {error:?}"))?;
-                    let (element, is_view) = match decl.shape {
-                        StructuralTypeShape::FixedArray { element, .. } => (element, false),
-                        StructuralTypeShape::ElementView { element, .. } => (element, true),
-                        StructuralTypeShape::Opaque
-                        | StructuralTypeShape::BorrowingOpaque { .. }
-                        | StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::PrimitiveScalar(_)
-                        | StructuralTypeShape::ByteSequence(_)
-                        | StructuralTypeShape::Record { .. }
-                        | StructuralTypeShape::Sum { .. }
-                        | StructuralTypeShape::Mixed { .. }
-                        | StructuralTypeShape::TargetSum { .. }
-                        | StructuralTypeShape::AtomicCell(_)
-                        | StructuralTypeShape::TypeParameter => {
-                            return Err(format!("Alpha RuntimeIndex on non-array type {ty:?}"));
-                        }
+                    let container = resolve_indexed_container(
+                        resolver,
+                        self.native_geometry.as_ref(),
+                        current_type,
+                        leaf_byte_carrier,
+                        "RuntimeIndex",
+                        false,
+                    )?;
+                    let (stride, is_view, inline_data_offset) = match container {
+                        IndexedContainer::Element {
+                            stride,
+                            is_view,
+                            inline_data_offset,
+                            ..
+                        } => (stride, is_view, inline_data_offset),
+                        IndexedContainer::Byte {
+                            is_view,
+                            inline_data_offset,
+                            ..
+                        } => (1, is_view, inline_data_offset),
                     };
-                    let elem_shape = resolver
-                        .shape(element)
-                        .map_err(|error| format!("invalid Alpha array element shape: {error:?}"))?;
-                    let stride = calling_conventions::terminal_layout::checked_align_up_u32(
-                        elem_shape.byte_size,
-                        u32::from(elem_shape.alignment),
-                    )
-                    .ok_or("Alpha array stride overflow")?;
                     if runtime.stride != stride {
                         return Err("Alpha RuntimeIndex stride mismatch".into());
                     }
-                    if pending_static != 0 {
-                        push_scratch_offset(&mut self.code, pending_static);
-                        pending_static = 0;
-                    }
                     if is_view {
+                        if pending_static != 0 {
+                            push_scratch_offset(&mut self.code, pending_static);
+                            pending_static = 0;
+                        }
                         self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                    } else {
+                        pending_static = pending_static
+                            .checked_add(inline_data_offset)
+                            .ok_or("Alpha projected path static offset overflow")?;
+                        if pending_static != 0 {
+                            push_scratch_offset(&mut self.code, pending_static);
+                            pending_static = 0;
+                        }
                     }
                     self.code
                         .push(Instruction::Mov(RIGHT_SCRATCH, Value(*index)));
@@ -282,25 +442,52 @@ impl Selector<'_> {
                     }
                     self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
                     has_dynamic = true;
-                    current_type = Some(element);
-                    leaf_scalar = resolver.declaration(element).ok().and_then(|elem_decl| {
-                        let StructuralTypeShape::PrimitiveScalar(scalar) = elem_decl.shape else {
-                            return None;
-                        };
-                        ClosedScalarType::try_from(scalar).ok()
-                    });
-                    leaf_byte_carrier = resolver.declaration(element).ok().and_then(|elem_decl| {
-                        let StructuralTypeShape::ByteSequence(carrier) = elem_decl.shape else {
-                            return None;
-                        };
-                        Some(carrier)
-                    });
-                    leaf_byte_size = elem_shape.byte_size;
+                    match container {
+                        IndexedContainer::Element {
+                            element,
+                            element_byte_size,
+                            ..
+                        } => {
+                            current_type = Some(element);
+                            leaf_scalar =
+                                resolver.declaration(element).ok().and_then(|elem_decl| {
+                                    let StructuralTypeShape::PrimitiveScalar(scalar) =
+                                        elem_decl.shape
+                                    else {
+                                        return None;
+                                    };
+                                    ClosedScalarType::try_from(scalar).ok()
+                                });
+                            leaf_byte_carrier =
+                                resolver.declaration(element).ok().and_then(|elem_decl| {
+                                    let StructuralTypeShape::ByteSequence(carrier) =
+                                        elem_decl.shape
+                                    else {
+                                        return None;
+                                    };
+                                    Some(carrier)
+                                });
+                            leaf_byte_size = element_byte_size;
+                        }
+                        IndexedContainer::Byte { .. } => {
+                            current_type = None;
+                            leaf_scalar = Some(u8_closed_scalar());
+                            leaf_byte_carrier = None;
+                            leaf_byte_size = 1;
+                        }
+                    }
                 }
                 StructuralPathSegment::Referent => {
                     if active_case.is_some() {
                         return Err("Alpha Case segment followed by Referent".into());
                     }
+                    let ty = current_type.ok_or_else(|| {
+                        if leaf_byte_carrier.is_some() {
+                            "Alpha Referent on byte sequence".to_owned()
+                        } else {
+                            "Alpha path continues past a scalar leaf".to_owned()
+                        }
+                    })?;
                     let decl = resolver.declaration(ty).map_err(|error| {
                         format!("unknown Alpha reference type {ty:?}: {error:?}")
                     })?;
@@ -321,22 +508,7 @@ impl Selector<'_> {
                         };
                         Some(carrier)
                     });
-                    leaf_byte_size = if resolver.declaration(referent).ok().is_some_and(|decl| {
-                        matches!(
-                            decl.shape,
-                            StructuralTypeShape::ElementView { .. }
-                                | StructuralTypeShape::ByteSequence(
-                                    ByteSequenceCarrier::BorrowedView { .. }
-                                )
-                        )
-                    }) {
-                        16
-                    } else {
-                        resolver
-                            .shape(referent)
-                            .map_err(|error| format!("invalid Alpha referent shape: {error:?}"))?
-                            .byte_size
-                    };
+                    leaf_byte_size = resolved_type_byte_size(resolver, referent, "referent")?;
                 }
                 other @ StructuralPathSegment::AllElements
                 | other @ StructuralPathSegment::FixedRange { .. }

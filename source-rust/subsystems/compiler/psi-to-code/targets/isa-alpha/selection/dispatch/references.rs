@@ -142,11 +142,13 @@ impl Selector<'_> {
                         | StructuralTypeShape::ElementView { element, .. } => {
                             current_type = element;
                         }
-                        StructuralTypeShape::Opaque
+                        // Indexing a byte sequence yields a `u8` scalar byte,
+                        // never a scalar reference descriptor.
+                        StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Opaque
                         | StructuralTypeShape::BorrowingOpaque { .. }
                         | StructuralTypeShape::Reference { .. }
                         | StructuralTypeShape::PrimitiveScalar(_)
-                        | StructuralTypeShape::ByteSequence(_)
                         | StructuralTypeShape::Record { .. }
                         | StructuralTypeShape::Sum { .. }
                         | StructuralTypeShape::Mixed { .. }

@@ -8886,3 +8886,763 @@ fn wide_128_bit_scalar_references_execute_on_alpha_vm() {
         updated
     );
 }
+
+#[test]
+fn byte_sequence_fixed_and_runtime_index_execute_on_alpha_vm() {
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralPathSegment,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let u8_scalar = unsigned_scalar(8);
+    let u8_closed = closed_unsigned(8);
+    let u64_scalar = unsigned_scalar(64);
+    let (
+        u8_type,
+        ref_u8_shared,
+        shared_view_type,
+        mutable_view_type,
+        bounded_owned_type,
+        bounded_view_type,
+        holder_type,
+    ) = (
+        type_id(1),
+        type_id(2),
+        type_id(3),
+        type_id(4),
+        type_id(5),
+        type_id(6),
+        type_id(7),
+    );
+    let rows = vec![
+        primitive_scalar_type(u8_type, u8_scalar),
+        reference_type(ref_u8_shared, u8_type, StructuralAccess::SharedBorrow),
+        no_cleanup(structural_type(
+            shared_view_type,
+            3,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        )),
+        no_cleanup(structural_type(
+            mutable_view_type,
+            4,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        )),
+        no_cleanup(structural_type(
+            bounded_owned_type,
+            5,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 16 }),
+        )),
+        no_cleanup(structural_type(
+            bounded_view_type,
+            6,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                access: Some(StructuralAccess::SharedBorrow),
+                capacity: 8,
+            }),
+        )),
+        no_cleanup(packed_record_type(
+            holder_type,
+            vec![
+                relevant_field(field_id(1), 10, StructuralFieldType::Scalar(u64_scalar)),
+                relevant_field(
+                    field_id(2),
+                    11,
+                    StructuralFieldType::Structural(bounded_owned_type),
+                ),
+                relevant_field(
+                    field_id(3),
+                    12,
+                    StructuralFieldType::Structural(shared_view_type),
+                ),
+                relevant_field(
+                    field_id(4),
+                    13,
+                    StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                        capacity: 8,
+                    }),
+                ),
+            ],
+        )),
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let holder_words = (resolver.shape(holder_type).unwrap().byte_size as usize).div_ceil(8);
+    assert_eq!(holder_words, 8);
+
+    // Phase A: Direct ByteSequence carriers (BorrowedView, BoundedOwned,
+    // mutable BorrowedView subslice, BoundedView). Keeps <= 16 ValueIds so
+    // the raw-evaluation test harness maps all values into R16..R31.
+    //   place 1: shared literal view "Omega!" (2 words: 0..2)
+    //   place 2: shared literal view "abcdef" (2 words: 2..4)
+    //   place 3: BoundedOwned(16) local (3 words: 4..7)
+    //   place 4: mutable BorrowedView subslice [1..5] over place 3 (2 words: 7..9)
+    //   place 5: BoundedView(8) pointing directly to place 3's inline payload (1 word: 9..10)
+    let mut direct_selector = Selector {
+        resolver: Some(resolver),
+        ..selector()
+    };
+    direct_selector.set_local_slots(&[(1, 0), (2, 2), (3, 4), (4, 7), (5, 9)]);
+    direct_selector.set_place_type_ids(&[
+        (1, shared_view_type),
+        (2, shared_view_type),
+        (3, bounded_owned_type),
+        (4, mutable_view_type),
+        (5, bounded_view_type),
+    ]);
+    direct_selector.set_byte_locals([
+        (place_id(1), LocalByteSequence::ViewSlot { writable: false }),
+        (place_id(2), LocalByteSequence::ViewSlot { writable: false }),
+        (
+            place_id(3),
+            LocalByteSequence::BoundedOwned { capacity: 16 },
+        ),
+        (place_id(4), LocalByteSequence::ViewSlot { writable: true }),
+    ]);
+    // v1=2 (idx), v2=5 (idx), v3=6 (len), v4=1 (start), v5=3 (idx), v6='Q', v7='Z'
+    // Outputs: v8..v15 (8 outputs, 15 ValueIds total <= 16)
+    direct_selector.set_value_type_ids(&[(6, u8_closed), (7, u8_closed)]);
+
+    // Indexing a ByteSequence yields a u8 leaf, never a scalar reference descriptor.
+    assert!(
+        !direct_selector
+            .prefix_ends_at_scalar_reference(place_id(1), &[StructuralPathSegment::FixedIndex(0)],)
+    );
+
+    // 1. Direct BorrowedView ("Omega!"): FixedIndex(0) -> 'O', RuntimeIndex(2) -> 'e'.
+    direct_selector
+        .establish_byte_sequence_literal(place_id(1), b"Omega!")
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            u8_scalar,
+            value_id(8),
+        )
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[StructuralPathSegment::RuntimeIndex {
+                index: value_id(1),
+                obligation: obligation_id(1),
+            }],
+            &[runtime_index_operand(value_id(1), 1, 6, obligation_id(1))],
+            u8_scalar,
+            value_id(9),
+        )
+        .unwrap();
+
+    // 2. Direct BoundedOwned(16) copied from "abcdef":
+    //    FixedIndex(0) -> 'a' (+8 payload offset), FixedIndex(3) store 'Q' (byte_offset 11),
+    //    RuntimeIndex(5) store 'Z', read back via RuntimeIndex(5) and verify length header == 6.
+    direct_selector
+        .establish_byte_sequence_literal(place_id(2), b"abcdef")
+        .unwrap();
+    direct_selector
+        .byte_sequence_store(place_id(3), place_id(2), value_id(3))
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(3),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            u8_scalar,
+            value_id(10),
+        )
+        .unwrap();
+    direct_selector
+        .store_local_projected_scalar(
+            place_id(3),
+            &[StructuralPathSegment::FixedIndex(3)],
+            &[],
+            value_id(6),
+            11,
+            1,
+        )
+        .unwrap();
+    direct_selector
+        .store_local_projected_scalar(
+            place_id(3),
+            &[StructuralPathSegment::RuntimeIndex {
+                index: value_id(2),
+                obligation: obligation_id(2),
+            }],
+            &[runtime_index_operand(value_id(2), 1, 16, obligation_id(2))],
+            value_id(7),
+            0,
+            1,
+        )
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(3),
+            &[StructuralPathSegment::RuntimeIndex {
+                index: value_id(2),
+                obligation: obligation_id(3),
+            }],
+            &[runtime_index_operand(value_id(2), 1, 16, obligation_id(3))],
+            u8_scalar,
+            value_id(11),
+        )
+        .unwrap();
+    direct_selector
+        .byte_sequence_length(place_id(3), 0, value_id(12))
+        .unwrap();
+
+    // 3. Mutable BorrowedView subslice [1..5] over place 3 (currently "bcQe"):
+    //    FixedIndex(0) store 'Z', RuntimeIndex(3) store 'Q', read back via view and backing buffer.
+    direct_selector
+        .byte_sequence_subslice(place_id(4), place_id(3), value_id(4), value_id(2))
+        .unwrap();
+    direct_selector
+        .store_local_projected_scalar(
+            place_id(4),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            value_id(7),
+            0,
+            1,
+        )
+        .unwrap();
+    direct_selector
+        .store_local_projected_scalar(
+            place_id(4),
+            &[StructuralPathSegment::RuntimeIndex {
+                index: value_id(5),
+                obligation: obligation_id(4),
+            }],
+            &[runtime_index_operand(value_id(5), 1, 4, obligation_id(4))],
+            value_id(6),
+            0,
+            1,
+        )
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(4),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            u8_scalar,
+            value_id(13),
+        )
+        .unwrap();
+
+    // 4. BoundedView(8) storing direct pointer to place 3's payload ("aZcQQZ"):
+    //    FixedIndex(4) -> 'Q', RuntimeIndex(5) -> 'Z'.
+    direct_selector
+        .byte_sequence_backing_ptr(place_id(3), TEMP1)
+        .unwrap();
+    direct_selector
+        .store_place_u64(place_id(5), 0, TEMP1)
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(5),
+            &[StructuralPathSegment::FixedIndex(4)],
+            &[],
+            u8_scalar,
+            value_id(14),
+        )
+        .unwrap();
+    direct_selector
+        .read_local_projected_scalar(
+            place_id(5),
+            &[StructuralPathSegment::RuntimeIndex {
+                index: value_id(2),
+                obligation: obligation_id(5),
+            }],
+            &[runtime_index_operand(value_id(2), 1, 8, obligation_id(5))],
+            u8_scalar,
+            value_id(15),
+        )
+        .unwrap();
+
+    #[rustfmt::skip]
+    let direct_inputs = [
+        (1, 2), (2, 5), (3, 6), (4, 1), (5, 3),
+        (6, u64::from(b'Q')), (7, u64::from(b'Z')),
+        (8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0),
+    ];
+    #[rustfmt::skip]
+    let direct_expected = [
+        (8, u64::from(b'O')),
+        (9, u64::from(b'e')),
+        (10, u64::from(b'a')),
+        (11, u64::from(b'Z')),
+        (12, 6),
+        (13, u64::from(b'Z')),
+        (14, u64::from(b'Q')),
+        (15, u64::from(b'Z')),
+    ];
+    assert_eval_raw_outputs(&direct_selector.code, &direct_inputs, 10, &direct_expected);
+
+    // Phase B: Record-nested ByteSequence fields with non-zero base offsets:
+    //   field 2 (Structural BoundedOwned) = "hello", mutate [1] -> 'A' (byte_offset 8+8+1 = 17),
+    //   field 3 (Structural BorrowedView) = "Omega!",
+    //   field 4 (inline StructuralFieldType::ByteSequence BoundedOwned) = "inline",
+    //   plus scalar @u8 reference to holder.field_3[5] ('!').
+    let mut field_selector = selector_with_resolver(&rows);
+    field_selector.set_local_slots(&[(1, 0), (2, 8), (3, 10), (4, 12), (5, 14)]);
+    field_selector.set_place_type_ids(&[
+        (1, holder_type),
+        (2, shared_view_type),
+        (3, shared_view_type),
+        (4, shared_view_type),
+        (5, ref_u8_shared),
+    ]);
+    field_selector.set_scalar_ref_descriptors([place_id(5)]);
+    field_selector.set_byte_locals([
+        (place_id(2), LocalByteSequence::ViewSlot { writable: false }),
+        (place_id(3), LocalByteSequence::ViewSlot { writable: false }),
+        (place_id(4), LocalByteSequence::ViewSlot { writable: false }),
+    ]);
+    // v1=2 (idx), v2=4 (idx), v3=5 (len "hello" & idx '!' & idx 'e'), v4=6 (len "inline"), v5='A'
+    // Outputs: v6..v12 (7 outputs, 12 ValueIds total <= 16)
+    field_selector.set_value_type_ids(&[(5, u8_closed)]);
+
+    assert!(!field_selector.prefix_ends_at_scalar_reference(
+        place_id(1),
+        &[
+            StructuralPathSegment::Field(TerminalIdentityIndex(12)),
+            StructuralPathSegment::RuntimeIndex {
+                index: value_id(1),
+                obligation: obligation_id(1),
+            },
+        ],
+    ));
+
+    field_selector
+        .establish_byte_sequence_literal(place_id(2), b"hello")
+        .unwrap();
+    field_selector
+        .establish_byte_sequence_literal(place_id(3), b"Omega!")
+        .unwrap();
+    field_selector
+        .establish_byte_sequence_literal(place_id(4), b"inline")
+        .unwrap();
+    let owned_holder = owned_structural_arg(place_id(1));
+    field_selector
+        .structural_byte_sequence_field_store(&owned_holder, field_id(2), place_id(2), value_id(3))
+        .unwrap();
+    field_selector
+        .structural_byte_view_field_store(&owned_holder, Some(field_id(3)), &[], place_id(3))
+        .unwrap();
+    field_selector
+        .structural_byte_sequence_field_store(&owned_holder, field_id(4), place_id(4), value_id(4))
+        .unwrap();
+    field_selector
+        .store_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                StructuralPathSegment::FixedIndex(1),
+            ],
+            &[],
+            value_id(5),
+            17,
+            1,
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                StructuralPathSegment::FixedIndex(1),
+            ],
+            &[],
+            u8_scalar,
+            value_id(6),
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                StructuralPathSegment::RuntimeIndex {
+                    index: value_id(2),
+                    obligation: obligation_id(6),
+                },
+            ],
+            &[runtime_index_operand(value_id(2), 1, 16, obligation_id(6))],
+            u8_scalar,
+            value_id(7),
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(12)),
+                StructuralPathSegment::FixedIndex(0),
+            ],
+            &[],
+            u8_scalar,
+            value_id(8),
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(12)),
+                StructuralPathSegment::RuntimeIndex {
+                    index: value_id(1),
+                    obligation: obligation_id(7),
+                },
+            ],
+            &[runtime_index_operand(value_id(1), 1, 6, obligation_id(7))],
+            u8_scalar,
+            value_id(9),
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(13)),
+                StructuralPathSegment::FixedIndex(0),
+            ],
+            &[],
+            u8_scalar,
+            value_id(10),
+        )
+        .unwrap();
+    field_selector
+        .read_local_projected_scalar(
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(13)),
+                StructuralPathSegment::RuntimeIndex {
+                    index: value_id(3),
+                    obligation: obligation_id(8),
+                },
+            ],
+            &[runtime_index_operand(value_id(3), 1, 8, obligation_id(8))],
+            u8_scalar,
+            value_id(11),
+        )
+        .unwrap();
+    field_selector
+        .establish_reference(
+            place_id(5),
+            place_id(1),
+            &[
+                StructuralPathSegment::Field(TerminalIdentityIndex(12)),
+                StructuralPathSegment::RuntimeIndex {
+                    index: value_id(3),
+                    obligation: obligation_id(9),
+                },
+            ],
+            &[runtime_index_operand(value_id(3), 1, 6, obligation_id(9))],
+            false,
+        )
+        .unwrap();
+    field_selector
+        .primitive_scalar_read(value_id(12), u8_scalar, place_id(5), &[], &[])
+        .unwrap();
+
+    #[rustfmt::skip]
+    let field_inputs = [
+        (1, 2), (2, 4), (3, 5), (4, 6), (5, u64::from(b'A')),
+        (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 0), (12, 0),
+    ];
+    #[rustfmt::skip]
+    let field_expected = [
+        (6, u64::from(b'A')),
+        (7, u64::from(b'o')),
+        (8, u64::from(b'O')),
+        (9, u64::from(b'e')),
+        (10, u64::from(b'i')),
+        (11, u64::from(b'e')),
+        (12, u64::from(b'!')),
+    ];
+    assert_eval_raw_outputs(&field_selector.code, &field_inputs, 16, &field_expected);
+}
+
+#[test]
+fn byte_sequence_indexing_negative_twins_fail_closed() {
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralFieldType, StructuralPathSegment,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let u8_scalar = unsigned_scalar(8);
+    let u16_scalar = unsigned_scalar(16);
+    let (
+        scalar_type,
+        record_type,
+        opaque_type,
+        sum_type,
+        ref_type,
+        shared_view_type,
+        bounded_owned_type,
+        bounded_view_type,
+    ) = (
+        type_id(1),
+        type_id(2),
+        type_id(3),
+        type_id(4),
+        type_id(5),
+        type_id(6),
+        type_id(7),
+        type_id(8),
+    );
+    let rows = vec![
+        primitive_scalar_type(scalar_type, u8_scalar),
+        no_cleanup(packed_record_type(
+            record_type,
+            vec![
+                relevant_field(field_id(1), 10, StructuralFieldType::Scalar(u8_scalar)),
+                relevant_field(
+                    field_id(2),
+                    11,
+                    StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                        capacity: 8,
+                    }),
+                ),
+            ],
+        )),
+        structural_type(opaque_type, 3, StructuralTypeShape::Opaque),
+        no_cleanup(structural_type(
+            sum_type,
+            4,
+            StructuralTypeShape::Sum {
+                cases: vec![
+                    case_decl(1, 20, vec![]),
+                    case_decl(
+                        2,
+                        21,
+                        vec![relevant_field(
+                            field_id(3),
+                            22,
+                            StructuralFieldType::Scalar(u8_scalar),
+                        )],
+                    ),
+                ],
+            },
+        )),
+        reference_type(ref_type, record_type, StructuralAccess::SharedBorrow),
+        no_cleanup(structural_type(
+            shared_view_type,
+            6,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        )),
+        no_cleanup(structural_type(
+            bounded_owned_type,
+            7,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 16 }),
+        )),
+        no_cleanup(structural_type(
+            bounded_view_type,
+            8,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                access: Some(StructuralAccess::SharedBorrow),
+                capacity: 8,
+            }),
+        )),
+    ];
+
+    let mut instruction_selector = selector_with_resolver(&rows);
+    instruction_selector.set_local_slots(&[
+        (1, 0),
+        (2, 1),
+        (3, 5),
+        (4, 6),
+        (5, 8),
+        (6, 9),
+        (7, 11),
+        (8, 14),
+    ]);
+    instruction_selector.set_place_type_ids(&[
+        (1, scalar_type),
+        (2, record_type),
+        (3, opaque_type),
+        (4, sum_type),
+        (5, ref_type),
+        (6, shared_view_type),
+        (7, bounded_owned_type),
+        (8, bounded_view_type),
+    ]);
+
+    let runtime_segment = || StructuralPathSegment::RuntimeIndex {
+        index: value_id(1),
+        obligation: obligation_id(1),
+    };
+    let stride_one = [runtime_index_operand(value_id(1), 1, 8, obligation_id(1))];
+
+    // 1. Non-indexable shapes must still fail closed for both FixedIndex and RuntimeIndex.
+    for non_array_place in [1, 2, 3, 4, 5] {
+        let fixed_error = instruction_selector
+            .resolve_local_path(
+                place_id(non_array_place),
+                &[StructuralPathSegment::FixedIndex(0)],
+                &[],
+            )
+            .unwrap_err();
+        assert!(
+            fixed_error.contains("Alpha FixedIndex on non-array type")
+                || fixed_error.contains("invalid Alpha root shape"),
+            "unexpected FixedIndex error for place {non_array_place}: {fixed_error}"
+        );
+
+        let runtime_error = instruction_selector
+            .resolve_local_path(place_id(non_array_place), &[runtime_segment()], &stride_one)
+            .unwrap_err();
+        assert!(
+            runtime_error.contains("Alpha RuntimeIndex on non-array type")
+                || runtime_error.contains("invalid Alpha root shape"),
+            "unexpected RuntimeIndex error for place {non_array_place}: {runtime_error}"
+        );
+    }
+
+    // 2. Wrong stride on ByteSequence RuntimeIndex must fail closed across all carriers.
+    for bad_stride in [0u32, 2, 4] {
+        let bad_operand = [runtime_index_operand(
+            value_id(1),
+            bad_stride,
+            8,
+            obligation_id(1),
+        )];
+        for byte_place in [6, 7, 8] {
+            let error = instruction_selector
+                .resolve_local_path(place_id(byte_place), &[runtime_segment()], &bad_operand)
+                .unwrap_err();
+            assert!(
+                error.contains("Alpha RuntimeIndex stride mismatch"),
+                "unexpected wrong-stride error for place {byte_place}: {error}"
+            );
+        }
+        let inline_error = instruction_selector
+            .resolve_local_path(
+                place_id(2),
+                &[
+                    StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                    runtime_segment(),
+                ],
+                &bad_operand,
+            )
+            .unwrap_err();
+        assert!(
+            inline_error.contains("Alpha RuntimeIndex stride mismatch"),
+            "unexpected wrong-stride error for inline byte field: {inline_error}"
+        );
+    }
+
+    // 3. Out-of-bounds FixedIndex on bounded ByteSequence carriers must fail closed.
+    for (place, path) in [
+        (place_id(7), vec![StructuralPathSegment::FixedIndex(16)]),
+        (place_id(7), vec![StructuralPathSegment::FixedIndex(17)]),
+        (place_id(8), vec![StructuralPathSegment::FixedIndex(8)]),
+        (
+            place_id(2),
+            vec![
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                StructuralPathSegment::FixedIndex(8),
+            ],
+        ),
+    ] {
+        let error = instruction_selector
+            .resolve_local_path(place, &path, &[])
+            .unwrap_err();
+        assert!(
+            error.contains("Alpha FixedIndex out of bounds"),
+            "unexpected OOB error for {place:?} {path:?}: {error}"
+        );
+    }
+
+    // 4. Continuing past a byte leaf must fail closed.
+    for (path, indices) in [
+        (
+            vec![
+                StructuralPathSegment::FixedIndex(0),
+                StructuralPathSegment::FixedIndex(0),
+            ],
+            &[][..],
+        ),
+        (
+            vec![
+                StructuralPathSegment::FixedIndex(0),
+                StructuralPathSegment::Field(TerminalIdentityIndex(10)),
+            ],
+            &[][..],
+        ),
+        (
+            vec![
+                StructuralPathSegment::FixedIndex(0),
+                StructuralPathSegment::Referent,
+            ],
+            &[][..],
+        ),
+        (
+            vec![runtime_segment(), StructuralPathSegment::FixedIndex(0)],
+            &stride_one[..],
+        ),
+    ] {
+        let error = instruction_selector
+            .resolve_local_path(place_id(6), &path, indices)
+            .unwrap_err();
+        assert!(
+            error.contains("Alpha path continues past a scalar leaf"),
+            "unexpected post-leaf error for {path:?}: {error}"
+        );
+    }
+
+    // 5. Non-index segments directly on an inline ByteSequence field must fail closed.
+    for bad_segment in [
+        StructuralPathSegment::Field(TerminalIdentityIndex(10)),
+        StructuralPathSegment::Case(case_id(1)),
+        StructuralPathSegment::Referent,
+    ] {
+        assert!(
+            instruction_selector
+                .resolve_local_path(
+                    place_id(2),
+                    &[
+                        StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+                        bad_segment,
+                    ],
+                    &[],
+                )
+                .is_err()
+        );
+    }
+
+    // 6. Wrong static byte_offset on BoundedOwned store (omitting the 8-byte length header)
+    //    and wrong storage scalar width on read must fail closed.
+    let offset_error = instruction_selector
+        .store_local_projected_scalar(
+            place_id(7),
+            &[StructuralPathSegment::FixedIndex(3)],
+            &[],
+            value_id(2),
+            3,
+            1,
+        )
+        .unwrap_err();
+    assert!(
+        offset_error.contains("Alpha projected scalar store offset mismatch"),
+        "unexpected offset mismatch error: {offset_error}"
+    );
+    let width_error = instruction_selector
+        .read_local_projected_scalar(
+            place_id(6),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            u16_scalar,
+            value_id(2),
+        )
+        .unwrap_err();
+    assert!(
+        width_error.contains("Alpha projected scalar read storage type mismatch"),
+        "unexpected scalar mismatch error: {width_error}"
+    );
+}
