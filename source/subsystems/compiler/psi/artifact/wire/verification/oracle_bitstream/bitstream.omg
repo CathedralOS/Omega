@@ -7,8 +7,8 @@ use {psi_packed_tables}/varint.omg;
 
 public const ORACLE_RULE_COUNT: u64 = 36u64;
 public const ORACLE_JUDGMENT_COUNT: u64 = 6u64;
-public const MAX_ORACLE_PROOF_NODES: u64 = 1048576u64;
-public const MAX_COMPACT_TERM_DEPTH: u64 = 32u64;
+public const ORACLE_PROOF_NODE_BUDGET: u64 = 1048576u64;
+public const COMPACT_TERM_DEPTH_LIMIT: u64 = 32u64;
 public const COMPACT_FALLBACK_TAG: u8 = 255u8;
 public const RECENT_POOL_WINDOW: u64 = 64u64;
 

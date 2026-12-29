@@ -21,8 +21,6 @@ public data RoutePredicates [copy] {
     abort: RoutePredicate;
 }
 
-public const MAX_COLD_ROUTES: u64 = 4096u64;
-
 public data RoutePool [copy] {
     count: u64;
 }

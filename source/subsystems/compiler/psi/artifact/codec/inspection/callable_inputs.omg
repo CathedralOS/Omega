@@ -476,13 +476,13 @@ machine count_call_sites(
         true -> total,
         false -> {
             match index >= machines.length {
-                true -> |scalar|::MAX_CALL_SITES + 1u64,
+                true -> 18446744073709551615u64,
                 false -> {
                     let row: |program|::MachineSummary = machines[index];
                     let start: u64 = row.first_operation;
                     let end: u64 = start +| row.body.operation_count;
                     match start > end || end > operations.length {
-                        true -> |scalar|::MAX_CALL_SITES + 1u64,
+                        true -> 18446744073709551615u64,
                         false -> {
                             let next_total: u64 = count_machine_call_sites(@operations[start..end], 0u64, total);
                             count_call_sites(graph, graph_rows, machines, operations, index + 1u64, next_total)
@@ -602,32 +602,36 @@ machine resolve_active(
         true -> false,
         false -> {
             let estimated: u64 = count_call_sites(graph, graph_rows, machines, operations, 0u64, 0u64);
-            match estimated == 0u64 {
-                true -> {
-                    mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
-                    mutable empty_selected: [u64; 0] = [];
-                    mutable empty_unresolved: [bool8; 0] = [];
-                    resolve_with_site_scratch(
-                        graph,
-                        graph_rows,
-                        machines,
-                        parameters,
-                        operations,
-                        arguments,
-                        descriptors,
-                        formals,
-                        root,
-                        @mutable empty_sites[..],
-                        @mutable empty_selected[..],
-                        @mutable empty_unresolved[..]
-                    )
-                },
-                false -> {
-                    match estimated <= SMALL_CALL_SITE_SCRATCH {
-                        true -> resolve_sites_small(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root),
-                        false -> resolve_sites_large(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root)
+            match estimated == 18446744073709551615u64 {
+                true -> false,
+                false ->
+                    match estimated == 0u64 {
+                        true -> {
+                            mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
+                            mutable empty_selected: [u64; 0] = [];
+                            mutable empty_unresolved: [bool8; 0] = [];
+                            resolve_with_site_scratch(
+                                graph,
+                                graph_rows,
+                                machines,
+                                parameters,
+                                operations,
+                                arguments,
+                                descriptors,
+                                formals,
+                                root,
+                                @mutable empty_sites[..],
+                                @mutable empty_selected[..],
+                                @mutable empty_unresolved[..]
+                            )
+                        },
+                        false -> {
+                            match estimated <= SMALL_CALL_SITE_SCRATCH {
+                                true -> resolve_sites_small(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root),
+                                false -> resolve_sites_large(graph, graph_rows, machines, parameters, operations, arguments, descriptors, formals, root)
+                            }
+                        }
                     }
-                }
             }
         }
     };

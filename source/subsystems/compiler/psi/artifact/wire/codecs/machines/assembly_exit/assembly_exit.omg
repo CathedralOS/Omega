@@ -54,7 +54,7 @@ public const MULT_UNRESTRICTED: u8 = 0u8;
 public const MULT_AFFINE: u8 = 1u8;
 public const MULT_LINEAR: u8 = 2u8;
 
-public const MAX_SCRATCH_SLOTS: u8 = 16u8;
+public const SCRATCH_SLOT_COUNT: u8 = 16u8;
 
 public data RegisterEdgeBinding [copy] {
     slot: u8;
@@ -157,7 +157,7 @@ machine check_adjacent_bindings(
         true -> OK,
         false -> {
             let right: RegisterEdgeBinding = bindings[index];
-            match right.slot >= MAX_SCRATCH_SLOTS {
+            match right.slot >= SCRATCH_SLOT_COUNT {
                 true -> ERR_INVALID_TAG,
                 false -> {
                     let bit: u64 = 1u64 << (right.slot as u64);

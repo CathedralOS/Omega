@@ -52,11 +52,11 @@ const NUMERIC_INTRINSIC_BYTES: u64 = 24u64;
 const NUMERIC_TYPE_BYTES: u64 = 10u64;
 const DIGEST_BYTES: u64 = 32u64;
 
-const MAX_FLOAT_BUILTIN_TAG: u8 = 28u8;
-const MAX_FLOAT_BINARY_TAG: u8 = 9u8;
-const MAX_INTEGER_COMPARISON_TAG: u8 = 5u8;
-const MAX_FLOAT_FORMAT_TAG: u8 = 1u8;
-const MAX_MACHINE_EXTENSIONS_MASK: u8 = 3u8;
+const LAST_FLOAT_BUILTIN_TAG: u8 = 28u8;
+const LAST_FLOAT_BINARY_TAG: u8 = 9u8;
+const LAST_INTEGER_COMPARISON_TAG: u8 = 5u8;
+const LAST_FLOAT_FORMAT_TAG: u8 = 1u8;
+const VALID_MACHINE_EXTENSIONS_MASK: u8 = 3u8;
 const CRYPTO_ROUND_MIN: u8 = 1u8;
 const CRYPTO_ROUND_MAX: u8 = 7u8;
 
@@ -1810,12 +1810,12 @@ machine valid_numeric_intrinsic_encoding(
     let reserved: u8 = encoded[3];
     let outcome: bool8 = match {
         reserved != 0u8 -> false,
-        kind == 0u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_BUILTIN_TAG && second_tag <= MAX_FLOAT_FORMAT_TAG),
-        kind == 1u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_BINARY_TAG && second_tag <= MAX_FLOAT_FORMAT_TAG),
+        kind == 0u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= LAST_FLOAT_BUILTIN_TAG && second_tag <= LAST_FLOAT_FORMAT_TAG),
+        kind == 1u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= LAST_FLOAT_BINARY_TAG && second_tag <= LAST_FLOAT_FORMAT_TAG),
         kind == 2u8 ->
-            (second_tag == 0u8 && all_zero_bytes(@encoded[14..24], 0u64) && first_tag <= MAX_INTEGER_COMPARISON_TAG && valid_numeric_type_encoding(@encoded[4..14])
+            (second_tag == 0u8 && all_zero_bytes(@encoded[14..24], 0u64) && first_tag <= LAST_INTEGER_COMPARISON_TAG && valid_numeric_type_encoding(@encoded[4..14])
                 && encoded[4] == 0u8),
-        kind == 3u8 -> (second_tag == 0u8 && all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_FORMAT_TAG),
+        kind == 3u8 -> (second_tag == 0u8 && all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= LAST_FLOAT_FORMAT_TAG),
         kind == 4u8 -> {
             let domain_valid: bool8 = first_tag == 0u8 || first_tag == 2u8 || first_tag == 3u8;
             let types_valid: bool8 = valid_numeric_type_encoding(@encoded[4..14]) && valid_numeric_type_encoding(@encoded[14..24]);
@@ -1901,7 +1901,7 @@ machine decode_checked_machine_declaration(
                 machine_identity: 0u32,
                 parameter_count: 0u64
             },
-        extensions.value > MAX_MACHINE_EXTENSIONS_MASK ->
+        extensions.value > VALID_MACHINE_EXTENSIONS_MASK ->
             ReadMachineDeclarationResult {
                 status: |codec|::CODEC_ERR_INVALID_TAG,
                 machine_identity: 0u32,

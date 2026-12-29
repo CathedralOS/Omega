@@ -10,8 +10,6 @@ use {wire}/cursor.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as digest;
 
-public const MAX_COLD_SELECTIONS: u64 = 4096u64;
-
 public data SelectionPool [copy] {
     count: u64;
 }

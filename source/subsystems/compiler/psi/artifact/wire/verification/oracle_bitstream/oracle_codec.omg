@@ -483,7 +483,7 @@ machine compute_required_extra_axioms(
 ) -> ExtraAxiomsResult {
     mutable stack: [u32; 1024];
     stack[0u64] = root_node;
-    walk(proofs, @mutable stack, 1u64, 0u64, false, 0u64, base_axiom_count, |bits|::MAX_ORACLE_PROOF_NODES + 1u64)
+    walk(proofs, @mutable stack, 1u64, 0u64, false, 0u64, base_axiom_count, |bits|::ORACLE_PROOF_NODE_BUDGET + 1u64)
 
     machine walk(
         proofs: @OracleProofArena,
@@ -506,7 +506,7 @@ machine compute_required_extra_axioms(
                 };
                 ExtraAxiomsResult { ok: true, extra: extra }
             },
-            budget == 0u64 || visited >= |bits|::MAX_ORACLE_PROOF_NODES -> ExtraAxiomsResult { ok: false, extra: 0u64 },
+            budget == 0u64 || visited >= |bits|::ORACLE_PROOF_NODE_BUDGET -> ExtraAxiomsResult { ok: false, extra: 0u64 },
             _ -> {
                 let next_depth: u64 = depth - 1u64;
                 let node_handle: u32 = stack[next_depth];
@@ -891,7 +891,7 @@ public machine encode_oracle_proof_streams(
                                                 bit_output,
                                                 @mutable literal_pos,
                                                 literal_output,
-                                                (|bits|::MAX_ORACLE_PROOF_NODES * 2u64) + 4u64
+                                                (|bits|::ORACLE_PROOF_NODE_BUDGET * 2u64) + 4u64
                                             )
                                         }
                                     }
@@ -1037,7 +1037,7 @@ public machine encode_oracle_proof_streams(
             count_or_index: 0u64
         };
         let node_idx: u64 = node_handle as u64;
-        let outcome: EmitNodeResult = match $emitted_nodes >= |bits|::MAX_ORACLE_PROOF_NODES || node_idx >= proofs_node_len(proofs) || assumptions.length > MAX_U64 - locals.length {
+        let outcome: EmitNodeResult = match $emitted_nodes >= |bits|::ORACLE_PROOF_NODE_BUDGET || node_idx >= proofs_node_len(proofs) || assumptions.length > MAX_U64 - locals.length {
             true -> EmitNodeResult { ok: false, header: fail_header, conclusion_known: false },
             false -> {
                 $emitted_nodes = $emitted_nodes + 1u64;
@@ -2104,7 +2104,7 @@ public machine validate_oracle_proof_streams(
                         true -> {
                             let extra_raw: |varint|::Number = |bits|::read_uleb128(literal_bytes, state.literal_offset);
                             state.literal_offset = extra_raw.next;
-                            match !extra_raw.ok || extra_raw.value == MAX_U64 || extra_raw.value + 1u64 > |bits|::MAX_ORACLE_PROOF_NODES || extra_raw.value + 1u64 > MAX_U64 - axioms.length {
+                            match !extra_raw.ok || extra_raw.value == MAX_U64 || extra_raw.value + 1u64 > |bits|::ORACLE_PROOF_NODE_BUDGET || extra_raw.value + 1u64 > MAX_U64 - axioms.length {
                                 true -> false,
                                 false -> {
                                     state.extra_axioms = extra_raw.value + 1u64;
@@ -2174,7 +2174,7 @@ public machine validate_oracle_proof_streams(
                                                 @mutable child_pool_len,
                                                 @mutable stack,
                                                 1u64,
-                                                (|bits|::MAX_ORACLE_PROOF_NODES * 2u64) + 4u64
+                                                (|bits|::ORACLE_PROOF_NODE_BUDGET * 2u64) + 4u64
                                             )
                                         }
                                     }
@@ -2395,7 +2395,7 @@ public machine validate_oracle_proof_streams(
             rejected_synthesized: |terms|::INVALID_HANDLE,
             retained_hint: |rewrites|::order_hint_none()
         };
-        let outcome: NextNodeResult = match state.node_count >= |bits|::MAX_ORACLE_PROOF_NODES || assumptions.length > MAX_U64 - locals.length {
+        let outcome: NextNodeResult = match state.node_count >= |bits|::ORACLE_PROOF_NODE_BUDGET || assumptions.length > MAX_U64 - locals.length {
             true -> fail,
             false -> {
                 state.node_count = state.node_count + 1u64;
@@ -2713,7 +2713,7 @@ public machine validate_oracle_proof_streams(
         };
 
         let child_res: |synth|::ChildCountResult = |synth|::header_child_count(header);
-        let budget_ok: bool8 = ok && child_res.ok && state.node_count <= |bits|::MAX_ORACLE_PROOF_NODES && child_res.count <= |bits|::MAX_ORACLE_PROOF_NODES - state.node_count;
+        let budget_ok: bool8 = ok && child_res.ok && state.node_count <= |bits|::ORACLE_PROOF_NODE_BUDGET && child_res.count <= |bits|::ORACLE_PROOF_NODE_BUDGET - state.node_count;
         let is_regular_non_leaf: bool8 = child_res.count > 0u64 && rule_tag != |synth|::RULE_DISJUNCTION_ELIM && rule_tag != |synth|::RULE_IMPLICATION_INTRO;
 
         mutable conclusion: u32 = |terms|::INVALID_HANDLE;

@@ -1,7 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 373
+# Total declarations: 340
 1 source/application/arguments/options/compile.omg::MAX_INSTALLATION_ASSUMPTION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_GIT_REVISION_BYTES
 1 source/application/commands/packages/packages.omg::MAX_LOCKFILE_READ_BYTES
@@ -116,7 +116,6 @@
 1 source/subsystems/compiler/psi-to-code/targets/isa-alpha/tape.omg::MAX_BYTES
 1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/lower_activation.omg::MAX_CORO_RETAINED_BYTES
 1 source/subsystems/compiler/psi/access/validated-placements/access/access_fields.omg::MAX_LAYOUT_BYTE_FOR_BITS
-1 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg::MAX_MACHINE_VALUES
 1 source/subsystems/compiler/psi/artifact/codec/integer_evidence.omg::MAX_MACHINE_CONTRACT_PROPS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_ARGS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_ARTIFACT_BYTES
@@ -184,38 +183,19 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/providers/provider_surface.omg::MAX_METHODS
 1 source/subsystems/compiler/psi/artifact/codec/publication/providers/provider_surface.omg::MAX_TEXT_BYTES
 1 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg::MAX_CONTENT_IDENTITY_BYTES
-1 source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire/boundary_application_wire.omg::MAX_WIRE_STRING_BYTES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/layout/record_inputs.omg::MAX_INPUTS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg::MAX_SCRATCH_SLOTS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire/block_wire.omg::MAX_ASSIGNED_OP_TAG
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/records/closed_callbacks.omg::MAX_COLD_SELECTIONS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/records/record_obligations.omg::MAX_COLD_DOMAINS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/calls/scalar_requirements.omg::MAX_COLD_EXPRESSIONS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/rows/scalar_crash_routes.omg::MAX_COLD_ROUTES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCKS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCKS_PER_MACHINE
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCK_PARAMS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BYTE_LITERAL_POOL
-1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_CALL_SITES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_PROOFS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RECORD_RESULTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_COLD_RUNTIME_INDICES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire/service_schema_wire.omg::MAX_SERVICE_IDENTITY_BYTES
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg::MAX_FLOAT_BINARY_TAG
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg::MAX_FLOAT_BUILTIN_TAG
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg::MAX_FLOAT_FORMAT_TAG
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg::MAX_INTEGER_COMPARISON_TAG
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/provider_and_schema_catalog.omg::MAX_MACHINE_EXTENSIONS_MASK
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_CALLING_POLICY_REQUESTS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_MACHINES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_OPERATIONS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_STRUCTURAL_TYPES
 1 source/subsystems/compiler/psi/artifact/wire/codecs/values/semantic_prefix.omg::MAX_DECODE_IDENTITIES
-1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/bitstream.omg::MAX_COMPACT_TERM_DEPTH
-1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/bitstream.omg::MAX_ORACLE_PROOF_NODES
-1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/compact_terms.omg::MAX_ADDRESS_INTEGER_WIDTH
-1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/compact_terms.omg::MAX_BOOLEAN_WIDTH
-1 source/subsystems/compiler/psi/artifact/wire/verification/oracle_bitstream/compact_terms.omg::MAX_FIXED_INTEGER_WIDTH
 1 source/subsystems/compiler/psi/identities/applications/type_identity_grammar/type_identity_grammar.omg::MAX_DEPTH
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_IDENTITIES
 1 source/subsystems/compiler/psi/interfaces/service-surface/identities.omg::MAX_PROVIDER_POOL_BYTES

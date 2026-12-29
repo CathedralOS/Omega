@@ -1556,6 +1556,58 @@ public machine test_unbounded_block_slot_and_flow_scratch_twins()
     );
     |support|::require_true(!short_cf.valid);
 
+    // Positive + negative twins for intermediate count (100 blocks > 64):
+    // goes directly to caller scratch with no MAX_BLOCKS_PER_MACHINE tier.
+    let mid_count: u64 = 100u64;
+    fill_chain(@mutable rows[..mid_count], 0u64, mid_count);
+    body_res.block_count = mid_count;
+    let mid_cf: |body|::ControlFlow = |flow|::classify_blocks_with_scratch(
+        @table.cases,
+        @rows[..],
+        0u64,
+        mid_count,
+        1u64,
+        false,
+        0u8,
+        @mutable offsets[..101u64],
+        @mutable targets[..200u64],
+        @mutable order[..100u64],
+        @mutable stack[..100u64],
+        @mutable marks[..100u64],
+        @mutable cursors[..100u64]
+    );
+    |support|::require_true(mid_cf.valid && !mid_cf.cyclic);
+    |support|::require_true(|flow|::prepare_flow_with_scratch(
+        @mutable table,
+        @mutable rows[..],
+        @mutable body_res,
+        @mutable offsets[..101u64],
+        @mutable targets[..200u64],
+        @mutable order[..100u64],
+        @mutable stack[..100u64],
+        @mutable marks[..100u64],
+        @mutable cursors[..100u64],
+        @mutable reached[..100u64],
+        @mutable parents[..100u64]
+    ));
+    |support|::require_true(rows[99u64].parent == 98u64);
+    let mid_short: |body|::ControlFlow = |flow|::classify_blocks_with_scratch(
+        @table.cases,
+        @rows[..],
+        0u64,
+        mid_count,
+        1u64,
+        false,
+        0u8,
+        @mutable offsets[..50u64],
+        @mutable targets[..200u64],
+        @mutable order[..100u64],
+        @mutable stack[..100u64],
+        @mutable marks[..100u64],
+        @mutable cursors[..100u64]
+    );
+    |support|::require_true(!mid_short.valid);
+
     machine fill_chain(
         rows: @mutable [|body|::ScalarBlock],
         index: u64,

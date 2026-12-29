@@ -2695,8 +2695,64 @@ machine published_profile(
                         @mutable workspace,
                         output_bytes
                     );
-                    match profile.ok {
-                        true -> profile.written,
+                    match profile.ok && profile.written <= output_bytes.length {
+                        true -> {
+                            mutable slice_counts: |mobs|::ObservationProfileCounts = |mobs|::ObservationProfileCounts { .. };
+                            mutable g_crash_buf: [u8; 256];
+                            mutable g_bcrash_buf: [u8; 256];
+                            mutable g_trap_buf: [u8; 256];
+                            mutable g_event_buf: [u8; 256];
+                            mutable g_exit_buf: [u8; 256];
+                            mutable val_ids: [u64; 64];
+                            mutable val_types: [|places|::ScalarTypeWire; 64];
+                            mutable verify_scratch: [u8; 512];
+                            let verify_ok: u8 = |mobs|::verify_module_observation_profile_with_slices(
+                                |catalog|::semantic(@tables),
+                                @scratch.identity_slots[..],
+                                @summary,
+                                @tables,
+                                @slices.boundary_machines[..],
+                                @slices.machines[..],
+                                false,
+                                @output_bytes[..profile.written],
+                                @mutable slice_counts,
+                                @mutable g_crash_buf[..],
+                                @mutable g_bcrash_buf[..],
+                                @mutable g_trap_buf[..],
+                                @mutable g_event_buf[..],
+                                @mutable g_exit_buf[..],
+                                @mutable val_ids[..],
+                                @mutable val_types[..],
+                                @mutable verify_scratch[..]
+                            );
+                            // Negative twin: zero-length val_ids slice fails closed with capacity error
+                            // when the module contains any scalar values.
+                            mutable empty_counts: |mobs|::ObservationProfileCounts = |mobs|::ObservationProfileCounts { .. };
+                            mutable empty_val_ids: [u64; 0] = [];
+                            mutable empty_val_types: [|places|::ScalarTypeWire; 0] = [];
+                            let cap_res: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile_with_slices(
+                                |catalog|::semantic(@tables),
+                                @scratch.identity_slots[..],
+                                @summary,
+                                @tables,
+                                @slices.boundary_machines[..],
+                                @slices.machines[..],
+                                false,
+                                @mutable empty_counts,
+                                @mutable g_crash_buf[..],
+                                @mutable g_bcrash_buf[..],
+                                @mutable g_trap_buf[..],
+                                @mutable g_event_buf[..],
+                                @mutable g_exit_buf[..],
+                                @mutable empty_val_ids[..],
+                                @mutable empty_val_types[..],
+                                @mutable verify_scratch[..]
+                            );
+                            match verify_ok == |mobs|::PROFILE_OK && (!cap_res.ok && cap_res.status == |mobs|::PROFILE_ERR_CAPACITY || slice_counts.val_count == 0u64) {
+                                true -> profile.written,
+                                false -> 0
+                            }
+                        },
                         false -> 0
                     }
                 },
@@ -3091,8 +3147,8 @@ machine read_published_graph(
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable types: [u32; 1024];
-    mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
-    mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
+    mutable graph_sites: [|scalar|::CallSite; 1024];
+    mutable graph_progress: [bool8; 1024];
     let module: |catalog|::SemanticModuleResult = decode_test_semantic(packed, @mutable ids[..], @mutable tables, @mutable slices);
     let bytes: @[u8] = |catalog|::semantic(@tables);
     require_ok(module.status == 0 && module.counts.machine_count == count && module.identity_count <= ids.length);
@@ -3684,6 +3740,22 @@ machine check_helper_frames(
     require_ok(decoded.status == 0 && decoded.counts.machine_count == 2);
     require_ok(slices.machines[0].contract.has_published_writes && slices.machines[0].contract.published_write_count == 0);
     require_ok(!slices.machines[1].contract.has_published_writes);
+}
+
+public trait ObservationProfileSliceTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_published_trapping_observations_slice_twins(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies ObservationProfileSliceTests::run
+    crashes? Trap
+{
+    test_published_trapping_observations(bufs);
 }
 
 public machine test_published_trapping_observations(

@@ -74,6 +74,91 @@ public machine read_formations_with_exits(
     ok
 }
 
+public machine read_formations_with_exits_and_scratch(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    sites: @[|scalar|::CallSite],
+    exit_edges: @[u64],
+    owner: u64,
+    scratch_ids: @mutable [u64],
+    scratch_modalities: @mutable [u8],
+    scratch_exits: @mutable [u64],
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    tail_count: @mutable u64,
+    tail_owner_edge: @mutable u64,
+    has_blocking_tail: @mutable bool8,
+    has_suspending_tail: @mutable bool8,
+    runtime_ids: @mutable [u64],
+    runtime_count: @mutable u64,
+    native_admission: bool8
+) -> bool8 {
+    let outcome: bool8 = match {
+        sites.length <= scratch_ids.length && sites.length <= scratch_modalities.length && exit_edges.length <= scratch_exits.length ->
+            read_formations_core(
+                bytes,
+                cursor_position,
+                sites,
+                exit_edges,
+                owner,
+                scratch_ids,
+                scratch_modalities,
+                scratch_exits,
+                tail_edges,
+                tail_callees,
+                tail_count,
+                tail_owner_edge,
+                has_blocking_tail,
+                has_suspending_tail,
+                runtime_ids,
+                runtime_count,
+                native_admission
+            ),
+        sites.length <= 256u64 && exit_edges.length <= 32u64 -> {
+            mutable ids: [u64; 256];
+            mutable modalities: [u8; 256];
+            mutable sorted_exits: [u64; 32];
+            read_formations_core(
+                bytes,
+                cursor_position,
+                sites,
+                exit_edges,
+                owner,
+                @mutable ids[..],
+                @mutable modalities[..],
+                @mutable sorted_exits[..],
+                tail_edges,
+                tail_callees,
+                tail_count,
+                tail_owner_edge,
+                has_blocking_tail,
+                has_suspending_tail,
+                runtime_ids,
+                runtime_count,
+                native_admission
+            )
+        },
+        _ ->
+            read_formations_large(
+                bytes,
+                cursor_position,
+                sites,
+                exit_edges,
+                owner,
+                tail_edges,
+                tail_callees,
+                tail_count,
+                tail_owner_edge,
+                has_blocking_tail,
+                has_suspending_tail,
+                runtime_ids,
+                runtime_count,
+                native_admission
+            )
+    };
+    outcome
+}
+
 public machine read_formations_with_exits_slices(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -90,10 +175,11 @@ public machine read_formations_with_exits_slices(
     runtime_count: @mutable u64,
     native_admission: bool8
 ) -> bool8 {
-    let outcome: bool8 = match sites.length <= 256u64 {
+    let outcome: bool8 = match sites.length <= 256u64 && exit_edges.length <= 32u64 {
         true -> {
             mutable ids: [u64; 256];
             mutable modalities: [u8; 256];
+            mutable sorted_exits: [u64; 32];
             read_formations_core(
                 bytes,
                 cursor_position,
@@ -102,6 +188,7 @@ public machine read_formations_with_exits_slices(
                 owner,
                 @mutable ids[..],
                 @mutable modalities[..],
+                @mutable sorted_exits[..],
                 tail_edges,
                 tail_callees,
                 tail_count,
@@ -134,6 +221,8 @@ public machine read_formations_with_exits_slices(
     outcome
 }
 
+// Safe stack fallback for pure `reaches none` callers; hosted callers pass
+// heap-backed slices to `read_formations_with_exits_and_scratch`.
 machine read_formations_large(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -150,8 +239,11 @@ machine read_formations_large(
     runtime_count: @mutable u64,
     native_admission: bool8
 ) -> bool8 {
-    mutable ids: [u64; |scalar|::MAX_CALL_SITES];
-    mutable modalities: [u8; |scalar|::MAX_CALL_SITES];
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = owner;
+    mutable ids: [u64; 4096];
+    mutable modalities: [u8; 4096];
+    mutable sorted_exits: [u64; 256];
     read_formations_core(
         bytes,
         cursor_position,
@@ -160,6 +252,7 @@ machine read_formations_large(
         owner,
         @mutable ids[..],
         @mutable modalities[..],
+        @mutable sorted_exits[..],
         tail_edges,
         tail_callees,
         tail_count,
@@ -180,6 +273,7 @@ machine read_formations_core(
     owner: u64,
     ids: @mutable [u64],
     modalities: @mutable [u8],
+    sorted_exits: @mutable [u64],
     tail_edges: @mutable [u64],
     tail_callees: @mutable [u64],
     tail_count: @mutable u64,
@@ -190,7 +284,6 @@ machine read_formations_core(
     runtime_count: @mutable u64,
     native_admission: bool8
 ) -> bool8 {
-    mutable sorted_exits: [u64; 32];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     let total: u64 = count.value as u64;
     let operations: u64 = order_call_sites(sites, ids, 0, 0);
@@ -635,6 +728,13 @@ machine local_formation(
 // Proof calls follow block order. Rust lower.rs orders formations by
 // site instead. Keep the proof and body coordinates intact and sort
 // only the IDs, independently for each namespace.
+public machine distinct_call_sites_with_scratch(
+    sites: @[|scalar|::CallSite],
+    ids: @mutable [u64]
+) -> bool8 {
+    order_call_sites(sites, ids, 0, 0) <= sites.length
+}
+
 public machine distinct_call_sites(
     sites: @[|scalar|::CallSite]
 ) -> bool8 {
@@ -643,15 +743,50 @@ public machine distinct_call_sites(
             mutable ids: [u64; 256];
             order_call_sites(sites, @mutable ids[..], 0, 0) <= sites.length
         },
-        false -> distinct_call_sites_large(sites)
+        false -> distinct_call_sites_unbounded(sites, 0u64)
     };
     outcome
 
-    machine distinct_call_sites_large(
-        sites: @[|scalar|::CallSite]
+    machine valid_site_location(
+        location: |formation|::CallSiteRecord
     ) -> bool8 {
-        mutable ids: [u64; |scalar|::MAX_CALL_SITES];
-        order_call_sites(sites, @mutable ids[..], 0, 0) <= sites.length
+        (location.tag == |formation|::TAG_CALL_SITE_OPERATION || location.tag == |formation|::TAG_CALL_SITE_EDGE) && location.id != 0u64
+    }
+
+    machine no_duplicate_after(
+        sites: @[|scalar|::CallSite],
+        tag: u8,
+        id: u64,
+        scan: u64
+    ) -> bool8
+        requires scan <= sites.length
+        terminates by sites.length - scan
+    {
+        transition {
+            scan == sites.length -> true,
+            sites[scan].location.tag == tag && sites[scan].location.id == id -> false,
+            _ -> no_duplicate_after(sites, tag, id, scan + 1u64)
+        }
+    }
+
+    machine distinct_call_sites_unbounded(
+        sites: @[|scalar|::CallSite],
+        index: u64
+    ) -> bool8
+        requires index <= sites.length
+        terminates by sites.length - index
+    {
+        let outcome: bool8 = match index == sites.length {
+            true -> true,
+            false -> {
+                let location: |formation|::CallSiteRecord = sites[index].location;
+                match valid_site_location(location) && no_duplicate_after(sites, location.tag, location.id, index + 1u64) {
+                    true -> distinct_call_sites_unbounded(sites, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
     }
 }
 

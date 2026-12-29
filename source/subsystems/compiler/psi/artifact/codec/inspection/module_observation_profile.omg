@@ -36,13 +36,26 @@ public const PROFILE_ERR_CAPACITY: u8 = 8u8;
 public const PROFILE_ERR_HEADER: u8 = 9u8;
 public const PROFILE_ERR_MISMATCH: u8 = 10u8;
 
-const MAX_MACHINE_VALUES: u64 = 4096u64;
 const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data ObservationProfileResult [copy] {
     ok: bool8;
     status: u8;
     written: u64;
+}
+
+public data ObservationProfileCounts [copy] {
+    g_crash_len: u64;
+    g_crash_count: u32;
+    g_bcrash_len: u64;
+    g_bcrash_count: u32;
+    g_trap_len: u64;
+    g_trap_count: u32;
+    g_event_len: u64;
+    g_event_count: u32;
+    g_exit_len: u64;
+    g_exit_count: u32;
+    val_count: u64;
 }
 
 // Reusable caller-owned workspace (allocated off-stack by the hosted CLI).
@@ -165,53 +178,59 @@ machine find_service_index(
 }
 
 machine lookup_value_type_loop(
-    ws: @ObservationProfileWorkspace,
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire],
+    val_count: u64,
     value_id: u64,
     index: u64
 ) -> ScalarLookup
-    requires index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
-    terminates by ws.val_count - index
+    requires index <= val_count && val_count <= val_ids.length && val_count <= val_types.length
+    terminates by val_count - index
 {
     let zero_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    let outcome: ScalarLookup = match index < ws.val_count {
+    let outcome: ScalarLookup = match index < val_count {
         false -> ScalarLookup { found: false, ty: zero_type },
         true ->
-            match ws.val_ids[index] == value_id {
-                true -> ScalarLookup { found: true, ty: ws.val_types[index] },
-                false -> lookup_value_type_loop(ws, value_id, index + 1u64)
+            match val_ids[index] == value_id {
+                true -> ScalarLookup { found: true, ty: val_types[index] },
+                false -> lookup_value_type_loop(val_ids, val_types, val_count, value_id, index + 1u64)
             }
     };
     outcome
 }
 
 machine lookup_value_type(
-    ws: @ObservationProfileWorkspace,
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire],
+    val_count: u64,
     value_id: u64,
     index: u64
 ) -> ScalarLookup {
     let zero_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES {
-        true -> lookup_value_type_loop(ws, value_id, index),
+    transition index <= val_count && val_count <= val_ids.length && val_count <= val_types.length {
+        true -> lookup_value_type_loop(val_ids, val_types, val_count, value_id, index),
         false -> ScalarLookup { found: false, ty: zero_type }
     }
 }
 
 machine record_value_type(
-    ws: @mutable ObservationProfileWorkspace,
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64,
     value_id: u64,
     scalar_type_wire: |places|::ScalarTypeWire
 ) -> u8 {
-    let count: u64 = ws.val_count;
-    let outcome: u8 = match count < MAX_MACHINE_VALUES {
+    let count: u64 = $val_count;
+    let outcome: u8 = match count < val_ids.length && count < val_types.length {
         false -> PROFILE_ERR_CAPACITY,
         true -> {
-            let existing: ScalarLookup = lookup_value_type(ws, value_id, 0u64);
+            let existing: ScalarLookup = lookup_value_type(@val_ids[..], @val_types[..], count, value_id, 0u64);
             match existing.found {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
-                    ws.val_ids[count] = value_id;
-                    ws.val_types[count] = scalar_type_wire;
-                    ws.val_count = count + 1u64;
+                    val_ids[count] = value_id;
+                    val_types[count] = scalar_type_wire;
+                    $val_count = count + 1u64;
                     PROFILE_OK
                 }
             }
@@ -628,7 +647,9 @@ machine encode_result_from_offset(
 machine collect_value_decls_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    ws: @mutable ObservationProfileWorkspace,
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64,
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -640,10 +661,10 @@ machine collect_value_decls_loop(
             match declaration.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
-                    let rec_status: u8 = record_value_type(ws, declaration.identity, declaration.scalar_type);
+                    let rec_status: u8 = record_value_type(val_ids, val_types, val_count, declaration.identity, declaration.scalar_type);
                     match rec_status != PROFILE_OK {
                         true -> rec_status,
-                        false -> collect_value_decls_loop(reader, semantic, ws, remaining - 1u64)
+                        false -> collect_value_decls_loop(reader, semantic, val_ids, val_types, val_count, remaining - 1u64)
                     }
                 }
             }
@@ -655,19 +676,23 @@ machine collect_value_decls_loop(
 machine collect_value_decls_list(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    ws: @mutable ObservationProfileWorkspace
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 10u64);
     transition count.status != |codec|::CODEC_OK {
         true -> PROFILE_ERR_MALFORMED_MODULE,
-        false -> collect_value_decls_loop(reader, semantic, ws, count.value)
+        false -> collect_value_decls_loop(reader, semantic, val_ids, val_types, val_count, count.value)
     }
 }
 
 machine collect_ops_values_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    ws: @mutable ObservationProfileWorkspace,
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64,
     remaining_ops: u64
 ) -> u8
     terminates by remaining_ops
@@ -680,10 +705,10 @@ machine collect_ops_values_loop(
             let status: u8 = match {
                 operation.identity == 0 -> PROFILE_ERR_MALFORMED_MODULE,
                 result.identity == 0 -> PROFILE_OK,
-                _ -> record_value_type(ws, result.identity, result.scalar_type)
+                _ -> record_value_type(val_ids, val_types, val_count, result.identity, result.scalar_type)
             };
             match status == PROFILE_OK {
-                true -> collect_ops_values_loop(reader, semantic, ws, remaining_ops - 1),
+                true -> collect_ops_values_loop(reader, semantic, val_ids, val_types, val_count, remaining_ops - 1),
                 false -> status
             }
         }
@@ -695,7 +720,9 @@ machine collect_blocks_values_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     entry_block: u64,
-    ws: @mutable ObservationProfileWorkspace,
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64,
     remaining_blocks: u64
 ) -> u8
     terminates by remaining_blocks
@@ -708,9 +735,9 @@ machine collect_blocks_values_loop(
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
                     let is_entry: bool8 = block_id.value == entry_block;
-                    let collect_value_declarations_list_status: u8 = collect_value_decls_list(reader, semantic, ws);
+                    let collect_value_declarations_list_status: u8 = collect_value_decls_list(reader, semantic, val_ids, val_types, val_count);
                     let collect_value_declarations_list_status_2: u8 = match collect_value_declarations_list_status == PROFILE_OK {
-                        true -> collect_value_decls_list(reader, semantic, ws),
+                        true -> collect_value_decls_list(reader, semantic, val_ids, val_types, val_count),
                         false -> collect_value_declarations_list_status
                     };
                     match collect_value_declarations_list_status_2 != PROFILE_OK {
@@ -728,7 +755,7 @@ machine collect_blocks_values_loop(
                                     match op_count.status != |codec|::CODEC_OK {
                                         true -> PROFILE_ERR_MALFORMED_MODULE,
                                         false -> {
-                                            let ops_status: u8 = collect_ops_values_loop(reader, semantic, ws, op_count.value);
+                                            let ops_status: u8 = collect_ops_values_loop(reader, semantic, val_ids, val_types, val_count, op_count.value);
                                             match ops_status != PROFILE_OK {
                                                 true -> ops_status,
                                                 false -> {
@@ -743,7 +770,16 @@ machine collect_blocks_values_loop(
                                                     };
                                                     match a_status != |codec|::CODEC_OK {
                                                         true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        false -> collect_blocks_values_loop(reader, semantic, entry_block, ws, remaining_blocks - 1u64)
+                                                        false ->
+                                                            collect_blocks_values_loop(
+                                                                reader,
+                                                                semantic,
+                                                                entry_block,
+                                                                val_ids,
+                                                                val_types,
+                                                                val_count,
+                                                                remaining_blocks - 1u64
+                                                            )
                                                     }
                                                 }
                                             }
@@ -763,11 +799,13 @@ machine collect_blocks_values_loop(
 machine collect_machine_scalar_values(
     semantic: @[u8],
     machine_row: @|catalog|::MachineEntryRow,
-    ws: @mutable ObservationProfileWorkspace
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
+    val_count: @mutable u64
 ) -> u8 {
-    ws.val_count = 0u64;
+    $val_count = 0u64;
     mutable parameter_reader: |wire|::WireReader = |wire|::WireReader { offset: machine_row.contract.parameters_start };
-    let p_status: u8 = collect_value_decls_list(@mutable parameter_reader, semantic, ws);
+    let p_status: u8 = collect_value_decls_list(@mutable parameter_reader, semantic, val_ids, val_types, val_count);
     let outcome: u8 = match p_status != PROFILE_OK {
         true -> p_status,
         false -> {
@@ -775,7 +813,7 @@ machine collect_machine_scalar_values(
             let block_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable blk_r, semantic, 30u64);
             match block_count.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
-                false -> collect_blocks_values_loop(@mutable blk_r, semantic, machine_row.body.entry_block, ws, block_count.value)
+                false -> collect_blocks_values_loop(@mutable blk_r, semantic, machine_row.body.entry_block, val_ids, val_types, val_count, block_count.value)
             }
         }
     };
@@ -796,7 +834,8 @@ machine emit_boundary_crash_routes_loop(
     bm: @|access_calling|::BoundaryMachineRow,
     cr_reader: @mutable |wire|::WireReader,
     remaining_routes: u64,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_bcrash_buf: @mutable [u8]
 ) -> u8
     terminates by remaining_routes
 {
@@ -809,53 +848,46 @@ machine emit_boundary_crash_routes_loop(
             match cause.status == |codec|::CODEC_OK && bucket_start < bucket_end && bucket_end <= semantic.length {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
                 true -> {
-                    match (ws.g_bcrash_count as u64) < MAX_U32_AS_U64 {
+                    match (counts.g_bcrash_count as u64) < MAX_U32_AS_U64 {
                         false -> PROFILE_ERR_CAPACITY,
                         true -> {
                             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
-                                offset: ws.g_bcrash_len,
+                                offset: counts.g_bcrash_len,
                                 role: |wire|::ROLE_CLOSED_PUBLICATION
                             };
                             let observation_group_boundary_crash_write_status: u8 = |wire|::write_u8(
                                 @mutable wr,
-                                @mutable ws.g_bcrash_buf[..],
+                                g_bcrash_buf,
                                 |observation_profile|::OBS_GROUP_BOUNDARY_CRASH
                             );
                             let machine_id_write_status: u8 = match observation_group_boundary_crash_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], machine_id),
+                                true -> |wire|::write_id(@mutable wr, g_bcrash_buf, machine_id),
                                 false -> observation_group_boundary_crash_write_status
                             };
                             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], block_id),
+                                true -> |wire|::write_id(@mutable wr, g_bcrash_buf, block_id),
                                 false -> machine_id_write_status
                             };
                             let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], op_id),
+                                true -> |wire|::write_id(@mutable wr, g_bcrash_buf, op_id),
                                 false -> block_id_write_status
                             };
                             let boundary_id_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_bcrash_buf[..], bm.boundary_id),
+                                true -> |wire|::write_id(@mutable wr, g_bcrash_buf, bm.boundary_id),
                                 false -> operation_id_write_status
                             };
                             match boundary_id_write_status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_CAPACITY,
                                 false -> {
-                                    let id_status: u8 = write_public_identity(
-                                        semantic,
-                                        identities,
-                                        identity_count,
-                                        bm.identity,
-                                        @mutable wr,
-                                        @mutable ws.g_bcrash_buf[..]
-                                    );
+                                    let id_status: u8 = write_public_identity(semantic, identities, identity_count, bm.identity, @mutable wr, g_bcrash_buf);
                                     match id_status != PROFILE_OK {
                                         true -> id_status,
                                         false -> {
-                                            match |wire|::write_bytes(@mutable wr, @mutable ws.g_bcrash_buf[..], @semantic[bucket_start..bucket_end]) != |codec|::CODEC_OK {
+                                            match |wire|::write_bytes(@mutable wr, g_bcrash_buf, @semantic[bucket_start..bucket_end]) != |codec|::CODEC_OK {
                                                 true -> PROFILE_ERR_CAPACITY,
                                                 false -> {
-                                                    ws.g_bcrash_len = wr.offset;
-                                                    ws.g_bcrash_count = ws.g_bcrash_count + 1u32;
+                                                    counts.g_bcrash_len = wr.offset;
+                                                    counts.g_bcrash_count = counts.g_bcrash_count + 1u32;
                                                     emit_boundary_crash_routes_loop(
                                                         semantic,
                                                         identities,
@@ -866,7 +898,9 @@ machine emit_boundary_crash_routes_loop(
                                                         bm,
                                                         cr_reader,
                                                         remaining_routes - 1u64,
-                                                        ws
+                                                        counts,
+
+                                                        g_bcrash_buf
                                                     )
                                                 }
                                             }
@@ -892,7 +926,9 @@ machine emit_boundary_call_rows(
     block_id: u64,
     op_id: u64,
     boundary_id: u64,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_bcrash_buf: @mutable [u8],
+    g_event_buf: @mutable [u8]
 ) -> u8 {
     let found: LookupIndex = find_boundary_index(boundaries, boundary_id, 0u64);
     let outcome: u8 = match found.found && found.index < boundaries.length {
@@ -918,42 +954,44 @@ machine emit_boundary_call_rows(
                                 @bm,
                                 @mutable cr_r,
                                 cr_count.value,
-                                ws
+                                counts,
+
+                                g_bcrash_buf
                             );
                             match cr_status != PROFILE_OK {
                                 true -> cr_status,
                                 false -> {
                                     // Emit Group 5 (OrdinaryEvent::BoundaryCall) row.
-                                    match (ws.g_event_count as u64) < MAX_U32_AS_U64 {
+                                    match (counts.g_event_count as u64) < MAX_U32_AS_U64 {
                                         false -> PROFILE_ERR_CAPACITY,
                                         true -> {
                                             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
-                                                offset: ws.g_event_len,
+                                                offset: counts.g_event_len,
                                                 role: |wire|::ROLE_CLOSED_PUBLICATION
                                             };
                                             let observation_group_ordinary_event_write_status: u8 = |wire|::write_u8(
                                                 @mutable wr,
-                                                @mutable ws.g_event_buf[..],
+                                                g_event_buf,
                                                 |observation_profile|::OBS_GROUP_ORDINARY_EVENT
                                             );
                                             let machine_id_write_status: u8 = match observation_group_ordinary_event_write_status == |codec|::CODEC_OK {
-                                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], machine_id),
+                                                true -> |wire|::write_id(@mutable wr, g_event_buf, machine_id),
                                                 false -> observation_group_ordinary_event_write_status
                                             };
                                             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], block_id),
+                                                true -> |wire|::write_id(@mutable wr, g_event_buf, block_id),
                                                 false -> machine_id_write_status
                                             };
                                             let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], op_id),
+                                                true -> |wire|::write_id(@mutable wr, g_event_buf, op_id),
                                                 false -> block_id_write_status
                                             };
                                             let byte_1_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
-                                                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8),
+                                                true -> |wire|::write_u8(@mutable wr, g_event_buf, 1u8),
                                                 false -> operation_id_write_status
                                             };
                                             let boundary_id_write_status: u8 = match byte_1_write_status == |codec|::CODEC_OK {
-                                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], bm.boundary_id),
+                                                true -> |wire|::write_id(@mutable wr, g_event_buf, bm.boundary_id),
                                                 false -> byte_1_write_status
                                             };
                                             match boundary_id_write_status != |codec|::CODEC_OK {
@@ -965,7 +1003,7 @@ machine emit_boundary_call_rows(
                                                         identity_count,
                                                         bm.identity,
                                                         @mutable wr,
-                                                        @mutable ws.g_event_buf[..]
+                                                        g_event_buf
                                                     );
                                                     let in_status: u8 = match id_status == PROFILE_OK {
                                                         true ->
@@ -976,26 +1014,19 @@ machine emit_boundary_call_rows(
                                                                 bm.scalar_parameters_start,
                                                                 bm.structural_parameters_start,
                                                                 @mutable wr,
-                                                                @mutable ws.g_event_buf[..]
+                                                                g_event_buf
                                                             ),
                                                         false -> id_status
                                                     };
                                                     let result_status: u8 = match in_status == PROFILE_OK {
-                                                        true ->
-                                                            encode_result_from_offset(
-                                                                semantic,
-                                                                false,
-                                                                bm.result_start,
-                                                                @mutable wr,
-                                                                @mutable ws.g_event_buf[..]
-                                                            ),
+                                                        true -> encode_result_from_offset(semantic, false, bm.result_start, @mutable wr, g_event_buf),
                                                         false -> in_status
                                                     };
                                                     match result_status != PROFILE_OK {
                                                         true -> result_status,
                                                         false -> {
-                                                            ws.g_event_len = wr.offset;
-                                                            ws.g_event_count = ws.g_event_count + 1u32;
+                                                            counts.g_event_len = wr.offset;
+                                                            counts.g_event_count = counts.g_event_count + 1u32;
                                                             PROFILE_OK
                                                         }
                                                     }
@@ -1023,46 +1054,43 @@ machine emit_port_write_row(
     block_id: u64,
     op_id: u64,
     service_id: u64,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_event_buf: @mutable [u8]
 ) -> u8 {
     let found: LookupIndex = find_service_index(services, service_id, 0u64);
-    let outcome: u8 = match found.found && found.index < services.length && (ws.g_event_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match found.found && found.index < services.length && (counts.g_event_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let svc: |service_reach|::ServiceDeclarationRow = services[found.index];
             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
-                offset: ws.g_event_len,
+                offset: counts.g_event_len,
                 role: |wire|::ROLE_CLOSED_PUBLICATION
             };
-            let observation_group_ordinary_event_write_status: u8 = |wire|::write_u8(
-                @mutable wr,
-                @mutable ws.g_event_buf[..],
-                |observation_profile|::OBS_GROUP_ORDINARY_EVENT
-            );
+            let observation_group_ordinary_event_write_status: u8 = |wire|::write_u8(@mutable wr, g_event_buf, |observation_profile|::OBS_GROUP_ORDINARY_EVENT);
             let machine_id_write_status: u8 = match observation_group_ordinary_event_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], machine_id),
+                true -> |wire|::write_id(@mutable wr, g_event_buf, machine_id),
                 false -> observation_group_ordinary_event_write_status
             };
             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], block_id),
+                true -> |wire|::write_id(@mutable wr, g_event_buf, block_id),
                 false -> machine_id_write_status
             };
             let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], op_id),
+                true -> |wire|::write_id(@mutable wr, g_event_buf, op_id),
                 false -> block_id_write_status
             };
             let byte_2_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 2u8),
+                true -> |wire|::write_u8(@mutable wr, g_event_buf, 2u8),
                 false -> operation_id_write_status
             };
             let service_id_write_status: u8 = match byte_2_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_event_buf[..], svc.service_id),
+                true -> |wire|::write_id(@mutable wr, g_event_buf, svc.service_id),
                 false -> byte_2_write_status
             };
             match service_id_write_status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false -> {
-                    let id_status: u8 = write_public_identity(semantic, identities, identity_count, svc.identity, @mutable wr, @mutable ws.g_event_buf[..]);
+                    let id_status: u8 = write_public_identity(semantic, identities, identity_count, svc.identity, @mutable wr, g_event_buf);
                     match id_status != PROFILE_OK {
                         true -> id_status,
                         false -> {
@@ -1079,34 +1107,30 @@ machine emit_port_write_row(
                                 width_bits: 8u16,
                                 contract_id: 0u64
                             };
-                            let u32_write_status: u8 = |wire|::write_u32(@mutable wr, @mutable ws.g_event_buf[..], 2u32);
+                            let u32_write_status: u8 = |wire|::write_u32(@mutable wr, g_event_buf, 2u32);
                             let byte_1_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8),
+                                true -> |wire|::write_u8(@mutable wr, g_event_buf, 1u8),
                                 false -> u32_write_status
                             };
                             match byte_1_write_status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_CAPACITY,
                                 false -> {
-                                    let g_event_buffer_write_status: u8 = encode_scalar_schema_wire(u16_type, @mutable wr, @mutable ws.g_event_buf[..]);
+                                    let g_event_buffer_write_status: u8 = encode_scalar_schema_wire(u16_type, @mutable wr, g_event_buf);
                                     match g_event_buffer_write_status != PROFILE_OK {
                                         true -> g_event_buffer_write_status,
                                         false ->
-                                            match |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8) != |codec|::CODEC_OK {
+                                            match |wire|::write_u8(@mutable wr, g_event_buf, 1u8) != |codec|::CODEC_OK {
                                                 true -> PROFILE_ERR_CAPACITY,
                                                 false -> {
-                                                    let g_event_buffer_write_status_2: u8 = encode_scalar_schema_wire(
-                                                        u8_type,
-                                                        @mutable wr,
-                                                        @mutable ws.g_event_buf[..]
-                                                    );
+                                                    let g_event_buffer_write_status_2: u8 = encode_scalar_schema_wire(u8_type, @mutable wr, g_event_buf);
                                                     match g_event_buffer_write_status_2 != PROFILE_OK {
                                                         true -> g_event_buffer_write_status_2,
                                                         false ->
-                                                            match |wire|::write_u8(@mutable wr, @mutable ws.g_event_buf[..], 1u8) == |codec|::CODEC_OK {
+                                                            match |wire|::write_u8(@mutable wr, g_event_buf, 1u8) == |codec|::CODEC_OK {
                                                                 false -> PROFILE_ERR_CAPACITY,
                                                                 true -> {
-                                                                    ws.g_event_len = wr.offset;
-                                                                    ws.g_event_count = ws.g_event_count + 1u32;
+                                                                    counts.g_event_len = wr.offset;
+                                                                    counts.g_event_count = counts.g_event_count + 1u32;
                                                                     PROFILE_OK
                                                                 }
                                                             }
@@ -1132,19 +1156,22 @@ machine emit_trapping_integer_row(
     trap: |machine_body|::TrappingIntegerRead,
     has_result_scalar: bool8,
     result_type: |places|::ScalarTypeWire,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_trap_buf: @mutable [u8],
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire]
 ) -> u8 {
-    let outcome: u8 = match has_result_scalar && is_fixed_integer_wire(result_type) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match has_result_scalar && is_fixed_integer_wire(result_type) && (counts.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
             // Rust failure_carriers uses the right operand, shift count or
             // conversion source. For a binary primitive only the count may differ.
-            let left: ScalarLookup = lookup_value_type(ws, trap.inputs.first, 0u64);
+            let left: ScalarLookup = lookup_value_type(val_ids, val_types, counts.val_count, trap.inputs.first, 0u64);
             let operation_type_result: ScalarLookup = match {
                 !left.found || trap.is_conversion -> left,
                 !scalar_type_eq(left.ty, result_type) -> ScalarLookup { found: false, ty: result_type },
                 _ -> {
-                    let right: ScalarLookup = lookup_value_type(ws, trap.inputs.second, 0u64);
+                    let right: ScalarLookup = lookup_value_type(val_ids, val_types, counts.val_count, trap.inputs.second, 0u64);
                     match trap.is_shift || scalar_type_eq(right.ty, result_type) {
                         true -> right,
                         false -> ScalarLookup { found: false, ty: result_type }
@@ -1154,45 +1181,48 @@ machine emit_trapping_integer_row(
             match operation_type_result.found && is_fixed_integer_wire(operation_type_result.ty) {
                 false -> PROFILE_ERR_INVALID_SCHEMA,
                 true -> {
-                    mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_trap_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
+                    mutable wr: |wire|::WireWriter = |wire|::WireWriter {
+                        offset: counts.g_trap_len,
+                        role: |wire|::ROLE_CLOSED_PUBLICATION
+                    };
                     let observation_group_trapping_operation_write_status: u8 = |wire|::write_u8(
                         @mutable wr,
-                        @mutable ws.g_trap_buf[..],
+                        g_trap_buf,
                         |observation_profile|::OBS_GROUP_TRAPPING_OPERATION
                     );
                     let machine_id_write_status: u8 = match observation_group_trapping_operation_write_status == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], machine_id),
+                        true -> |wire|::write_id(@mutable wr, g_trap_buf, machine_id),
                         false -> observation_group_trapping_operation_write_status
                     };
                     let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], block_id),
+                        true -> |wire|::write_id(@mutable wr, g_trap_buf, block_id),
                         false -> machine_id_write_status
                     };
                     let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], op_id),
+                        true -> |wire|::write_id(@mutable wr, g_trap_buf, op_id),
                         false -> block_id_write_status
                     };
                     let crash_cause_trap_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
-                        true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |tags|::CRASH_CAUSE_TRAP),
+                        true -> |wire|::write_u8(@mutable wr, g_trap_buf, |tags|::CRASH_CAUSE_TRAP),
                         false -> operation_id_write_status
                     };
                     let primitive_write_status: u8 = match crash_cause_trap_write_status == |codec|::CODEC_OK {
-                        true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], trap.primitive),
+                        true -> |wire|::write_u8(@mutable wr, g_trap_buf, trap.primitive),
                         false -> crash_cause_trap_write_status
                     };
                     let result_type_write_status: u8 = match primitive_write_status == |codec|::CODEC_OK {
-                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], result_type),
+                        true -> |places|::encode_integer_type_wire(@mutable wr, g_trap_buf, result_type),
                         false -> primitive_write_status
                     };
                     let type_write_status: u8 = match result_type_write_status == |codec|::CODEC_OK {
-                        true -> |places|::encode_integer_type_wire(@mutable wr, @mutable ws.g_trap_buf[..], operation_type_result.ty),
+                        true -> |places|::encode_integer_type_wire(@mutable wr, g_trap_buf, operation_type_result.ty),
                         false -> result_type_write_status
                     };
                     match type_write_status == |codec|::CODEC_OK {
                         false -> PROFILE_ERR_CAPACITY,
                         true -> {
-                            ws.g_trap_len = wr.offset;
-                            ws.g_trap_count = ws.g_trap_count + 1u32;
+                            counts.g_trap_len = wr.offset;
+                            counts.g_trap_count = counts.g_trap_count + 1u32;
                             PROFILE_OK
                         }
                     }
@@ -1210,50 +1240,56 @@ machine emit_trapping_float_row(
     has_result_scalar: bool8,
     result_type: |places|::ScalarTypeWire,
     raw_id: u64,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_trap_buf: @mutable [u8],
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire]
 ) -> u8 {
-    let raw_lookup: ScalarLookup = lookup_value_type(ws, raw_id, 0u64);
+    let raw_lookup: ScalarLookup = lookup_value_type(val_ids, val_types, counts.val_count, raw_id, 0u64);
     let outcome: u8 = match raw_lookup.found && raw_lookup.ty.tag == |places|::SCALAR_IEEE_FLOAT && has_result_scalar && scalar_type_eq(
             result_type,
             raw_lookup.ty
-        ) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
+        ) && (counts.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
-            mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_trap_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
+            mutable wr: |wire|::WireWriter = |wire|::WireWriter {
+                offset: counts.g_trap_len,
+                role: |wire|::ROLE_CLOSED_PUBLICATION
+            };
             let observation_group_trapping_operation_write_status: u8 = |wire|::write_u8(
                 @mutable wr,
-                @mutable ws.g_trap_buf[..],
+                g_trap_buf,
                 |observation_profile|::OBS_GROUP_TRAPPING_OPERATION
             );
             let machine_id_write_status: u8 = match observation_group_trapping_operation_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], machine_id),
+                true -> |wire|::write_id(@mutable wr, g_trap_buf, machine_id),
                 false -> observation_group_trapping_operation_write_status
             };
             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], block_id),
+                true -> |wire|::write_id(@mutable wr, g_trap_buf, block_id),
                 false -> machine_id_write_status
             };
             let operation_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_trap_buf[..], op_id),
+                true -> |wire|::write_id(@mutable wr, g_trap_buf, op_id),
                 false -> block_id_write_status
             };
             let crash_cause_trap_write_status: u8 = match operation_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], |tags|::CRASH_CAUSE_TRAP),
+                true -> |wire|::write_u8(@mutable wr, g_trap_buf, |tags|::CRASH_CAUSE_TRAP),
                 false -> operation_id_write_status
             };
             let byte_9_write_status: u8 = match crash_cause_trap_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], 9u8),
+                true -> |wire|::write_u8(@mutable wr, g_trap_buf, 9u8),
                 false -> crash_cause_trap_write_status
             };
             let sub_tag_write_status: u8 = match byte_9_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], raw_lookup.ty.sub_tag),
+                true -> |wire|::write_u8(@mutable wr, g_trap_buf, raw_lookup.ty.sub_tag),
                 false -> byte_9_write_status
             };
             match sub_tag_write_status == |codec|::CODEC_OK {
                 false -> PROFILE_ERR_CAPACITY,
                 true -> {
-                    ws.g_trap_len = wr.offset;
-                    ws.g_trap_count = ws.g_trap_count + 1u32;
+                    counts.g_trap_len = wr.offset;
+                    counts.g_trap_count = counts.g_trap_count + 1u32;
                     PROFILE_OK
                 }
             }
@@ -1267,41 +1303,38 @@ machine emit_crash_edge_row(
     block_id: u64,
     edge_id: u64,
     cause: u8,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_crash_buf: @mutable [u8]
 ) -> u8 {
-    let outcome: u8 = match (cause == |tags|::CRASH_CAUSE_TRAP || cause == |tags|::CRASH_CAUSE_ABORT) && (ws.g_crash_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match (cause == |tags|::CRASH_CAUSE_TRAP || cause == |tags|::CRASH_CAUSE_ABORT) && (counts.g_crash_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
-                offset: ws.g_crash_len,
+                offset: counts.g_crash_len,
                 role: |wire|::ROLE_CLOSED_PUBLICATION
             };
-            let observation_group_crash_edge_write_status: u8 = |wire|::write_u8(
-                @mutable wr,
-                @mutable ws.g_crash_buf[..],
-                |observation_profile|::OBS_GROUP_CRASH_EDGE
-            );
+            let observation_group_crash_edge_write_status: u8 = |wire|::write_u8(@mutable wr, g_crash_buf, |observation_profile|::OBS_GROUP_CRASH_EDGE);
             let machine_id_write_status: u8 = match observation_group_crash_edge_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], machine_id),
+                true -> |wire|::write_id(@mutable wr, g_crash_buf, machine_id),
                 false -> observation_group_crash_edge_write_status
             };
             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], block_id),
+                true -> |wire|::write_id(@mutable wr, g_crash_buf, block_id),
                 false -> machine_id_write_status
             };
             let edge_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_id(@mutable wr, @mutable ws.g_crash_buf[..], edge_id),
+                true -> |wire|::write_id(@mutable wr, g_crash_buf, edge_id),
                 false -> block_id_write_status
             };
             let cause_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(@mutable wr, @mutable ws.g_crash_buf[..], cause),
+                true -> |wire|::write_u8(@mutable wr, g_crash_buf, cause),
                 false -> edge_id_write_status
             };
             match cause_write_status == |codec|::CODEC_OK {
                 false -> PROFILE_ERR_CAPACITY,
                 true -> {
-                    ws.g_crash_len = wr.offset;
-                    ws.g_crash_count = ws.g_crash_count + 1u32;
+                    counts.g_crash_len = wr.offset;
+                    counts.g_crash_count = counts.g_crash_count + 1u32;
                     PROFILE_OK
                 }
             }
@@ -1352,12 +1385,15 @@ machine emit_external_completion_row(
     boundary_id: u64,
     kind: u8,
     arg0_id: u64,
-    ws: @mutable ObservationProfileWorkspace
+    counts: @mutable ObservationProfileCounts,
+    g_exit_buf: @mutable [u8],
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire]
 ) -> u8 {
-    let argument_lookup: ScalarLookup = lookup_value_type(ws, arg0_id, 0u64);
+    let argument_lookup: ScalarLookup = lookup_value_type(val_ids, val_types, counts.val_count, arg0_id, 0u64);
     let b_found: LookupIndex = find_boundary_index(boundaries, boundary_id, 0u64);
     let outcome: u8 = match kind == 1u8 && argument_lookup.found && is_i32_wire(argument_lookup.ty) && b_found.found && b_found.index < boundaries.length
-            && (ws.g_exit_count as u64) < MAX_U32_AS_U64 {
+            && (counts.g_exit_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let bm: |access_calling|::BoundaryMachineRow = boundaries[b_found.index];
@@ -1369,26 +1405,29 @@ machine emit_external_completion_row(
                     match boundary_has_single_i32_param(semantic, @boundary_machine_row) {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
-                            mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_exit_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
+                            mutable wr: |wire|::WireWriter = |wire|::WireWriter {
+                                offset: counts.g_exit_len,
+                                role: |wire|::ROLE_CLOSED_PUBLICATION
+                            };
                             let observation_group_external_termination_write_status: u8 = |wire|::write_u8(
                                 @mutable wr,
-                                @mutable ws.g_exit_buf[..],
+                                g_exit_buf,
                                 |observation_profile|::OBS_GROUP_EXTERNAL_TERMINATION
                             );
                             let machine_id_write_status: u8 = match observation_group_external_termination_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], machine_id),
+                                true -> |wire|::write_id(@mutable wr, g_exit_buf, machine_id),
                                 false -> observation_group_external_termination_write_status
                             };
                             let block_id_write_status: u8 = match machine_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], block_id),
+                                true -> |wire|::write_id(@mutable wr, g_exit_buf, block_id),
                                 false -> machine_id_write_status
                             };
                             let edge_id_write_status: u8 = match block_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], edge_id),
+                                true -> |wire|::write_id(@mutable wr, g_exit_buf, edge_id),
                                 false -> block_id_write_status
                             };
                             let boundary_id_write_status: u8 = match edge_id_write_status == |codec|::CODEC_OK {
-                                true -> |wire|::write_id(@mutable wr, @mutable ws.g_exit_buf[..], boundary_machine_row.boundary_id),
+                                true -> |wire|::write_id(@mutable wr, g_exit_buf, boundary_machine_row.boundary_id),
                                 false -> edge_id_write_status
                             };
                             match boundary_id_write_status != |codec|::CODEC_OK {
@@ -1400,11 +1439,11 @@ machine emit_external_completion_row(
                                         identity_count,
                                         boundary_machine_row.identity,
                                         @mutable wr,
-                                        @mutable ws.g_exit_buf[..]
+                                        g_exit_buf
                                     );
                                     let k_status: u8 = match id_status == PROFILE_OK {
                                         true ->
-                                            match |wire|::write_u8(@mutable wr, @mutable ws.g_exit_buf[..], kind) == |codec|::CODEC_OK {
+                                            match |wire|::write_u8(@mutable wr, g_exit_buf, kind) == |codec|::CODEC_OK {
                                                 true -> PROFILE_OK,
                                                 false -> PROFILE_ERR_CAPACITY
                                             },
@@ -1419,15 +1458,15 @@ machine emit_external_completion_row(
                                                 boundary_machine_row.scalar_parameters_start,
                                                 boundary_machine_row.structural_parameters_start,
                                                 @mutable wr,
-                                                @mutable ws.g_exit_buf[..]
+                                                g_exit_buf
                                             ),
                                         false -> k_status
                                     };
                                     match in_status != PROFILE_OK {
                                         true -> in_status,
                                         false -> {
-                                            ws.g_exit_len = wr.offset;
-                                            ws.g_exit_count = ws.g_exit_count + 1u32;
+                                            counts.g_exit_len = wr.offset;
+                                            counts.g_exit_count = counts.g_exit_count + 1u32;
                                             PROFILE_OK
                                         }
                                     }
@@ -1486,7 +1525,12 @@ machine emit_ops_loop(
     services: @[|service_reach|::ServiceDeclarationRow],
     machine_id: u64,
     block_id: u64,
-    ws: @mutable ObservationProfileWorkspace,
+    counts: @mutable ObservationProfileCounts,
+    g_bcrash_buf: @mutable [u8],
+    g_trap_buf: @mutable [u8],
+    g_event_buf: @mutable [u8],
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire],
     remaining_ops: u64
 ) -> u8
     terminates by remaining_ops
@@ -1501,16 +1545,67 @@ machine emit_ops_loop(
                 |operations|::Observation::Unsupported -> PROFILE_ERR_UNSUPPORTED_OP,
                 |operations|::Observation::Internal -> PROFILE_OK,
                 |operations|::Observation::Boundary { identity } ->
-                    emit_boundary_call_rows(semantic, identities, identity_count, boundaries, machine_id, block_id, operation.identity, identity, ws),
+                    emit_boundary_call_rows(
+                        semantic,
+                        identities,
+                        identity_count,
+                        boundaries,
+                        machine_id,
+                        block_id,
+                        operation.identity,
+                        identity,
+                        counts,
+                        g_bcrash_buf,
+                        g_event_buf
+                    ),
                 |operations|::Observation::PortWrite { service } ->
-                    emit_port_write_row(semantic, identities, identity_count, services, machine_id, block_id, operation.identity, service, ws),
+                    emit_port_write_row(semantic, identities, identity_count, services, machine_id, block_id, operation.identity, service, counts, g_event_buf),
                 |operations|::Observation::TrappingInteger { trap } ->
-                    emit_trapping_integer_row(machine_id, block_id, operation.identity, trap, has_scalar, operation.scalar.scalar_type, ws),
+                    emit_trapping_integer_row(
+                        machine_id,
+                        block_id,
+                        operation.identity,
+                        trap,
+                        has_scalar,
+                        operation.scalar.scalar_type,
+                        counts,
+                        g_trap_buf,
+                        val_ids,
+                        val_types
+                    ),
                 |operations|::Observation::TrappingFloat { raw } ->
-                    emit_trapping_float_row(machine_id, block_id, operation.identity, has_scalar, operation.scalar.scalar_type, raw, ws)
+                    emit_trapping_float_row(
+                        machine_id,
+                        block_id,
+                        operation.identity,
+                        has_scalar,
+                        operation.scalar.scalar_type,
+                        raw,
+                        counts,
+                        g_trap_buf,
+                        val_ids,
+                        val_types
+                    )
             };
             match emitted == PROFILE_OK {
-                true -> emit_ops_loop(reader, semantic, identities, identity_count, boundaries, services, machine_id, block_id, ws, remaining_ops - 1),
+                true ->
+                    emit_ops_loop(
+                        reader,
+                        semantic,
+                        identities,
+                        identity_count,
+                        boundaries,
+                        services,
+                        machine_id,
+                        block_id,
+                        counts,
+                        g_bcrash_buf,
+                        g_trap_buf,
+                        g_event_buf,
+                        val_ids,
+                        val_types,
+                        remaining_ops - 1
+                    ),
                 false -> emitted
             }
         }
@@ -1527,7 +1622,14 @@ machine emit_blocks_loop(
     services: @[|service_reach|::ServiceDeclarationRow],
     machine_id: u64,
     entry_block: u64,
-    ws: @mutable ObservationProfileWorkspace,
+    counts: @mutable ObservationProfileCounts,
+    g_crash_buf: @mutable [u8],
+    g_bcrash_buf: @mutable [u8],
+    g_trap_buf: @mutable [u8],
+    g_event_buf: @mutable [u8],
+    g_exit_buf: @mutable [u8],
+    val_ids: @[u64],
+    val_types: @[|places|::ScalarTypeWire],
     remaining_blocks: u64
 ) -> u8
     terminates by remaining_blocks
@@ -1569,7 +1671,12 @@ machine emit_blocks_loop(
                                         services,
                                         machine_id,
                                         block_id.value,
-                                        ws,
+                                        counts,
+                                        g_bcrash_buf,
+                                        g_trap_buf,
+                                        g_event_buf,
+                                        val_ids,
+                                        val_types,
                                         op_count.value
                                     );
                                     match ops_status != PROFILE_OK {
@@ -1590,7 +1697,15 @@ machine emit_blocks_loop(
                                                                 false -> |wire|::ReadU8Result { status: edge.status, value: 0u8 }
                                                             };
                                                             let em: u8 = match cause.status == |codec|::CODEC_OK {
-                                                                true -> emit_crash_edge_row(machine_id, block_id.value, edge.value, cause.value, ws),
+                                                                true ->
+                                                                    emit_crash_edge_row(
+                                                                        machine_id,
+                                                                        block_id.value,
+                                                                        edge.value,
+                                                                        cause.value,
+                                                                        counts,
+                                                                        g_crash_buf
+                                                                    ),
                                                                 false -> PROFILE_ERR_MALFORMED_MODULE
                                                             };
                                                             reader.offset = term_start;
@@ -1639,7 +1754,13 @@ machine emit_blocks_loop(
                                                                         b_id.value,
                                                                         kind.value,
                                                                         id_read.value,
-                                                                        ws
+                                                                        counts,
+
+                                                                        g_exit_buf,
+
+                                                                        val_ids,
+
+                                                                        val_types
                                                                     ),
                                                                 false -> PROFILE_ERR_MALFORMED_MODULE
                                                             };
@@ -1674,7 +1795,21 @@ machine emit_blocks_loop(
                                                                         services,
                                                                         machine_id,
                                                                         entry_block,
-                                                                        ws,
+                                                                        counts,
+
+                                                                        g_crash_buf,
+
+                                                                        g_bcrash_buf,
+
+                                                                        g_trap_buf,
+
+                                                                        g_event_buf,
+
+                                                                        g_exit_buf,
+
+                                                                        val_ids,
+
+                                                                        val_types,
                                                                         remaining_blocks - 1u64
                                                                     )
                                                             }
@@ -1701,7 +1836,14 @@ machine scan_machines_loop(
     machines: @[|catalog|::MachineEntryRow],
     boundaries: @[|access_calling|::BoundaryMachineRow],
     services: @[|service_reach|::ServiceDeclarationRow],
-    ws: @mutable ObservationProfileWorkspace,
+    counts: @mutable ObservationProfileCounts,
+    g_crash_buf: @mutable [u8],
+    g_bcrash_buf: @mutable [u8],
+    g_trap_buf: @mutable [u8],
+    g_event_buf: @mutable [u8],
+    g_exit_buf: @mutable [u8],
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
     index: u64
 ) -> u8
     requires index <= machines.length
@@ -1711,7 +1853,7 @@ machine scan_machines_loop(
         false -> PROFILE_OK,
         true -> {
             let machine_entry: |catalog|::MachineEntryRow = machines[index];
-            let collect_status: u8 = collect_machine_scalar_values(semantic, @machine_entry, ws);
+            let collect_status: u8 = collect_machine_scalar_values(semantic, @machine_entry, val_ids, val_types, @mutable counts.val_count);
             match collect_status != PROFILE_OK {
                 true -> collect_status,
                 false -> {
@@ -1729,12 +1871,36 @@ machine scan_machines_loop(
                                 services,
                                 machine_entry.body.machine_id,
                                 machine_entry.body.entry_block,
-                                ws,
+                                counts,
+                                g_crash_buf,
+                                g_bcrash_buf,
+                                g_trap_buf,
+                                g_event_buf,
+                                g_exit_buf,
+                                @val_ids[..],
+                                @val_types[..],
                                 block_count.value
                             );
                             match emit_status != PROFILE_OK {
                                 true -> emit_status,
-                                false -> scan_machines_loop(semantic, identities, identity_count, machines, boundaries, services, ws, index + 1u64)
+                                false ->
+                                    scan_machines_loop(
+                                        semantic,
+                                        identities,
+                                        identity_count,
+                                        machines,
+                                        boundaries,
+                                        services,
+                                        counts,
+                                        g_crash_buf,
+                                        g_bcrash_buf,
+                                        g_trap_buf,
+                                        g_event_buf,
+                                        g_exit_buf,
+                                        val_ids,
+                                        val_types,
+                                        index + 1u64
+                                    )
                             }
                         }
                     }
@@ -1766,7 +1932,7 @@ machine append_group(
 // Public entry points: derive+encode and verify
 // ============================================================================
 
-public machine derive_and_encode_observation_profile(
+public machine derive_and_encode_observation_profile_with_slices(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     summary: @|module_inspection|::ModuleSummary,
@@ -1774,14 +1940,21 @@ public machine derive_and_encode_observation_profile(
     boundary_machines: @[|access_calling|::BoundaryMachineRow],
     machines: @[|catalog|::MachineEntryRow],
     has_invocation_scope: bool8,
-    ws: @mutable ObservationProfileWorkspace,
+    counts: @mutable ObservationProfileCounts,
+    g_crash_buf: @mutable [u8],
+    g_bcrash_buf: @mutable [u8],
+    g_trap_buf: @mutable [u8],
+    g_event_buf: @mutable [u8],
+    g_exit_buf: @mutable [u8],
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
     output_bytes: @mutable [u8]
 ) -> ObservationProfileResult {
-    let counts: |catalog|::ModuleSectionCounts = summary.counts;
+    let section_counts: |catalog|::ModuleSectionCounts = summary.counts;
     let id_count: u64 = summary.identity_count;
-    let mc_count: u64 = counts.machine_count;
-    let bm_count: u64 = counts.boundary_machine_count;
-    let sv_count: u64 = counts.service_count;
+    let mc_count: u64 = section_counts.machine_count;
+    let bm_count: u64 = section_counts.boundary_machine_count;
+    let sv_count: u64 = section_counts.service_count;
     let outcome: ObservationProfileResult = match {
         has_invocation_scope -> fail_profile(PROFILE_ERR_NON_PORTABLE),
         output_bytes.length < |observation_profile|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
@@ -1835,16 +2008,16 @@ public machine derive_and_encode_observation_profile(
                                             match result_status != PROFILE_OK {
                                                 true -> fail_profile(result_status),
                                                 false -> {
-                                                    ws.g_crash_len = 0u64;
-                                                    ws.g_crash_count = 0u32;
-                                                    ws.g_bcrash_len = 0u64;
-                                                    ws.g_bcrash_count = 0u32;
-                                                    ws.g_trap_len = 0u64;
-                                                    ws.g_trap_count = 0u32;
-                                                    ws.g_event_len = 0u64;
-                                                    ws.g_event_count = 0u32;
-                                                    ws.g_exit_len = 0u64;
-                                                    ws.g_exit_count = 0u32;
+                                                    counts.g_crash_len = 0u64;
+                                                    counts.g_crash_count = 0u32;
+                                                    counts.g_bcrash_len = 0u64;
+                                                    counts.g_bcrash_count = 0u32;
+                                                    counts.g_trap_len = 0u64;
+                                                    counts.g_trap_count = 0u32;
+                                                    counts.g_event_len = 0u64;
+                                                    counts.g_event_count = 0u32;
+                                                    counts.g_exit_len = 0u64;
+                                                    counts.g_exit_count = 0u32;
                                                     let scan_status: u8 = scan_machines_loop(
                                                         semantic,
                                                         identities,
@@ -1852,27 +2025,34 @@ public machine derive_and_encode_observation_profile(
                                                         live_machines,
                                                         live_boundaries,
                                                         live_services,
-                                                        ws,
+                                                        counts,
+                                                        g_crash_buf,
+                                                        g_bcrash_buf,
+                                                        g_trap_buf,
+                                                        g_event_buf,
+                                                        g_exit_buf,
+                                                        val_ids,
+                                                        val_types,
                                                         0u64
                                                     );
-                                                    match scan_status == PROFILE_OK && ws.g_crash_len <= ws.g_crash_buf.length && ws.g_bcrash_len <= ws.g_bcrash_buf.length
-                                                            && ws.g_trap_len <= ws.g_trap_buf.length && ws.g_event_len <= ws.g_event_buf.length
-                                                            && ws.g_exit_len <= ws.g_exit_buf.length {
+                                                    match scan_status == PROFILE_OK && counts.g_crash_len <= g_crash_buf.length && counts.g_bcrash_len <= g_bcrash_buf.length
+                                                            && counts.g_trap_len <= g_trap_buf.length && counts.g_event_len <= g_event_buf.length
+                                                            && counts.g_exit_len <= g_exit_buf.length {
                                                         false -> fail_profile(scan_status),
                                                         true -> {
                                                             let g_crash_buffer_write_status: u8 = append_group(
                                                                 @mutable wr,
                                                                 output_bytes,
-                                                                ws.g_crash_count,
-                                                                @ws.g_crash_buf[0u64..ws.g_crash_len]
+                                                                counts.g_crash_count,
+                                                                @g_crash_buf[0u64..counts.g_crash_len]
                                                             );
                                                             let g_bcrash_buffer_write_status: u8 = match g_crash_buffer_write_status == PROFILE_OK {
                                                                 true ->
                                                                     append_group(
                                                                         @mutable wr,
                                                                         output_bytes,
-                                                                        ws.g_bcrash_count,
-                                                                        @ws.g_bcrash_buf[0u64..ws.g_bcrash_len]
+                                                                        counts.g_bcrash_count,
+                                                                        @g_bcrash_buf[0u64..counts.g_bcrash_len]
                                                                     ),
                                                                 false -> g_crash_buffer_write_status
                                                             };
@@ -1881,8 +2061,8 @@ public machine derive_and_encode_observation_profile(
                                                                     append_group(
                                                                         @mutable wr,
                                                                         output_bytes,
-                                                                        ws.g_trap_count,
-                                                                        @ws.g_trap_buf[0u64..ws.g_trap_len]
+                                                                        counts.g_trap_count,
+                                                                        @g_trap_buf[0u64..counts.g_trap_len]
                                                                     ),
                                                                 false -> g_bcrash_buffer_write_status
                                                             };
@@ -1891,8 +2071,8 @@ public machine derive_and_encode_observation_profile(
                                                                     append_group(
                                                                         @mutable wr,
                                                                         output_bytes,
-                                                                        ws.g_event_count,
-                                                                        @ws.g_event_buf[0u64..ws.g_event_len]
+                                                                        counts.g_event_count,
+                                                                        @g_event_buf[0u64..counts.g_event_len]
                                                                     ),
                                                                 false -> g_trap_buffer_write_status
                                                             };
@@ -1901,8 +2081,8 @@ public machine derive_and_encode_observation_profile(
                                                                     append_group(
                                                                         @mutable wr,
                                                                         output_bytes,
-                                                                        ws.g_exit_count,
-                                                                        @ws.g_exit_buf[0u64..ws.g_exit_len]
+                                                                        counts.g_exit_count,
+                                                                        @g_exit_buf[0u64..counts.g_exit_len]
                                                                     ),
                                                                 false -> g_event_buffer_write_status
                                                             };
@@ -1924,6 +2104,50 @@ public machine derive_and_encode_observation_profile(
                 _ -> fail_profile(PROFILE_ERR_MISSING_ENTRY)
             }
     };
+    outcome
+}
+
+public machine derive_and_encode_observation_profile(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
+    has_invocation_scope: bool8,
+    ws: @mutable ObservationProfileWorkspace,
+    output_bytes: @mutable [u8]
+) -> ObservationProfileResult {
+    mutable counts: ObservationProfileCounts = ObservationProfileCounts { .. };
+    let outcome: ObservationProfileResult = derive_and_encode_observation_profile_with_slices(
+        semantic,
+        identities,
+        summary,
+        tables,
+        boundary_machines,
+        machines,
+        has_invocation_scope,
+        @mutable counts,
+        @mutable ws.g_crash_buf[..],
+        @mutable ws.g_bcrash_buf[..],
+        @mutable ws.g_trap_buf[..],
+        @mutable ws.g_event_buf[..],
+        @mutable ws.g_exit_buf[..],
+        @mutable ws.val_ids[..],
+        @mutable ws.val_types[..],
+        output_bytes
+    );
+    ws.g_crash_len = counts.g_crash_len;
+    ws.g_crash_count = counts.g_crash_count;
+    ws.g_bcrash_len = counts.g_bcrash_len;
+    ws.g_bcrash_count = counts.g_bcrash_count;
+    ws.g_trap_len = counts.g_trap_len;
+    ws.g_trap_count = counts.g_trap_count;
+    ws.g_event_len = counts.g_event_len;
+    ws.g_event_count = counts.g_event_count;
+    ws.g_exit_len = counts.g_exit_len;
+    ws.g_exit_count = counts.g_exit_count;
+    ws.val_count = counts.val_count;
     outcome
 }
 
@@ -1958,7 +2182,7 @@ machine bytes_equal_loop(
 // Verify a supplied observation profile against a validated Psi module:
 // validates the header and module commitment, reconstructs the canonical
 // profile bytes from the module, and checks byte-for-byte canonical equality.
-public machine verify_module_observation_profile(
+public machine verify_module_observation_profile_with_slices(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     summary: @|module_inspection|::ModuleSummary,
@@ -1967,7 +2191,14 @@ public machine verify_module_observation_profile(
     machines: @[|catalog|::MachineEntryRow],
     has_invocation_scope: bool8,
     supplied: @[u8],
-    ws: @mutable ObservationProfileWorkspace,
+    counts: @mutable ObservationProfileCounts,
+    g_crash_buf: @mutable [u8],
+    g_bcrash_buf: @mutable [u8],
+    g_trap_buf: @mutable [u8],
+    g_event_buf: @mutable [u8],
+    g_exit_buf: @mutable [u8],
+    val_ids: @mutable [u64],
+    val_types: @mutable [|places|::ScalarTypeWire],
     scratch_out: @mutable [u8]
 ) -> u8 {
     let observation_header_decode: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(supplied);
@@ -1978,7 +2209,7 @@ public machine verify_module_observation_profile(
             match cmp == |observation_profile|::OBS_OK {
                 false -> PROFILE_ERR_MISMATCH,
                 true -> {
-                    let derived: ObservationProfileResult = derive_and_encode_observation_profile(
+                    let derived: ObservationProfileResult = derive_and_encode_observation_profile_with_slices(
                         semantic,
                         identities,
                         summary,
@@ -1986,7 +2217,14 @@ public machine verify_module_observation_profile(
                         boundary_machines,
                         machines,
                         has_invocation_scope,
-                        ws,
+                        counts,
+                        g_crash_buf,
+                        g_bcrash_buf,
+                        g_trap_buf,
+                        g_event_buf,
+                        g_exit_buf,
+                        val_ids,
+                        val_types,
                         scratch_out
                     );
                     match derived.ok && derived.written <= scratch_out.length {
@@ -2001,5 +2239,51 @@ public machine verify_module_observation_profile(
             }
         }
     };
+    outcome
+}
+
+public machine verify_module_observation_profile(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
+    has_invocation_scope: bool8,
+    supplied: @[u8],
+    ws: @mutable ObservationProfileWorkspace,
+    scratch_out: @mutable [u8]
+) -> u8 {
+    mutable counts: ObservationProfileCounts = ObservationProfileCounts { .. };
+    let outcome: u8 = verify_module_observation_profile_with_slices(
+        semantic,
+        identities,
+        summary,
+        tables,
+        boundary_machines,
+        machines,
+        has_invocation_scope,
+        supplied,
+        @mutable counts,
+        @mutable ws.g_crash_buf[..],
+        @mutable ws.g_bcrash_buf[..],
+        @mutable ws.g_trap_buf[..],
+        @mutable ws.g_event_buf[..],
+        @mutable ws.g_exit_buf[..],
+        @mutable ws.val_ids[..],
+        @mutable ws.val_types[..],
+        scratch_out
+    );
+    ws.g_crash_len = counts.g_crash_len;
+    ws.g_crash_count = counts.g_crash_count;
+    ws.g_bcrash_len = counts.g_bcrash_len;
+    ws.g_bcrash_count = counts.g_bcrash_count;
+    ws.g_trap_len = counts.g_trap_len;
+    ws.g_trap_count = counts.g_trap_count;
+    ws.g_event_len = counts.g_event_len;
+    ws.g_event_count = counts.g_event_count;
+    ws.g_exit_len = counts.g_exit_len;
+    ws.g_exit_count = counts.g_exit_count;
+    ws.val_count = counts.val_count;
     outcome
 }
