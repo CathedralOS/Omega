@@ -461,7 +461,7 @@ public machine encode_boundary_after_method_args(
                 header.crash_mask,
                 structural_parameters,
                 header.result,
-                declaration.numeric_intrinsic.some
+                declaration.numeric_intrinsic
             ),
         false -> header_tail_status
     };
@@ -618,7 +618,7 @@ machine encode_boundary_signature(
     crash_mask: u8,
     structural_parameters: @[|cat_root|::BoundaryStructuralParamWire],
     result: |cat_root|::BoundaryCallResultWire,
-    numeric: bool8
+    numeric: |ni|::OptNumericIntrinsic
 ) -> u8 {
     let parameter_order_write_status: u8 = write_parameter_kinds(writer, buffer, parameter_order);
     let scalar_parameters_write_status: u8 = match parameter_order_write_status == |codec|::CODEC_OK {
@@ -626,7 +626,11 @@ machine encode_boundary_signature(
         false -> parameter_order_write_status
     };
     let u32_write_status: u8 = match scalar_parameters_write_status == |codec|::CODEC_OK {
-        true -> write_boundary_crash_routes(writer, buffer, crash_mask),
+        true ->
+            match numeric.some && |float_equation|::has_trapping_crash_route(numeric.value) {
+                true -> |float_equation|::write_crash_routes(writer, buffer, numeric.value),
+                false -> write_boundary_crash_routes(writer, buffer, crash_mask)
+            },
         false -> scalar_parameters_write_status
     };
     let boundary_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
@@ -642,10 +646,10 @@ machine encode_boundary_signature(
         false -> call_result_wire_write_status
     };
     let lifetime: u8 = match u32_write_status_2 == |codec|::CODEC_OK {
-        true -> |wire|::write_bool(writer, buffer, numeric),
+        true -> |wire|::write_bool(writer, buffer, numeric.some),
         false -> u32_write_status_2
     };
-    transition numeric && lifetime == |codec|::CODEC_OK {
+    transition numeric.some && lifetime == |codec|::CODEC_OK {
         true -> |wire|::write_len(writer, buffer, 0),
         false -> lifetime
     }
@@ -670,8 +674,9 @@ machine encode_boundary_contracts_and_reach(
     };
     let pre: u8 = match {
         prefix != |codec|::CODEC_OK -> prefix,
-        scalar_requires_bytes.length == 0 -> |wire|::write_len(writer, buffer, 0),
-        _ -> |wire|::write_bytes(writer, buffer, scalar_requires_bytes)
+        scalar_requires_bytes.length != 0 -> |wire|::write_bytes(writer, buffer, scalar_requires_bytes),
+        numeric.some && |float_equation|::has_requires(numeric.value) -> |float_equation|::write_requires(writer, buffer, numeric.value),
+        _ -> |wire|::write_len(writer, buffer, 0)
     };
     let post: u8 = match {
         pre != |codec|::CODEC_OK -> pre,

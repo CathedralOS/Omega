@@ -283,6 +283,67 @@ machine find_scalar_param_index(
     }
 }
 
+machine encode_guard_literal_bits(
+    literal: i128,
+    carrier: |scalar_body|::ScalarType
+) -> u64 {
+    let outcome: u64 = match {
+        literal >= 0i128 && literal <= 18446744073709551615i128 -> literal as u64,
+        literal < 0i128 && carrier.signed && carrier.width > 0u16 && carrier.width <= 64u16 -> {
+            let width: u64 = carrier.width as u64;
+            let sign_bit: u64 = 1u64 << ((width -| 1u64) & 63u64);
+            let full_span: i128 = (sign_bit as i128) +% (sign_bit as i128);
+            let adjusted: i128 = literal +% full_span;
+            match adjusted >= 0i128 && adjusted <= 18446744073709551615i128 {
+                true -> adjusted as u64,
+                false -> 0u64
+            }
+        },
+        _ -> 0u64
+    };
+    outcome
+}
+
+machine decode_equal_guard(
+    program: @|lowered_ir|::LoweredProgram,
+    parameter: u32,
+    literal: i128,
+    param_start: u64,
+    param_count: u64,
+    first_scalar: u64,
+    scalar_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @|canonical_publish|::CanonicalPublishInput
+) -> |canonical_publish|::PublishedCrashGuard {
+    let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
+    let local_slot: u64 = param_start +| (parameter as u64);
+    let outcome: |canonical_publish|::PublishedCrashGuard = match (parameter as u64) >= param_count || local_slot >= program.locals.length || !|arenas_mod|::contains_local(
+            arenas,
+            local_slot
+        ) || !|lowered_ir|::locals_at(program, local_slot).is_param || |lowered_ir|::locals_at(program, local_slot).is_mutable {
+        true -> none,
+        false -> {
+            let value_id: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
+            let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
+            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+            let param_pos: u64 = find_scalar_param_index(input, first_scalar, scalar_count, value_id, 0u64);
+            match value_id != 0u64 && range.valid && carrier.width <= 64u16 && literal >= range.minimum && literal <= range.maximum && param_pos < scalar_count
+                    && param_pos <= 4294967295u64 {
+                true ->
+                    |canonical_publish|::PublishedCrashGuard {
+                        present: true,
+                        value_id: value_id,
+                        param_index: param_pos as u32,
+                        literal: encode_guard_literal_bits(literal, carrier),
+                        carrier: carrier
+                    },
+                false -> none
+            }
+        }
+    };
+    outcome
+}
+
 machine decode_word_guard(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -298,32 +359,23 @@ machine decode_word_guard(
         true -> none,
         false ->
             match |lowered_ir|::crash_conditions_at(program, slot) {
-                |lowered_ir|::CrashCondition::Word { parameter, literal } -> {
-                    let local_slot: u64 = param_start +| (parameter as u64);
-                    match (parameter as u64) >= param_count || local_slot >= program.locals.length || !|arenas_mod|::contains_local(arenas, local_slot)
-                            || !|lowered_ir|::locals_at(program, local_slot).is_param || |lowered_ir|::locals_at(program, local_slot).is_mutable {
-                        true -> none,
-                        false -> {
-                            let value_id: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
-                            let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
-                            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
-                            let param_pos: u64 = find_scalar_param_index(input, first_scalar, scalar_count, value_id, 0u64);
-                            match value_id != 0u64 && range.valid && carrier.width <= 64u16 && (literal as i128) <= range.maximum && param_pos < scalar_count
-                                    && param_pos <= 4294967295u64 {
-                                true ->
-                                    |canonical_publish|::PublishedCrashGuard {
-                                        present: true,
-                                        value_id: value_id,
-                                        param_index: param_pos as u32,
-                                        literal: literal,
-                                        carrier: carrier
-                                    },
-                                false -> none
-                            }
-                        }
-                    }
-                },
-                _ -> none
+                |lowered_ir|::CrashCondition::Word { parameter, literal } ->
+                    decode_equal_guard(program, parameter, literal as i128, param_start, param_count, first_scalar, scalar_count, arenas, input),
+                |lowered_ir|::CrashCondition::Compare { parameter, operator, literal } ->
+                    match operator {
+                        |lowered_ir|::CRASH_COMPARE_EQ ->
+                            decode_equal_guard(program, parameter, literal, param_start, param_count, first_scalar, scalar_count, arenas, input),
+                        // Inequality crash guards require relation-tagged wire guards; fail closed to unconditional Truth.
+                        |lowered_ir|::CRASH_COMPARE_LT -> none,
+                        |lowered_ir|::CRASH_COMPARE_LE -> none,
+                        |lowered_ir|::CRASH_COMPARE_GT -> none,
+                        |lowered_ir|::CRASH_COMPARE_GE -> none,
+                        _ -> none
+                    },
+                |lowered_ir|::CrashCondition::Unknown -> none,
+                |lowered_ir|::CrashCondition::Element { .. } -> none,
+                |lowered_ir|::CrashCondition::Ordered { .. } -> none,
+                |lowered_ir|::CrashCondition::CpuFeatureAbsent { .. } -> none
             }
     };
     outcome

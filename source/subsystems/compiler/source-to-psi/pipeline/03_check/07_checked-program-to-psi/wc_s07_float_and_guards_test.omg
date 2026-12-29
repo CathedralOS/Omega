@@ -1,0 +1,639 @@
+// Positive and fail-closed negative twin tests for Wave C Brief 12:
+// 1. Float boundary canonical result contracts (comparisons, min/max, predicates, conversions)
+// 2. `may_suspend` publication in `machines::declare_machines` (H7 / HO-01)
+// 3. `CrashCondition::Compare` handling in `crash_routes::resolve_crash_guards` (H8)
+// 4. `OP_REGISTER_ACCESS` / `OP_DESCRIPTOR_OP` arg scanning in `place_uses::observes_place` (C3)
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/machines.omg;
+use production/publication/structure/crash_routes.omg;
+use production/publication/places/place_uses.omg;
+use production/publication/values/value_bindings.omg;
+use production/values/field_projection.omg as projection;
+use production/machines/machine_order.omg as order;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/publication_facts.omg as declarations;
+use {lowered_program_names}/lowered_types.omg as facts;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+
+public trait WcS07FloatAndGuardsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_arg(
+    program: @mutable |lowered|::LoweredProgram,
+    ssa_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u32 = program.arg_count;
+    require_ok(|lowered|::append_arg(program, ssa_id));
+    start
+}
+
+machine set_pool_entry(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    kind: u8,
+    data_a: u32,
+    data_b: u32
+) {
+    set_kind(pool, slot, kind);
+    set_a(pool, slot, data_a);
+    set_b(pool, slot, data_b);
+
+    machine set_kind(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        v: u8
+    ) {
+        let s: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+        match slot < s.length {
+            true -> {
+                s[slot] = v;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_a(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        v: u32
+    ) {
+        let s: @mutable [u32] = |facts|::pool_data_a_mut_slice(pool);
+        match slot < s.length {
+            true -> {
+                s[slot] = v;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_b(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        v: u32
+    ) {
+        let s: @mutable [u32] = |facts|::pool_data_b_mut_slice(pool);
+        match slot < s.length {
+            true -> {
+                s[slot] = v;
+            },
+            false -> {}
+        };
+    }
+}
+
+machine define_symbol(
+    symbols: @mutable |declarations|::Publication,
+    symbol: u32,
+    kind: u8,
+    label: @[u8],
+    parent: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let name: u32 = |declarations|::intern_name(@mutable symbols.names, label);
+    require_ok(name != 0u32);
+    set_name(symbols, slot, name);
+    set_kind(symbols, slot, kind);
+    set_parent(symbols, slot, parent);
+
+    machine set_name(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        v: u32
+    )
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |declarations|::symbol_name_mut_slice(symbols);
+        require_ok(slot < s.length);
+        s[slot] = v;
+    }
+
+    machine set_kind(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        v: u8
+    )
+        crashes? Trap
+    {
+        let s: @mutable [u8] = |declarations|::symbol_kind_mut_slice(symbols);
+        require_ok(slot < s.length);
+        s[slot] = v;
+    }
+
+    machine set_parent(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        v: u32
+    )
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |declarations|::symbol_parent_mut_slice(symbols);
+        require_ok(slot < s.length);
+        s[slot] = v;
+    }
+}
+
+machine init_test_program_types(
+    program: @mutable |lowered|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered|::init_lowered_program(program);
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 16u64));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 16u64));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 17u64));
+    program.types.symbol_count = 16u64;
+    program.types.publication.symbol_count = 16u32;
+    program.types.pool.count = 17u32;
+    // Standard builtin slots matching `lowered_types.omg` TYPE_* constants (1-based).
+    set_pool_entry(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 1u64, |facts|::TY_KIND_BOOL, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 2u64, |facts|::TY_KIND_INT, 1u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 3u64, |facts|::TY_KIND_INT, 1u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT, 1u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 5u64, |facts|::TY_KIND_INT, 1u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 6u64, |facts|::TY_KIND_INT, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 7u64, |facts|::TY_KIND_INT, 0u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 8u64, |facts|::TY_KIND_INT, 0u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 9u64, |facts|::TY_KIND_INT, 0u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 10u64, |facts|::TY_KIND_FLOAT, 0u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 11u64, |facts|::TY_KIND_FLOAT, 0u32, 64u32);
+    define_symbol(@mutable program.types.publication, 1u32, |declarations|::KIND_MODULE, "wc_mod", 0u32);
+    define_symbol(@mutable program.types.publication, 2u32, |declarations|::KIND_MACHINE, "float_probe", 1u32);
+    define_symbol(@mutable program.types.publication, 3u32, |declarations|::KIND_MACHINE, "suspends_m", 1u32);
+    define_symbol(@mutable program.types.publication, 4u32, |declarations|::KIND_MACHINE, "nosuspend_m", 1u32);
+    define_symbol(@mutable program.types.publication, 5u32, |declarations|::KIND_LOCAL, "param_a", 2u32);
+    define_symbol(@mutable program.types.publication, 6u32, |declarations|::KIND_LOCAL, "param_b", 2u32);
+}
+
+// 1. Float boundary contract publication (mandelbrot-style `from_i32` + `>` + `minimum` + `is_finite` + `f32<-f64` + `i32<-f64` exact/trapping).
+public machine test_s07_float_boundary_contracts_publish_and_negative_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_test_program_types(@mutable program);
+                    // Params: param 0 = i32, param 1 = f64
+                    require_ok(|lowered|::append_local(@mutable program, 5u32, |facts|::TYPE_I32, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_F64, true, false) == 2u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_BOOL,
+                            param_start: 0u32,
+                            param_count: 2u32,
+                            local_start: 0u32,
+                            local_count: 2u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let blk: u32 = |lowered|::append_block(@mutable program);
+                    let v_i32: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_I32, 1u32, 0u32, 0u64);
+                    let v_f64: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_F64, 2u32, 0u32, 0u64);
+
+                    // Op 34: F64::from_i32(v_i32) -> f64
+                    let arg_from_i32: u32 = push_arg(@mutable program, v_i32);
+                    let v_conv: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_F64, 34u32, arg_from_i32, 1u64);
+
+                    // Op 19: F64::minimum(v_conv, v_f64) -> f64
+                    let arg_min: u32 = push_arg(@mutable program, v_conv);
+                    _ = push_arg(@mutable program, v_f64);
+                    let v_min: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_F64, 19u32, arg_min, 2u64);
+
+                    // Op 22: F32::from_f64(v_min) -> f32
+                    let arg_to_f32: u32 = push_arg(@mutable program, v_min);
+                    let v_f32: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_F32, 22u32, arg_to_f32, 1u64);
+
+                    // Op 62: F32::is_finite(v_f32) -> bool
+                    let arg_fin: u32 = push_arg(@mutable program, v_f32);
+                    _ = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_BOOL, 62u32, arg_fin, 1u64);
+
+                    // Op 8: Float::greater(v_min, v_f64) -> bool
+                    let arg_gt: u32 = push_arg(@mutable program, v_min);
+                    _ = push_arg(@mutable program, v_f64);
+                    let v_gt: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_BOOL, 8u32, arg_gt, 2u64);
+                    |lowered|::set_block_terminator(@mutable program, blk, |lowered|::TERM_RETURN, v_gt, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_v;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length
+                                && published.result.machine_count == 1u64);
+                            // Full PSIART v4 verifier checks every boundary's canonical Set-ordered scalar_ensures!
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 1u64);
+
+                            // Negative twin: unsupported float op_index (104u32) fails closed during publication.
+                            let bad_arg: u32 = push_arg(@mutable program, v_f64);
+                            _ = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FLOAT_OPERATION, |facts|::TYPE_F64, 104u32, bad_arg, 1u64);
+                            program.total_instructions = program.inst_count as u64;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            let bad_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_pub.result.ok);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 2. `may_suspend` publication twin in `machines::declare_machines` (H7 / HO-01).
+public machine test_s07_may_suspend_publication_positive_and_negative_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_test_program_types(@mutable program);
+                    // Symbol 3 (slot 2): may suspend; Symbol 4 (slot 3): never suspends.
+                    require_ok(|facts|::set_waiting(
+                        @mutable program.types,
+                        2u64,
+                        |facts|::WaitingContract {
+                            suspend_modality: |semantics|::MODALITY_MAY,
+                            block_modality: |semantics|::MODALITY_NEVER
+                        }
+                    ));
+                    require_ok(|facts|::set_waiting(
+                        @mutable program.types,
+                        3u64,
+                        |facts|::WaitingContract {
+                            suspend_modality: |semantics|::MODALITY_NEVER,
+                            block_modality: |semantics|::MODALITY_MAY
+                        }
+                    ));
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 3u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 4u32,
+                            spec_id: 2u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            block_start: 1u32,
+                            entry_block: 2u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 2u32);
+                    match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.machines.length >= 2u64);
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+                            let status: u8 = |machines|::declare_machines(
+                                @program.types.publication,
+                                @program.types,
+                                @program,
+                                @custody,
+                                numbering,
+                                0u64,
+                                2u64,
+                                @mutable ws,
+                                @mutable tr
+                            );
+                            require_ok(status == |publisher|::CANONICAL_PUB_OK && ws.input.machine_count == 2u64);
+                            require_ok(ws.input.machines[0].may_suspend && !ws.input.machines[0].may_block);
+                            require_ok(!ws.input.machines[1].may_suspend && ws.input.machines[1].may_block);
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 3. `CrashCondition::Compare` positive + fail-closed negative twins (H8).
+public machine test_s07_crash_condition_compare_positive_and_negative_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_test_program_types(@mutable program);
+                    // Param 0 = i64 (immutable), Param 1 = i8 (immutable), Param 2 = u64 (mutable).
+                    require_ok(|lowered|::append_local(@mutable program, 5u32, |facts|::TYPE_I64, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_I8, true, false) == 2u32);
+                    require_ok(|lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, true) == 3u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_UNIT,
+                            param_start: 0u32,
+                            param_count: 3u32,
+                            local_start: 0u32,
+                            local_count: 3u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    require_ok(|lowered|::set_crash_routes_at(
+                        @mutable program,
+                        0u64,
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 1u32,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: false,
+                            guaranteed: false
+                        }
+                    ));
+                    program.crash_route_count = 1u64;
+                    match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_tr } -> {
+                            mutable tr: |arenas_mod|::Stage07TranslationArenas = move created_tr;
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<|projection|::Place>(@mutable tr.local_places, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tr.local_val, 4u64));
+                            require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable tr.local_types, 4u64));
+                            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                            |codec|::reset_publish_input(@mutable ws.input);
+                            require_ok(ws.input.params.length >= 3u64);
+                            |arenas_mod|::set_local_val(@mutable tr, 0u64, 1u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 0u64, |value_bindings|::pack_scalar_type(|scalar_body|::signed_type(64u16)));
+                            |arenas_mod|::set_local_val(@mutable tr, 1u64, 2u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 1u64, |value_bindings|::pack_scalar_type(|scalar_body|::signed_type(8u16)));
+                            |arenas_mod|::set_local_val(@mutable tr, 2u64, 3u64);
+                            |arenas_mod|::set_local_types(@mutable tr, 2u64, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(64u16)));
+                            ws.input.params[0] = |codec|::PublishedParameter {
+                                value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: |scalar_body|::signed_type(64u16) },
+                                ..
+                            };
+                            ws.input.params[1] = |codec|::PublishedParameter {
+                                value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: |scalar_body|::signed_type(8u16) },
+                                ..
+                            };
+                            ws.input.params[2] = |codec|::PublishedParameter {
+                                value: |scalar_body|::ScalarValue { id: 3u64, scalar_type: |scalar_body|::unsigned_type(64u16) },
+                                is_mutable: true
+                            };
+                            ws.input.param_count = 3u64;
+
+                            // Positive 1: `Compare { parameter: 0 (i64), EQ, -1i128 }` -> 0xffff_ffff_ffff_ffffu64.
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 0u32,
+                                    operator: |lowered|::CRASH_COMPARE_EQ,
+                                    literal: -1i128
+                                }
+                            ));
+                            let g_neg_i64: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_neg_i64.trap.present && g_neg_i64.trap.value_id == 1u64 && g_neg_i64.trap.param_index == 0u32 && g_neg_i64.trap.literal == 0xffff_ffff_ffff_ffffu64);
+
+                            // Positive 2: `Compare { parameter: 1 (i8), EQ, -128i128 }` -> 0x80u64.
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 1u32,
+                                    operator: |lowered|::CRASH_COMPARE_EQ,
+                                    literal: -128i128
+                                }
+                            ));
+                            let g_min_i8: |crash_routes|::ResolvedCrashGuards = |crash_routes|::resolve_crash_guards(
+                                @program,
+                                0u64,
+                                0u64,
+                                3u64,
+                                0u64,
+                                3u64,
+                                @tr,
+                                @ws.input
+                            );
+                            require_ok(g_min_i8.trap.present && g_min_i8.trap.value_id == 2u64 && g_min_i8.trap.param_index == 1u32 && g_min_i8.trap.literal == 0x80u64);
+
+                            // Negative 1: out-of-range literal (`128i128` for `i8`) fails closed to unconditional Truth (`present == false`).
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 1u32,
+                                    operator: |lowered|::CRASH_COMPARE_EQ,
+                                    literal: 128i128
+                                }
+                            ));
+                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+
+                            // Negative 2: mutable parameter fails closed.
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 2u32,
+                                    operator: |lowered|::CRASH_COMPARE_EQ,
+                                    literal: 0i128
+                                }
+                            ));
+                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+
+                            // Negative 3: inequality operators (`LT/LE/GT/GE`) and unknown tag (`99u8`) fail closed to unconditional Truth.
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare {
+                                    parameter: 0u32,
+                                    operator: |lowered|::CRASH_COMPARE_LT,
+                                    literal: 0i128
+                                }
+                            ));
+                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+                            require_ok(|lowered|::set_crash_conditions_at(
+                                @mutable program,
+                                0u64,
+                                |lowered|::CrashCondition::Compare { parameter: 0u32, operator: 99u8, literal: 0i128 }
+                            ));
+                            require_ok(!|crash_routes|::resolve_crash_guards(@program, 0u64, 0u64, 3u64, 0u64, 3u64, @tr, @ws.input).trap.present);
+                            |arenas_mod|::release(move tr);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 4. `place_uses::observes_place` (`no_later_non_packed_use`) checks `program.args` for `OP_REGISTER_ACCESS` & `OP_DESCRIPTOR_OP` (C3).
+public machine test_s07_place_uses_register_and_descriptor_args_twins()
+    satisfies WcS07FloatAndGuardsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+            mutable program: |lowered|::LoweredProgram = move created_prog;
+            init_test_program_types(@mutable program);
+            let blk: u32 = |lowered|::append_block(@mutable program);
+            // inst 0 (ssa 1): OP_FIELD_READ
+            let field_ssa: u32 = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_FIELD_READ, |facts|::TYPE_U64, 1u32, 0u32, 0u64);
+            // inst 1 (ssa 2): OP_PACKED_OPERATION using `field_ssa` in args[0..1]
+            let packed_arg_start: u32 = push_arg(@mutable program, field_ssa);
+            let packed_tag: u32 = 1u32 << 16u32;
+            _ = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_PACKED_OPERATION, |facts|::TYPE_U64, packed_tag, packed_arg_start, 0u64);
+            // inst 2 (ssa 3): OP_REGISTER_ACCESS with unrelated arg (ssa 99) -> positive: still packed-only!
+            let reg_arg_start: u32 = push_arg(@mutable program, 99u32);
+            _ = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_REGISTER_ACCESS, |facts|::TYPE_U64, 0u32, reg_arg_start, 1u64);
+            require_ok(|place_uses|::observes_place(@program, 0u64));
+
+            // Negative twin 1: OP_REGISTER_ACCESS consumes `field_ssa` via `program.args` -> NOT packed-only!
+            require_ok(|lowered|::set_args_at(@mutable program, reg_arg_start as u64, field_ssa));
+            require_ok(!|place_uses|::observes_place(@program, 0u64));
+
+            // Negative twin 2: restore unrelated arg on register access, add OP_DESCRIPTOR_OP consuming `field_ssa`.
+            require_ok(|lowered|::set_args_at(@mutable program, reg_arg_start as u64, 99u32));
+            let desc_arg_start: u32 = push_arg(@mutable program, field_ssa);
+            _ = |lowered|::append_inst(@mutable program, blk, |lowered|::OP_DESCRIPTOR_OP, |facts|::TYPE_UNIT, 0u32, desc_arg_start, 1u64);
+            require_ok(!|place_uses|::observes_place(@program, 0u64));
+
+            // Restore unrelated arg on descriptor op -> positive again.
+            require_ok(|lowered|::set_args_at(@mutable program, desc_arg_start as u64, 99u32));
+            require_ok(|place_uses|::observes_place(@program, 0u64));
+
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}

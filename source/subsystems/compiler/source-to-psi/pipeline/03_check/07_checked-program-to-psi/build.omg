@@ -5,6 +5,7 @@ use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use checked_program_to_psi_test.omg as stage07_tests;
 use extended_opcodes_test.omg as ext_op_tests;
+use wc_s07_float_and_guards_test.omg as wc_s07_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -39,4 +40,5 @@ machine build(
     _ = builder.tests.group::<|ext_op_tests|::PlainStorageViewRecastTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::PackedOperationTests::run>();
     _ = builder.tests.group::<|ext_op_tests|::AtomicFenceTests::run>();
+    _ = builder.tests.group::<|wc_s07_tests|::WcS07FloatAndGuardsTests::run>();
 }
