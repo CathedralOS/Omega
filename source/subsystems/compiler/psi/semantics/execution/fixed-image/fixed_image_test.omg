@@ -8,11 +8,11 @@ public trait PsiSemanticsFixedImageTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -72,141 +72,167 @@ machine clean_header(
     }
 }
 
+machine provider_choice(
+    composition_is_fused: bool8,
+    target_class: u8,
+    target_id: u64
+) -> |fixed_image|::ProviderChoice {
+    |fixed_image|::ProviderChoice {
+        provider_declaration: 10u64,
+        provider_identity: 20u64,
+        has_provider_package: false,
+        provider_package: 0u64,
+        requirement_id: 30u64,
+        custody_is_toolchain: true,
+        has_provider_application: false,
+        composition_is_fused: composition_is_fused,
+        target_class: target_class,
+        target_id: target_id
+    }
+}
+
+machine external_supply_row(
+    sealed_kind: u8,
+    has_supply_target: bool8,
+    supply_target_id: u64,
+    member_verified: bool8
+) -> |fixed_image|::ExternalSupplyRow {
+    |fixed_image|::ExternalSupplyRow {
+        has_owner: true,
+        owner_declaration: 10u64,
+        owner_identity: 20u64,
+        has_owner_package: false,
+        owner_package: 0u64,
+        requirement_id: 30u64,
+        sealed_kind: sealed_kind,
+        has_supply_target: has_supply_target,
+        supply_target_id: supply_target_id,
+        member_verified: member_verified
+    }
+}
+
+machine provider_signature_shape(
+    structural_param_count: u64,
+    scalar_param_count: u64,
+    first_scalar: u8,
+    second_scalar: u8,
+    result_scalar: u8,
+    published_may_block: bool8
+) -> |fixed_image|::ProviderSignatureShape {
+    |fixed_image|::ProviderSignatureShape {
+        structural_param_count: structural_param_count,
+        scalar_param_count: scalar_param_count,
+        scalar_param0: first_scalar,
+        scalar_param1: second_scalar,
+        result_is_scalar: true,
+        result_scalar: result_scalar,
+        published_may_block: published_may_block
+    }
+}
+
+machine code_placement_state(
+    phase: u8,
+    writable: bool8,
+    executable: bool8
+) -> |fixed_image|::CodePlacementState {
+    |fixed_image|::CodePlacementState {
+        phase: phase,
+        content_digest: 11u64,
+        final_bytes_digest: 33u64,
+        writable: writable,
+        executable: executable,
+        spent: false
+    }
+}
+
+machine advance_local_placement(
+    state: |fixed_image|::CodePlacementState,
+    target_phase: u8,
+    commitment_digest: u64,
+    wx_mode: u8
+) -> u8 {
+    |fixed_image|::advance_code_placement(state, target_phase, commitment_digest, wx_mode, |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL, true, true)
+}
+
+machine default_provider_load_request(
+) -> |fixed_image|::ProviderLoadRequest {
+    |fixed_image|::ProviderLoadRequest {
+        verified_component_admitted: true,
+        description_image_digest: 777u64,
+        actual_image_digest: 777u64,
+        exported_requirement_id: 12u64,
+        target_profile: 3u8,
+        placement_phase: |fixed_image|::PLACEMENT_INSTALLED_RX,
+        wx_mode: |fixed_image|::WX_HARDWARE_ENFORCED,
+        installed_era_pin: 5u64,
+        policy_admits_imports: true
+    }
+}
+
 public machine fixed_image_selection_and_custody_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {
-    let fixed_choice: |fixed_image|::ProviderChoice = |fixed_image|::ProviderChoice {
-        provider_declaration: 10u64,
-        provider_identity: 20u64,
-        has_provider_package: false,
-        provider_package: 0u64,
-        requirement_id: 30u64,
-        custody_is_toolchain: true,
-        has_provider_application: false,
-        composition_is_fused: true,
-        target_class: |fixed_image|::TARGET_CLASS_FIXED_IMAGE,
-        target_id: 41u64
-    };
+    let fixed_choice: |fixed_image|::ProviderChoice = provider_choice(true, |fixed_image|::TARGET_CLASS_FIXED_IMAGE, 41u64);
 
     // Non-sealed row is skipped, sealed fixed-image row matches at position 1.
-    let rows_ok: [|fixed_image|::ExternalSupplyRow; 2] = [
-        |fixed_image|::ExternalSupplyRow {
-            has_owner: true,
-            owner_declaration: 10u64,
-            owner_identity: 20u64,
-            has_owner_package: false,
-            owner_package: 0u64,
-            requirement_id: 30u64,
-            sealed_kind: |fixed_image|::SEALED_NONE,
-            has_supply_target: false,
-            supply_target_id: 0u64,
-            member_verified: false
-        },
-        |fixed_image|::ExternalSupplyRow {
-            has_owner: true,
-            owner_declaration: 10u64,
-            owner_identity: 20u64,
-            has_owner_package: false,
-            owner_package: 0u64,
-            requirement_id: 30u64,
-            sealed_kind: |fixed_image|::SEALED_FIXED_IMAGE,
-            has_supply_target: true,
-            supply_target_id: 41u64,
-            member_verified: true
-        }
+    let valid_rows: [|fixed_image|::ExternalSupplyRow; 2] = [
+        external_supply_row(|fixed_image|::SEALED_NONE, false, 0u64, false),
+        external_supply_row(|fixed_image|::SEALED_FIXED_IMAGE, true, 41u64, true)
     ];
-    let select_sealed_supply_result: |fixed_image|::SelectionResult = |fixed_image|::select_sealed_supply(fixed_choice, @rows_ok[..]);
-    assert_true(select_sealed_supply_result.status == |fixed_image|::SEL_MATCHED && select_sealed_supply_result.matched_position == 1u64);
-    mutable other_target: |fixed_image|::ProviderChoice = fixed_choice;
-    other_target.target_id = 42u64;
-    assert_true(|fixed_image|::select_sealed_supply(other_target, @rows_ok[..]).status == |fixed_image|::SEL_ERR_FIXED_IMAGE_TARGET);
-    other_target.target_id = fixed_choice.target_id;
-    other_target.target_class = |fixed_image|::TARGET_CLASS_HOSTED;
-    assert_true(|fixed_image|::select_sealed_supply(other_target, @rows_ok[..]).status == |fixed_image|::SEL_ERR_FIXED_IMAGE_TARGET);
+    let selection: |fixed_image|::SelectionResult = |fixed_image|::select_sealed_supply(fixed_choice, @valid_rows[..]);
+    assert_true(selection.status == |fixed_image|::SEL_MATCHED && selection.matched_position == 1u64);
+
+    mutable mismatched_target: |fixed_image|::ProviderChoice = fixed_choice;
+    mismatched_target.target_id = 42u64;
+    assert_true(|fixed_image|::select_sealed_supply(mismatched_target, @valid_rows[..]).status == |fixed_image|::SEL_ERR_FIXED_IMAGE_TARGET);
+    mismatched_target.target_id = fixed_choice.target_id;
+    mismatched_target.target_class = |fixed_image|::TARGET_CLASS_HOSTED;
+    assert_true(|fixed_image|::select_sealed_supply(mismatched_target, @valid_rows[..]).status == |fixed_image|::SEL_ERR_FIXED_IMAGE_TARGET);
 
     // Non-fused choice is refused for bundled custody.
-    let bad_custody: |fixed_image|::ProviderChoice = |fixed_image|::ProviderChoice {
-        provider_declaration: 10u64,
-        provider_identity: 20u64,
-        has_provider_package: false,
-        provider_package: 0u64,
-        requirement_id: 30u64,
-        custody_is_toolchain: true,
-        has_provider_application: false,
-        composition_is_fused: false,
-        target_class: |fixed_image|::TARGET_CLASS_FIXED_IMAGE,
-        target_id: 41u64
-    };
-    assert_true(|fixed_image|::select_sealed_supply(bad_custody, @rows_ok[..]).status == |fixed_image|::SEL_ERR_BUNDLED_CUSTODY);
+    let unfused_choice: |fixed_image|::ProviderChoice = provider_choice(false, |fixed_image|::TARGET_CLASS_FIXED_IMAGE, 41u64);
+    assert_true(|fixed_image|::select_sealed_supply(unfused_choice, @valid_rows[..]).status == |fixed_image|::SEL_ERR_BUNDLED_CUSTODY);
 
-    mutable unknown: [|fixed_image|::ExternalSupplyRow; 1] = [rows_ok[1u64]];
-    unknown[0u64].sealed_kind = 255u8;
-    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @unknown[..]).status == |fixed_image|::SEL_ERR_UNKNOWN_INTRINSIC);
+    mutable unknown_rows: [|fixed_image|::ExternalSupplyRow; 1] = [valid_rows[1u64]];
+    unknown_rows[0u64].sealed_kind = 255u8;
+    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @unknown_rows[..]).status == |fixed_image|::SEL_ERR_UNKNOWN_INTRINSIC);
 
     // Competing fixed-image conformances are refused.
-    let competing: [|fixed_image|::ExternalSupplyRow; 2] = [rows_ok[1u64], rows_ok[1u64]];
-    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @competing[..]).status == |fixed_image|::SEL_ERR_COMPETING_FIXED_IMAGE);
+    let competing_rows: [|fixed_image|::ExternalSupplyRow; 2] = [valid_rows[1u64], valid_rows[1u64]];
+    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @competing_rows[..]).status == |fixed_image|::SEL_ERR_COMPETING_FIXED_IMAGE);
 
     // Hosted sealed intrinsic has no admitted logical provider realization.
-    let hosted: [|fixed_image|::ExternalSupplyRow; 1] = [|fixed_image|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fixed_image|::SEALED_HOSTED, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
-    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @hosted[..]).status == |fixed_image|::SEL_ERR_HOSTED_UNADMITTED);
+    let hosted_rows: [|fixed_image|::ExternalSupplyRow; 1] = [external_supply_row(|fixed_image|::SEALED_HOSTED, false, 0u64, true)];
+    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @hosted_rows[..]).status == |fixed_image|::SEL_ERR_HOSTED_UNADMITTED);
 
     // A primitive requires linear memory support and no supply target override.
-    let primitive_choice: |fixed_image|::ProviderChoice = |fixed_image|::ProviderChoice {
-        provider_declaration: 10u64,
-        provider_identity: 20u64,
-        has_provider_package: false,
-        provider_package: 0u64,
-        requirement_id: 30u64,
-        custody_is_toolchain: true,
-        has_provider_application: false,
-        composition_is_fused: true,
-        target_class: |fixed_image|::TARGET_CLASS_LINEAR_MEMORY,
-        target_id: 42u64
-    };
-    let primitive_row: [|fixed_image|::ExternalSupplyRow; 1] = [|fixed_image|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fixed_image|::SEALED_LINEAR_MEMORY, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
-    let rw: |fixed_image|::SelectionResult = |fixed_image|::select_sealed_supply(primitive_choice, @primitive_row[..]);
-    assert_true(rw.status == |fixed_image|::SEL_MATCHED && rw.matched_position == 0u64);
-    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @primitive_row[..]).status == |fixed_image|::SEL_ERR_MISSING_CAPABILITY);
-    let duplicates: [|fixed_image|::ExternalSupplyRow; 2] = [primitive_row[0], primitive_row[0]];
-    assert_true(|fixed_image|::select_sealed_supply(primitive_choice, @duplicates[..]).status == |fixed_image|::SEL_ERR_COMPETING_PRIMITIVE);
+    let primitive_choice: |fixed_image|::ProviderChoice = provider_choice(true, |fixed_image|::TARGET_CLASS_LINEAR_MEMORY, 42u64);
+    let primitive_rows: [|fixed_image|::ExternalSupplyRow; 1] = [external_supply_row(|fixed_image|::SEALED_LINEAR_MEMORY, false, 0u64, true)];
+    let primitive_selection: |fixed_image|::SelectionResult = |fixed_image|::select_sealed_supply(primitive_choice, @primitive_rows[..]);
+    assert_true(primitive_selection.status == |fixed_image|::SEL_MATCHED && primitive_selection.matched_position == 0u64);
+    assert_true(|fixed_image|::select_sealed_supply(fixed_choice, @primitive_rows[..]).status == |fixed_image|::SEL_ERR_MISSING_CAPABILITY);
+    let duplicate_primitives: [|fixed_image|::ExternalSupplyRow; 2] = [primitive_rows[0], primitive_rows[0]];
+    assert_true(|fixed_image|::select_sealed_supply(primitive_choice, @duplicate_primitives[..]).status == |fixed_image|::SEL_ERR_COMPETING_PRIMITIVE);
 }
 
 public machine fixed_image_obligations_and_operations_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {
-    let obs: |fixed_image|::ObligationFlags = clean_obligations();
-    let fixed_image_header_flags: |fixed_image|::FixedImageHeaderFlags = clean_header();
-    assert_true(|fixed_image|::no_additional_obligations(obs));
-    assert_true(|fixed_image|::fixed_image_cheap_header_ok(fixed_image_header_flags, obs));
+    let obligations: |fixed_image|::ObligationFlags = clean_obligations();
+    let header_flags: |fixed_image|::FixedImageHeaderFlags = clean_header();
+    assert_true(|fixed_image|::no_additional_obligations(obligations));
+    assert_true(|fixed_image|::fixed_image_cheap_header_ok(header_flags, obligations));
 
     // Installation-bound service reach violates no_additional_obligations.
-    let bad_obs: |fixed_image|::ObligationFlags = |fixed_image|::ObligationFlags {
-        unconditional_termination: true,
-        has_numeric_intrinsic: false,
-        has_attachment: false,
-        result_lifetimes_empty_some: true,
-        result_reference_regions_empty: true,
-        scalar_ensures_empty: true,
-        normal_qualifications_empty: true,
-        scalar_domain_requirements_empty: true,
-        membership_requires_empty: true,
-        membership_ensures_empty: true,
-        reference_outputs_empty: true,
-        content_guarantees_empty: true,
-        program_local_root_introductions_empty: true,
-        fixed_service_reach_empty: true,
-        published_service_ceiling_empty: true,
-        published_synchronous_entries_empty: true,
-        service_reach_is_installation_bound: true
-    };
-    assert_true(!|fixed_image|::no_additional_obligations(bad_obs));
-    assert_true(!|fixed_image|::fixed_image_cheap_header_ok(fixed_image_header_flags, bad_obs));
+    mutable installation_bound_obligations: |fixed_image|::ObligationFlags = obligations;
+    installation_bound_obligations.service_reach_is_installation_bound = true;
+    assert_true(!|fixed_image|::no_additional_obligations(installation_bound_obligations));
+    assert_true(!|fixed_image|::fixed_image_cheap_header_ok(header_flags, installation_bound_obligations));
 
     // ProgramImageRetainedSuffixStart shape check.
-    let suffix_shape: |fixed_image|::FixedImageOpShape = |fixed_image|::FixedImageOpShape {
+    mutable suffix_shape: |fixed_image|::FixedImageOpShape = |fixed_image|::FixedImageOpShape {
         declared_param_count: 0u64,
         param_order_count: 0u64,
         structural_param_count: 0u64,
@@ -219,72 +245,60 @@ public machine fixed_image_obligations_and_operations_test()
     assert_true(|fixed_image|::fixed_image_operation_matches(|fixed_image|::OP_RETAINED_SUFFIX_START, suffix_shape));
     assert_true(!|fixed_image|::fixed_image_operation_matches(1u8, suffix_shape));
 
-    let bad_suffix_shape: |fixed_image|::FixedImageOpShape = |fixed_image|::FixedImageOpShape {
-        declared_param_count: 1u64,
-        param_order_count: 1u64,
-        structural_param_count: 0u64,
-        requires_empty: true,
-        scalar_requires_empty: true,
-        crash_route_count: 0u64,
-        result_is_addr64_scalar: true,
-        result_type_is_address: true
-    };
-    assert_true(!|fixed_image|::fixed_image_operation_matches(|fixed_image|::OP_RETAINED_SUFFIX_START, bad_suffix_shape));
+    suffix_shape.declared_param_count = 1u64;
+    suffix_shape.param_order_count = 1u64;
+    assert_true(!|fixed_image|::fixed_image_operation_matches(|fixed_image|::OP_RETAINED_SUFFIX_START, suffix_shape));
 }
 
 public machine linear_memory_signatures_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
 {
-    let grow_sig: |fixed_image|::ProviderSignatureShape = |fixed_image|::ProviderSignatureShape {
-        structural_param_count: 0u64,
-        scalar_param_count: 1u64,
-        scalar_param0: |fixed_image|::SCALAR_U64,
-        scalar_param1: |fixed_image|::SCALAR_OTHER,
-        result_is_scalar: true,
-        result_scalar: |fixed_image|::SCALAR_I64,
-        published_may_block: false
-    };
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_GROW, grow_sig));
-    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_NOTIFY, grow_sig));
-    assert_true(!|fixed_image|::primitive_signature_matches(255u8, grow_sig));
+    let grow_signature: |fixed_image|::ProviderSignatureShape = provider_signature_shape(
+        0u64,
+        1u64,
+        |fixed_image|::SCALAR_U64,
+        |fixed_image|::SCALAR_OTHER,
+        |fixed_image|::SCALAR_I64,
+        false
+    );
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_GROW, grow_signature));
+    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_NOTIFY, grow_signature));
+    assert_true(!|fixed_image|::primitive_signature_matches(255u8, grow_signature));
 
-    let wait32_sig: |fixed_image|::ProviderSignatureShape = |fixed_image|::ProviderSignatureShape {
-        structural_param_count: 1u64,
-        scalar_param_count: 2u64,
-        scalar_param0: |fixed_image|::SCALAR_U32,
-        scalar_param1: |fixed_image|::SCALAR_I64,
-        result_is_scalar: true,
-        result_scalar: |fixed_image|::SCALAR_I32,
-        published_may_block: true
-    };
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT32, wait32_sig));
-    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT64, wait32_sig));
+    let wait32_signature: |fixed_image|::ProviderSignatureShape = provider_signature_shape(
+        1u64,
+        2u64,
+        |fixed_image|::SCALAR_U32,
+        |fixed_image|::SCALAR_I64,
+        |fixed_image|::SCALAR_I32,
+        true
+    );
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT32, wait32_signature));
+    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT64, wait32_signature));
 
-    let wait64_sig: |fixed_image|::ProviderSignatureShape = |fixed_image|::ProviderSignatureShape {
-        structural_param_count: 1u64,
-        scalar_param_count: 2u64,
-        scalar_param0: |fixed_image|::SCALAR_U64,
-        scalar_param1: |fixed_image|::SCALAR_I64,
-        result_is_scalar: true,
-        result_scalar: |fixed_image|::SCALAR_I32,
-        published_may_block: true
-    };
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT64, wait64_sig));
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_CELL_WAIT64, wait64_sig));
+    let wait64_signature: |fixed_image|::ProviderSignatureShape = provider_signature_shape(
+        1u64,
+        2u64,
+        |fixed_image|::SCALAR_U64,
+        |fixed_image|::SCALAR_I64,
+        |fixed_image|::SCALAR_I32,
+        true
+    );
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT64, wait64_signature));
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_CELL_WAIT64, wait64_signature));
 
-    let notify_sig: |fixed_image|::ProviderSignatureShape = |fixed_image|::ProviderSignatureShape {
-        structural_param_count: 1u64,
-        scalar_param_count: 1u64,
-        scalar_param0: |fixed_image|::SCALAR_U32,
-        scalar_param1: |fixed_image|::SCALAR_OTHER,
-        result_is_scalar: true,
-        result_scalar: |fixed_image|::SCALAR_I32,
-        published_may_block: false
-    };
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_NOTIFY, notify_sig));
-    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_CELL_NOTIFY, notify_sig));
-    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT32, notify_sig));
+    let notify_signature: |fixed_image|::ProviderSignatureShape = provider_signature_shape(
+        1u64,
+        1u64,
+        |fixed_image|::SCALAR_U32,
+        |fixed_image|::SCALAR_OTHER,
+        |fixed_image|::SCALAR_I32,
+        false
+    );
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_NOTIFY, notify_signature));
+    assert_true(|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_CELL_NOTIFY, notify_signature));
+    assert_true(!|fixed_image|::primitive_signature_matches(|fixed_image|::LINEAR_MEMORY_ATOMIC_WAIT32, notify_signature));
 }
 
 public machine test_executable_installation_and_interruption_fence()
@@ -302,110 +316,28 @@ public machine test_executable_installation_and_interruption_fence()
         mutated_since_admission: false
     };
     assert_true(|fixed_image|::qualify_admitted_executable(record) == |fixed_image|::EXEC_INST_OK);
-    mutable bad_rec: |fixed_image|::AdmittedExecutableRecord = record;
-    bad_rec.mutated_since_admission = true;
-    assert_true(|fixed_image|::qualify_admitted_executable(bad_rec) == |fixed_image|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
-    bad_rec = record;
-    bad_rec.sealed_by_receiver = false;
-    assert_true(|fixed_image|::qualify_admitted_executable(bad_rec) == |fixed_image|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
+    mutable invalid_record: |fixed_image|::AdmittedExecutableRecord = record;
+    invalid_record.mutated_since_admission = true;
+    assert_true(|fixed_image|::qualify_admitted_executable(invalid_record) == |fixed_image|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
+    invalid_record = record;
+    invalid_record.sealed_by_receiver = false;
+    assert_true(|fixed_image|::qualify_admitted_executable(invalid_record) == |fixed_image|::EXEC_INST_ERR_UNSEALED_OR_MUTATED);
 
-    let s_decoded: |fixed_image|::CodePlacementState = |fixed_image|::CodePlacementState {
-        phase: |fixed_image|::PLACEMENT_DECODED_ADMITTED,
-        content_digest: 11u64,
-        final_bytes_digest: 33u64,
-        writable: false,
-        executable: false,
-        spent: false
-    };
-    let s_rw: |fixed_image|::CodePlacementState = |fixed_image|::CodePlacementState {
-        phase: |fixed_image|::PLACEMENT_MATERIALIZED_RW_NO_EXEC,
-        content_digest: 11u64,
-        final_bytes_digest: 33u64,
-        writable: true,
-        executable: false,
-        spent: false
-    };
-    let s_ro: |fixed_image|::CodePlacementState = |fixed_image|::CodePlacementState {
-        phase: |fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC,
-        content_digest: 11u64,
-        final_bytes_digest: 33u64,
-        writable: false,
-        executable: false,
-        spent: false
-    };
-    let placement_state: |fixed_image|::CodePlacementState = |fixed_image|::CodePlacementState {
-        phase: |fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES,
-        content_digest: 11u64,
-        final_bytes_digest: 33u64,
-        writable: false,
-        executable: false,
-        spent: false
-    };
-    let s_rx: |fixed_image|::CodePlacementState = |fixed_image|::CodePlacementState {
-        phase: |fixed_image|::PLACEMENT_INSTALLED_RX,
-        content_digest: 11u64,
-        final_bytes_digest: 33u64,
-        writable: false,
-        executable: true,
-        spent: false
-    };
-    assert_true(|fixed_image|::advance_code_placement(
-        s_decoded,
-        |fixed_image|::PLACEMENT_MATERIALIZED_RW_NO_EXEC,
-        33u64,
-        |fixed_image|::WX_HARDWARE_ENFORCED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_OK);
+    let decoded_state: |fixed_image|::CodePlacementState = code_placement_state(|fixed_image|::PLACEMENT_DECODED_ADMITTED, false, false);
+    let writable_state: |fixed_image|::CodePlacementState = code_placement_state(|fixed_image|::PLACEMENT_MATERIALIZED_RW_NO_EXEC, true, false);
+    let frozen_state: |fixed_image|::CodePlacementState = code_placement_state(|fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC, false, false);
+    let validated_state: |fixed_image|::CodePlacementState = code_placement_state(|fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES, false, false);
+    let installed_state: |fixed_image|::CodePlacementState = code_placement_state(|fixed_image|::PLACEMENT_INSTALLED_RX, false, true);
+
+    assert_true(advance_local_placement(decoded_state, |fixed_image|::PLACEMENT_MATERIALIZED_RW_NO_EXEC, 33u64, |fixed_image|::WX_HARDWARE_ENFORCED) == |fixed_image|::EXEC_INST_OK);
     // Cannot skip straight from decoded to installed RX!
+    assert_true(advance_local_placement(decoded_state, |fixed_image|::PLACEMENT_INSTALLED_RX, 33u64, |fixed_image|::WX_HARDWARE_ENFORCED) == |fixed_image|::EXEC_INST_ERR_INVALID_TRANSITION);
+    assert_true(advance_local_placement(writable_state, |fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC, 33u64, |fixed_image|::WX_HARDWARE_ENFORCED) == |fixed_image|::EXEC_INST_OK);
+    assert_true(advance_local_placement(frozen_state, |fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES, 33u64, |fixed_image|::WX_HARDWARE_ENFORCED) == |fixed_image|::EXEC_INST_OK);
+    assert_true(advance_local_placement(frozen_state, |fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES, 99u64, |fixed_image|::WX_HARDWARE_ENFORCED) == |fixed_image|::EXEC_INST_ERR_MISSING_COMMITMENT);
+    assert_true(advance_local_placement(validated_state, |fixed_image|::PLACEMENT_INSTALLED_RX, 33u64, |fixed_image|::WX_UNSUPPORTED) == |fixed_image|::EXEC_INST_ERR_WX_UNSUPPORTED);
     assert_true(|fixed_image|::advance_code_placement(
-        s_decoded,
-        |fixed_image|::PLACEMENT_INSTALLED_RX,
-        33u64,
-        |fixed_image|::WX_HARDWARE_ENFORCED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_ERR_INVALID_TRANSITION);
-    assert_true(|fixed_image|::advance_code_placement(
-        s_rw,
-        |fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC,
-        33u64,
-        |fixed_image|::WX_HARDWARE_ENFORCED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_OK);
-    assert_true(|fixed_image|::advance_code_placement(
-        s_ro,
-        |fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES,
-        33u64,
-        |fixed_image|::WX_HARDWARE_ENFORCED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_OK);
-    assert_true(|fixed_image|::advance_code_placement(
-        s_ro,
-        |fixed_image|::PLACEMENT_VALIDATED_FINAL_BYTES,
-        99u64,
-        |fixed_image|::WX_HARDWARE_ENFORCED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_ERR_MISSING_COMMITMENT);
-    assert_true(|fixed_image|::advance_code_placement(
-        placement_state,
-        |fixed_image|::PLACEMENT_INSTALLED_RX,
-        33u64,
-        |fixed_image|::WX_UNSUPPORTED,
-        |fixed_image|::AUDIENCE_DORMANT_OR_LOCAL,
-        true,
-        true
-    ) == |fixed_image|::EXEC_INST_ERR_WX_UNSUPPORTED);
-    assert_true(|fixed_image|::advance_code_placement(
-        placement_state,
+        validated_state,
         |fixed_image|::PLACEMENT_INSTALLED_RX,
         33u64,
         |fixed_image|::WX_CONVENTION_ONLY,
@@ -414,7 +346,7 @@ public machine test_executable_installation_and_interruption_fence()
         false
     ) == |fixed_image|::EXEC_INST_ERR_VISIBILITY_REQUIRED);
     assert_true(|fixed_image|::advance_code_placement(
-        placement_state,
+        validated_state,
         |fixed_image|::PLACEMENT_INSTALLED_RX,
         33u64,
         |fixed_image|::WX_CONVENTION_ONLY,
@@ -423,7 +355,7 @@ public machine test_executable_installation_and_interruption_fence()
         false
     ) == |fixed_image|::EXEC_INST_OK);
     assert_true(|fixed_image|::advance_code_placement(
-        s_rx,
+        installed_state,
         |fixed_image|::PLACEMENT_RETIRED_RW,
         33u64,
         |fixed_image|::WX_HARDWARE_ENFORCED,
@@ -432,7 +364,7 @@ public machine test_executable_installation_and_interruption_fence()
         false
     ) == |fixed_image|::EXEC_INST_ERR_QUIESCENCE_REQUIRED);
     assert_true(|fixed_image|::advance_code_placement(
-        s_rx,
+        installed_state,
         |fixed_image|::PLACEMENT_RETIRED_RW,
         33u64,
         |fixed_image|::WX_HARDWARE_ENFORCED,
@@ -442,7 +374,7 @@ public machine test_executable_installation_and_interruption_fence()
     ) == |fixed_image|::EXEC_INST_OK);
 
     // 2. BA1-15 / LANG-05: InterruptionFenceEvidence
-    let ok_ev: |fixed_image|::InterruptionFenceEvidence = |fixed_image|::InterruptionFenceEvidence {
+    let valid_evidence: |fixed_image|::InterruptionFenceEvidence = |fixed_image|::InterruptionFenceEvidence {
         root_route_id: 1u64,
         handler_id: 2u64,
         async_source_id: 3u64,
@@ -450,16 +382,16 @@ public machine test_executable_installation_and_interruption_fence()
         interrupted_context_id: 4u64,
         same_context_proved_by_root: true
     };
-    assert_true(|fixed_image|::validate_interruption_fence_evidence(ok_ev) == |fixed_image|::INT_FENCE_OK);
-    mutable bad_ev: |fixed_image|::InterruptionFenceEvidence = ok_ev;
-    bad_ev.root_route_id = 0u64;
-    assert_true(|fixed_image|::validate_interruption_fence_evidence(bad_ev) == |fixed_image|::INT_FENCE_ERR_MISSING_ROOT_ROUTE);
-    bad_ev = ok_ev;
-    bad_ev.interrupted_context_id = 9u64;
-    assert_true(|fixed_image|::validate_interruption_fence_evidence(bad_ev) == |fixed_image|::INT_FENCE_ERR_CROSS_CONTEXT);
-    bad_ev = ok_ev;
-    bad_ev.same_context_proved_by_root = false;
-    assert_true(|fixed_image|::validate_interruption_fence_evidence(bad_ev) == |fixed_image|::INT_FENCE_ERR_CROSS_CONTEXT);
+    assert_true(|fixed_image|::validate_interruption_fence_evidence(valid_evidence) == |fixed_image|::INT_FENCE_OK);
+    mutable invalid_evidence: |fixed_image|::InterruptionFenceEvidence = valid_evidence;
+    invalid_evidence.root_route_id = 0u64;
+    assert_true(|fixed_image|::validate_interruption_fence_evidence(invalid_evidence) == |fixed_image|::INT_FENCE_ERR_MISSING_ROOT_ROUTE);
+    invalid_evidence = valid_evidence;
+    invalid_evidence.interrupted_context_id = 9u64;
+    assert_true(|fixed_image|::validate_interruption_fence_evidence(invalid_evidence) == |fixed_image|::INT_FENCE_ERR_CROSS_CONTEXT);
+    invalid_evidence = valid_evidence;
+    invalid_evidence.same_context_proved_by_root = false;
+    assert_true(|fixed_image|::validate_interruption_fence_evidence(invalid_evidence) == |fixed_image|::INT_FENCE_ERR_CROSS_CONTEXT);
 }
 
 public machine test_load_provider_and_boundary_contract_columns()
@@ -467,53 +399,32 @@ public machine test_load_provider_and_boundary_contract_columns()
     crashes? Trap
 {
     // 1. BA1-04: Provider<R> load_provider admission & custody binding
-    let request_ok: |fixed_image|::ProviderLoadRequest = |fixed_image|::ProviderLoadRequest {
-        verified_component_admitted: true,
-        description_image_digest: 777u64,
-        actual_image_digest: 777u64,
-        exported_requirement_id: 12u64,
-        target_profile: 3u8,
-        placement_phase: |fixed_image|::PLACEMENT_INSTALLED_RX,
-        wx_mode: |fixed_image|::WX_HARDWARE_ENFORCED,
-        installed_era_pin: 5u64,
-        policy_admits_imports: true
-    };
-    assert_true(|fixed_image|::validate_load_provider_admission(request_ok, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_OK);
-    mutable bad_request: |fixed_image|::ProviderLoadRequest = request_ok;
-    bad_request.actual_image_digest = 888u64;
-    assert_true(|fixed_image|::validate_load_provider_admission(bad_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH);
-    bad_request = request_ok;
-    bad_request.verified_component_admitted = false;
-    assert_true(|fixed_image|::validate_load_provider_admission(bad_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT);
-    bad_request = request_ok;
-    bad_request.placement_phase = |fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC;
-    assert_true(|fixed_image|::validate_load_provider_admission(bad_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE);
-    bad_request = request_ok;
-    bad_request.installed_era_pin = 0u64;
-    assert_true(|fixed_image|::validate_load_provider_admission(bad_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_MISSING_ERA_PIN);
-    assert_true(|fixed_image|::validate_load_provider_admission(request_ok, 13u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH);
+    let valid_request: |fixed_image|::ProviderLoadRequest = default_provider_load_request();
+    assert_true(|fixed_image|::validate_load_provider_admission(valid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_OK);
+    mutable invalid_request: |fixed_image|::ProviderLoadRequest = valid_request;
+    invalid_request.actual_image_digest = 888u64;
+    assert_true(|fixed_image|::validate_load_provider_admission(invalid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH);
+    invalid_request = valid_request;
+    invalid_request.verified_component_admitted = false;
+    assert_true(|fixed_image|::validate_load_provider_admission(invalid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT);
+    invalid_request = valid_request;
+    invalid_request.placement_phase = |fixed_image|::PLACEMENT_FROZEN_RO_NO_EXEC;
+    assert_true(|fixed_image|::validate_load_provider_admission(invalid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE);
+    invalid_request = valid_request;
+    invalid_request.installed_era_pin = 0u64;
+    assert_true(|fixed_image|::validate_load_provider_admission(invalid_request, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_MISSING_ERA_PIN);
+    assert_true(|fixed_image|::validate_load_provider_admission(valid_request, 13u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH);
 
     // 2. AUD3-07: six structural boundary-contract verification columns
-    let nonempty_flags: |fixed_image|::ObligationFlags = |fixed_image|::ObligationFlags {
-        unconditional_termination: false,
-        has_numeric_intrinsic: false,
-        has_attachment: false,
-        result_lifetimes_empty_some: true,
-        result_reference_regions_empty: false,
-        scalar_ensures_empty: true,
-        normal_qualifications_empty: false,
-        scalar_domain_requirements_empty: false,
-        membership_requires_empty: true,
-        membership_ensures_empty: true,
-        reference_outputs_empty: false,
-        content_guarantees_empty: false,
-        program_local_root_introductions_empty: false,
-        fixed_service_reach_empty: true,
-        published_service_ceiling_empty: true,
-        published_synchronous_entries_empty: true,
-        service_reach_is_installation_bound: false
-    };
-    let ok_bc: |fixed_image|::BoundaryContractCheckInput = |fixed_image|::BoundaryContractCheckInput {
+    mutable nonempty_flags: |fixed_image|::ObligationFlags = clean_obligations();
+    nonempty_flags.unconditional_termination = false;
+    nonempty_flags.result_reference_regions_empty = false;
+    nonempty_flags.normal_qualifications_empty = false;
+    nonempty_flags.scalar_domain_requirements_empty = false;
+    nonempty_flags.reference_outputs_empty = false;
+    nonempty_flags.content_guarantees_empty = false;
+    nonempty_flags.program_local_root_introductions_empty = false;
+    let valid_contract: |fixed_image|::BoundaryContractCheckInput = |fixed_image|::BoundaryContractCheckInput {
         flags: nonempty_flags,
         normal_qualifications_verified: true,
         scalar_domain_requirements_verified: true,
@@ -522,25 +433,25 @@ public machine test_load_provider_and_boundary_contract_columns()
         result_reference_regions_verified: true,
         program_local_root_introductions_authorized: true
     };
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(ok_bc) == |fixed_image|::BOUNDARY_CONTRACT_OK);
-    mutable bad_bc: |fixed_image|::BoundaryContractCheckInput = ok_bc;
-    bad_bc.normal_qualifications_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS);
-    bad_bc = ok_bc;
-    bad_bc.scalar_domain_requirements_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS);
-    bad_bc = ok_bc;
-    bad_bc.reference_outputs_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS);
-    bad_bc = ok_bc;
-    bad_bc.content_guarantees_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES);
-    bad_bc = ok_bc;
-    bad_bc.result_reference_regions_verified = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_RESULT_REGIONS);
-    bad_bc = ok_bc;
-    bad_bc.program_local_root_introductions_authorized = false;
-    assert_true(|fixed_image|::verify_boundary_contract_obligations(bad_bc) == |fixed_image|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(valid_contract) == |fixed_image|::BOUNDARY_CONTRACT_OK);
+    mutable invalid_contract: |fixed_image|::BoundaryContractCheckInput = valid_contract;
+    invalid_contract.normal_qualifications_verified = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS);
+    invalid_contract = valid_contract;
+    invalid_contract.scalar_domain_requirements_verified = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS);
+    invalid_contract = valid_contract;
+    invalid_contract.reference_outputs_verified = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS);
+    invalid_contract = valid_contract;
+    invalid_contract.content_guarantees_verified = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES);
+    invalid_contract = valid_contract;
+    invalid_contract.result_reference_regions_verified = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_RESULT_REGIONS);
+    invalid_contract = valid_contract;
+    invalid_contract.program_local_root_introductions_authorized = false;
+    assert_true(|fixed_image|::verify_boundary_contract_obligations(invalid_contract) == |fixed_image|::BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS);
 }
 
 public machine test_owned_provider_intrinsic_and_policy_admission()
@@ -559,36 +470,13 @@ public machine test_owned_provider_intrinsic_and_policy_admission()
     assert_true(|fixed_image|::classify_sealed_intrinsic_kind(255u8) == |fixed_image|::SEALED_NONE);
 
     // 2. Static supply selector refuses `SEALED_OWNED_PROVIDER` rows (must go through `load_provider`).
-    let choice: |fixed_image|::ProviderChoice = |fixed_image|::ProviderChoice {
-        provider_declaration: 10u64,
-        provider_identity: 20u64,
-        has_provider_package: false,
-        provider_package: 0u64,
-        requirement_id: 30u64,
-        custody_is_toolchain: true,
-        has_provider_application: false,
-        composition_is_fused: true,
-        target_class: |fixed_image|::TARGET_CLASS_HOSTED,
-        target_id: 0u64
-    };
-    let owned_supply: [|fixed_image|::ExternalSupplyRow; 1] = [|fixed_image|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fixed_image|::SEALED_OWNED_PROVIDER, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
-    let sel_owned: |fixed_image|::SelectionResult = |fixed_image|::select_sealed_supply(choice, owned_supply[0..1]);
-    assert_true(sel_owned.status == |fixed_image|::SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD);
+    let choice: |fixed_image|::ProviderChoice = provider_choice(true, |fixed_image|::TARGET_CLASS_HOSTED, 0u64);
+    let owned_supply: [|fixed_image|::ExternalSupplyRow; 1] = [external_supply_row(|fixed_image|::SEALED_OWNED_PROVIDER, false, 0u64, true)];
+    assert_true(|fixed_image|::select_sealed_supply(choice, owned_supply[0..1]).status == |fixed_image|::SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD);
 
     // 3. Full `ProviderLoader::load_provider` policy admission (positive + every negative twin).
-    let base_request: |fixed_image|::ProviderLoadRequest = |fixed_image|::ProviderLoadRequest {
-        verified_component_admitted: true,
-        description_image_digest: 777u64,
-        actual_image_digest: 777u64,
-        exported_requirement_id: 12u64,
-        target_profile: 3u8,
-        placement_phase: |fixed_image|::PLACEMENT_INSTALLED_RX,
-        wx_mode: |fixed_image|::WX_HARDWARE_ENFORCED,
-        installed_era_pin: 5u64,
-        policy_admits_imports: true
-    };
-    let ok_policy: |fixed_image|::ProviderLoadPolicyInput = |fixed_image|::ProviderLoadPolicyInput {
-        request: base_request,
+    let valid_policy: |fixed_image|::ProviderLoadPolicyInput = |fixed_image|::ProviderLoadPolicyInput {
+        request: default_provider_load_request(),
         construction_origin: |fixed_image|::PROVIDER_ORIGIN_LOAD_PROVIDER,
         requirement_closed_materializable: true,
         exclusions_preserved: true,
@@ -601,57 +489,57 @@ public machine test_owned_provider_intrinsic_and_policy_admission()
         native_placement_authorized: true,
         staged_resources_accounted: true
     };
-    assert_true(|fixed_image|::validate_load_provider_policy(ok_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_OK);
+    assert_true(|fixed_image|::validate_load_provider_policy(valid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_OK);
 
     // Forged construction origins (struct literal, zeroed, raw code address, copied qualification, display name)
-    mutable bad_policy: |fixed_image|::ProviderLoadPolicyInput = ok_policy;
-    bad_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_STRUCT_LITERAL;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
-    bad_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_ZERO_PROVISIONED;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
-    bad_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_RAW_CODE_ADDRESS;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
-    bad_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_COPIED_QUALIFICATION;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
-    bad_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_DISPLAY_NAME_MATCH;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    mutable invalid_policy: |fixed_image|::ProviderLoadPolicyInput = valid_policy;
+    invalid_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_STRUCT_LITERAL;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    invalid_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_ZERO_PROVISIONED;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    invalid_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_RAW_CODE_ADDRESS;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    invalid_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_COPIED_QUALIFICATION;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
+    invalid_policy.construction_origin = |fixed_image|::PROVIDER_ORIGIN_DISPLAY_NAME_MATCH;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN);
 
     // Non-materializable requirement, unaccounted staged resources, unauthorized native placement
-    bad_policy = ok_policy;
-    bad_policy.requirement_closed_materializable = false;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE);
+    invalid_policy = valid_policy;
+    invalid_policy.requirement_closed_materializable = false;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE);
 
-    bad_policy = ok_policy;
-    bad_policy.staged_resources_accounted = false;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES);
+    invalid_policy = valid_policy;
+    invalid_policy.staged_resources_accounted = false;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES);
 
-    bad_policy = ok_policy;
-    bad_policy.native_placement_authorized = false;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED);
+    invalid_policy = valid_policy;
+    invalid_policy.native_placement_authorized = false;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED);
 
     // Behavior exclusion dropped or weaker receipt reused
-    bad_policy = ok_policy;
-    bad_policy.exclusions_preserved = false;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
+    invalid_policy = valid_policy;
+    invalid_policy.exclusions_preserved = false;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
 
-    bad_policy = ok_policy;
-    bad_policy.reuses_weaker_policy_receipt = true;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
+    invalid_policy = valid_policy;
+    invalid_policy.reuses_weaker_policy_receipt = true;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_EXCLUSION_DROPPED);
 
     // Stack or work demand exceeding receiver provision
-    bad_policy = ok_policy;
-    bad_policy.stack_demand_bytes = 16384u64;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
+    invalid_policy = valid_policy;
+    invalid_policy.stack_demand_bytes = 16384u64;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
 
-    bad_policy = ok_policy;
-    bad_policy.work_demand_units = 101u64;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
+    invalid_policy = valid_policy;
+    invalid_policy.work_demand_units = 101u64;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED);
 
     // Delegates target & W^X checks cleanly through `validate_load_provider_admission`
-    bad_policy = ok_policy;
-    bad_policy.request.wx_mode = |fixed_image|::WX_UNSUPPORTED;
-    assert_true(|fixed_image|::validate_load_provider_policy(bad_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_WX_UNSUPPORTED);
-    assert_true(|fixed_image|::validate_load_provider_policy(ok_policy, 12u64, 9u8) == |fixed_image|::PROVIDER_LOAD_ERR_TARGET_MISMATCH);
+    invalid_policy = valid_policy;
+    invalid_policy.request.wx_mode = |fixed_image|::WX_UNSUPPORTED;
+    assert_true(|fixed_image|::validate_load_provider_policy(invalid_policy, 12u64, 3u8) == |fixed_image|::PROVIDER_LOAD_ERR_WX_UNSUPPORTED);
+    assert_true(|fixed_image|::validate_load_provider_policy(valid_policy, 12u64, 9u8) == |fixed_image|::PROVIDER_LOAD_ERR_TARGET_MISMATCH);
 }
 
 public machine test_owned_provider_carrier_sealing_and_custody_lifecycle()
@@ -659,7 +547,7 @@ public machine test_owned_provider_carrier_sealing_and_custody_lifecycle()
     crashes? Trap
 {
     // 1. Sealed `Provider<R>` carrier validation (positive + every negative twin)
-    let ok_carrier: |fixed_image|::OwnedProviderCarrierCheck = |fixed_image|::OwnedProviderCarrierCheck {
+    let valid_carrier: |fixed_image|::OwnedProviderCarrierCheck = |fixed_image|::OwnedProviderCarrierCheck {
         sealed_intrinsic_tag: |fixed_image|::SI_TAG_OWNED_PROVIDER_DATA,
         is_copyable: false,
         is_zero_provisioned: false,
@@ -667,34 +555,34 @@ public machine test_owned_provider_carrier_sealing_and_custody_lifecycle()
         attempts_direct_field_access: false,
         installed_era_pin: 42u64
     };
-    assert_true(|fixed_image|::validate_owned_provider_carrier(ok_carrier) == |fixed_image|::PROVIDER_CARRIER_OK);
+    assert_true(|fixed_image|::validate_owned_provider_carrier(valid_carrier) == |fixed_image|::PROVIDER_CARRIER_OK);
 
-    mutable bad_carrier: |fixed_image|::OwnedProviderCarrierCheck = ok_carrier;
-    bad_carrier.sealed_intrinsic_tag = |fixed_image|::SI_TAG_HOSTED_PRIMITIVE;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC);
+    mutable invalid_carrier: |fixed_image|::OwnedProviderCarrierCheck = valid_carrier;
+    invalid_carrier.sealed_intrinsic_tag = |fixed_image|::SI_TAG_HOSTED_PRIMITIVE;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC);
 
-    bad_carrier = ok_carrier;
-    bad_carrier.is_copyable = true;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_COPY_FORBIDDEN);
+    invalid_carrier = valid_carrier;
+    invalid_carrier.is_copyable = true;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_COPY_FORBIDDEN);
 
-    bad_carrier = ok_carrier;
-    bad_carrier.is_zero_provisioned = true;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN);
+    invalid_carrier = valid_carrier;
+    invalid_carrier.is_zero_provisioned = true;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN);
 
-    bad_carrier = ok_carrier;
-    bad_carrier.constructed_by_load_provider = false;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN);
+    invalid_carrier = valid_carrier;
+    invalid_carrier.constructed_by_load_provider = false;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN);
 
-    bad_carrier = ok_carrier;
-    bad_carrier.attempts_direct_field_access = true;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN);
+    invalid_carrier = valid_carrier;
+    invalid_carrier.attempts_direct_field_access = true;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN);
 
-    bad_carrier = ok_carrier;
-    bad_carrier.installed_era_pin = 0u64;
-    assert_true(|fixed_image|::validate_owned_provider_carrier(bad_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_MISSING_ERA_PIN);
+    invalid_carrier = valid_carrier;
+    invalid_carrier.installed_era_pin = 0u64;
+    assert_true(|fixed_image|::validate_owned_provider_carrier(invalid_carrier) == |fixed_image|::PROVIDER_CARRIER_ERR_MISSING_ERA_PIN);
 
     // 2. Custody, borrow-retention, sequential replacement, era quiescence, views, and transfers
-    let ok_custody: |fixed_image|::OwnedProviderCustodyState = |fixed_image|::OwnedProviderCustodyState {
+    let valid_custody: |fixed_image|::OwnedProviderCustodyState = |fixed_image|::OwnedProviderCustodyState {
         installed_era_pin: 7u64,
         active_borrow_loans: 0u64,
         active_extracted_callable_loans: 0u64,
@@ -707,69 +595,69 @@ public machine test_owned_provider_carrier_sealing_and_custody_lifecycle()
         custody_established_not_postcondition_only: true,
         receiver_acknowledgement_or_receipt: true
     };
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_GET_BORROW) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_COPY_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_CHECKED_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_OK);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(ok_custody, 99u8) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_GET_BORROW) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_COPY_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_CHECKED_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(valid_custody, 99u8) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION);
 
     // Extracted callable loan blocks move, replacement, retirement, and custody transfer
-    mutable bad_custody: |fixed_image|::OwnedProviderCustodyState = ok_custody;
-    bad_custody.active_extracted_callable_loans = 1u64;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    mutable invalid_custody: |fixed_image|::OwnedProviderCustodyState = valid_custody;
+    invalid_custody.active_extracted_callable_loans = 1u64;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
 
     // Direct `@provider` borrow also blocks move and replacement
-    bad_custody = ok_custody;
-    bad_custody.active_borrow_loans = 1u64;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    invalid_custody = valid_custody;
+    invalid_custody.active_borrow_loans = 1u64;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
 
     // Failed replacement load preserves old provider (overwrite refused)
-    bad_custody = ok_custody;
-    bad_custody.replacement_admission_status = |fixed_image|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
+    invalid_custody = valid_custody;
+    invalid_custody.replacement_admission_status = |fixed_image|::PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE) == |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
 
     // Checked duplication returning copyable carrier refused
-    bad_custody = ok_custody;
-    bad_custody.checked_duplication_is_non_copy = false;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_CHECKED_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
+    invalid_custody = valid_custody;
+    invalid_custody.checked_duplication_is_non_copy = false;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_CHECKED_DUPLICATE) == |fixed_image|::PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN);
 
     // Outstanding era pins or foreign/leaked retention prevent era reclamation
-    bad_custody = ok_custody;
-    bad_custody.active_era_pins = 2u64;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    invalid_custody = valid_custody;
+    invalid_custody.active_era_pins = 2u64;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
 
-    bad_custody = ok_custody;
-    bad_custody.foreign_or_leaked_retention = true;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    invalid_custody = valid_custody;
+    invalid_custody.foreign_or_leaked_retention = true;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_RETIRE_ERA) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
 
     // View without detached backing and without era-pin link refused; detached backing accepted even with zero pin
-    bad_custody = ok_custody;
-    bad_custody.view_linked_to_era_pin_input = false;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING);
-    bad_custody.installed_era_pin = 0u64;
-    bad_custody.view_backing_detached_or_permanent = true;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    invalid_custody = valid_custody;
+    invalid_custody.view_linked_to_era_pin_input = false;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING);
+    invalid_custody.installed_era_pin = 0u64;
+    invalid_custody.view_backing_detached_or_permanent = true;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_OK);
 
     // Postcondition-only or unacknowledged custody transfer refused
-    bad_custody = ok_custody;
-    bad_custody.custody_established_not_postcondition_only = false;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
+    invalid_custody = valid_custody;
+    invalid_custody.custody_established_not_postcondition_only = false;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
 
-    bad_custody = ok_custody;
-    bad_custody.receiver_acknowledgement_or_receipt = false;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
+    invalid_custody = valid_custody;
+    invalid_custody.receiver_acknowledgement_or_receipt = false;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER);
 
     // Missing era pin refused across operations
-    bad_custody = ok_custody;
-    bad_custody.installed_era_pin = 0u64;
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_GET_BORROW) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
-    assert_true(|fixed_image|::validate_owned_provider_custody_op(bad_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+    invalid_custody = valid_custody;
+    invalid_custody.installed_era_pin = 0u64;
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_GET_BORROW) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
+    assert_true(|fixed_image|::validate_owned_provider_custody_op(invalid_custody, |fixed_image|::PROVIDER_OP_MOVE_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
 }
