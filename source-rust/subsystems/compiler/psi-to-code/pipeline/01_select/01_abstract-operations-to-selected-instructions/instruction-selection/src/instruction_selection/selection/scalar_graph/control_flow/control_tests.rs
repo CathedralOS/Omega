@@ -1221,6 +1221,11 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
         let source = NativeFunction::new(&function, &geometry);
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         with_builder(target, |builder, _| {
+            builder.open_block = Some(super::super::operation_control::OpenBlock {
+                id: selected_instructions::SelectedBlockId(0),
+                origin: selected_instructions::SelectedBlockOrigin::Source(block_1),
+                start: builder.instructions.len(),
+            });
             let x_site = ValueDefinitionSite::FunctionParameter(0);
             let x_reg = builder.register(v_x, x_site, u64_ty).unwrap();
             builder.definitions.push((v_x, x_reg, x_site, u64_ty));
@@ -1304,6 +1309,52 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
                     SelectedTerminator::ConditionalBranchU64LessThan { .. }
                 ),
                 "{target:?}: expected ConditionalBranchU64LessThan, got {terminator:?}"
+            );
+
+            // Build the terminator again with the same definition and an NE
+            // materialization. Z clear takes the original true edge.
+            builder.instructions.pop().unwrap();
+            let materialize = builder.instructions.last_mut().unwrap();
+            materialize.kind = SelectedInstructionKind::MaterializeBooleanNotEqual;
+            let body_len = builder.instructions.len();
+            let branch_ne = build(
+                &branch,
+                0,
+                &source,
+                &function.blocks[0],
+                &[0, 1, 2],
+                builder,
+                &env,
+            )
+            .unwrap();
+            assert_eq!(builder.instructions.len(), body_len + 1);
+            let SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } = branch_ne
+            else {
+                panic!("expected a nonzero branch for {target:?}");
+            };
+            assert_eq!(when_nonzero.source_target, block_2);
+            assert_eq!(when_zero.source_target, block_3);
+
+            // A preceding block's flags cannot satisfy this branch.
+            builder.instructions.pop().unwrap();
+            builder.open_block.as_mut().unwrap().start = body_len;
+            build(
+                &branch,
+                0,
+                &source,
+                &function.blocks[0],
+                &[0, 1, 2],
+                builder,
+                &env,
+            )
+            .unwrap();
+            assert_eq!(
+                builder.instructions[body_len].kind,
+                SelectedInstructionKind::CompareI64Zero
             );
         });
     }
