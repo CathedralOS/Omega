@@ -1324,6 +1324,7 @@ machine type_signatures(
                                     |machine_decl|::mach_items_get(@roots.signatures, slot).generics.type_parameters
                                 );
                                 let crash_mask: u8 = supported_requirement_crash_mask(
+                                    source,
                                     roots,
                                     |machine_decl|::mach_items_get(@roots.signatures, slot),
                                     allow_generics
@@ -1437,7 +1438,111 @@ machine type_signatures(
         }
     }
 
+    machine supported_requirement_callbacks(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        signature: |machine_decl|::Machine
+    ) -> bool8 {
+        let cb_span: |relocation|::PageHandleSpan = signature.native_callback_parameters;
+        let cb_count: u64 = cb_span.count as u64;
+        let cb_first: u64 = cb_span.start.arena_index as u64;
+        let cb_used: u64 = roots.parameters.callback_count as u64;
+        let tp_span: |relocation|::PageHandleSpan = signature.generics.type_parameters;
+        let tp_count: u64 = tp_span.count as u64;
+        let tp_first: u64 = tp_span.start.arena_index as u64;
+        let tp_used: u64 = roots.tables.generics.type_count as u64;
+        let generation: u32 = roots.tables.text.sources[0].generation;
+        let outcome: bool8 = match {
+            cb_count == 0u64 -> true,
+            generation == 0u32 || cb_span.start.generation != generation || tp_span.start.generation != generation -> false,
+            cb_first == 0u64 || cb_used > roots.parameters.callbacks.length || cb_first - 1u64 > roots.parameters.callbacks.length || cb_count > roots.parameters.callbacks.length - (cb_first - 1u64) || cb_first - 1u64 > cb_used || cb_count > cb_used - (cb_first - 1u64) ->
+                false,
+            tp_count == 0u64 || tp_first == 0u64 || tp_used > roots.tables.generics.types.length || tp_first - 1u64 > roots.tables.generics.types.length || tp_count > roots.tables.generics.types.length - (tp_first - 1u64) || tp_first - 1u64 > tp_used || tp_count > tp_used - (tp_first - 1u64) ->
+                false,
+            _ ->
+                scan_callbacks(
+                    source,
+                    generation,
+                    @|machine_decl|::param_callbacks_slice(@roots.parameters)[cb_first - 1u64..(cb_first - 1u64) + cb_count],
+                    @|decl|::gen_types_slice(@roots.tables.generics)[tp_first - 1u64..(tp_first - 1u64) + tp_count],
+                    0u64
+                )
+        };
+        outcome
+
+        machine same_source_ident(
+            source: @[u8],
+            generation: u32,
+            left_id: |identifiers|::Identifier,
+            right_id: |identifiers|::Identifier
+        ) -> bool8 {
+            let left: |relocation|::SyntaxSpan = left_id.source_span.span;
+            let right: |relocation|::SyntaxSpan = right_id.source_span.span;
+            left_id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && right_id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && left_id.source_gen == generation
+                && right_id.source_gen == generation && left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length
+                && |keywords|::lexeme_equals(@source[(left.start as u64)..(left.end as u64)], @source[(right.start as u64)..(right.end as u64)])
+        }
+
+        machine valid_source_ident(
+            source: @[u8],
+            generation: u32,
+            id: |identifiers|::Identifier
+        ) -> bool8 {
+            let span: |relocation|::SyntaxSpan = id.source_span.span;
+            id.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && span.start < span.end && span.end <= source.length
+        }
+
+        machine has_const_binder(
+            source: @[u8],
+            generation: u32,
+            type_params: @[|decl|::TypeParameter],
+            binder: |identifiers|::Identifier,
+            index: u64
+        ) -> bool8
+            requires index <= type_params.length
+            terminates by type_params.length - index
+        {
+            let outcome: bool8 = match index == type_params.length {
+                true -> false,
+                false ->
+                    match type_params[index].kind in |decl|::TypeParameterKind::Const && same_source_ident(source, generation, type_params[index].name, binder) {
+                        true -> true,
+                        false -> has_const_binder(source, generation, type_params, binder, index + 1u64)
+                    }
+            };
+            outcome
+        }
+
+        machine scan_callbacks(
+            source: @[u8],
+            generation: u32,
+            callbacks: @[|machine_decl|::NativeCallbackParameterNode],
+            type_params: @[|decl|::TypeParameter],
+            index: u64
+        ) -> bool8
+            requires index <= callbacks.length
+            terminates by callbacks.length - index
+        {
+            let outcome: bool8 = match index == callbacks.length {
+                true -> true,
+                false ->
+                    match valid_source_ident(source, generation, callbacks[index].name) && has_const_binder(
+                            source,
+                            generation,
+                            type_params,
+                            callbacks[index].binder,
+                            0u64
+                        ) {
+                        true -> scan_callbacks(source, generation, callbacks, type_params, index + 1u64),
+                        false -> false
+                    }
+            };
+            outcome
+        }
+    }
+
     machine supported_requirement_crash_mask(
+        source: @[u8],
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine,
         plain_generics: bool8
@@ -1448,7 +1553,7 @@ machine type_signatures(
         let used: u64 = parameters.used as u64;
         let clause_mask: u8 = supported_requirement_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation);
         let outcome: u8 = match {
-            !signature.bodyless || (!plain_generics && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 ->
+            !signature.bodyless || (!plain_generics && signature.generics.type_parameters.count != 0) || !supported_requirement_callbacks(source, roots, signature) ->
                 255u8,
             signature.service_reach_is_installation_bound || clause_mask == 255u8 -> 255u8,
             count == 0 -> clause_mask,

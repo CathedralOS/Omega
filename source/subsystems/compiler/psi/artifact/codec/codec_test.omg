@@ -4050,6 +4050,22 @@ public machine test_publish_integer_constant_words(
     ));
 }
 
+public trait NativeBoundarySignatureTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+public machine test_native_calling_signature_disambiguation(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies NativeBoundarySignatureTests::run
+    crashes? Trap
+{
+    test_native_calling_signature_round_trip(bufs);
+}
+
 public machine test_native_calling_signature_round_trip(
     bufs: @mutable PublishTestBufs
 )
@@ -4148,6 +4164,23 @@ public machine test_native_calling_signature_round_trip(
     require_ok(|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.interfaces.calling.abi_count == 3 && bufs.input.interfaces.calling.abis[2].id == abi.signature_id);
     require_ok(bufs.input.interfaces.calling.bindings[0].application_id == abi.signature_id && bufs.input.interfaces.calling.signature_count == 2);
+    // Repeated callback-specialized native applications sharing `source.requirement`
+    // publish distinct ABI signatures when disambiguated via `#<ordinal>` on `name_*`,
+    // while colliding `name_*` stays rejected fail-closed.
+    bufs.input.interfaces.calling.abi_count = 0;
+    bufs.input.interfaces.calling.binding_count = 0;
+    bufs.input.interfaces.calling.parameter_count = 0;
+    bufs.input.interfaces.calling.signature_count = 0;
+    bufs.input.boundary_machines[1] = bufs.input.boundary_machines[0];
+    bufs.input.boundary_machines[1].id = 2;
+    bufs.input.boundary_machine_count = 2;
+    require_ok(!|boundary_signatures|::publish(@mutable bufs.input));
+    let method_second: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "pkg::Device::send#2");
+    bufs.input.boundary_machines[1].name_start = method_second.start;
+    bufs.input.boundary_machines[1].name_len = method_second.len;
+    require_ok(|boundary_signatures|::publish(@mutable bufs.input));
+    require_ok(bufs.input.interfaces.calling.binding_count == 2 && bufs.input.interfaces.calling.abi_count == 2);
+    require_ok(bufs.input.interfaces.calling.bindings[0].application_id != bufs.input.interfaces.calling.bindings[1].application_id);
 }
 
 public machine test_installed_entry_catalog(

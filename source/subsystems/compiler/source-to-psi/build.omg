@@ -25,6 +25,7 @@ use driver/source_batch/tests/entry/retained_program_test.omg;
 use driver/source_batch/tests/stages/lower_source_batch_test.omg;
 use driver/source_batch/tests/stages/stream_source_batch_test.omg;
 use driver/source_batch/tests/stages/wave_publication_test.omg;
+use driver/source_batch/tests/stages/native_callback_boundary_test.omg;
 use driver/source_batch/tests/imports/foundation_import_test.omg;
 use driver/source_batch/tests/imports/imported_types_test.omg;
 use driver/source_batch/tests/imports/imported_calls_test.omg;
@@ -342,4 +343,5 @@ machine build(
     _ = builder.tests.group::<|lower_source_batch_test|::MultiFileStaticFieldsTests::run>();
     _ = builder.tests.group::<|stage_contracts_test|::SubpackageEntrypointsTests::run>();
     _ = builder.tests.group::<|parameter_bounds_test|::Stage06ResidualsTests::run>();
+    _ = builder.tests.group::<|native_callback_boundary_test|::NativeCallbackBoundaryTests::run>();
 }

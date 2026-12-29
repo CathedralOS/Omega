@@ -1144,7 +1144,24 @@ public machine closed_declaration(
     spans: @[|commitment|::TextSpan],
     pool: @[u8]
 ) -> |commitment|::DeclaredTypeSignatureResult {
-    let receiver: |closed|::Receiver = |closed|::Receiver { owner: owner, application: owner, .. };
+    mutable zero_package: [u8; 32];
+    closed_declaration_with_package(owner, false, zero_package, methods, spans, pool)
+}
+
+public machine closed_declaration_with_package(
+    owner: |commitment|::TextSpan,
+    has_package: bool8,
+    package_key: [u8; 32],
+    methods: @mutable [NativeMethod],
+    spans: @[|commitment|::TextSpan],
+    pool: @[u8]
+) -> |commitment|::DeclaredTypeSignatureResult {
+    let receiver: |closed|::Receiver = |closed|::Receiver {
+        owner: owner,
+        application: owner,
+        has_package: has_package,
+        package: package_key
+    };
     mutable encoder: |digest|::DomainDigestEncoder;
     |closed|::declaration_commitment(receiver, methods, spans, spans, pool, @mutable encoder)
 }

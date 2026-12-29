@@ -433,7 +433,8 @@ machine append_application_suffix(
     }
 }
 
-machine valid_member_arguments(
+public machine valid_member_arguments(
+    resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     symbol: u32,
     member_arguments: u32,
@@ -447,12 +448,39 @@ machine valid_member_arguments(
         _ -> {
             let first: u64 = |types|::type_data_b(@typed.pool, member_arguments) as u64;
             let count: u64 = parameter_count as u64;
-            first <= (typed.pool.args_count as u64) && count <= (typed.pool.args_count as u64) - first && all_closed_const(typed, first, count, 0u64)
+            first <= (typed.pool.args_count as u64) && count <= (typed.pool.args_count as u64) - first && all_closed_member_arguments(
+                resolved,
+                typed,
+                first,
+                count,
+                0u64
+            )
         }
     };
     outcome
 
-    machine all_closed_const(
+    machine valid_const_implementation(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        arg_ty: u32
+    ) -> bool8 {
+        let subject: u32 = |types|::type_data_a(@typed.pool, arg_ty);
+        let owner: u32 = |types|::type_data_b(@typed.pool, arg_ty);
+        let signature: u32 = |types|::type_data_c(@typed.pool, arg_ty);
+        let subject_ok: bool8 = subject != 0u32 && subject <= resolved.symbol_count && (subject as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_at(
+            resolved,
+            (subject - 1u32) as u64
+        ) == |symbols|::KIND_MACHINE && |symbols|::parameter_count_at(resolved, (subject - 1u32) as u64) == 0u32;
+        let signature_ok: bool8 = signature != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE;
+        let owner_ok: bool8 = owner == 0u32 || (owner <= resolved.symbol_count && (owner as u64) <= resolved.symbol_kind.length && |symbols|::symbol_kind_at(
+            resolved,
+            (owner - 1u32) as u64
+        ) == |symbols|::KIND_TRAIT && |symbols|::symbol_flag_at(resolved, (owner - 1u32) as u64, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT));
+        subject_ok && signature_ok && owner_ok
+    }
+
+    machine all_closed_member_arguments(
+        resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
         first: u64,
         count: u64,
@@ -465,11 +493,20 @@ machine valid_member_arguments(
             true -> true,
             false -> {
                 let arg_ty: u32 = |types|::pool_arg_at(@typed.pool, first +| index);
+                let arg_kind: u8 = |types|::type_kind(@typed.pool, arg_ty);
                 let carrier: u32 = |types|::type_data_a(@typed.pool, arg_ty);
                 let unsigned_ok: bool8 = carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U16 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64
                     || carrier == |types|::TYPE_UNTYPED_INT;
-                match |types|::type_kind(@typed.pool, arg_ty) == |types|::TY_KIND_CONST_INTEGER && unsigned_ok {
-                    true -> all_closed_const(typed, first, count, index + 1u64),
+                let valid_entry: bool8 = match arg_kind == |types|::TY_KIND_CONST_INTEGER {
+                    true -> unsigned_ok,
+                    false ->
+                        match arg_kind == |types|::TY_KIND_CONST_IMPLEMENTATION {
+                            true -> valid_const_implementation(resolved, typed, arg_ty),
+                            false -> false
+                        }
+                };
+                match valid_entry {
+                    true -> all_closed_member_arguments(resolved, typed, first, count, index + 1u64),
                     false -> false
                 }
             }
@@ -499,7 +536,7 @@ machine owner_of(
         row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
         (primitive || core_memory) && |symbols|::symbol_kind_at(resolved, symbol_id - 1) != |symbols|::KIND_MACHINE -> 0,
         !primitive && !core_memory && |symbols|::symbol_kind_at(resolved, symbol_id - 1) != |symbols|::KIND_STATE -> 0,
-        !core_memory && !applied && !valid_member_arguments(typed, row.symbol, row.member_arguments, |symbols|::parameter_count_at(resolved, symbol_id - 1)) ->
+        !core_memory && !applied && !valid_member_arguments(resolved, typed, row.symbol, row.member_arguments, |symbols|::parameter_count_at(resolved, symbol_id - 1)) ->
             0,
         !core_memory && |symbols|::lifetime_count_at(resolved, symbol_id - 1) != 0 && !independent_result(typed, shape, input) && !(shape.referent != 0 && shape.storage != 0 && shape.multiplicity == |tags|::MULTIPLICITY_AFFINE) ->
             0,
@@ -1154,18 +1191,20 @@ machine declare(
                 true -> root,
                 false -> |storage|::push_name(resolved, member, "::", input)
             };
-            let core_suffix_ok: bool8 = match core_memory && row.member_arguments != |types|::TYPE_NONE && root.len != 0 {
+            let local_specialized_trait: bool8 = !direct_machine && !root.product_path && row.member_arguments != |types|::TYPE_NONE && owner != resolved.selection_protocol;
+            let suffix_ok: bool8 = match (core_memory || local_specialized_trait) && row.member_arguments != |types|::TYPE_NONE && root.len != 0
+                    && leaf.len != 0 {
                 true -> append_application_suffix(input, application),
                 false -> true
             };
             let name: u64 = match {
-                !core_suffix_ok -> input.name_pool.length,
+                !suffix_ok -> input.name_pool.length,
                 primitive && (count != 1 || start >= input.boundary_service_ids.length || input.boundary_service_ids[start] != svc) -> input.name_pool.length,
                 root.len == 0 || leaf.len == 0 -> input.name_pool.length,
                 direct_machine -> root.start,
                 root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @package, order, scalars, structural),
                 row.member_arguments == |types|::TYPE_NONE -> root.start,
-                owner != resolved.selection_protocol -> input.name_pool.length,
+                owner != resolved.selection_protocol -> root.start,
                 _ -> |identities|::append_application(input, root.start +| prefix.length, leaf.start, scalars, structural)
             };
             match name < input.name_len {
