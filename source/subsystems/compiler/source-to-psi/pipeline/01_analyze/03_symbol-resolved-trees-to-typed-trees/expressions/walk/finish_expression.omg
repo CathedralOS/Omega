@@ -853,17 +853,26 @@ machine finish_expression_type(
                                 (typed.projection.machine_symbol != 0u32 && |projections|::selected(typed, call_symbol)) || (contract_embed != 0 && call_symbol == contract_embed) ->
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
                                 |resolved_syntax_side_table|::layout_builtin(resolved, call_symbol) -> {
-                                    // The query returns a byte count. Its separate operand
-                                    // is the declared type selected by the static argument.
-                                    let index: u64 = value.machine_arguments.start.arena_index as u64;
-                                    match value.machine_arguments.count == 1 && index > 0 && index <= resolved.static_syms.length && index <= typed.static_types.length {
-                                        true -> {
-                                            let operand: u32 = |type_declarations|::get_sym_type(
-                                                typed,
-                                                |resolved_syntax_side_table|::static_syms_get(resolved, index - 1)
-                                            );
-                                            |typed_syntax_side_table|::static_types_set(typed, index - 1, operand);
-                                        },
+                                    // The query returns a byte count. Lower the static type
+                                    // argument (including arrays, slices, references, and
+                                    // applied aliases/records) into `typed.static_types`.
+                                    let layout_arguments: |relocation|::PageHandleSpan = match value.machine_arguments.count != 0u32 {
+                                        true -> value.machine_arguments,
+                                        false -> {
+                                            let callee_index: u64 = value.callee.arena_index as u64;
+                                            match callee_index > 0u64 && callee_index <= tables.expressions.count && callee_index <= tables.expressions.nodes.length {
+                                                true ->
+                                                    match |exprs|::expr_nodes_get(@tables.expressions, callee_index - 1u64) {
+                                                        |exprs|::ExpressionNode::Name { extra,.. } ->
+                                                            |exprs|::name_application(@tables.expressions, extra).arguments,
+                                                        _ -> value.machine_arguments
+                                                    },
+                                                false -> value.machine_arguments
+                                            }
+                                        }
+                                    };
+                                    match layout_arguments.count == 1u32 {
+                                        true -> |calls|::lower_static_type_refs(tables, resolved, layout_arguments, typed),
                                         false -> {}
                                     };
                                     |typed_syntax_side_table|::TYPE_U64
@@ -937,8 +946,31 @@ machine finish_expression_type(
                                         false -> {}
                                     };
                                     let raw_callee_type: u32 = match value.callee.arena_index != 0u32 {
-                                        true ->
-                                            |calls|::direct_signature(tables, resolved, value, callee_symbol, expected_type, slot, span_start, span_end, typed),
+                                        true -> {
+                                            let direct_ty: u32 = |calls|::direct_signature(
+                                                tables,
+                                                resolved,
+                                                value,
+                                                callee_symbol,
+                                                expected_type,
+                                                slot,
+                                                span_start,
+                                                span_end,
+                                                typed
+                                            );
+                                            match value.target_is_static && value.receiver.arena_index != 0u32 && callee_symbol_kind == |resolved_syntax_side_table|::KIND_STATE {
+                                                true ->
+                                                    |calls|::concrete_conformance_default_signature(
+                                                        resolved,
+                                                        value.receiver,
+                                                        callee_symbol,
+                                                        direct_ty,
+                                                        slot,
+                                                        typed
+                                                    ),
+                                                false -> direct_ty
+                                            }
+                                        },
                                         false -> {
                                             let signature: u32 = |type_declarations|::get_sym_type(typed, callee_symbol);
                                             match value.target_is_static && callee_symbol_kind == |resolved_syntax_side_table|::KIND_STATE {
