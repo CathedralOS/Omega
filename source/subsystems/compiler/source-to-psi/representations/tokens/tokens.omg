@@ -3,7 +3,7 @@
 // Directory map:
 // - `tokens.omg`: package entry facade
 // - `compact.omg`: compact token encoding and trivia classification
-// - `structural.omg`: SIMD event indexing for bounded lookahead
+// - `structural.omg`: structural event indexing for bounded lookahead
 // - `delimiters.omg`: top-level delimiter scanning
 // - `keywords.omg`: reserved keyword lookup
 // - `punctuation.omg`: operator and punctuation classification
