@@ -123,6 +123,8 @@ pub fn prepare_product_from_side_tables(
         )?,
     )?
     .selections;
+    let receiving_index =
+        crate::compile_product::retained_application::ReceivingFileIndex::new(sources);
     let mut product_file_paths: Vec<&std::path::Path> = sources
         .selected_files()
         .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Product)
@@ -131,70 +133,70 @@ pub fn prepare_product_from_side_tables(
     product_file_paths.sort_unstable();
     product_file_paths.dedup();
     let has_product_file = |path: &std::path::Path| product_file_paths.binary_search(&path).is_ok();
-    let defaults = inputs
-        .default_provider_selections
-        .iter()
-        .filter(|choice| {
-            let target_matches = if let Some(target) = choice.target {
+    let mut union_defaults = Vec::new();
+    let mut union_membership: Vec<(bool, bool)> = Vec::new();
+    for choice in inputs.default_provider_selections {
+        let subject_loaded = choice
+            .subject
+            .declarations()
+            .any(|subject| has_product_file(subject.source().path.as_ref()));
+        if !subject_loaded {
+            continue;
+        }
+        let target_matches = match choice.target {
+            Some(target) => {
                 inputs.realization_targets.is_empty()
                     || inputs
                         .realization_targets
                         .contains(&target.canonical_name())
-            } else {
-                true
-            };
-            target_matches
-                && choice
-                    .subject
-                    .declarations()
-                    .any(|subject| has_product_file(subject.source().path.as_ref()))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let all_defaults = inputs
-        .default_provider_selections
-        .iter()
-        .filter(|choice| {
-            let target_in_product = if let Some(target) = choice.target {
-                inputs
-                    .targets
-                    .iter()
-                    .any(|profile| profile.name == target.canonical_name())
-            } else {
-                true
-            };
-            let subject_loaded = choice
-                .subject
-                .declarations()
-                .any(|subject| has_product_file(subject.source().path.as_ref()));
-            let provider_loaded = has_product_file(choice.provider.source().path.as_ref());
-            target_in_product && subject_loaded && provider_loaded
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+            }
+            None => true,
+        };
+        let target_in_product = match choice.target {
+            Some(target) => inputs
+                .targets
+                .iter()
+                .any(|profile| profile.name == target.canonical_name()),
+            None => true,
+        };
+        let in_defaults = target_matches;
+        let in_all_defaults =
+            target_in_product && has_product_file(choice.provider.source().path.as_ref());
+        if in_defaults || in_all_defaults {
+            union_defaults.push(choice.clone());
+            union_membership.push((in_defaults, in_all_defaults));
+        }
+    }
     let occurrences =
         providers::provider_declarations::index_root_occurrences(syntax, dense_index, resolved);
-    let default_providers =
-        providers::provider_declarations::rejoin_provider_defaults_with_occurrences(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            &defaults,
-            &occurrences,
-        )?;
-    let all_default_providers =
-        providers::provider_declarations::rejoin_provider_defaults_with_occurrences(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            &all_defaults,
-            &occurrences,
-        )?;
-    let native_supplies = inputs
-        .native_bindings
-        .resolve_from_side_tables(&mut services, policy.native_bindings.clone())?;
+    let rejoined_union = providers::provider_declarations::rejoin_provider_defaults_with_index(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        &union_defaults,
+        &occurrences,
+        &receiving_index,
+    )?;
+    let mut default_providers = Vec::with_capacity(rejoined_union.len());
+    let mut all_default_providers = Vec::with_capacity(rejoined_union.len());
+    for (selection, (in_defaults, in_all_defaults)) in
+        rejoined_union.into_iter().zip(union_membership)
+    {
+        if in_defaults && in_all_defaults {
+            default_providers.push(selection.clone());
+            all_default_providers.push(selection);
+        } else if in_defaults {
+            default_providers.push(selection);
+        } else {
+            all_default_providers.push(selection);
+        }
+    }
+    let native_supplies = inputs.native_bindings.resolve_from_side_tables_with_index(
+        &mut services,
+        &receiving_index,
+        policy.native_bindings.clone(),
+    )?;
     let allow_private_callback_slots = !inputs.policy.native_exports.is_empty();
     let (program_entry_requests, callback_bindings) =
         partition_root_and_callback_bindings_from_side_tables(

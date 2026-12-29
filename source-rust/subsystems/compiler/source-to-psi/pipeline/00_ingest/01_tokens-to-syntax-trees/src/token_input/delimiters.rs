@@ -130,6 +130,14 @@ pub(crate) fn closing_parenthesis(input: Input<'_, '_>) -> Option<usize> {
     scan_top_level(input, PunctuationKind::RightParen, ScanScope::LeadingGroup)
 }
 
+/// Return the raw index of the closing brace of the leading `{ ... }` block.
+pub(crate) fn closing_brace(input: Input<'_, '_>) -> Option<usize> {
+    let [LEFT_BRACE, ..] = input.compact_kinds() else {
+        return None;
+    };
+    scan_top_level(input, PunctuationKind::RightBrace, ScanScope::LeadingGroup)
+}
+
 /// A contextual word followed by a single argument list can be the callee
 /// itself. An acknowledged parenthesized callee needs a second opening paren.
 pub(crate) fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {

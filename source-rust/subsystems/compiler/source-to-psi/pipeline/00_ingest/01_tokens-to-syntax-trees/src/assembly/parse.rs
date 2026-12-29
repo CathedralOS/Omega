@@ -22,6 +22,26 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
     start: Input<'tokens, 'source>,
     header_verbatim: bool,
 ) -> ParseResult<'tokens, 'source, syntax_trees::item::MachineBody> {
+    if start.skip_bodies()
+        && let Some(brace_offset) = crate::token_input::delimiters::find_top_level_punctuation(
+            start,
+            PunctuationKind::LeftBrace,
+        )
+    {
+        let at_brace = start.restarted_from(brace_offset);
+        if let Some(closing) = crate::token_input::delimiters::closing_brace(at_brace) {
+            let rest = at_brace.restarted_from(closing + 1);
+            return Ok((
+                syntax_trees::item::MachineBody {
+                    assembly_target_requirement: Default::default(),
+                    assembly_verbatim: header_verbatim,
+                    statements: HandleSpan::empty(),
+                    nested_machines: HandleSpan::empty(),
+                },
+                rest,
+            ));
+        }
+    }
     // Contracts and instructions append operands and targets before the
     // closing brace. Only a complete graph can retain those rows.
     let checkpoint = syntax.append_checkpoint();

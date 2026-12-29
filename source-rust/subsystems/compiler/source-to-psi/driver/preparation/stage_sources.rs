@@ -310,7 +310,7 @@ impl SourcePreparation {
 
 #[derive(Clone)]
 pub struct SourceFrontends {
-    build: Arc<std::sync::RwLock<Option<Option<Arc<super::compile_build::BuildPrelude>>>>>,
+    build: Arc<std::sync::RwLock<Box<[Arc<super::compile_build::BuildPrelude>]>>>,
     pub(super) finished_prelude_storage:
         Arc<prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger>,
     pub(super) verified_preludes: Arc<lowered_program_to_checked_program::VerifiedBuildPreludes>,
@@ -319,7 +319,7 @@ pub struct SourceFrontends {
 impl Default for SourceFrontends {
     fn default() -> Self {
         Self {
-            build: Arc::new(std::sync::RwLock::new(None)),
+            build: Arc::new(std::sync::RwLock::new(Box::new([]))),
             finished_prelude_storage: Arc::new(
                 prepared_typed_trees_to_lowered_program::FinishedPreludeStorageLedger::new(),
             ),
@@ -333,7 +333,9 @@ impl Default for SourceFrontends {
 impl SourceFrontends {
     pub fn clear(&self) {
         let released_prelude = if let Ok(mut guard) = self.build.write() {
-            guard.take().is_some()
+            let had_entries = !guard.is_empty();
+            *guard = Box::new([]);
+            had_entries
         } else {
             false
         };
@@ -344,28 +346,29 @@ impl SourceFrontends {
         }
     }
 
-    pub(super) fn build_prelude(&self) -> Option<Arc<super::compile_build::BuildPrelude>> {
+    pub(super) fn find_build_prelude(
+        &self,
+        matches: impl Fn(&super::compile_build::BuildPrelude) -> bool,
+    ) -> Option<Arc<super::compile_build::BuildPrelude>> {
         let guard = self.build.read().ok()?;
-        guard.as_ref()?.as_ref().map(Arc::clone)
+        guard.iter().find(|entry| matches(entry)).map(Arc::clone)
     }
 
-    pub(super) fn get_or_init_build_prelude(
+    pub(super) fn insert_build_prelude(
         &self,
-        init: impl FnOnce() -> Option<super::compile_build::BuildPrelude>,
-    ) -> Option<Arc<super::compile_build::BuildPrelude>> {
-        if let Ok(guard) = self.build.read()
-            && let Some(cached) = guard.as_ref()
-        {
-            return cached.as_ref().map(Arc::clone);
-        }
-        let built = init().map(Arc::new);
+        matches: impl Fn(&super::compile_build::BuildPrelude) -> bool,
+        prelude: Arc<super::compile_build::BuildPrelude>,
+    ) -> Arc<super::compile_build::BuildPrelude> {
         if let Ok(mut guard) = self.build.write() {
-            if let Some(existing) = guard.as_ref() {
-                return existing.as_ref().map(Arc::clone);
+            if let Some(existing) = guard.iter().find(|entry| matches(entry)) {
+                return Arc::clone(existing);
             }
-            *guard = Some(built.as_ref().map(Arc::clone));
+            let mut entries = Vec::with_capacity(guard.len() + 1);
+            entries.extend(guard.iter().cloned());
+            entries.push(Arc::clone(&prelude));
+            *guard = entries.into_boxed_slice();
         }
-        built
+        prelude
     }
 
     pub(crate) fn finished_prelude_storage(

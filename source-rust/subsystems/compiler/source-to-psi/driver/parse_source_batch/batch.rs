@@ -14,6 +14,7 @@ pub(super) enum Layout {
     Shared,
     Independent,
     ParallelLanes,
+    ParallelLanesDeclarationsOnly,
 }
 
 #[derive(Default)]
@@ -100,7 +101,9 @@ pub(super) fn for_each_page(
 ) -> Result<(), Vec<Diagnostic>> {
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let width = match layout {
-        Layout::Shared | Layout::ParallelLanes => sources.len().max(1),
+        Layout::Shared | Layout::ParallelLanes | Layout::ParallelLanesDeclarationsOnly => {
+            sources.len().max(1)
+        }
         Layout::Independent => 1,
     };
     let page_count = sources.len().div_ceil(width);
@@ -127,6 +130,7 @@ pub(super) fn for_each_page(
             &mut syntax,
             &mut scratch,
             timings.is_enabled(),
+            false,
             &mut parsed,
         ) {
             None => consume(&mut syntax, parsed),
@@ -198,11 +202,11 @@ pub(super) fn map_independent_pages<T: Send>(
     }
 
     // Cap parallel parse lanes so per-lane `SyntaxTrees` arenas stay bounded in
-    // thread-local allocator segments while still saturating parse throughput,
+    // thread-local allocator segments while saturating multi-core throughput,
     // and balance files across lanes by descending byte length (LPT).
     let total_bytes: usize = sources.iter().map(|file| file.source.len()).sum();
-    let byte_lanes = total_bytes.div_ceil(128 * 1024).max(1);
-    let lane_count = workers.min(count).min(8).min(byte_lanes);
+    let byte_lanes = total_bytes.div_ceil(64 * 1024).max(1);
+    let lane_count = workers.min(count).min(16).min(byte_lanes);
     if lane_count <= 1 {
         let mut results = Vec::with_capacity(count);
         for_each_page(
@@ -304,6 +308,7 @@ pub(super) fn map_independent_pages<T: Send>(
                     &mut syntax,
                     &mut scratch,
                     timings_enabled,
+                    false,
                     &mut parsed,
                 ) {
                     None => {
@@ -355,13 +360,30 @@ pub(super) fn map_independent_pages<T: Send>(
         .collect())
 }
 
-/// Lex and parse files in parallel across up to 8 contiguous byte-balanced
+/// Lex and parse files in parallel across up to 16 contiguous byte-balanced
 /// lanes, emitting one shrunk `SyntaxTrees` page per lane instead of one page
 /// per file while preserving exact input order and lexical-first error priority.
 pub(super) fn parse_parallel_lanes(
+    loaded: LoadedSources,
+    first_page: u32,
+    timings: &mut CompileTimings,
+) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
+    parse_parallel_lanes_mode(loaded, first_page, timings, false)
+}
+
+pub(super) fn parse_parallel_lanes_declarations_only(
+    loaded: LoadedSources,
+    first_page: u32,
+    timings: &mut CompileTimings,
+) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
+    parse_parallel_lanes_mode(loaded, first_page, timings, true)
+}
+
+fn parse_parallel_lanes_mode(
     mut loaded: LoadedSources,
     first_page: u32,
     timings: &mut CompileTimings,
+    declarations_only: bool,
 ) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let count = sources.len();
@@ -370,11 +392,11 @@ pub(super) fn parse_parallel_lanes(
     }
     let workers = worker_budget::current_workers();
     let total_bytes: usize = sources.iter().map(|file| file.source.len()).sum();
-    let byte_lanes = total_bytes.div_ceil(128 * 1024).max(1);
+    let byte_lanes = total_bytes.div_ceil(64 * 1024).max(1);
     let lane_count = if count < 4 || workers <= 1 {
         1
     } else {
-        workers.min(count).min(8).min(byte_lanes)
+        workers.min(count).min(16).min(byte_lanes)
     };
     if first_page == 0
         || u32::try_from(lane_count - 1)
@@ -397,6 +419,7 @@ pub(super) fn parse_parallel_lanes(
             &mut syntax,
             &mut scratch,
             timings.is_enabled(),
+            declarations_only,
             &mut parsed,
         );
         scratch.timings.record(timings);
@@ -458,7 +481,11 @@ pub(super) fn parse_parallel_lanes(
             let generation = first_page + lane_index as u32;
             let mut syntax = SyntaxTrees::new_with_generation(lane_files[0].source_id, generation);
             let page_bytes: usize = lane_files.iter().map(|source| source.source.len()).sum();
-            syntax.reserve_for_source_bytes(page_bytes);
+            syntax.reserve_for_source_bytes(if declarations_only {
+                page_bytes / 8
+            } else {
+                page_bytes
+            });
             let mut parsed_sources = Vec::with_capacity(lane_files.len());
             let mut failure: Option<(DiagnosticStage, usize, Diagnostic)> = None;
             let token_scratch = &mut scratch.tokens;
@@ -497,13 +524,23 @@ pub(super) fn parse_parallel_lanes(
                     let tokens = source_lexer::structural_tokens(&mut index, token_scratch);
                     let path =
                         std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-                    let parsed = source_parser::parse_structural_tokens(
-                        &mut syntax,
-                        source.source_id,
-                        source.source.clone(),
-                        &tokens,
-                        index.structure(),
-                    );
+                    let parsed = if declarations_only {
+                        source_parser::parse_structural_tokens_declarations_only(
+                            &mut syntax,
+                            source.source_id,
+                            source.source.clone(),
+                            &tokens,
+                            index.structure(),
+                        )
+                    } else {
+                        source_parser::parse_structural_tokens(
+                            &mut syntax,
+                            source.source_id,
+                            source.source.clone(),
+                            &tokens,
+                            index.structure(),
+                        )
+                    };
                     if let Some((before, start)) = measurement {
                         scratch.timings.parse_us += start.elapsed().as_micros();
                         scratch.timings.parse_files += 1;
@@ -601,10 +638,15 @@ fn parse_page(
     syntax: &mut SyntaxTrees,
     worker: &mut WorkerScratch,
     timings_enabled: bool,
+    declarations_only: bool,
     parsed_sources: &mut Vec<ParsedSource>,
 ) -> Option<(DiagnosticStage, Diagnostic)> {
     let page_bytes: usize = sources.iter().map(|source| source.source.len()).sum();
-    syntax.reserve_for_source_bytes(page_bytes);
+    syntax.reserve_for_source_bytes(if declarations_only {
+        page_bytes / 8
+    } else {
+        page_bytes
+    });
     let mut failure = None;
     let scratch = &mut worker.tokens;
     let bitmask_scratch = &mut worker.bitmask;
@@ -635,13 +677,23 @@ fn parse_page(
                 timings_enabled.then(|| (syntax.syntax_node_count() as u64, Instant::now()));
             let tokens = source_lexer::structural_tokens(&mut index, scratch);
             let path = std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-            let parsed = source_parser::parse_structural_tokens(
-                syntax,
-                source.source_id,
-                source.source.clone(),
-                &tokens,
-                index.structure(),
-            );
+            let parsed = if declarations_only {
+                source_parser::parse_structural_tokens_declarations_only(
+                    syntax,
+                    source.source_id,
+                    source.source.clone(),
+                    &tokens,
+                    index.structure(),
+                )
+            } else {
+                source_parser::parse_structural_tokens(
+                    syntax,
+                    source.source_id,
+                    source.source.clone(),
+                    &tokens,
+                    index.structure(),
+                )
+            };
             if let Some((before, start)) = measurement {
                 worker.timings.parse_us += start.elapsed().as_micros();
                 worker.timings.parse_files += 1;

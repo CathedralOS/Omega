@@ -99,7 +99,7 @@ impl BuildProviders {
 /// Typed Build interval with its resolved interpreter provider declarations.
 pub struct SideTableBuildInterval {
     appended: Option<prepared_source::side_table::PreparedSideTable>,
-    appended_prefix: bool,
+    appended_prefix: Option<Arc<BuildPrelude>>,
     frontend: Option<crate::SourceFrontends>,
     providers: BuildProviders,
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
@@ -644,15 +644,10 @@ impl SideTableBuildInterval {
                         prepared: &prepared,
                         entry_specialization: Some(entry_specialization),
                     };
-                    let retained_prefix = if appended_prefix {
-                        frontend.as_ref().and_then(|shared| shared.build_prelude())
-                    } else {
-                        None
-                    };
                     let prelude_reuse = frontend
                         .as_ref()
                         .map(|shared| {
-                            let declarations = retained_prefix
+                            let declarations = appended_prefix
                                 .as_deref()
                                 .and_then(|prefix| prefix.lowered_declarations());
                             prepared_typed_trees_to_lowered_program::BuildPreludeLoweringReuse {
@@ -751,10 +746,7 @@ impl SideTableBuildInterval {
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
-        if appended_prefix
-            && let Some(shared) = frontend.as_ref()
-            && let Some(prefix) = shared.build_prelude()
-        {
+        if let Some(prefix) = appended_prefix {
             prefix.recycle(program, prepared);
         } else {
             drop(prepared);
@@ -2030,7 +2022,7 @@ impl BuildStageSource {
         let providers = BuildProviders::resolve(&program, &files, providers)?;
         Ok(SideTableBuildInterval {
             appended: None,
-            appended_prefix: false,
+            appended_prefix: None,
             frontend: None,
             providers,
             program,

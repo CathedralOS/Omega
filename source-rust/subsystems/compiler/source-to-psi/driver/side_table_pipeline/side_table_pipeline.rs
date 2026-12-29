@@ -567,6 +567,24 @@ impl SideTablePipelineRequest {
         )
     }
 
+    /// Builds a declaration-only [`SideTablePipelineRequest`] from an
+    /// already syntax-checked [`crate::StageSource`], skipping `{ ... }`
+    /// machine and trait-default bodies for package handoff indexing.
+    pub(crate) fn from_stage_source_declarations_only(
+        source: &crate::StageSource<'_>,
+        timings: &mut CompileTimings,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut syntax_copy = source.parsed.syntax.clone();
+        let files = &source.parsed.files;
+        let mut source_items = syntax_copy.take_selected_items(files)?;
+        syntax_copy.materialize_deferred_declarations_only(files, &mut source_items, timings)?;
+        let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
+        let mut request = Self::from_syntax_trees(syntax);
+        request.resolution.sources = Some(Arc::clone(files));
+        request.resolution.top_level_bindings = source.parsed.imports.clone();
+        Ok(request)
+    }
+
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
         Self {

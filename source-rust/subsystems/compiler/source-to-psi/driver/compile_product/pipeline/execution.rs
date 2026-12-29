@@ -1558,7 +1558,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         // Discover demand in parallel, then settle in roster order to preserve
         // the first refusal and the order of published plans.
         let scopes = &prepared_product.roster.layout_scopes;
-        let initial_shared = if typed.resolved.layout_storage_symbols.is_empty() {
+        let mut shared_demand = if typed.resolved.layout_storage_symbols.is_empty() {
             None
         } else {
             Some(LayoutDemandShared::new(&typed, &prepared_side_table))
@@ -1628,27 +1628,25 @@ pub(in super::super) fn compile_product_for_extent_target(
                 }
                 demanded
             };
-        let initial_specs = prepared_side_table.specialization_count();
         let mut compiled_layout_plans =
             crate::compile_time_invocations::CompiledLayoutPlans::default();
         let mut previous_demands: Vec<(
+            usize,
             usize,
             Vec<(u32, u32)>,
             Vec<crate::compile_time_invocations::DemandedLayoutStorage>,
         )> = Vec::new();
         for (scope_index, scope) in scopes.iter().enumerate() {
-            // Settlement may append plan specializations. Once that happens
-            // subsequent walks must see the newly reachable type arguments.
+            // Settlement may append plan specializations. Refresh only the
+            // specialization-dependent indices in place while keeping frozen
+            // declaration tables and already-built machine summaries intact.
             let specs_count = prepared_side_table.specialization_count();
-            let rebuilt;
-            let shared_ref = if specs_count == initial_specs {
-                initial_shared.as_ref()
-            } else if typed.resolved.layout_storage_symbols.is_empty() {
-                None
-            } else {
-                rebuilt = LayoutDemandShared::new(&typed, &prepared_side_table);
-                Some(&rebuilt)
-            };
+            if let Some(shared) = shared_demand.as_mut()
+                && shared.specs_count() != specs_count
+            {
+                shared.update_prepared(&prepared_side_table);
+            }
+            let shared_ref = shared_demand.as_ref();
             let mut active_selections: Vec<(u32, u32)> = prepared_provider_selections
                 .iter()
                 .filter(|selection| {
@@ -1660,31 +1658,33 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .map(|selection| (selection.trait_symbol_id, selection.conformance_symbol_id))
                 .collect();
             active_selections.sort_unstable();
-            let reused_demand =
-                previous_demands
-                    .iter()
-                    .find_map(|(prev_idx, prev_sel, prev_dem)| {
-                        let prev_scope = &scopes[*prev_idx];
-                        (specs_count == initial_specs
-                            && prev_scope.checks_subject == scope.checks_subject
-                            && prev_scope.entry_declarations == scope.entry_declarations
-                            && prev_scope.providers.len() == scope.providers.len()
-                            && prev_scope.providers.iter().zip(&scope.providers).all(
-                                |(left, right)| {
-                                    left.subject.symbol == right.subject.symbol
-                                        && left.provider.symbol == right.provider.symbol
-                                },
-                            )
-                            && *prev_sel == active_selections)
-                            .then(|| prev_dem.clone())
-                    });
+            let reused_demand = previous_demands.iter().find_map(
+                |(prev_idx, prev_specs_count, prev_sel, prev_dem)| {
+                    let prev_scope = &scopes[*prev_idx];
+                    (*prev_specs_count == specs_count
+                        && prev_scope.checks_subject == scope.checks_subject
+                        && prev_scope.entry_declarations == scope.entry_declarations
+                        && prev_scope.providers.len() == scope.providers.len()
+                        && prev_scope.providers.iter().zip(&scope.providers).all(
+                            |(left, right)| {
+                                left.subject.symbol == right.subject.symbol
+                                    && left.provider.symbol == right.provider.symbol
+                            },
+                        )
+                        && *prev_sel == active_selections)
+                        .then(|| prev_dem.clone())
+                },
+            );
             let demanded = match reused_demand {
                 Some(demanded) => demanded,
                 None => {
                     let demanded = demand_for_scope(scope, &prepared_side_table, shared_ref);
-                    if specs_count == initial_specs {
-                        previous_demands.push((scope_index, active_selections, demanded.clone()));
-                    }
+                    previous_demands.push((
+                        scope_index,
+                        specs_count,
+                        active_selections,
+                        demanded.clone(),
+                    ));
                     demanded
                 }
             };
@@ -2594,20 +2594,37 @@ pub(in super::super) fn compile_product_for_extent_target(
                 targets: source.product.targets,
                 reusable_analyses: std::cell::Cell::new(reusable_analyses),
             };
-            admitted_targets
+            let admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)> = admitted_targets
                 .iter()
-                .map(
-                    |&target| match inputs.admit_with_options(&[target], retain_reaches) {
-                        Ok(reaches) => {
-                            if retain_reaches {
-                                settled_reaches.extend(reaches);
+                .map(|&target| {
+                    // Keep `reusable_analyses` inside `inputs` across every target so
+                    // later targets never rebuild shared module analyses from scratch.
+                    match inputs.admit_target(target, retain_reaches, false) {
+                        Ok(settled) => {
+                            if let Some(reach) = settled {
+                                settled_reaches.push(reach);
                             }
                             (Box::from(target), Ok(()))
                         }
                         Err(diagnostics) => (Box::from(target), Err(diagnostics)),
-                    },
-                )
-                .collect()
+                    }
+                })
+                .collect();
+            if retain_reaches
+                && let Some(mut analyses) = inputs.reusable_analyses.take()
+                && let Some(reach) = settled_reaches.iter().find(|reach| {
+                    source
+                        .product
+                        .realization_targets
+                        .contains(&reach.target.as_ref())
+                })
+            {
+                analyses.evict_descriptor_rows();
+                if let Ok(mut slot) = reach.analyses.lock() {
+                    *slot = Some(analyses);
+                }
+            }
+            admissions
         }
         // The unsafe-service refusal below ends this compilation.
         Err(_) => Vec::new(),

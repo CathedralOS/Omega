@@ -23,6 +23,57 @@ use artifacts::compile_timings::source as stages;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 
+/// Sorted `(importer_source_id, alias) -> target_source_id` index over
+/// `ResolvedSideTable::product_aliases` for O(log N) file-qualified lookups.
+pub(crate) struct ProductAliasIndex<'source> {
+    entries: Box<[((usize, &'source str), source_text::SourceId)]>,
+}
+
+impl<'source> ProductAliasIndex<'source> {
+    pub(crate) fn new(
+        sources: &crate::source_inputs::SourceMap,
+        resolved: &'source symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) -> Self {
+        let mut entries: Vec<((usize, &'source str), source_text::SourceId)> = resolved
+            .product_aliases
+            .iter()
+            .filter(|(_, _, target)| sources.source_is_selected(*target))
+            .map(|(importer, name, target)| ((importer.0, name.as_ref()), *target))
+            .collect();
+        entries.sort_unstable_by_key(|&(key, _)| key);
+        Self {
+            entries: entries.into_boxed_slice(),
+        }
+    }
+
+    pub(crate) fn resolve_selected<'path>(
+        &self,
+        selected_author: source_text::SourceId,
+        path: &'path str,
+    ) -> Result<(Option<source_text::SourceId>, &'path str), &'static str> {
+        let operand = semantic_vocabulary::SourceLocator::parse(path)
+            .ok_or("invalid file-qualified operand")?;
+        let Some(alias) = operand.alias else {
+            return Ok((None, operand.declaration));
+        };
+        let target_key = (selected_author.0, alias);
+        let start = self.entries.partition_point(|&(key, _)| key < target_key);
+        let mut found = None;
+        for &(key, target) in &self.entries[start..] {
+            if key != target_key {
+                break;
+            }
+            if found.replace(target).is_some() {
+                return Err("Product operand requires one admitted file alias");
+            }
+        }
+        match found {
+            Some(source) => Ok((Some(source), operand.declaration)),
+            None => Err("Product operand requires one admitted file alias"),
+        }
+    }
+}
+
 /// File aliases are meaningful only in the admitted author's import scope.
 #[derive(Clone, Copy)]
 pub struct ProductNames<'source> {

@@ -81,6 +81,8 @@ impl DependencyAdmissionInputs<'_> {
                     psi_provider_selections::dependency_reach::Findings::Admission,
                 )?;
             }
+            self.reusable_analyses
+                .set(provider_reach.into_reusable_analyses());
             return Ok(Vec::new());
         }
         let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
@@ -93,41 +95,111 @@ impl DependencyAdmissionInputs<'_> {
         } else {
             Vec::new()
         };
-        for &target in targets {
-            let outcome = close_and_check_target_dependency_reach(
+        let last_target_index = targets.len().saturating_sub(1);
+        for (target_index, &target) in targets.iter().enumerate() {
+            let retain_analyses = retain_reaches && target_index == last_target_index;
+            if let Some(settled) = self.admit_single_target(
                 module,
                 identity,
                 target,
-                super::super::dependency_reach::TargetDependencyReachInputs {
-                    exports: self.exports,
-                    side_table_explicit_providers: self.providers,
-                    lowered_requirements: self.lowered_requirements,
-                    numeric_supports: &numeric_supports,
-                    reach_policy: self.reach_policy,
-                    unsafe_services: self.unsafe_services,
-                    summary: self.summary,
-                    audit: false,
-                    reusable_analyses: self.reusable_analyses.take(),
-                },
-            )?;
-            if retain_reaches {
-                let mut retained_analyses = outcome.analyses;
-                if let Some(analyses) = retained_analyses.as_mut() {
-                    analyses.evict_descriptor_rows();
-                }
-                reaches.push(super::super::SettledTargetReach {
-                    identity,
-                    target: Box::from(target),
-                    demand_roots: outcome.demand_roots.to_vec(),
-                    selected_requirements: outcome.selected_requirements.to_vec(),
-                    selected_covered_by_entries: outcome.selected_covered_by_entries,
-                    numeric_support: outcome.numeric_support,
-                    closed: outcome.closed,
-                    analyses: std::sync::Mutex::new(retained_analyses),
-                });
+                &numeric_supports,
+                retain_reaches,
+                retain_analyses,
+            )? {
+                reaches.push(settled);
             }
         }
         Ok(reaches)
+    }
+
+    pub(in super::super) fn admit_target(
+        &self,
+        target: &str,
+        retain_reach: bool,
+        retain_analyses: bool,
+    ) -> Result<Option<super::super::SettledTargetReach>, Vec<Diagnostic>> {
+        let has_unsafe_services = self.unsafe_services.iter().any(|(_, atom)| atom.is_some());
+        if self.reach_policy.edges.is_empty() && !has_unsafe_services {
+            return Ok(None);
+        }
+        let module = self.summary.module();
+        let identity = self
+            .summary
+            .closure()
+            .canonical_identity()
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(format!(
+                        "provider closure lost its canonical identity: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]
+            })?;
+        let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
+            self.targets
+                .iter()
+                .map(|target| target.numeric_support.clone())
+                .collect();
+        self.admit_single_target(
+            module,
+            identity,
+            target,
+            &numeric_supports,
+            retain_reach,
+            retain_analyses,
+        )
+    }
+
+    fn admit_single_target(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        identity: terminal_psi::TerminalPsiIdentity,
+        target: &str,
+        numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
+        retain_reach: bool,
+        retain_analyses: bool,
+    ) -> Result<Option<super::super::SettledTargetReach>, Vec<Diagnostic>> {
+        let outcome = close_and_check_target_dependency_reach(
+            module,
+            identity,
+            target,
+            super::super::dependency_reach::TargetDependencyReachInputs {
+                exports: self.exports,
+                side_table_explicit_providers: self.providers,
+                lowered_requirements: self.lowered_requirements,
+                numeric_supports,
+                reach_policy: self.reach_policy,
+                unsafe_services: self.unsafe_services,
+                summary: self.summary,
+                audit: false,
+                reusable_analyses: self.reusable_analyses.take(),
+            },
+        )?;
+        if retain_reach {
+            let retained_analyses = if retain_analyses {
+                let mut analyses = outcome.analyses;
+                if let Some(analyses) = analyses.as_mut() {
+                    analyses.evict_descriptor_rows();
+                }
+                analyses
+            } else {
+                self.reusable_analyses.set(outcome.analyses);
+                None
+            };
+            Ok(Some(super::super::SettledTargetReach {
+                identity,
+                target: Box::from(target),
+                demand_roots: outcome.demand_roots.to_vec(),
+                selected_requirements: outcome.selected_requirements.to_vec(),
+                selected_covered_by_entries: outcome.selected_covered_by_entries,
+                numeric_support: outcome.numeric_support,
+                closed: outcome.closed,
+                analyses: std::sync::Mutex::new(retained_analyses),
+            }))
+        } else {
+            self.reusable_analyses.set(outcome.analyses);
+            Ok(None)
+        }
     }
 }
 

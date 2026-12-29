@@ -15,7 +15,8 @@ fn source_file_matches_ignoring_id(
         && left.source.len() == right.source.len()
         && left.path == right.path
         && left.package_root == right.package_root
-        && left.source == right.source
+        && (source_admission::SlabStr::ptr_eq(&left.source, &right.source)
+            || left.source == right.source)
 }
 
 fn continues_capture_in_scope(
@@ -32,7 +33,83 @@ fn continues_capture_in_scope(
         && candidate.source.len() == original.source.len()
         && candidate.path == original.path
         && candidate.package_root == original.package_root
-        && candidate.source == original.source
+        && (source_admission::SlabStr::ptr_eq(&candidate.source, &original.source)
+            || candidate.source == original.source)
+}
+
+/// Sorted-by-path index over `SourceMap::selected_files()` turning repeated
+/// retained-declaration file rejoins from O(selected_files) scans into O(log N).
+pub(in super::super) struct ReceivingFileIndex<'a> {
+    by_path: Box<[(&'a std::path::Path, &'a source_admission::SourceFile)]>,
+}
+
+impl<'a> ReceivingFileIndex<'a> {
+    pub(in super::super) fn new(files: &'a crate::source_inputs::SourceMap) -> Self {
+        let mut by_path: Vec<(&'a std::path::Path, &'a source_admission::SourceFile)> = files
+            .selected_files()
+            .map(|file| (file.path.as_ref(), file))
+            .collect();
+        by_path.sort_unstable_by_key(|&(path, _)| path.as_os_str());
+        Self {
+            by_path: by_path.into_boxed_slice(),
+        }
+    }
+
+    pub(in super::super) fn find(
+        &self,
+        original: &source_admission::SourceFile,
+        scope: source_provenance::DependencyScope,
+    ) -> Option<&'a source_admission::SourceFile> {
+        let expected_scope = if original.dependency_scope != scope
+            && (original.package_identity.is_some() || original.origin.is_toolchain())
+        {
+            scope
+        } else {
+            original.dependency_scope
+        };
+        let target_path = original.path.as_os_str();
+        let start = self
+            .by_path
+            .partition_point(|&(path, _)| path.as_os_str() < target_path);
+        let mut found = None;
+        for &(path, file) in &self.by_path[start..] {
+            if path.as_os_str() != target_path {
+                break;
+            }
+            if continues_capture_in_scope(file, original, expected_scope)
+                && found.replace(file).is_some()
+            {
+                return None;
+            }
+        }
+        found
+    }
+
+    /// Find the unique selected `Product`-scope file continuing `original`'s
+    /// capture. Returns `Ok(Some(file))` on a unique match, `Ok(None)` when
+    /// absent, and `Err(())` when more than one selected file matches.
+    pub(in super::super) fn find_product_continuation(
+        &self,
+        original: &source_admission::SourceFile,
+    ) -> Result<Option<&'a source_admission::SourceFile>, ()> {
+        let target_path = original.path.as_os_str();
+        let start = self
+            .by_path
+            .partition_point(|&(path, _)| path.as_os_str() < target_path);
+        let mut found = None;
+        for &(path, file) in &self.by_path[start..] {
+            if path.as_os_str() != target_path {
+                break;
+            }
+            if file.dependency_scope == source_provenance::DependencyScope::Product
+                && file.continues_capture_of(original)
+                && found.replace(file).is_some()
+            {
+                return Err(());
+            }
+        }
+        Ok(found)
+    }
 }
 
 /// Project a captured operand graph onto a minimal canonical `SourceMap`
@@ -155,15 +232,26 @@ pub(in super::super) fn capture_from_side_tables(
 /// declaration anchors in `retained.graph` onto `receiving_files` in `scope`,
 /// failing closed with [`DriverRefusalKind::RetainedDeclarationMissing`] if any
 /// anchor points to an unloaded, foreign, or ambiguous source.
+#[cfg(test)]
 pub(in super::super) fn reanchor_retained_application_for_receiving_sources(
     retained: &RetainedProductApplication,
     receiving_files: &crate::source_inputs::SourceMap,
     authored_path: &str,
     scope: source_provenance::DependencyScope,
 ) -> Result<crate::declaration_selection::product_operands::ProductStaticOperandGraph, Diagnostic> {
+    let index = ReceivingFileIndex::new(receiving_files);
+    reanchor_retained_application_with_index(retained, &index, authored_path, scope)
+}
+
+pub(in super::super) fn reanchor_retained_application_with_index(
+    retained: &RetainedProductApplication,
+    receiving_index: &ReceivingFileIndex<'_>,
+    authored_path: &str,
+    scope: source_provenance::DependencyScope,
+) -> Result<crate::declaration_selection::product_operands::ProductStaticOperandGraph, Diagnostic> {
     let own = |span: source_text::SourceSpan| -> Option<source_text::SourceSpan> {
         let file = retained.sources.get(span.source_id)?;
-        let here = receiving_file(receiving_files, file, scope)?;
+        let here = receiving_index.find(file, scope)?;
         Some(source_text::SourceSpan::new(here.source_id, span.span))
     };
     // Only `declaration` anchors need remapping into `receiving_files`; the
