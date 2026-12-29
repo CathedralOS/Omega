@@ -1991,3 +1991,363 @@ public machine test_expression_pattern_and_arm_tables_grow_past_initial_capacity
         }
     };
 }
+
+machine drive_until_type_primary_or_stop(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable |expr_state|::ExpressionStack,
+    step: |expr_state|::Step,
+    fuel: u64
+) -> |expr_state|::Step
+    reaches |virtual_memory|::OsPageMemory
+    terminates by fuel
+{
+    let outcome: |expr_state|::Step = match fuel == 0u64 {
+        true -> step,
+        false -> {
+            let next: |expr_state|::Step = |parse|::advance(source, stream, generation, table, types, stack, step);
+            match next {
+                |expr_state|::Step::TypePrimary -> next,
+                |expr_state|::Step::Stop { .. } -> next,
+                _ -> drive_until_type_primary_or_stop(source, stream, generation, table, types, stack, next, fuel - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_generic_type_operand_after_equality_bails_out_of_fast_leaves()
+    satisfies FastUnaryPrefixTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |values|::expression_table_create() {
+        |values|::ExpressionTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |values|::ExpressionTableCreateOutcome::Ok { value as table_init } -> {
+            mutable table: |values|::ExpressionTable = move table_init;
+            match |types|::type_reference_table_create() {
+                |types|::TypeReferenceTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |types|::TypeReferenceTableCreateOutcome::Ok { value as types_init } -> {
+                    mutable types: |types|::TypeReferenceTable = move types_init;
+                    mutable stack: |expr_state|::ExpressionStack = create_expression_stack();
+
+                    // Case 1: plain 1-segment leaf: `Item == Token<Setting> {`
+                    check_reaches_type_primary_plain("Item==Token<Setting>{", @mutable table, @mutable types, @mutable stack);
+                    // Case 2: plain 2-segment leaf: `Item == Foo::Token<Setting> {`
+                    check_reaches_type_primary_two_seg("Item==Foo::Token<Setting>{", @mutable table, @mutable types, @mutable stack);
+                    // Case 3: qualified 1-segment leaf: `Item == |m|::Token<Setting> {`
+                    check_reaches_type_primary_qual1("Item==|m|::Token<Setting>{", @mutable table, @mutable types, @mutable stack);
+                    // Case 4: qualified 2-segment leaf: `Item == |m|::Foo::Token<Setting> {`
+                    check_reaches_type_primary_qual2("Item==|m|::Foo::Token<Setting>{", @mutable table, @mutable types, @mutable stack);
+                    // Negative twin: chained comparison `a == b < c` must still fail with ChainedComparison.
+                    check_chained_comparison_refused("a==b<c", @mutable table, @mutable types, @mutable stack);
+                    // Ordinary comparison `a < b` still parses as BinaryOperator::Less.
+                    check_ordinary_less_parses("a<b", @mutable table, @mutable types, @mutable stack);
+
+                    |expr_state|::expression_stack_release(move stack);
+                    |types|::type_reference_table_release(move types);
+                }
+            };
+            |values|::expression_table_release(move table);
+        }
+    };
+
+    machine check_reaches_type_primary_plain(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL, 4u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 11u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 12u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 19u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE, 20u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::ProofFact { logical: false };
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                check((stopped in |expr_state|::Step::TypePrimary) && stack.pending_type_cursor.pos == 2u32);
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+
+    machine check_reaches_type_primary_two_seg(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL, 4u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 6u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 9u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 16u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 24u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE, 25u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::ProofFact { logical: false };
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                check((stopped in |expr_state|::Step::TypePrimary) && stack.pending_type_cursor.pos == 2u32);
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+
+    machine check_reaches_type_primary_qual1(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL, 4u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 6u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 8u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 9u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 16u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 24u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE, 25u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::ProofFact { logical: false };
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                check((stopped in |expr_state|::Step::TypePrimary) && stack.pending_type_cursor.pos == 2u32);
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+
+    machine check_reaches_type_primary_qual2(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL, 4u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 6u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 8u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 9u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 14u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 16u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 21u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 22u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 29u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE, 30u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::ProofFact { logical: false };
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                check((stopped in |expr_state|::Step::TypePrimary) && stack.pending_type_cursor.pos == 2u32);
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+
+    machine check_chained_comparison_refused(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL, 1u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 4u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 5u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::ProofFact { logical: false };
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                match stopped {
+                    |expr_state|::Step::Stop { result } ->
+                        match result {
+                            |expr_state|::ExpressionResult::Refused { error,.. } -> check(error in |expr_state|::ExpressionError::ChainedComparison),
+                            _ -> {
+                                crash Trap;
+                            }
+                        },
+                    _ -> {
+                        crash Trap;
+                    }
+                };
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+
+    machine check_ordinary_less_parses(
+        source: @[u8],
+        table: @mutable |values|::ExpressionTable,
+        types: @mutable |types|::TypeReferenceTable,
+        stack: @mutable |expr_state|::ExpressionStack
+    )
+        requires source.length <= 1024u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |tokens|::compact_token_stream_create() {
+            |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+                mutable stream: |tokens|::CompactTokenStream = move stream_init;
+                |tokens|::stream_init(@mutable stream, source.length as u32);
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 1u32));
+                check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 2u32));
+                |tokens|::stream_finish(@mutable stream);
+                stack.goal = |expr_state|::Goal::Expression;
+                let stopped: |expr_state|::Step = drive_until_type_primary_or_stop(
+                    source,
+                    @stream,
+                    7u32,
+                    table,
+                    types,
+                    stack,
+                    |expr_state|::Step::Operand { cursor: |input|::cursor_new(@stream, 1u32), depth: 0u64 },
+                    128u64
+                );
+                match stopped {
+                    |expr_state|::Step::Stop { result } ->
+                        match result {
+                            |expr_state|::ExpressionResult::Parsed { handle,.. } ->
+                                match handle.arena_index > 0u32 && (handle.arena_index as u64) <= table.nodes.length {
+                                    true ->
+                                        match |values|::expr_nodes_get(@$table, (handle.arena_index - 1u32) as u64) {
+                                            |values|::ExpressionNode::Binary { expression } -> check(expression.operator in |values|::BinaryOperator::Less),
+                                            _ -> {
+                                                crash Trap;
+                                            }
+                                        },
+                                    false -> {
+                                        crash Trap;
+                                    }
+                                },
+                            _ -> {
+                                crash Trap;
+                            }
+                        },
+                    _ -> {
+                        crash Trap;
+                    }
+                };
+                |tokens|::compact_token_stream_release(move stream);
+            }
+        };
+    }
+}

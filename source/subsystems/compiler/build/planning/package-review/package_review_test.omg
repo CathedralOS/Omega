@@ -4997,3 +4997,500 @@ public machine test_critical_audit_service_policy(
     require_true(|policy_and_preparations|::audit_policy_invalidated_by_removal(@out_ids[0u64..2u64], @shrunk[..]));
     require_true(!|policy_and_preparations|::audit_policy_invalidated_by_removal(@shrunk[..], @out_ids[0u64..2u64]));
 }
+
+machine bytes_slice_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        first: @[u8],
+        second: @[u8],
+        offset: u64
+    ) -> bool8
+        requires first.length == second.length && offset <= first.length
+        terminates by first.length - offset
+    {
+        transition {
+            offset == first.length -> true,
+            first[offset] != second[offset] -> false,
+            _ -> compare_bytes(first, second, offset + 1u64)
+        }
+    }
+}
+
+public machine test_unit_variant_const_generic_arguments_and_visibility(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // Positive: public closed unit enum case in a const generic slot.
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_OK);
+    // Positive: toolchain unit enum case (e.g. `|region|::Access::ReadWrite`) even when not flagged user-public.
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        false,
+        true,
+        true
+    ) == |declarations_and_callables_review|::DC_OK);
+
+    // Negative twins: fail closed on non-const slots, generic/private enums, payload cases, missing identity/source.
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_NOT_CONST_SLOT);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_NOT_DATA_TYPE);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_MISSING_OWNER);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_MISSING_OWNER);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_NON_CLOSED_ENUM);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        1u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_NON_CLOSED_ENUM);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        1u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_NON_CLOSED_ENUM);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        false,
+        0u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_MISSING_CASE);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        1u32,
+        true,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_HAS_PAYLOAD);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        false,
+        true,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_UNSELECTED_SOURCE);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        false,
+        false,
+        true
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_PRIVATE_ENUM);
+    require_true(|package_review|::review_validate_unit_variant_const_argument(
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        0u32,
+        0u32,
+        true,
+        0u32,
+        true,
+        true,
+        false,
+        false
+    ) == |declarations_and_callables_review|::DC_ERR_VARIANT_MISSING_IDENTITY);
+}
+
+public machine test_unit_variant_const_generic_encoding(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // Canonical nominal identity encoding parity with Rust `#29874`.
+    mutable pkg_digest: [u8; 32];
+    pkg_digest[0u64] = 1u8;
+    mutable toolchain_digest: [u8; 32];
+    toolchain_digest[0u64] = 171u8;
+    mutable out_buf: [u8; 512];
+
+    let pkg_qualified: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_PACKAGE,
+        @pkg_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "types/mode.omg",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..]
+    );
+    require_true(pkg_qualified.status == |declarations_and_callables_review|::DC_OK && bytes_slice_equal(
+        @out_buf[..pkg_qualified.written],
+        "const-name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/mode.omg::Mode::ReadWrite\\)\\))"
+    ));
+
+    let pkg_ordinary: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_PACKAGE,
+        @pkg_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_ORDINARY,
+        "types/mode.omg",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..]
+    );
+    require_true(pkg_ordinary.status == |declarations_and_callables_review|::DC_OK && bytes_slice_equal(
+        @out_buf[..pkg_ordinary.written],
+        "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/mode.omg::Mode::ReadWrite\\)\\)))"
+    ));
+
+    let tc_lib: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_TOOLCHAIN_SOURCE,
+        @toolchain_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "core/memory/region.omg",
+        "Access",
+        "ReadWrite",
+        @mutable out_buf[..]
+    );
+    require_true(tc_lib.status == |declarations_and_callables_review|::DC_OK && bytes_slice_equal(
+        @out_buf[..tc_lib.written],
+        "const-name(nominal\\(toolchain-source-owner\\(32:ab00000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(core/memory/region.omg::Access::ReadWrite\\)\\))"
+    ));
+
+    let tc_plain: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_TOOLCHAIN,
+        @toolchain_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "",
+        "Access",
+        "ReadWrite",
+        @mutable out_buf[..]
+    );
+    require_true(tc_plain.status == |declarations_and_callables_review|::DC_OK && bytes_slice_equal(
+        @out_buf[..tc_plain.written],
+        "const-name(nominal\\(toolchain-owner\\,path\\(Access::ReadWrite\\)\\))"
+    ));
+
+    // Double-escaping for reserved atom delimiters in path segments.
+    let escaped: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_TOOLCHAIN,
+        @toolchain_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "a(b),c\\d",
+        "M",
+        "V",
+        @mutable out_buf[..]
+    );
+    require_true(escaped.status == |declarations_and_callables_review|::DC_OK && bytes_slice_equal(
+        @out_buf[..escaped.written],
+        "const-name(nominal\\(toolchain-owner\\,path\\(a\\\\\\(b\\\\\\)\\\\\\,c\\\\\\\\d::M::V\\)\\))"
+    ));
+
+    // Encoding fail-closed checks: missing filename on package owner, unknown tags, small buffer.
+    require_true(|package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_PACKAGE,
+        @pkg_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..]
+    ).status == |declarations_and_callables_review|::DC_ERR_INVALID_INPUT);
+    require_true(|package_review|::review_encode_unit_variant_const_argument(
+        99u8,
+        @pkg_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "types/mode.omg",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..]
+    ).status == |declarations_and_callables_review|::DC_ERR_INVALID_INPUT);
+    require_true(|package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_PACKAGE,
+        @pkg_digest,
+        99u8,
+        "types/mode.omg",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..]
+    ).status == |declarations_and_callables_review|::DC_ERR_INVALID_INPUT);
+    let too_small: |declarations_and_callables_review|::UnitVariantEncodeOutcome = |package_review|::review_encode_unit_variant_const_argument(
+        |declarations_and_callables_review|::UNIT_VARIANT_OWNER_PACKAGE,
+        @pkg_digest,
+        |declarations_and_callables_review|::UNIT_VARIANT_QUAL_PACKAGE_QUALIFIED,
+        "types/mode.omg",
+        "Mode",
+        "ReadWrite",
+        @mutable out_buf[..16u64]
+    );
+    require_true(too_small.status == |declarations_and_callables_review|::DC_ERR_CAPACITY && too_small.written == 0u64);
+}
+
+public machine test_unit_variant_const_generic_visibility(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // Bounded recursive visibility checks (`callables.rs::check_variant_argument_visibility`).
+    let public_tree: [|declarations_and_callables_review|::VariantArgNode; 8] = [
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_GENERIC,
+            child_start: 1u64,
+            child_count: 3u64,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_REFERENCE,
+            child_start: 4u64,
+            child_count: 1u64,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_SLICE,
+            child_start: 6u64,
+            child_count: 1u64,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode { kind: |declarations_and_callables_review|::ARG_NODE_LEAF, .. },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_FIXED_ARRAY,
+            child_start: 5u64,
+            child_count: 1u64,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_VARIANT,
+            owner_is_unique: true,
+            owner_is_data: true,
+            owner_source_selected: true,
+            owner_is_public: true,
+            owner_is_toolchain: false,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_CONSTRAINED,
+            child_start: 7u64,
+            child_count: 1u64,
+            ..
+        },
+        |declarations_and_callables_review|::VariantArgNode {
+            kind: |declarations_and_callables_review|::ARG_NODE_VARIANT,
+            owner_is_unique: true,
+            owner_is_data: true,
+            owner_source_selected: true,
+            owner_is_public: false,
+            owner_is_toolchain: true,
+            ..
+        }
+    ];
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@public_tree[..], 0u64) == |declarations_and_callables_review|::DC_OK);
+
+    // Private enum nested inside Generic -> Reference -> Variant must fail closed.
+    mutable private_tree: [|declarations_and_callables_review|::VariantArgNode; 8] = public_tree;
+    private_tree[5u64].owner_is_public = false;
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@private_tree[..], 0u64) == |declarations_and_callables_review|::DC_ERR_VARIANT_PRIVATE_ENUM);
+
+    // Unselected source and unknown node kind fail closed.
+    private_tree[5u64].owner_is_public = true;
+    private_tree[5u64].owner_source_selected = false;
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@private_tree[..], 0u64) == |declarations_and_callables_review|::DC_ERR_VARIANT_UNSELECTED_SOURCE);
+    private_tree[5u64].owner_source_selected = true;
+    private_tree[3u64].kind = 99u8;
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@private_tree[..], 0u64) == |declarations_and_callables_review|::DC_ERR_INVALID_INPUT);
+
+    // Exact depth bound: depth 32 leaf passes, depth 33 or cycle fails closed with DC_ERR_VARIANT_DEPTH_EXCEEDED.
+    let self_cycle: [|declarations_and_callables_review|::VariantArgNode; 1] = [|declarations_and_callables_review|::VariantArgNode { kind: |declarations_and_callables_review|::ARG_NODE_REFERENCE, child_start: 0u64, child_count: 1u64,.. }];
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@self_cycle[..], 0u64) == |declarations_and_callables_review|::DC_ERR_VARIANT_DEPTH_EXCEEDED);
+
+    mutable chain: [|declarations_and_callables_review|::VariantArgNode; 34];
+    init_depth_chain(@mutable chain[..], 0u64);
+    chain[32u64] = |declarations_and_callables_review|::VariantArgNode { kind: |declarations_and_callables_review|::ARG_NODE_LEAF, .. };
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@chain[..33u64], 0u64) == |declarations_and_callables_review|::DC_OK);
+    chain[32u64] = |declarations_and_callables_review|::VariantArgNode {
+        kind: |declarations_and_callables_review|::ARG_NODE_REFERENCE,
+        child_start: 33u64,
+        child_count: 1u64,
+        ..
+    };
+    chain[33u64] = |declarations_and_callables_review|::VariantArgNode { kind: |declarations_and_callables_review|::ARG_NODE_LEAF, .. };
+    require_true(|package_review|::review_validate_public_variant_argument_visibility(@chain[..], 0u64) == |declarations_and_callables_review|::DC_ERR_VARIANT_DEPTH_EXCEEDED);
+
+    machine init_depth_chain(
+        nodes: @mutable [|declarations_and_callables_review|::VariantArgNode],
+        index: u64
+    )
+        requires index <= 32u64 && nodes.length == 34u64
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
+            true -> {
+                nodes[index] = |declarations_and_callables_review|::VariantArgNode {
+                    kind: |declarations_and_callables_review|::ARG_NODE_REFERENCE,
+                    child_start: index + 1u64,
+                    child_count: 1u64,
+                    ..
+                };
+                init_depth_chain(nodes, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}

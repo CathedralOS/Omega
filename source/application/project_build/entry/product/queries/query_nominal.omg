@@ -461,3 +461,158 @@ machine write_name(
     };
     outcome
 }
+
+machine append_double_escaped(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    text: @[u8]
+) {
+    escape_loop(output, writer, text, 0u64);
+
+    machine escape_loop(
+        destination: @mutable [u8],
+        cursor: @mutable |encoding|::Writer,
+        source: @[u8],
+        offset: u64
+    )
+        requires offset <= source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length && cursor.ok {
+            true -> {
+                let byte: u8 = source[offset];
+                match {
+                    byte == 92u8 -> |encoding|::append(destination, cursor, "\\\\\\\\"),
+                    byte == 40u8 -> |encoding|::append(destination, cursor, "\\\\\\("),
+                    byte == 41u8 -> |encoding|::append(destination, cursor, "\\\\\\)"),
+                    byte == 44u8 -> |encoding|::append(destination, cursor, "\\\\\\,"),
+                    _ -> |encoding|::append(destination, cursor, @source[offset..offset + 1u64])
+                };
+                escape_loop(destination, cursor, source, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Mirrors `#29874` (`member_types.rs::Encoder::closed` with `index == true`
+// and `package_review/extent.rs::open_unit_variant_const_argument`): encodes
+// a unit enum-case `const` generic argument as `const-name(nominal(...))` when
+// `qualified == true` or `named(name(nominal(...)))` when `qualified == false`.
+// Fails closed on private user enums (when `require_public == true`), generic
+// enum owners, payload-carrying variants, and non-variant symbols.
+public machine unit_variant_const_argument(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    require_public: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ParamResult {
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    let index: u64 = (reference.arena_index as u64) -| 1u64;
+    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
+    let is_toolchain: bool8 = file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT
+        || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    let has_valid_package: bool8 = file.has_package_identity && |provenance|::package_key_is_valid(file.package_identity);
+    let custody_ok: bool8 = match file.origin == |custody|::SOURCE_ORIGIN_USER {
+        true -> has_valid_package && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT,
+        false -> is_toolchain
+    };
+    let outcome: ParamResult = match {
+        kind != |typing|::TY_KIND_DATA -> ParamResult { span: empty, err: 10u8 +| kind },
+        !custody_ok -> ParamResult { span: empty, err: 1u8 },
+        reference.arena_index == 0u32 || generation == 0u32 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+            ParamResult { span: empty, err: 2u8 },
+        !(|types|::tref_nodes_get(@tables.type_references, index) in |types|::TypeReferenceNode::Named) -> ParamResult { span: empty, err: 3u8 },
+        index >= product.type_syms.length || index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected ->
+            ParamResult { span: empty, err: 4u8 },
+        _ -> {
+            let variant_symbol: u32 = |symbols|::type_syms_get(product, index);
+            let variant_slot: u64 = (variant_symbol as u64) -| 1u64;
+            match {
+                variant_symbol <= |symbols|::ROOT_SYMBOL || variant_symbol > product.symbol_count || variant_slot >= |symbols|::MAX_SYMBOLS || variant_slot >= typed.sym_types.length || variant_slot >= typed.variant_owner.length || variant_slot >= typed.variant_arity.length ->
+                    ParamResult { span: empty, err: 5u8 },
+                |symbols|::symbol_kind_get(product, variant_slot) != |symbols|::KIND_VARIANT -> ParamResult { span: empty, err: 6u8 },
+                |typing|::variant_arity_get(typed, variant_slot) != 0u32 -> ParamResult { span: empty, err: 11u8 },
+                |typing|::sym_types_get(typed, variant_slot) != expected -> ParamResult { span: empty, err: 8u8 },
+                _ -> {
+                    let owner_symbol: u32 = |typing|::variant_owner_get(typed, variant_slot);
+                    let owner_slot: u64 = (owner_symbol as u64) -| 1u64;
+                    match {
+                        owner_symbol <= |symbols|::ROOT_SYMBOL || owner_symbol > product.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= typed.sym_types.length || owner_slot >= typed.data_parameters.length || owner_slot >= product.symbol_is_public.length ->
+                            ParamResult { span: empty, err: 5u8 },
+                        |symbols|::symbol_parent_get(product, variant_slot) != owner_symbol || |symbols|::symbol_kind_get(product, owner_slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, owner_slot) == |symbols|::NO_ROOT_DECLARATION ->
+                            ParamResult { span: empty, err: 6u8 },
+                        |symbols|::data_lifetime_count_get(product, owner_slot) != 0u32 || |symbols|::type_parameters_get(product, owner_slot).count != 0u32 || |typing|::data_parameters_get(typed, owner_slot).arguments != 0u32 || |typing|::data_parameters_get(typed, owner_slot).lifetimes != 0u32 ->
+                            ParamResult { span: empty, err: 7u8 },
+                        require_public && !is_toolchain && !|symbols|::symbol_is_public_get(product, owner_slot) -> ParamResult { span: empty, err: 12u8 },
+                        _ -> {
+                            let type_symbol: u32 = |typing|::type_data_a(@typed.pool, expected);
+                            let type_matches: bool8 = type_symbol == variant_symbol || (type_symbol == owner_symbol && |typing|::sym_types_get(
+                                typed,
+                                owner_slot
+                            ) == expected);
+                            match !type_matches {
+                                true -> ParamResult { span: empty, err: 8u8 },
+                                false -> {
+                                    let file_id: u32 = filename(file, product, |symbols|::symbol_parent_get(product, owner_slot));
+                                    let file_path: @[u8] = |symbols|::name_path(@product.names, file_id);
+                                    let owner_label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, owner_slot));
+                                    let variant_label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, variant_slot));
+                                    let needs_file_path: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER || file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+                                    match owner_label.length == 0u64 || variant_label.length == 0u64 || (needs_file_path && file_path.length == 0u64) {
+                                        true -> ParamResult { span: empty, err: 9u8 },
+                                        false -> {
+                                            let start: u64 = writer.length;
+                                            match qualified {
+                                                true -> |encoding|::append(output, writer, "const-name(nominal\\("),
+                                                false -> |encoding|::append(output, writer, "named(name(nominal\\(")
+                                            };
+                                            match has_valid_package {
+                                                true -> {
+                                                    |encoding|::append(output, writer, "package-owner\\(32:");
+                                                    |encoding|::hex(output, writer, @file.package_identity.digest[..]);
+                                                    |encoding|::append(output, writer, "\\)");
+                                                },
+                                                false -> |encoding|::append(output, writer, "toolchain-owner")
+                                            };
+                                            |encoding|::append(output, writer, "\\,path\\(");
+                                            match needs_file_path {
+                                                true -> {
+                                                    append_double_escaped(output, writer, file_path);
+                                                    |encoding|::append(output, writer, "::");
+                                                },
+                                                false -> {}
+                                            };
+                                            append_double_escaped(output, writer, owner_label);
+                                            |encoding|::append(output, writer, "::");
+                                            append_double_escaped(output, writer, variant_label);
+                                            match qualified {
+                                                true -> |encoding|::append(output, writer, "\\)\\))"),
+                                                false -> |encoding|::append(output, writer, "\\)\\)))")
+                                            };
+                                            match writer.ok {
+                                                true -> ParamResult {
+                                                        span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                                                        err: 0u8
+                                                    },
+                                                false -> ParamResult { span: empty, err: 9u8 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

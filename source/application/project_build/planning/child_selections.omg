@@ -1388,7 +1388,12 @@ machine operand_page(
 ) -> u64 {
     let owner: |provenance|::PackageKeyIdentity = operand_package(pages, package_buffers, retained, issuer, file);
     let installed: bool8 = file.owner in Owner::Toolchain;
-    let outcome: u64 = match !installed && !|provenance|::package_key_is_valid(owner) {
+    let dependency: bool8 = file.owner in Owner::Dependency;
+    // Standalone root applications have an all-zero issuer for `Owner::Local`
+    // bindings; `find_loaded_page` matches those strictly against user files
+    // without a package identity, while unresolved `Owner::Dependency` fails
+    // closed here.
+    let outcome: u64 = match dependency && !|provenance|::package_key_is_valid(owner) {
         true -> limit,
         false -> find_loaded_page(pages.files, pages_pool, limit, owner, installed, span_bytes(retained, file.path), 0)
     };

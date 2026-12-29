@@ -2,6 +2,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_identities.omg as identities;
+use product/queries/query_nominal.omg as nominal_type;
+use {psi_application_identity}/encoding.omg;
 use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
@@ -173,6 +175,8 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     check((owner as u64) <= typed.sym_types.length);
     check(field > 0);
     check((field as u64) <= typed.sym_types.length);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 1u64));
     |symbols|::type_syms_set(product, 0, builtin);
     |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);
     |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0));
@@ -341,6 +345,9 @@ public machine test_field_type_uses_the_imported_record_declaration(
         generation: 7,
         ..
     };
+    check(|symbols|::ensure_file_alias_len(product, 1u64));
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 1u64));
     |symbols|::file_aliases_set(product, 0, file_alias);
     |symbols|::module_filename_set(product, (scope - 1) as u64, filename);
     |symbols|::type_syms_set(product, 0, record);
@@ -464,6 +471,8 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     check((variant as u64) <= typed.sym_types.length);
     check((variant as u64) <= typed.variant_owner.length);
     check((variant as u64) <= typed.variant_arity.length);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 1u64));
     |symbols|::type_syms_set(product, 0, builtin);
     let data_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
     |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);
@@ -505,6 +514,228 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
         }
     );
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+// Mirrors `#29874`: unit enum-case `const` generic arguments retain canonical
+// `Owner::Variant` nominal identities while failing closed on ordinary type
+// positions, private user enums, generic enums, and payload-carrying variants.
+public machine test_unit_variant_const_generic_argument_retention_and_refusals(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryIdentityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable file: |custody|::SourceFile = |custody|::SourceFile { .. };
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4u64;
+    file.has_package_identity = true;
+    file.package_identity.digest[0u64] = 1u8;
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    let path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1u32, generation: 7u32 },
+        count: 1u32
+    };
+    tables.type_references.used = 1u64;
+    |types|::tref_names_set(@mutable tables.type_references, 0u64, name(10u64, 25u64));
+    let ref_id: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7u32,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: path,.. } }
+    );
+
+    let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0u32, false, 0u32, 0u64, 0u64);
+    let owner: u32 = insert(product, "Mode", scope, |symbols|::KIND_DATA, 0u32, 10u64);
+    let variant: u32 = insert(product, "ReadWrite", owner, |symbols|::KIND_VARIANT, 1u32, 20u64);
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 1u64));
+    check(|symbols|::ensure_file_alias_len(product, 1u64));
+    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length);
+    check(owner > scope && variant > owner && (variant as u64) <= typed.sym_types.length);
+    check((owner as u64) <= product.symbol_is_public.length && (owner as u64) <= product.data_lifetime_count.length);
+    check((variant as u64) <= typed.variant_owner.length && (variant as u64) <= typed.variant_arity.length);
+
+    let scope_slot: u64 = (scope -| 1u32) as u64;
+    let owner_slot: u64 = (owner -| 1u32) as u64;
+    let variant_slot: u64 = (variant -| 1u32) as u64;
+    let imported: u32 = |symbols|::intern_name(@mutable product.names, "types/mode.omg");
+    let alias: u32 = |symbols|::intern_name(@mutable product.names, "mode");
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    product.has_file_selection = true;
+    product.file_alias_count = 1u64;
+    |symbols|::file_aliases_set(product, 0u64, |symbols|::FileAlias { importer: 4u64, name: alias, scope: scope, same_instance: true,.. });
+    |symbols|::module_filename_set(product, scope_slot, imported);
+    |symbols|::type_syms_set(product, 0u64, variant);
+
+    // Stage 03 interns unit enum-case const generic args as TY_KIND_DATA carrying the variant symbol.
+    let const_variant_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, variant, 0u32, 0u32);
+    |typing|::type_ref_types_set(@mutable typed, 0u64, const_variant_ty);
+    |typing|::sym_types_set(@mutable typed, variant_slot, const_variant_ty);
+    |typing|::variant_owner_set(@mutable typed, variant_slot, owner);
+    |typing|::variant_arity_set(@mutable typed, variant_slot, 0u32);
+
+    mutable buffer: [u8; 512];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let qualified_res: |nominal_type|::ParamResult = |nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    );
+    check(qualified_res.err == 0u8);
+    check(equal(
+        @buffer[..],
+        qualified_res.span,
+        "const-name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/mode.omg::Mode::ReadWrite\\)\\))"
+    ));
+
+    writer = |encoding|::start();
+    let ordinary_res: |nominal_type|::ParamResult = |nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        false,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    );
+    check(ordinary_res.err == 0u8);
+    check(equal(
+        @buffer[..],
+        ordinary_res.span,
+        "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/mode.omg::Mode::ReadWrite\\)\\)))"
+    ));
+
+    // Non-index parameter position MUST still refuse variant symbols.
+    writer = |encoding|::start();
+    check(|nominal_type|::parameter(@file, ref_id, 7u32, true, @tables, product, @typed, const_variant_ty, @mutable buffer[..], @mutable writer).len == 0u64);
+
+    // Payload-carrying variant must fail closed (err 11).
+    |typing|::variant_arity_set(@mutable typed, variant_slot, 1u32);
+    writer = |encoding|::start();
+    check(|nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    ).err == 11u8);
+    |typing|::variant_arity_set(@mutable typed, variant_slot, 0u32);
+
+    // Private user enum must fail closed when require_public is set (err 12).
+    |symbols|::symbol_is_public_set(product, owner_slot, false);
+    writer = |encoding|::start();
+    check(|nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    ).err == 12u8);
+
+    // Toolchain unit enum case (e.g. Access::ReadWrite) is accepted even when not user-public.
+    mutable tc_file: |custody|::SourceFile = |custody|::SourceFile { .. };
+    tc_file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    tc_file.source_id.index = 4u64;
+    writer = |encoding|::start();
+    let tc_res: |nominal_type|::ParamResult = |nominal_type|::unit_variant_const_argument(
+        @tc_file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    );
+    check(tc_res.err == 0u8);
+    check(equal(@buffer[..], tc_res.span, "const-name(nominal\\(toolchain-owner\\,path\\(Mode::ReadWrite\\)\\))"));
+
+    // Generic enum owner must fail closed (err 7).
+    |symbols|::symbol_is_public_set(product, owner_slot, true);
+    |symbols|::data_lifetime_count_set(product, owner_slot, 1u32);
+    writer = |encoding|::start();
+    check(|nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    ).err == 7u8);
+    |symbols|::data_lifetime_count_set(product, owner_slot, 0u32);
+
+    // Missing package identity on user file and truncated buffer fail closed.
+    file.has_package_identity = false;
+    writer = |encoding|::start();
+    check(|nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..],
+        @mutable writer
+    ).err == 1u8);
+    file.has_package_identity = true;
+    writer = |encoding|::start();
+    let small_res: |nominal_type|::ParamResult = |nominal_type|::unit_variant_const_argument(
+        @file,
+        ref_id,
+        7u32,
+        true,
+        true,
+        @tables,
+        product,
+        @typed,
+        const_variant_ty,
+        @mutable buffer[..12u64],
+        @mutable writer
+    );
+    check(small_res.err == 9u8 && small_res.span.len == 0u64);
+
     |typing|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
 }
