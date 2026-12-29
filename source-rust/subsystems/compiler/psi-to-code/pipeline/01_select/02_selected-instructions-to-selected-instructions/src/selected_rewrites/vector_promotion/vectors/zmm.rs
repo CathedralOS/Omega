@@ -5,7 +5,7 @@ use super::*;
 
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
 use selected_instructions::{
-    SelectedInstructionKind as Kind,
+    MemoryEffect, SelectedInstructionKind as Kind,
     instructions::{IntegerBinary512 as Binary, IntegerUnary512 as Unary},
 };
 use target::X86TargetFeature;
@@ -69,7 +69,17 @@ fn operation(kind: Kind) -> Option<Operation> {
         Kind::PackedShiftRightLogicalI16x8Reg { count } if count < 16 => {
             Quarters(Unary::RightWord(count))
         }
-        Kind::PackedShiftLeftU32x4Reg { count } if count < 32 => Quarters(Unary::LeftDword(count)),
+        Kind::PackedShiftLeftU32x4Reg { count } | Kind::PackedVexShiftLeftU32x4Reg { count }
+            if count < 32 =>
+        {
+            Quarters(Unary::LeftDword(count))
+        }
+        Kind::PackedShiftRightArithmeticI32x4Reg { count }
+        | Kind::PackedVexShiftRightArithmeticI32x4Reg { count }
+            if count < 32 =>
+        {
+            Quarters(Unary::RightArithmeticDword(count))
+        }
         Kind::PackedSllI16x16Reg { count } if count < 16 => Single(Unary::LeftWord(count)),
         Kind::PackedSrlI16x16Reg { count } if count < 16 => Single(Unary::RightWord(count)),
         Kind::PackedSraI16x16Reg { count } if count < 16 => {
@@ -100,9 +110,16 @@ fn operation(kind: Kind) -> Option<Operation> {
 // Follow both inputs back through matching low/high views. A pair of
 // unrelated inserts (or swapped halves) is not an average of the YMMs.
 fn average_inputs(rows: &[SelectedInstruction], end: usize) -> Option<[VirtualRegisterId; 2]> {
-    let [left_low, right_low, left_high, right_high, low, high, join] =
+    let [left_low, right_low, third, fourth, fifth, high, join] =
         rows.get(end.checked_sub(6)?..=end)?
     else {
+        return None;
+    };
+    let (low, left_high, right_high) = if fifth.kind == Kind::PackedAvgU8x16Reg {
+        (fifth, third, fourth)
+    } else if third.kind == Kind::PackedAvgU8x16Reg {
+        (third, fourth, fifth)
+    } else {
         return None;
     };
     if join.kind != Kind::PackedInsertHigh128Of256Reg
@@ -149,44 +166,207 @@ fn candidate_at(rows: &[SelectedInstruction], position: usize) -> Option<Operati
     operation(kind)
 }
 
-// Only reorder full-width transfers between distinct, directly addressed
-// frame objects. Preserve calls, unknown aliases, address definitions and
-// all other observable operations.
-fn can_advance_load(rows: &[SelectedInstruction], start: usize, load: usize) -> bool {
-    let Kind::PackedLoad256 { .. } = rows[load].kind else {
-        return false;
+const COMBINE_WINDOW_LEN: usize = 72;
+
+fn local_frame_slot(rows: &[SelectedInstruction], position: usize) -> Option<LocalStorageSlotId> {
+    if let Some((FrameStorageSlotId::Local(slot), _, _, _)) =
+        rows[position].kind.direct_frame_access()
+    {
+        return Some(slot);
+    }
+    let pointer = rows[position].vreg_uses().next()?;
+    let definition = rows[..position]
+        .iter()
+        .rposition(|row| row.vreg_defs().any(|register| register == pointer))?;
+    let Kind::FrameAddress {
+        slot: FrameStorageSlotId::Local(slot),
+        ..
+    } = rows[definition].kind
+    else {
+        return None;
     };
-    let Some(output) = rows[load].vreg_defs().next() else {
-        return false;
+    Some(slot)
+}
+
+fn is_hoistable_input_kind(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::PackedLoad128 { .. }
+            | Kind::PackedLoad256 { .. }
+            | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedExtractLow128Of256Reg
+            | Kind::PackedExtractHigh128Of256Reg
+            | Kind::PackedExtract256Of512Reg { .. }
+            | Kind::FrameAddress { .. }
+            | Kind::ImageAddress { .. }
+    ) || kind.is_pure_constant_rematerialization()
+}
+
+struct InputHoistPlan {
+    target: usize,
+    mask: [bool; COMBINE_WINDOW_LEN],
+    max_hoisted: usize,
+}
+
+/// Collect the minimal transitive closure of pure input definitions inside
+/// `hoist_target..last_position` needed by `positions[1..]` so every operand of
+/// the combined 512-bit operation denotes the same value before `hoist_target`.
+///
+/// When `positions[0]` is a 7-instruction YMM byte-average tree
+/// (`PackedInsertHigh128Of256Reg`), `hoist_target` is `start - 6` so hoisted
+/// loads move ahead of the entire tree without breaking its contiguity.
+///
+/// Fails closed if any required dependency lies inside a protected tree or
+/// combined operation, carries obligations/side effects, conflicts on registers
+/// (RAW/WAR/WAW) with any instruction left behind, or would move a load past a
+/// potentially aliasing store, call, barrier, or trapping instruction.
+fn plan_input_hoist(
+    rows: &[SelectedInstruction],
+    start: usize,
+    positions: &[usize],
+) -> Option<InputHoistPlan> {
+    let target = if average_inputs(rows, start).is_some() {
+        start.checked_sub(6)?
+    } else {
+        start
     };
-    let frame = |position: usize| {
-        let pointer = rows[position].vreg_uses().next()?;
-        let definition = rows[..position]
-            .iter()
-            .rposition(|row| row.vreg_defs().any(|register| register == pointer))?;
-        let Kind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
-            ..
-        } = rows[definition].kind
-        else {
-            return None;
+    let mut mask = [false; COMBINE_WINDOW_LEN];
+    let mut worklist = [0usize; COMBINE_WINDOW_LEN];
+    let mut worklist_len = 0usize;
+    let mut max_hoisted = 0usize;
+
+    for &position in &positions[1..] {
+        let average = average_inputs(rows, position);
+        let protected_start = if average.is_some() {
+            position.checked_sub(6)?
+        } else {
+            position
         };
-        Some((slot, definition))
-    };
-    let Some((source, address)) = frame(load) else {
-        return false;
-    };
-    address < start
-        && (start..load).all(|position| {
-            let row = &rows[position];
-            !row.operands
+        let original = rows[position].vreg_uses().filter(|_| average.is_none());
+        for input in original.chain(average.into_iter().flatten()) {
+            if let Some(offset) = rows[target..position]
+                .iter()
+                .rposition(|row| row.vreg_defs().any(|output| output == input))
+            {
+                let definition = target + offset;
+                if definition <= start
+                    || definition >= protected_start
+                    || offset >= COMBINE_WINDOW_LEN
+                    || positions.contains(&definition)
+                {
+                    return None;
+                }
+                if !mask[offset] {
+                    mask[offset] = true;
+                    worklist[worklist_len] = definition;
+                    worklist_len += 1;
+                    max_hoisted = max_hoisted.max(definition);
+                }
+            }
+        }
+    }
+
+    let mut cursor = 0usize;
+    while cursor < worklist_len {
+        let definition = worklist[cursor];
+        cursor += 1;
+        let row = &rows[definition];
+        let effect = row.kind.effect();
+        if row.provenance.has_any_obligations()
+            || !is_hoistable_input_kind(row.kind)
+            || effect.may_trap
+            || effect.call_or_barrier
+            || effect.touches_flags
+            || effect.control_flow
+            || row.vreg_defs().count() != 1
+        {
+            return None;
+        }
+        for input in row.vreg_uses() {
+            if let Some(offset) = rows[target..definition]
+                .iter()
+                .rposition(|prior| prior.vreg_defs().any(|output| output == input))
+            {
+                let parent = target + offset;
+                if parent <= start || positions.contains(&parent) {
+                    return None;
+                }
+                if !mask[offset] {
+                    mask[offset] = true;
+                    worklist[worklist_len] = parent;
+                    worklist_len += 1;
+                    max_hoisted = max_hoisted.max(parent);
+                }
+            }
+        }
+    }
+
+    if max_hoisted == 0 {
+        return Some(InputHoistPlan {
+            target,
+            mask,
+            max_hoisted: 0,
+        });
+    }
+
+    // Verify pairwise register and memory-ordering independence between every
+    // hoisted instruction `h` and every unhoisted instruction `b` with `target <= b < h`.
+    for hoisted in target + 1..=max_hoisted {
+        if !mask[hoisted - target] {
+            continue;
+        }
+        let hoisted_row = &rows[hoisted];
+        let output = hoisted_row.vreg_defs().next()?;
+        let is_memory_read = hoisted_row.kind.memory_effect() != MemoryEffect::None;
+        let hoisted_local_slot = is_memory_read
+            .then(|| local_frame_slot(rows, hoisted))
+            .flatten();
+
+        for barrier in target..hoisted {
+            if mask[barrier - target] {
+                continue;
+            }
+            let barrier_row = &rows[barrier];
+            let barrier_effect = barrier_row.kind.effect();
+            // Reject WAR/WAW on hoisted output and RAW/WAW on hoisted inputs.
+            if barrier_row
+                .operands
                 .iter()
                 .any(|operand| operand.virtual_register == output)
-                && (position == start
-                    || matches!(row.kind, Kind::FrameAddress { .. })
-                    || (matches!(row.kind, Kind::PackedStore256 { .. })
-                        && frame(position).is_some_and(|(destination, _)| destination != source)))
-        })
+                || hoisted_row
+                    .vreg_uses()
+                    .any(|used| barrier_row.vreg_defs().any(|defined| defined == used))
+            {
+                return None;
+            }
+            if barrier_effect.call_or_barrier
+                || barrier_effect.may_trap
+                || barrier_row.provenance.has_any_obligations()
+            {
+                return None;
+            }
+            if is_memory_read && !barrier_row.kind.preserves_external_loads() {
+                let disjoint_local_store = matches!(
+                    barrier_row.kind,
+                    Kind::PackedStore128 { .. }
+                        | Kind::PackedStore256 { .. }
+                        | Kind::PackedStore128Frame { .. }
+                ) && hoisted_local_slot.is_some_and(|source_slot| {
+                    local_frame_slot(rows, barrier)
+                        .is_some_and(|dest_slot| dest_slot != source_slot)
+                });
+                if !disjoint_local_store {
+                    return None;
+                }
+            }
+        }
+    }
+
+    Some(InputHoistPlan {
+        target,
+        mask,
+        max_hoisted,
+    })
 }
 
 #[cfg(test)]
@@ -294,6 +474,13 @@ pub(super) fn promote_with_entries<'ranges>(
             let mut start = 0;
             while start < function.blocks[index].instructions.len() {
                 let rows = &function.blocks[index].instructions;
+                if rows[start].kind == Kind::PackedAvgU8x16Reg
+                    && (start + 1..rows.len().min(start + 5))
+                        .any(|end| average_inputs(rows, end).is_some())
+                {
+                    start += 1;
+                    continue;
+                }
                 let Some(candidate) = candidate_at(rows, start) else {
                     start += 1;
                     continue;
@@ -317,7 +504,9 @@ pub(super) fn promote_with_entries<'ranges>(
                                 | Unary::LeftDword(_)
                                 | Unary::RightDword(_)
                                 | Unary::RightArithmeticDword(_)
-                        ) | Operation::Quarters(Unary::AbsDword | Unary::LeftDword(_))
+                        ) | Operation::Quarters(
+                            Unary::AbsDword | Unary::LeftDword(_) | Unary::RightArithmeticDword(_),
+                        )
                     )
                 {
                     start += 1;
@@ -356,51 +545,42 @@ pub(super) fn promote_with_entries<'ranges>(
                     continue;
                 }
                 // Every input must denote the same value at the first operation.
-                // A late load can move only across disjoint local stores.
-                let mut late_load = None;
-                let mut independent = true;
-                for &position in &positions[1..] {
-                    let average = average_inputs(rows, position);
-                    let original = rows[position].vreg_uses().filter(|_| average.is_none());
-                    for input in original.chain(average.into_iter().flatten()) {
-                        if let Some(offset) = rows[start..position]
-                            .iter()
-                            .rposition(|row| row.vreg_defs().any(|output| output == input))
-                        {
-                            let definition = start + offset;
-                            if average.is_some()
-                                || late_load.is_some()
-                                || !can_advance_load(rows, start, definition)
-                            {
-                                independent = false;
-                                break;
-                            }
-                            late_load = Some(definition);
-                        }
-                    }
-                }
-                if !independent {
+                // Hoist only pure loads/extracts/addresses across non-aliasing ops.
+                let Some(hoist_plan) = plan_input_hoist(rows, start, positions) else {
                     start += 1;
                     continue;
-                }
+                };
                 let mut adjusted = [start; 4];
                 let adjusted = &mut adjusted[..count];
                 adjusted.copy_from_slice(positions);
-                if let Some(load) = late_load {
+                if hoist_plan.max_hoisted > 0 {
+                    let target = hoist_plan.target;
+                    let max_hoisted = hoist_plan.max_hoisted;
                     if function.boundary_settlements.iter().any(|settlement| {
                         settlement.block == function.blocks[index].id
-                            && (start + 1..=load).contains(&(settlement.instruction_index as usize))
+                            && (target..=max_hoisted)
+                                .contains(&(settlement.instruction_index as usize))
                     }) {
                         start += 1;
                         continue;
                     }
-                    function.blocks[index].instructions[start..=load].rotate_right(1);
-                    for position in adjusted.iter_mut() {
-                        if *position < load {
-                            *position += 1;
+                    let mut write_cursor = target;
+                    for offset in 1..=(max_hoisted - target) {
+                        if hoist_plan.mask[offset] {
+                            function.blocks[index].instructions[write_cursor..=target + offset]
+                                .rotate_right(1);
+                            write_cursor += 1;
                         }
                     }
-                    start += 1;
+                    for position in adjusted.iter_mut() {
+                        if *position <= max_hoisted {
+                            let moved_before = ((*position + 1)..=max_hoisted)
+                                .filter(|&idx| hoist_plan.mask[idx - target])
+                                .count();
+                            *position += moved_before;
+                        }
+                    }
+                    start = adjusted[0];
                 }
                 let mut builder = Builder {
                     environment,
@@ -727,10 +907,12 @@ impl Builder<'_> {
         let inputs = |operand: usize, first: usize| {
             [first, first + 1].map(|index| {
                 let position = positions[index];
-                average_inputs(rows, position).map_or_else(
-                    || rows[position].operands[operand].virtual_register,
-                    |inputs| inputs[operand],
-                )
+                if original == Kind::PackedInsertHigh128Of256Reg {
+                    average_inputs(rows, position)
+                        .expect("validated YMM average tree must remain intact")[operand]
+                } else {
+                    rows[position].operands[operand].virtual_register
+                }
             })
         };
         let join_operand = |builder: &mut Self, operand| {
