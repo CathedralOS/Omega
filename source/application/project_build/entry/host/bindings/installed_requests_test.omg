@@ -3,6 +3,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
+use {build_evaluation_host_results}/dependency_buffers.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
@@ -33,6 +34,13 @@ public trait InstalledRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap;
+}
+
+public trait BuildLogAndFilesystemRequestTests {
+    machine run()
         reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
@@ -1185,6 +1193,242 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     let art3: @[|checked|::RequiredArtifactRow] = |dependencies|::artifacts_slice(@buffers.session_buffers.host_bufs);
     |fixtures|::check(art3.length >= 2u64);
     |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @art3[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+}
+
+public machine test_build_log_and_filesystem_resolve_and_can_complete_twins()
+    satisfies BuildLogAndFilesystemRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm as raw_vm } ->
+            match |installed|::allocate_session_buffers() {
+                |installed|::SessionBuffersOutcome::Failed -> {
+                    |storage|::release_interpreter_state(move raw_vm);
+                    crash Trap;
+                },
+                |installed|::SessionBuffersOutcome::Ok { buffers as raw_sb } -> {
+                    mutable vm: |storage|::InterpreterState = move raw_vm;
+                    mutable session_buffers: |installed|::SessionBuffers = move raw_sb;
+                    mutable session: |installed|::Session;
+                    mutable companion: |source|::Companions;
+                    run_build_log_and_filesystem_twins(@mutable companion, @mutable session, @mutable session_buffers, @mutable vm);
+                    |installed|::release_session_buffers(move session_buffers);
+                    |storage|::release_interpreter_state(move vm);
+                }
+            }
+    };
+}
+
+machine run_build_log_and_filesystem_twins(
+    companion: @mutable |source|::Companions,
+    session: @mutable |installed|::Session,
+    session_buffers: @mutable |installed|::SessionBuffers,
+    vm: @mutable |storage|::InterpreterState
+)
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    $companion = |source|::Companions { .. };
+    companion.entry_id = 2;
+    companion.fingerprint[31] = 27;
+    let fingerprint: [u8; 32] = companion.fingerprint;
+    companion.count = 5;
+    companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::FilesystemRequire
+    };
+    companion.calls[1] = |source|::Call {
+        machine_id: 1,
+        operation_id: 2,
+        boundary_id: 2,
+        request: |source|::Request::FilesystemResolveSource
+    };
+    companion.calls[2] = |source|::Call {
+        machine_id: 1,
+        operation_id: 3,
+        boundary_id: 3,
+        request: |source|::Request::FilesystemResolveOutput
+    };
+    companion.calls[3] = |source|::Call {
+        machine_id: 1,
+        operation_id: 4,
+        boundary_id: 4,
+        request: |source|::Request::FilesystemCanComplete
+    };
+    companion.calls[4] = |source|::Call {
+        machine_id: 1,
+        operation_id: 5,
+        boundary_id: 5,
+        request: |source|::Request::WriteLog
+    };
+    |fixtures|::check(|installed|::install(companion, 2, @fingerprint, session, session_buffers));
+    session.host.roots.active = true;
+    session.host.roots.owner.invocation = session.host.registrations.owner.activation_id;
+    session.host.roots.owner.fingerprint = fingerprint;
+    session.host.roots.original.root = 2;
+    session.host.roots.original.record_type = 7;
+    session.host.receiver_type = 7;
+    vm.next_root_id = 12;
+    vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    vm.frame_depth = 1;
+    |fixtures|::set_frame_places(vm, 0, 0, 0);
+    vm.cell_count = 0;
+    let extra_calls: @[|requests|::Site] = |installed|::calls_slice(session_buffers);
+    |fixtures|::check(extra_calls.length >= 5u64);
+    let site_req: |requests|::Site = extra_calls[0];
+    let site_src: |requests|::Site = extra_calls[1];
+    let site_out: |requests|::Site = extra_calls[2];
+    let site_can: |requests|::Site = extra_calls[3];
+    let site_log: |requests|::Site = extra_calls[4];
+
+    // Semantic slices: [0..13]="generated.omg", [13..22]="../escape", [22..32]="hello log!"
+    let extra_sem: @[u8] = "generated.omg../escapehello log!";
+    |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, access: |tags|::ACCESS_SHARED_BORROW, root_id: 2, type_id: 7,.. });
+    |fixtures|::set_tmp_place(
+        vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 0,
+            len: 13,
+            ..
+        }
+    );
+    vm.waiting.serial = 20;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 20,
+        receiver_root: 2,
+        site: site_req,
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 4,
+        result_type: 21,
+        ..
+    };
+    let req_gen: |requests|::Reply = |dependencies|::filesystem_require(
+        @mutable session.host,
+        @mutable session_buffers.host_bufs,
+        @mutable session_buffers.host_deps,
+        extra_sem,
+        vm
+    );
+    |fixtures|::check(req_gen.identity != 0u64);
+
+    // Resolve output "generated.omg" (positive) and source "generated.omg" (positive), plus "../escape" (negative).
+    vm.waiting.serial = 21;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 21,
+        receiver_root: 2,
+        site: site_out,
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 5,
+        result_type: 22,
+        ..
+    };
+    let out_path: |requests|::Reply = |dependencies|::filesystem_resolve_path(@mutable session.host, @mutable session_buffers.host_deps, true, extra_sem, vm);
+    |fixtures|::check(out_path.identity != 0u64);
+
+    vm.waiting.serial = 22;
+    vm.waiting.call.serial = 22;
+    vm.waiting.call.site = site_src;
+    let src_path: |requests|::Reply = |dependencies|::filesystem_resolve_path(@mutable session.host, @mutable session_buffers.host_deps, false, extra_sem, vm);
+    |fixtures|::check(src_path.identity != 0u64 && src_path.identity != out_path.identity);
+
+    |fixtures|::set_tmp_place(
+        vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 13,
+            len: 9,
+            ..
+        }
+    );
+    vm.waiting.serial = 23;
+    vm.waiting.call.serial = 23;
+    |fixtures|::check(|dependencies|::filesystem_resolve_path(@mutable session.host, @mutable session_buffers.host_deps, true, extra_sem, vm).identity == 0u64);
+
+    // can_complete: matching output path answers true; source path fails closed (Refused).
+    |fixtures|::check(|storage|::bind_opaque_result(vm, 14, 21, req_gen.identity));
+    |fixtures|::check(|storage|::bind_opaque_result(vm, 15, 22, out_path.identity));
+    |fixtures|::check(|storage|::bind_opaque_result(vm, 16, 22, src_path.identity));
+    |fixtures|::set_tmp_place(vm, 1, |storage|::frame_get_place(vm, 14).binding);
+    |fixtures|::set_tmp_place(vm, 2, |storage|::frame_get_place(vm, 15).binding);
+    vm.waiting.serial = 24;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 24,
+        receiver_root: 2,
+        site: site_can,
+        scalar_count: 0,
+        structural_count: 3,
+        result_tag: |tags|::CALL_RESULT_SCALAR,
+        result_scalar: 9,
+        ..
+    };
+    match |dependencies|::filesystem_can_complete(@session.host, @session_buffers.host_bufs, @session_buffers.host_deps, vm) {
+        |dependencies|::CanCompleteOutcome::Answered { ready } -> |fixtures|::check(ready),
+        |dependencies|::CanCompleteOutcome::Refused -> |fixtures|::check(false)
+    };
+    // Negative twin: source BuildPath cannot satisfy output can_complete.
+    |fixtures|::set_tmp_place(vm, 2, |storage|::frame_get_place(vm, 16).binding);
+    |fixtures|::check(|dependencies|::filesystem_can_complete(@session.host, @session_buffers.host_bufs, @session_buffers.host_deps, vm) in |dependencies|::CanCompleteOutcome::Refused);
+
+    // BuildLog::write_line: valid BuildLog facet (root 2, path len 1) appends line + '\n'; wrong root fails closed.
+    mutable log_facet: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: 2,
+        type_id: 25,
+        ..
+    };
+    log_facet.path.len = 1u8;
+    |fixtures|::set_tmp_place(vm, 0, log_facet);
+    |fixtures|::set_tmp_place(
+        vm,
+        1,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_BYTES_SEMANTIC,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            offset: 22,
+            len: 10,
+            ..
+        }
+    );
+    vm.waiting.serial = 25;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 25,
+        receiver_root: 2,
+        site: site_log,
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    |fixtures|::check(|dependencies|::write_log(@mutable session.host, @mutable session_buffers.host_deps, extra_sem, vm));
+    |fixtures|::check(session.host.build_log_used == 11u64);
+    let log_bytes: @[u8] = |dependency_buffers|::build_log_slice(@session_buffers.host_deps);
+    |fixtures|::check(log_bytes.length >= 11u64 && log_bytes[0] == 104u8 && log_bytes[10] == 10u8);
+    // Negative twin: forged root_id != receiver_root fails closed.
+    log_facet.root_id = 99u64;
+    |fixtures|::set_tmp_place(vm, 0, log_facet);
+    |fixtures|::check(!|dependencies|::write_log(@mutable session.host, @mutable session_buffers.host_deps, extra_sem, vm));
 }
 
 public machine test_aud5_boundary_and_representation_pairing(

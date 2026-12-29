@@ -694,6 +694,81 @@ public machine test_unsigned_result_feeds_the_next_service_until_unit_return(
     check_ticket(bufs, 18446744073709551615u64);
 }
 
+public machine test_boolean_result_resumes_and_refuses_mismatched_response_kind(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let calls: [|requests|::Site; 2] = ticket_sites();
+    let bool_ty: |places|::ScalarTypeWire = |fixtures|::scalar_bool_type();
+    // Positive twin: bool8 boundary result resumes with Response::Boolean (true and false) and feeds next service.
+    check_bool_reply(bufs, @calls[..], bool_ty, true);
+    check_bool_reply(bufs, @calls[..], bool_ty, false);
+
+    // Negative twin 1: Response::Unsigned refused on a bool8 boundary result.
+    let len_b: u64 = write_ticket_graph(bufs, bool_ty, bool_ty, 0);
+    let summary_b: |module_inspection|::ModuleSummary = prepare_graph(bufs, @calls[..], len_b, 2);
+    let pending_b: |requests|::Pending = suspend_first(bufs, @calls[..], summary_b);
+    |fixtures|::require_ok(refused(respond(bufs, @calls[..], |requests|::Response::Unsigned { serial: pending_b.serial, value: 1u64 })));
+    |fixtures|::require_ok(!|storage|::frame_get_scalar(@bufs.vm, 9).found);
+
+    // Negative twin 2: Response::Boolean refused on a u64 boundary result.
+    let pending_u: |requests|::Pending = start_ticket(bufs, @calls[..]);
+    |fixtures|::require_ok(refused(respond(bufs, @calls[..], |requests|::Response::Boolean { serial: pending_u.serial, value: true })));
+    |fixtures|::require_ok(!|storage|::frame_get_scalar(@bufs.vm, 9).found);
+
+    // Negative twin 3: qualified bool8 boundary result fails closed before suspension.
+    let len_q: u64 = write_ticket_graph(bufs, bool_ty, bool_ty, 1);
+    let summary_q: |module_inspection|::ModuleSummary = prepare_graph(bufs, @calls[..], len_q, 2);
+    mutable pending_q: |requests|::Pending;
+    _ = |engine|::exec_with_requests(@bufs.semantic[..], @summary_q, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, @calls[..], @mutable pending_q);
+    |fixtures|::require_ok(!pending_q.available);
+
+    // Negative twin 4: bool8 boundary result with u64 operation destination fails closed.
+    let len_mismatch: u64 = write_ticket_graph(bufs, bool_ty, |fixtures|::scalar_u64_type(), 0);
+    let summary_mismatch: |module_inspection|::ModuleSummary = prepare_graph(bufs, @calls[..], len_mismatch, 2);
+    mutable pending_mismatch: |requests|::Pending;
+    _ = |engine|::exec_with_requests(
+        @bufs.semantic[..],
+        @summary_mismatch,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        @calls[..],
+        @mutable pending_mismatch
+    );
+    |fixtures|::require_ok(!pending_mismatch.available);
+
+    machine check_bool_reply(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        sites: @[|requests|::Site],
+        bool_type: |places|::ScalarTypeWire,
+        flag: bool8
+    )
+        terminates?
+        crashes? Trap
+    {
+        let length: u64 = write_ticket_graph(buffers, bool_type, bool_type, 0);
+        let summary: |module_inspection|::ModuleSummary = prepare_graph(buffers, sites, length, 2);
+        let first: |requests|::Pending = suspend_first(buffers, sites, summary);
+        |fixtures|::require_ok(first.result_tag == |tags|::CALL_RESULT_SCALAR && first.result_scalar == 9);
+        let next: |requests|::Pending = require_request(respond(buffers, sites, |requests|::Response::Boolean { serial: first.serial, value: flag }));
+        let expected_lo: u64 = match flag {
+            true -> 1u64,
+            false -> 0u64
+        };
+        |fixtures|::require_ok(next.result_tag == |tags|::CALL_RESULT_UNIT && next.scalar_count == 1 && |fixtures|::vm_tmp_scalar(@buffers.vm, 0).lo == expected_lo);
+        match respond(buffers, sites, |requests|::Response::Unit { serial: next.serial }) {
+            |engine|::RecordStart::Requested { .. } -> {
+                crash Trap;
+            },
+            |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+        };
+    }
+}
+
 public machine test_refuse_crossed_or_stale_ticket_responses(
     bufs: @mutable |fixtures|::EngineTestBufs
 )

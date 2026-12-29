@@ -35,6 +35,10 @@ public data Request [copy] {
     case FilesystemRequire;
     case FilesystemComplete;
     case FilesystemFail;
+    case FilesystemResolveSource;
+    case FilesystemResolveOutput;
+    case FilesystemCanComplete;
+    case WriteLog;
     // The occurrence pairs the activation with its commit. Service is
     // an artifact catalog id, never a typed symbol or a syntax handle.
     case PrepareService(occurrence: u32, service: u64);
@@ -748,8 +752,14 @@ public machine classify(
                     match {
                         !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
                             Request::Unsupported,
+                        formals.length == 2 && role in |lowered|::RequestMember::FilesystemResolveSource && |views|::shared_bytes(@typed.pool, formals[1]) && has_build_role(resolved, typed, result, |types|::ROLE_BUILD_PATH) ->
+                            Request::FilesystemResolveSource,
+                        formals.length == 2 && role in |lowered|::RequestMember::FilesystemResolveOutput && |views|::shared_bytes(@typed.pool, formals[1]) && has_build_role(resolved, typed, result, |types|::ROLE_BUILD_PATH) ->
+                            Request::FilesystemResolveOutput,
                         formals.length == 2 && role in |lowered|::RequestMember::FilesystemRequire && |views|::shared_bytes(@typed.pool, formals[1]) && has_build_role(resolved, typed, result, |types|::ROLE_REQUIRED_OUTPUT) ->
                             Request::FilesystemRequire,
+                        formals.length == 3 && role in |lowered|::RequestMember::FilesystemCanComplete && |types|::is_boolean_type(@typed.pool, result) && has_build_role(resolved, typed, shared(@typed.pool, formals[1]), |types|::ROLE_REQUIRED_OUTPUT) && has_build_role(resolved, typed, formals[2], |types|::ROLE_BUILD_PATH) ->
+                            Request::FilesystemCanComplete,
                         formals.length == 3 && role in |lowered|::RequestMember::FilesystemComplete && has_build_role(resolved, typed, formals[1], |types|::ROLE_REQUIRED_OUTPUT) && has_build_role(resolved, typed, formals[2], |types|::ROLE_BUILD_PATH) && has_build_role(resolved, typed, result, |types|::ROLE_OUTPUT_RECEIPT) ->
                             Request::FilesystemComplete,
                         formals.length == 3 && role in |lowered|::RequestMember::FilesystemFail && result == |types|::TYPE_UNIT && has_build_role(resolved, typed, formals[1], |types|::ROLE_REQUIRED_OUTPUT) && |views|::shared_bytes(@typed.pool, formals[2]) ->
@@ -773,6 +783,8 @@ public machine classify(
             let plan: u32 = shared(@typed.pool, formals[0]);
             match {
                 result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(typed, role, @formals[1..]),
+                formals.length == 2 && result == |types|::TYPE_UNIT && role in |lowered|::RequestMember::WriteLog && has_build_role(resolved, typed, shared(@typed.pool, formals[0]), |types|::ROLE_BUILD_LOG) && |views|::shared_bytes(@typed.pool, formals[1]) ->
+                    Request::WriteLog,
                 !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
                     Request::Unsupported,
                 formals.length == 1 && result == |types|::TYPE_UNIT && role in |lowered|::RequestMember::ArtifactOnly -> Request::ArtifactOnly,

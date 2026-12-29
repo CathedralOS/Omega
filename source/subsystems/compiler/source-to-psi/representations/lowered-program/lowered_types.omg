@@ -564,6 +564,10 @@ public data RequestMember [copy] {
     case FilesystemRequire;
     case FilesystemComplete;
     case FilesystemFail;
+    case FilesystemResolveSource;
+    case FilesystemResolveOutput;
+    case FilesystemCanComplete;
+    case WriteLog;
 }
 
 // A named entry must be a root machine. Unbound inspection has a separate
@@ -594,6 +598,8 @@ public const ROLE_PACKAGE_BINDING: u8 = 15u8;
 public const ROLE_REQUIRED_OUTPUT: u8 = 16u8;
 public const ROLE_BUILD_PATH: u8 = 17u8;
 public const ROLE_OUTPUT_RECEIPT: u8 = 18u8;
+public const ROLE_BUILD_LOG: u8 = 19u8;
+public const ROLE_LOG: u8 = 20u8;
 
 public data CallRoute [copy] {
     kind: u8;

@@ -858,6 +858,7 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     record(@mutable types, 4, |facts|::ROLE_DEPENDENCY_REGISTRATION);
     record(@mutable types, 5, |facts|::ROLE_REQUIRED_OUTPUT);
     record(@mutable types, 6, |facts|::ROLE_BUILD_PATH);
+    record(@mutable types, 7, |facts|::ROLE_BUILD_LOG);
     record(@mutable types, 8, |facts|::ROLE_OUTPUT_RECEIPT);
 
     // Shared @BuildPlan = ty 30, shared @[u8] = ty 31.
@@ -951,8 +952,61 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     types.pool.args_count = 13;
     types.pool.count = 46;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::FilesystemFail);
+
+    // 8. FilesystemResolveSource & FilesystemResolveOutput(builder: @BuildPlan, relative: @[u8]) -> BuildPath
+    s07_set_pool_arg(@mutable types.pool, 13, 30);
+    s07_set_pool_arg(@mutable types.pool, 14, 31);
+    s07_set_pool_kind(@mutable types.pool, 46, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 46, 13);
+    s07_set_pool_b(@mutable types.pool, 46, 2);
+    s07_set_pool_c(@mutable types.pool, 46, 24);
+    types.pool.args_count = 15;
+    types.pool.count = 47;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemResolveSource, 11, 47) in |requests|::Request::FilesystemResolveSource);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemResolveOutput, 11, 47) in |requests|::Request::FilesystemResolveOutput);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemResolveOutput, 10, 47) in |requests|::Request::Unsupported);
+
+    // 9. FilesystemCanComplete(builder: @BuildPlan, obligation: @RequiredOutput, file: BuildPath) -> bool8
+    s07_set_pool_kind(@mutable types.pool, 32, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 32, 23);
+    s07_set_pool_b(@mutable types.pool, 32, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_kind(@mutable types.pool, 33, |facts|::TY_KIND_BOOL);
+    s07_set_pool_a(@mutable types.pool, 33, 0);
+    s07_set_pool_b(@mutable types.pool, 33, 8);
+    s07_set_pool_arg(@mutable types.pool, 15, 30);
+    s07_set_pool_arg(@mutable types.pool, 16, 33);
+    s07_set_pool_arg(@mutable types.pool, 17, 24);
+    s07_set_pool_kind(@mutable types.pool, 47, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 47, 15);
+    s07_set_pool_b(@mutable types.pool, 47, 3);
+    s07_set_pool_c(@mutable types.pool, 47, 34);
+    types.pool.args_count = 18;
+    types.pool.count = 48;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemCanComplete, 11, 48) in |requests|::Request::FilesystemCanComplete);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemCanComplete, 10, 48) in |requests|::Request::Unsupported);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemComplete, 11, 48) in |requests|::Request::Unsupported);
+
+    // 10. WriteLog(log: @BuildLog, text: @[u8]) -> unit (classified before BuildPlan requirement)
+    s07_set_pool_kind(@mutable types.pool, 34, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 34, 25);
+    s07_set_pool_b(@mutable types.pool, 34, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_arg(@mutable types.pool, 18, 35);
+    s07_set_pool_arg(@mutable types.pool, 19, 31);
+    s07_set_pool_kind(@mutable types.pool, 48, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 48, 18);
+    s07_set_pool_b(@mutable types.pool, 48, 2);
+    s07_set_pool_c(@mutable types.pool, 48, |facts|::TYPE_UNIT);
+    types.pool.args_count = 20;
+    types.pool.count = 49;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::WriteLog, 10, 49) in |requests|::Request::WriteLog);
+    // Negative twins: wrong protocol owner, missing ROLE_BUILD_LOG, or by-value obligation fail closed.
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::WriteLog, 11, 49) in |requests|::Request::Unsupported);
+    _ = |declarations|::set_build_role(@mutable types.publication, 7u64, 0u8);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::WriteLog, 10, 49) in |requests|::Request::Unsupported);
+
     _ = |declarations|::set_build_role(@mutable types.publication, 5u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::Unsupported);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemCanComplete, 11, 48) in |requests|::Request::Unsupported);
     |facts|::lowered_types_release(move types);
 
     machine record(

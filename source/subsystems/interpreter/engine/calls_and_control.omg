@@ -76,6 +76,7 @@ machine stage_request(
                     let affine: bool8 = site.place != 0 && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
                     let scoped: bool8 = affine && |resident|::target (structural_types, site.structural_type) != 0;
                     let result_ok: bool8 = match {
+                        tag == |tags|::CALL_RESULT_SCALAR && !|requests|::scalar_result_matches(semantic, row, site.scalar.scalar_type) -> false,
                         !affine -> |requests|::accepts_result(semantic, row, tag, site.structural_type),
                         !|requests|::result_matches(semantic, row, tag, site.structural_type, site.multiplicity, scoped) -> false,
                         scoped -> |resident|::release_distance(semantic, after, remaining -| 1, site.place) != 0,

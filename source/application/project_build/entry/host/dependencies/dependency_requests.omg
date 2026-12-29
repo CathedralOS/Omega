@@ -36,6 +36,7 @@ public data Site [copy] {
 
 const ARTIFACT_MARKER_TOP: u64 = 18446744073709551614u64;
 const RECEIPT_MARKER_TOP: u64 = 18446744073709551613u64;
+const BUILD_PATH_MARKER_TOP: u64 = 18446744073709551612u64;
 
 public data Dependency [copy] {
     source: Source;
@@ -75,6 +76,9 @@ public data Host {
     artifact_only_requests: u64;
     artifact_count: u64;
     artifact_name_used: u64;
+    build_path_count: u64;
+    build_path_name_used: u64;
+    build_log_used: u64;
     validation_count: u64;
     sites_sorted: bool8;
     site_count: u64;
@@ -1021,7 +1025,7 @@ public machine filesystem_require(
                         match status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
                             true -> denied,
                             false -> {
-                                let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
+                                let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 4u64);
                                 let mutable_oblig: @mutable [|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_mut(dependency_buffers);
                                 match slot >= mutable_oblig.length {
                                     true -> denied,
@@ -1086,7 +1090,7 @@ public machine filesystem_complete(
                     match status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
                         true -> denied,
                         false -> {
-                            let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 2u64);
+                            let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 4u64);
                             mutable_oblig[slot].receipt_identity = receipt;
                             |requests|::Reply {
                                 serial: call.serial,
@@ -1124,6 +1128,221 @@ public machine filesystem_fail(
             match slot >= count {
                 true -> false,
                 false -> |checked|::fail_artifact_transition(mutable_artifacts, count, slot + 1u64) == |checked|::ARTIFACT_OK
+            }
+        }
+    };
+    outcome
+}
+
+machine find_build_path_marker(
+    paths_table: @[|dependency_buffers|::IssuedBuildPath],
+    count: u64,
+    opaque_identity: u64,
+    structural_type: u64,
+    index: u64
+) -> u64
+    requires count <= paths_table.length && index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> count,
+        paths_table[index].opaque_identity == opaque_identity && paths_table[index].structural_type == structural_type -> index,
+        _ -> find_build_path_marker(paths_table, count, opaque_identity, structural_type, index + 1u64)
+    }
+}
+
+machine relative_path_valid(
+    bytes: @[u8]
+) -> bool8 {
+    bytes.length > 0u64 && bytes[0u64] != 47u8 && bytes[0u64] != 92u8 && scan(bytes, 0u64)
+
+    machine scan(
+        bytes: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition {
+            index == bytes.length -> true,
+            bytes[index] == 0u8 || bytes[index] == 92u8 -> false,
+            index + 1u64 < bytes.length && bytes[index] == 46u8 && bytes[index + 1u64] == 46u8 && (index == 0u64 || bytes[index - 1u64] == 47u8) && (index + 2u64 == bytes.length || bytes[index + 2u64] == 47u8) ->
+                false,
+            _ -> scan(bytes, index + 1u64)
+        }
+    }
+}
+
+// Record `BuildFilesystemOperations::resolve_source` / `resolve_output`.
+public machine filesystem_resolve_path(
+    host: @mutable Host,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
+    is_output: bool8,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let call: |requests|::Pending = vm.waiting.call;
+    let denied: |requests|::Reply = |requests|::Reply {
+        serial: call.serial,
+        result_type: call.result_type,
+        identity: 0u64
+    };
+    let relative: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let slot: u64 = host.build_path_count;
+    let start: u64 = host.build_path_name_used;
+    let end: u64 = start +| relative.len;
+    let next_slot: u64 = slot +| 1u64;
+    let outcome: |requests|::Reply = match {
+        !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
+        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
+        relative.len == 0u64 || end < start || end - start != relative.len || next_slot <= slot || slot >= 2305843009213693951u64 -> denied,
+        !|dependency_buffers|::ensure_build_paths_len(dep_bufs, next_slot) -> denied,
+        !|dependency_buffers|::ensure_build_path_names_len(dep_bufs, end) -> denied,
+        !|request_text|::retain(semantic, vm, relative, |dependency_buffers|::build_path_names_mut(dep_bufs), start) -> denied,
+        _ -> commit_build_path(host, dep_bufs, is_output, call, denied, slot, start, relative.len)
+    };
+    outcome
+
+    machine commit_build_path(
+        host: @mutable Host,
+        dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
+        is_output: bool8,
+        call: |requests|::Pending,
+        denied: |requests|::Reply,
+        slot: u64,
+        start: u64,
+        path_len: u64
+    ) -> |requests|::Reply {
+        let names_view: @[u8] = |dependency_buffers|::build_path_names_slice(dep_bufs);
+        let outcome: |requests|::Reply = match start > names_view.length || path_len > names_view.length - start {
+            true -> denied,
+            false ->
+                match !relative_path_valid(@names_view[start..start + path_len]) || slot >= 2305843009213693951u64 {
+                    true -> denied,
+                    false -> {
+                        let marker: u64 = BUILD_PATH_MARKER_TOP - (slot * 4u64);
+                        let mutable_paths: @mutable [|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_mut(dep_bufs);
+                        match slot >= mutable_paths.length {
+                            true -> denied,
+                            false -> {
+                                mutable_paths[slot] = |dependency_buffers|::IssuedBuildPath {
+                                    opaque_identity: marker,
+                                    structural_type: call.result_type,
+                                    is_output: is_output,
+                                    path_start: start,
+                                    path_len: path_len
+                                };
+                                host.build_path_count = slot + 1u64;
+                                host.build_path_name_used = start + path_len;
+                                |requests|::Reply {
+                                    serial: call.serial,
+                                    result_type: call.result_type,
+                                    identity: marker
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+public data CanCompleteOutcome [copy] {
+    case Refused;
+    case Answered(ready: bool8);
+}
+
+// Check `BuildFilesystemOperations::can_complete(builder, @obligation, file)`.
+// Authenticates both the required-output obligation and an Output `BuildPath`.
+public machine filesystem_can_complete(
+    host: @Host,
+    host_bufs: @HostBuffers,
+    dep_bufs: @|dependency_buffers|::DependencyHostBuffers,
+    vm: @|storage|::InterpreterState
+) -> CanCompleteOutcome {
+    let call: |requests|::Pending = vm.waiting.call;
+    let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let file: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
+    let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
+    let file_marker: u64 = |storage|::opaque_identity(vm, file);
+    let art_count: u64 = host.artifact_count;
+    let path_count: u64 = host.build_path_count;
+    let artifacts_view: @[|checked|::RequiredArtifactRow] = artifacts_slice(host_bufs);
+    let oblig_view: @[|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_slice(dep_bufs);
+    let paths_view: @[|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_slice(dep_bufs);
+    let art_names: @[u8] = |dependency_buffers|::artifact_names_slice(dep_bufs);
+    let path_names: @[u8] = |dependency_buffers|::build_path_names_slice(dep_bufs);
+    let outcome: CanCompleteOutcome = match {
+        !valid_filesystem_plan(host, vm, call, 3u64) -> CanCompleteOutcome::Refused,
+        call.result_tag != |tags|::CALL_RESULT_SCALAR || call.result_scalar == 0u64 -> CanCompleteOutcome::Refused,
+        obligation_marker == 0u64 || obligation.type_id == 0u64 || file_marker == 0u64 || file.type_id == 0u64 -> CanCompleteOutcome::Refused,
+        art_count > artifacts_view.length || art_count > oblig_view.length || path_count > paths_view.length -> CanCompleteOutcome::Refused,
+        _ -> {
+            let art_slot: u64 = find_artifact_marker(@oblig_view[..art_count], art_count, obligation_marker, obligation.type_id, 0u64);
+            let path_slot: u64 = find_build_path_marker(@paths_view[..path_count], path_count, file_marker, file.type_id, 0u64);
+            match {
+                art_slot >= art_count || path_slot >= path_count -> CanCompleteOutcome::Refused,
+                !paths_view[path_slot].is_output -> CanCompleteOutcome::Refused,
+                artifacts_view[art_slot].state != |checked|::ARTIFACT_STATE_REQUIRED -> CanCompleteOutcome::Refused,
+                _ -> {
+                    let oblig: |dependency_buffers|::ArtifactObligation = oblig_view[art_slot];
+                    let issued_path: |dependency_buffers|::IssuedBuildPath = paths_view[path_slot];
+                    let same_name: bool8 = oblig.name_len == issued_path.path_len && oblig.name_start <= art_names.length && oblig.name_len <= art_names.length - oblig.name_start
+                        && issued_path.path_start <= path_names.length && issued_path.path_len <= path_names.length - issued_path.path_start && bytes_equal(
+                        @art_names[oblig.name_start..oblig.name_start + oblig.name_len],
+                        @path_names[issued_path.path_start..issued_path.path_start + issued_path.path_len],
+                        0u64
+                    );
+                    CanCompleteOutcome::Answered { ready: same_name }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Record `BuildRequestOperations::write_log(log, text)` after verifying the
+// activation's BuildPlan root owns the lent `BuildLog` facet.
+public machine write_log(
+    host: @mutable Host,
+    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let call: |requests|::Pending = vm.waiting.call;
+    let facet: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let text: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let start: u64 = host.build_log_used;
+    let after_text: u64 = start +| text.len;
+    let end: u64 = after_text +| 1u64;
+    let outcome: bool8 = match {
+        !host.roots.active || !call.available || call.serial == 0u64 || call.serial != vm.waiting.serial -> false,
+        call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT -> false,
+        call.result_type != 0u64 || call.result_scalar != 0u64 || call.result_place != 0u64 -> false,
+        call.scalar_count != 0u64 || call.structural_count != 2u64 -> false,
+        call.receiver_root == 0u64 || call.receiver_root != host.roots.original.root || call.receiver_root > vm.next_root_id -> false,
+        host.receiver_type == 0u64 || host.roots.original.record_type != host.receiver_type -> false,
+        host.roots.owner.invocation != host.registrations.owner.activation_id -> false,
+        !|closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
+        facet.kind != |storage|::PLACE_HOME || facet.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        facet.root_id != call.receiver_root || facet.path.len != 1u8 -> false,
+        after_text < start || after_text - start != text.len || end <= after_text -> false,
+        !|dependency_buffers|::ensure_build_log_len(dep_bufs, end) -> false,
+        !|request_text|::retain(semantic, vm, text, |dependency_buffers|::build_log_mut(dep_bufs), start) -> false,
+        _ -> {
+            let log_slice: @mutable [u8] = |dependency_buffers|::build_log_mut(dep_bufs);
+            match after_text < log_slice.length {
+                false -> false,
+                true -> {
+                    log_slice[after_text] = 10u8;
+                    host.build_log_used = end;
+                    true
+                }
             }
         }
     };
@@ -1266,6 +1485,9 @@ machine complete(
             host.artifact_only_requests = 0;
             host.artifact_count = 0;
             host.artifact_name_used = 0;
+            host.build_path_count = 0;
+            host.build_path_name_used = 0;
+            host.build_log_used = 0;
             host.validation_count = 0;
             host.used = 0;
             host.roots.committed = 0;

@@ -14,6 +14,14 @@ public data ArtifactObligation [copy] {
     name_len: u64;
 }
 
+public data IssuedBuildPath [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    is_output: bool8;
+    path_start: u64;
+    path_len: u64;
+}
+
 public data DependencyHostBuffers [linear] {
     programs: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
     remaps: |dynamic_buffer|::DynamicBuffer<|sets|::DirectoryRemapSpan>;
@@ -21,11 +29,127 @@ public data DependencyHostBuffers [linear] {
     remapped_grants: |dynamic_buffer|::DynamicBuffer<|sets|::RemappedProgramGrant>;
     artifact_obligations: |dynamic_buffer|::DynamicBuffer<ArtifactObligation>;
     artifact_names: |dynamic_buffer|::DynamicBuffer<u8>;
+    build_paths: |dynamic_buffer|::DynamicBuffer<IssuedBuildPath>;
+    build_path_names: |dynamic_buffer|::DynamicBuffer<u8>;
+    build_log: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data DependencyHostBuffersOutcome {
     case Ok(buffers: DependencyHostBuffers);
     case Failed;
+}
+
+machine allocate_build_log_for(
+    programs: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dynamic_buffer|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dynamic_buffer|::DynamicBuffer<|sets|::DelegatedProgramGrant>,
+    remapped_grants: |dynamic_buffer|::DynamicBuffer<|sets|::RemappedProgramGrant>,
+    artifact_obligations: |dynamic_buffer|::DynamicBuffer<ArtifactObligation>,
+    artifact_names: |dynamic_buffer|::DynamicBuffer<u8>,
+    build_paths: |dynamic_buffer|::DynamicBuffer<IssuedBuildPath>,
+    build_path_names: |dynamic_buffer|::DynamicBuffer<u8>
+) -> DependencyHostBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DependencyHostBuffersOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|paths|::PathSpan>(move programs);
+            |dynamic_buffer|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dynamic_buffer|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            |dynamic_buffer|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+            |dynamic_buffer|::release::<ArtifactObligation>(move artifact_obligations);
+            |dynamic_buffer|::release::<u8>(move artifact_names);
+            |dynamic_buffer|::release::<IssuedBuildPath>(move build_paths);
+            |dynamic_buffer|::release::<u8>(move build_path_names);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as build_log } ->
+            DependencyHostBuffersOutcome::Ok {
+                buffers: DependencyHostBuffers {
+                    programs: move programs,
+                    remaps: move remaps,
+                    parent_grants: move parent_grants,
+                    remapped_grants: move remapped_grants,
+                    artifact_obligations: move artifact_obligations,
+                    artifact_names: move artifact_names,
+                    build_paths: move build_paths,
+                    build_path_names: move build_path_names,
+                    build_log: move build_log
+                }
+            }
+    };
+    outcome
+}
+
+machine allocate_build_path_names_for(
+    programs: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dynamic_buffer|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dynamic_buffer|::DynamicBuffer<|sets|::DelegatedProgramGrant>,
+    remapped_grants: |dynamic_buffer|::DynamicBuffer<|sets|::RemappedProgramGrant>,
+    artifact_obligations: |dynamic_buffer|::DynamicBuffer<ArtifactObligation>,
+    artifact_names: |dynamic_buffer|::DynamicBuffer<u8>,
+    build_paths: |dynamic_buffer|::DynamicBuffer<IssuedBuildPath>
+) -> DependencyHostBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DependencyHostBuffersOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|paths|::PathSpan>(move programs);
+            |dynamic_buffer|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dynamic_buffer|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            |dynamic_buffer|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+            |dynamic_buffer|::release::<ArtifactObligation>(move artifact_obligations);
+            |dynamic_buffer|::release::<u8>(move artifact_names);
+            |dynamic_buffer|::release::<IssuedBuildPath>(move build_paths);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as build_path_names } ->
+            allocate_build_log_for(
+                move programs,
+                move remaps,
+                move parent_grants,
+                move remapped_grants,
+                move artifact_obligations,
+                move artifact_names,
+                move build_paths,
+                move build_path_names
+            )
+    };
+    outcome
+}
+
+machine allocate_build_paths_for(
+    programs: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
+    remaps: |dynamic_buffer|::DynamicBuffer<|sets|::DirectoryRemapSpan>,
+    parent_grants: |dynamic_buffer|::DynamicBuffer<|sets|::DelegatedProgramGrant>,
+    remapped_grants: |dynamic_buffer|::DynamicBuffer<|sets|::RemappedProgramGrant>,
+    artifact_obligations: |dynamic_buffer|::DynamicBuffer<ArtifactObligation>,
+    artifact_names: |dynamic_buffer|::DynamicBuffer<u8>
+) -> DependencyHostBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DependencyHostBuffersOutcome = match |dynamic_buffer|::allocate::<IssuedBuildPath>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|paths|::PathSpan>(move programs);
+            |dynamic_buffer|::release::<|sets|::DirectoryRemapSpan>(move remaps);
+            |dynamic_buffer|::release::<|sets|::DelegatedProgramGrant>(move parent_grants);
+            |dynamic_buffer|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
+            |dynamic_buffer|::release::<ArtifactObligation>(move artifact_obligations);
+            |dynamic_buffer|::release::<u8>(move artifact_names);
+            DependencyHostBuffersOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as build_paths } ->
+            allocate_build_path_names_for(
+                move programs,
+                move remaps,
+                move parent_grants,
+                move remapped_grants,
+                move artifact_obligations,
+                move artifact_names,
+                move build_paths
+            )
+    };
+    outcome
 }
 
 machine allocate_artifact_names_for(
@@ -47,16 +171,7 @@ machine allocate_artifact_names_for(
             DependencyHostBuffersOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as artifact_names } ->
-            DependencyHostBuffersOutcome::Ok {
-                buffers: DependencyHostBuffers {
-                    programs: move programs,
-                    remaps: move remaps,
-                    parent_grants: move parent_grants,
-                    remapped_grants: move remapped_grants,
-                    artifact_obligations: move artifact_obligations,
-                    artifact_names: move artifact_names
-                }
-            }
+            allocate_build_paths_for(move programs, move remaps, move parent_grants, move remapped_grants, move artifact_obligations, move artifact_names)
     };
     outcome
 }
@@ -157,7 +272,10 @@ public machine release(
         parent_grants,
         remapped_grants,
         artifact_obligations,
-        artifact_names
+        artifact_names,
+        build_paths,
+        build_path_names,
+        build_log
     } = move buffers;
     |dynamic_buffer|::release::<|paths|::PathSpan>(move programs);
     |dynamic_buffer|::release::<|sets|::DirectoryRemapSpan>(move remaps);
@@ -165,6 +283,9 @@ public machine release(
     |dynamic_buffer|::release::<|sets|::RemappedProgramGrant>(move remapped_grants);
     |dynamic_buffer|::release::<ArtifactObligation>(move artifact_obligations);
     |dynamic_buffer|::release::<u8>(move artifact_names);
+    |dynamic_buffer|::release::<IssuedBuildPath>(move build_paths);
+    |dynamic_buffer|::release::<u8>(move build_path_names);
+    |dynamic_buffer|::release::<u8>(move build_log);
 }
 
 public machine clear(
@@ -178,6 +299,9 @@ public machine clear(
     |dynamic_buffer|::clear::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants);
     |dynamic_buffer|::clear::<ArtifactObligation>(@mutable buffers.artifact_obligations);
     |dynamic_buffer|::clear::<u8>(@mutable buffers.artifact_names);
+    |dynamic_buffer|::clear::<IssuedBuildPath>(@mutable buffers.build_paths);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.build_path_names);
+    |dynamic_buffer|::clear::<u8>(@mutable buffers.build_log);
 }
 
 public machine ensure_programs_len(
@@ -328,6 +452,81 @@ public machine artifact_names_mut(
     reaches none
 {
     |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.artifact_names)
+}
+
+public machine ensure_build_paths_len(
+    buffers: @mutable DependencyHostBuffers,
+    length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<IssuedBuildPath>(@mutable buffers.build_paths, length)
+}
+
+public machine build_paths_slice(
+    buffers: @DependencyHostBuffers
+) -> @[IssuedBuildPath]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<IssuedBuildPath>(@buffers.build_paths)
+}
+
+public machine build_paths_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [IssuedBuildPath]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<IssuedBuildPath>(@mutable buffers.build_paths)
+}
+
+public machine ensure_build_path_names_len(
+    buffers: @mutable DependencyHostBuffers,
+    length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.build_path_names, length)
+}
+
+public machine build_path_names_slice(
+    buffers: @DependencyHostBuffers
+) -> @[u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@buffers.build_path_names)
+}
+
+public machine build_path_names_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.build_path_names)
+}
+
+public machine ensure_build_log_len(
+    buffers: @mutable DependencyHostBuffers,
+    length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.build_log, length)
+}
+
+public machine build_log_slice(
+    buffers: @DependencyHostBuffers
+) -> @[u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@buffers.build_log)
+}
+
+public machine build_log_mut(
+    buffers: @mutable DependencyHostBuffers
+) -> @mutable [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.build_log)
 }
 
 public machine resolve_registration_options_into(

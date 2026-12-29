@@ -1048,6 +1048,10 @@ machine collect(
                         |source|::Request::FilesystemRequire -> true,
                         |source|::Request::FilesystemComplete -> true,
                         |source|::Request::FilesystemFail -> true,
+                        |source|::Request::FilesystemResolveSource -> true,
+                        |source|::Request::FilesystemResolveOutput -> true,
+                        |source|::Request::FilesystemCanComplete -> true,
+                        |source|::Request::WriteLog -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         // A Build importing `{omega}/build/dependency.omg` contains an
                         // `ExtendReach` site even when every `|dependency|::add` call passes
