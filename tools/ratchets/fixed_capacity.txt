@@ -1,40 +1,6 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 36
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_BOUNDARY_RESULT_RANGES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CASE_DISJUNCTION_VARIANTS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CRASH_ROUTES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_DOMAIN_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_DOMAIN_ELEMENT_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_EMBED_EQUATIONS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_EMBED_TERMS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_ENSURES_COMPARISONS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_ENSURES_FIELD_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_ENSURES_GUARDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_ENTRY_GUARDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_FIELD_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_FIELD_PREFIXES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_LOWERED_ARGS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_LOWERED_BLOCKS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_LOWERED_INSTS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_LOWERED_LOCALS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_LOWERED_MACHINES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_NATIVE_BINDINGS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_NATIVE_BINDING_BYTES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_PARAMETER_COMPARISONS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_PARAMETER_FIELD_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_PREDICATE_CONJUNCTS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_PREDICATE_SUMMARIES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RECORD_FIELDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RECORD_SYMBOLS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RESULT_BOOL_GUARDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RESULT_LOWER_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RESULT_SUM_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_RESULT_UPPER_BOUNDS
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_ROW_COUNT
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_SERVICE_CLOSURES
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_SERVICE_REACH
-1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_SERVICE_ROW_SLOTS
+# Total declarations: 2
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPECS
 1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS

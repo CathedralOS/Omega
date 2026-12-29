@@ -56,54 +56,41 @@ machine collect_service_row_atoms(
     machine_id: u32,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u8 {
-    let outcome: u8 = match row_slot < rows.rows.length {
-        false -> 0u8,
+    let services: @[u64] = |lowered_program|::service_row_symbols(rows, row_slot);
+    let outcome: u8 = match rows.overflowed || services.length != |lowered_program|::service_row_count(rows, row_slot) {
         true -> {
-            let service_count: u64 = |lowered_program|::service_row_count(rows, row_slot);
-            match {
-                service_count == 0u64 -> 0u8,
-                service_count > |lowered_program|::MAX_SERVICE_REACH -> {
-                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
-                    0u8
-                },
-                _ -> {
-                    let base: u64 = |lowered_program|::service_row_base(rows, row_slot);
-                    match base < rows.symbols.length && service_count <= rows.symbols.length - base {
-                        false -> {
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
-                            0u8
-                        },
-                        true -> scan_row(facts, rows, base, 0u64, service_count, machine_id, 0u8, verdict)
-                    }
-                }
-            }
-        }
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+            0u8
+        },
+        false -> scan_row(facts, services, 0u64, machine_id, 0u8, verdict)
     };
     outcome
 
     machine scan_row(
         facts: @|lowered_types|::LoweredTypes,
-        rows: @|lowered_program|::ServiceRows,
-        base: u64,
+        services: @[u64],
         symbol_index: u64,
-        service_count: u64,
         machine_id: u32,
         accumulated: u8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> u8
-        requires base <= rows.symbols.length && service_count <= rows.symbols.length - base && symbol_index <= service_count
-        terminates by service_count - symbol_index
+        requires symbol_index <= services.length
+        terminates by services.length - symbol_index
     {
-        let outcome: u8 = match symbol_index < service_count && |cverdict|::is_ok(verdict) {
+        let outcome: u8 = match symbol_index < services.length && |cverdict|::is_ok(verdict) {
             false -> accumulated,
             true -> {
-                let row_symbols: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
-                let raw_symbol: u64 = row_symbols[base + symbol_index];
-                let atom_bit: u8 = match raw_symbol > 0u64 && raw_symbol <= 4294967295u64 {
-                    true -> decode_unsafe_atom_bit(facts, raw_symbol as u32, machine_id, verdict),
-                    false -> 0u8
-                };
-                scan_row(facts, rows, base, symbol_index + 1u64, service_count, machine_id, accumulated | atom_bit, verdict)
+                let raw_symbol: u64 = services[symbol_index];
+                match raw_symbol > 0u64 && raw_symbol <= 4294967294u64 {
+                    false -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_id, 0u32, 0u32, 0u32);
+                        0u8
+                    },
+                    true -> {
+                        let atom_bit: u8 = decode_unsafe_atom_bit(facts, raw_symbol as u32, machine_id, verdict);
+                        scan_row(facts, services, symbol_index + 1u64, machine_id, accumulated | atom_bit, verdict)
+                    }
+                }
             }
         };
         outcome
@@ -138,7 +125,7 @@ machine collect_machine_boundary_atoms(
     machine_slot: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u8
-    requires machine_slot < |lowered_program|::MAX_LOWERED_MACHINES
+    requires machine_slot < (program.machine_count as u64)
 {
     let lowered_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot);
     let block_start: u64 = lowered_machine.block_start as u64;
@@ -223,7 +210,7 @@ machine collect_all_direct_atoms(
     any_nonzero: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= (program.machine_count as u64) && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count && |cverdict|::is_ok(verdict) {
@@ -251,7 +238,6 @@ machine propagate_checked_calls_pass(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires edge_count <= verdict.calls.edges.length && edge_index <= edge_count
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
     terminates by edge_count - edge_index
 {
     let outcome: bool8 = match edge_index < edge_count {
@@ -296,7 +282,7 @@ machine propagate_boundary_providers(
     changed: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires caller_slot < machine_count && machine_count <= (program.machine_count as u64)
     requires provider_limit <= program.boundary_provider_selections.length && provider_index <= provider_limit
     terminates by provider_limit - provider_index
 {
@@ -349,7 +335,7 @@ machine propagate_program_calls_pass(
     changed: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= (program.machine_count as u64) && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count {
@@ -377,7 +363,7 @@ machine propagate_program_calls_pass(
         changed: bool8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires caller_slot < machine_count && machine_count <= (program.machine_count as u64)
         requires block_end <= program.
         blocks.length && block_index <= block_end
         terminates by block_end - block_index
@@ -408,7 +394,7 @@ machine propagate_program_calls_pass(
         changed: bool8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires caller_slot < machine_count && machine_count <= (program.machine_count as u64)
         requires inst_end <= program.insts.length && inst_index <= inst_end
         terminates by inst_end - inst_index
     {
@@ -477,7 +463,7 @@ machine propagate_fixed_point(
     remaining_passes: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires machine_count <= (program.machine_count as u64)
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
@@ -509,7 +495,7 @@ machine collect_wave_atoms(
     limit: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires start <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires start <= limit && limit <= (program.machine_count as u64)
 {
     match {
         !|cverdict|::is_ok(verdict) -> {},
@@ -529,7 +515,7 @@ machine export_machine_unsafe_atoms(
     include_program_calls: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires machine_count <= (program.machine_count as u64)
 {
     match {
         !|cverdict|::is_ok(verdict) -> {},

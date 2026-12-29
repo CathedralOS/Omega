@@ -8919,25 +8919,25 @@ machine run_embed_u64_mul_fits_case_build(
         |fixture|::row(1220u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, block, 1u32))
     );
     // count * stride - C <= 0, where C = u64::MAX (mode 0) or 2^64 (mode 1)
-    mutable embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_LE,
-        term_count: 3u8,
         ..
     };
-    embed_equation.terms[0] = |support|::embed_monomial(
+    mutable embed_equation_terms: [|lowered_program|::EmbedMonomial; 3];
+    embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, count_local, 0u32, 0u32),
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, stride_local, 0u32, 0u32)
     );
-    embed_equation.terms[1] = |support|::embed_monomial(
+    embed_equation_terms[1] = |support|::embed_monomial(
         -9223372036854775808i64,
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[2] = |support|::embed_monomial(
+    embed_equation_terms[2] = |support|::embed_monomial(
         match mode == 0u32 {
             true -> -9223372036854775807i64,
             false -> -9223372036854775808i64
@@ -8945,8 +8945,7 @@ machine run_embed_u64_mul_fits_case_build(
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    _ = |lowered_program|::set_embed_equations_at(program, 0u64, embed_equation);
-    program.embed_equation_count = 1u64;
+    _ = |lowered_program|::append_embed_equation(program, embed_equation, @embed_equation_terms[..], 0u32);
 }
 
 machine run_embed_u64_mul_fits_case(
@@ -9047,40 +9046,40 @@ machine run_embed_no_wrap_struct_init_case_build(
         0u32
     );
     // EmbedEquation: p_nb + p_nl - p_base - p_len - (0 or 1) == 0
-    mutable embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: match mode == 0u32 {
-            true -> 4u8,
-            false -> 5u8
-        },
         ..
     };
-    embed_equation.terms[0] = |support|::embed_monomial(
+    let embed_equation_count: u64 = match mode == 0u32 {
+        true -> 4u64,
+        false -> 5u64
+    };
+    mutable embed_equation_terms: [|lowered_program|::EmbedMonomial; 5];
+    embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, third_u64_parameter_local, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[1] = |support|::embed_monomial(
+    embed_equation_terms[1] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, fourth_u64_parameter_local, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[2] = |support|::embed_monomial(
+    embed_equation_terms[2] = |support|::embed_monomial(
         -1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, base_local, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[3] = |support|::embed_monomial(
+    embed_equation_terms[3] = |support|::embed_monomial(
         -1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, length_local, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[4] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
-    _ = |lowered_program|::set_embed_equations_at(program, 0u64, embed_equation);
-    program.embed_equation_count = 1u64;
+    embed_equation_terms[4] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(program, embed_equation, @embed_equation_terms[..embed_equation_count], 0u32);
 }
 
 machine run_embed_no_wrap_struct_init_case(
@@ -9168,30 +9167,30 @@ machine run_embed_result_field_identity_case_build(
     );
     program.result_field_identity_count = 1u64;
     // EmbedEquation: p_out_len - p_in.length - (0 or 1) == 0
-    mutable embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: match mode == 0u32 {
-            true -> 2u8,
-            false -> 3u8
-        },
         ..
     };
-    embed_equation.terms[0] = |support|::embed_monomial(
+    let embed_equation_count: u64 = match mode == 0u32 {
+        true -> 2u64,
+        false -> 3u64
+    };
+    mutable embed_equation_terms: [|lowered_program|::EmbedMonomial; 3];
+    embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, output_length_local, 0u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[1] = |support|::embed_monomial(
+    embed_equation_terms[1] = |support|::embed_monomial(
         -1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, reg_parameter_local, 2u32, 0u32),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    embed_equation.terms[2] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
-    _ = |lowered_program|::set_embed_equations_at(program, 0u64, embed_equation);
-    program.embed_equation_count = 1u64;
+    embed_equation_terms[2] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(program, embed_equation, @embed_equation_terms[..embed_equation_count], 0u32);
 }
 
 machine run_embed_result_field_identity_case(
@@ -10249,46 +10248,44 @@ machine run_embed_active_eq_shift_u64_max_case(
         true -> 18446744073709551614i128,
         false -> 18446744073709551615i128
     };
-    mutable rec_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let rec_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 0u32,
         record_sym: rec_sym,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_LE,
-        term_count: 2u8,
         ..
     };
-    rec_eq.terms[0] = |support|::embed_monomial(
+    mutable rec_eq_terms: [|lowered_program|::EmbedMonomial; 2];
+    rec_eq_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_SELF, 0u32, 1u32, 0u32),
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_SELF, 0u32, 2u32, 0u32)
     );
-    rec_eq.terms[1] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |lowered_program|::embed_atom_big_const(bound_val));
-    _ = |lowered_program|::set_embed_equations_at(@mutable program, 0u64, rec_eq);
-    program.embed_equation_count = 1u64;
+    rec_eq_terms[1] = |support|::embed_monomial(-1i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |lowered_program|::embed_atom_big_const(bound_val));
+    _ = |lowered_program|::append_embed_equation(@mutable program, rec_eq, @rec_eq_terms[..], 0u32);
 
     match mode != 2u32 {
         true -> {
             // Machine requires: parameter_length - p_cnt * p_str == 0
-            mutable req_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+            let req_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
                 machine_id: 1u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lowered_program|::EMBED_REL_EQ,
-                term_count: 2u8,
                 ..
             };
-            req_eq.terms[0] = |support|::embed_monomial(
+            mutable req_eq_terms: [|lowered_program|::EmbedMonomial; 2];
+            req_eq_terms[0] = |support|::embed_monomial(
                 1i64,
                 |support|::embed_atom(0u8, 0u32, 0u32, 0u32),
                 |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, parameter_length, 0u32, 0u32)
             );
-            req_eq.terms[1] = |support|::embed_monomial(
+            req_eq_terms[1] = |support|::embed_monomial(
                 -1i64,
                 |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, p_cnt, 0u32, 0u32),
                 |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, p_str, 0u32, 0u32)
             );
-            _ = |lowered_program|::set_embed_equations_at(@mutable program, 1u64, req_eq);
-            program.embed_equation_count = 2u64;
+            _ = |lowered_program|::append_embed_equation(@mutable program, req_eq, @req_eq_terms[..], 0u32);
         },
         false -> {}
     };

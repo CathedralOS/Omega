@@ -504,7 +504,7 @@ machine establishes_domain(
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     let outcome: bool8 = match {
-        domain == 0 || domain > |lowered_program|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || block_local_slot >= 4294967294u64 ->
+        domain == 0 || domain > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || inst.imm_u64 != 0 || source == 0 || source > |cverdict|::CHECKED_VALUE_HANDLE_LIMIT || block_local_slot >= 4294967294u64 ->
             false,
         _ -> {
             let predicate: |lowered_program|::DomainBounds = |lowered_program|::domain_predicate(program, domain);
@@ -646,7 +646,7 @@ machine same_unmodified_field_read(
                         candidate_effective,
                         base_local,
                         field_ord,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     );
                     let source_valid: bool8 = source_effective == history.latest || |projection_bounds|::unchanged_with_types(
                         program,
@@ -656,7 +656,7 @@ machine same_unmodified_field_read(
                         source_effective,
                         base_local,
                         field_ord,
-                        |lowered_program|::MAX_LOWERED_INSTS
+                        program.inst_count as u64
                     );
                     candidate_valid && source_valid
                 }
@@ -883,7 +883,7 @@ machine check_integer_cast(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     let s06_dom_block_local_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let value: u32 = (inst_slot + 1) as u32;

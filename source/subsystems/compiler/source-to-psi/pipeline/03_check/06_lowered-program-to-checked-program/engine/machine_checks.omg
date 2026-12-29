@@ -30,7 +30,7 @@ machine check_machines(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
 {
     match |check_workspace|::local_state_table_create() {
         |check_workspace|::LocalStateTableCreateOutcome::Failed ->
@@ -73,7 +73,7 @@ machine check_machines_dynamic(
     machine_count: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
     reaches |virtual_memory|::OsPageMemory
 {
     check_machines(program, facts, machine_count, verdict)
@@ -92,7 +92,7 @@ machine check_machines_with(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
 {
     let empty_mask: [u8; 1] = [0u8];
     let empty_hdr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
@@ -145,9 +145,7 @@ machine carry_forward_skipped_proof_read_edges(
     prior_rev_offsets: @[u32],
     prior_rev_items: @[u32],
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
-)
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
-{
+) {
     transition prior_reused_mask.length == machine_count && (prior_rev_hdr.row_count as u64) == machine_count {
         false -> {},
         true -> carry_callees(machine_count, prior_reused_mask, prior_rev_hdr, prior_rev_offsets, prior_rev_items, workspace, 0u64)
@@ -162,7 +160,7 @@ machine carry_forward_skipped_proof_read_edges(
         ws: @mutable |check_workspace|::MachineCheckWorkspace,
         callee: u64
     )
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES && count <= mask.length && callee <= count
+        requires count == (hdr.row_count as u64) && count <= mask.length && callee <= count
         terminates by count - callee
     {
         match callee < count && ws.proof_read_status == |proof_read_deps|::READ_DEP_OK {
@@ -253,7 +251,7 @@ machine check_machines_with_prior(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
 {
     let has_mask: bool8 = prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count;
     let reused_count: u64 = match has_mask {
@@ -301,7 +299,7 @@ machine begin_checks(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
 {
     workspace.unproved_count = 0;
     workspace.proof_read_status = |proof_read_deps|::READ_DEP_OK;
@@ -336,7 +334,7 @@ machine check_machine_wave(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires start <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires start <= limit && limit <= (program.machine_count as u64)
 {
     match |dominance|::scratch_create() {
         |dominance|::ScratchOutcome::Failed -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
@@ -365,7 +363,7 @@ machine finish_checks(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires machine_count <= (program.machine_count as u64)
 {
     match reuse_all {
         true -> {},
@@ -396,7 +394,7 @@ machine check_requirement_ceilings(
     limit: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot <= limit && limit <= (program.machine_count as u64)
     terminates by limit - slot
 {
     match slot < limit && |cverdict|::is_ok(verdict) {
@@ -471,7 +469,7 @@ machine loop_machines_with_prior(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot <= limit && limit <= (program.machine_count as u64)
     terminates by limit - slot
 {
     match slot < limit && |cverdict|::is_ok(verdict) {
@@ -482,11 +480,11 @@ machine loop_machines_with_prior(
                 true -> {
                     let block_start: u64 = lowered_machine.block_start as u64;
                     let block_count: u64 = lowered_machine.block_count as u64;
-                    match block_start <= |lowered_program|::MAX_LOWERED_BLOCKS && block_count <= |lowered_program|::MAX_LOWERED_BLOCKS - block_start {
+                    match block_start <= program.blocks.length && block_count <= program.blocks.length - block_start {
                         true -> {
                             |call_progress|::record_machine_stores(@mutable workspace.calls, program, block_start, block_count);
                         },
-                        false -> {}
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, (slot + 1u64) as u32, 0u32, 0u32, 0u32)
                     };
                     verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
                     loop_machines_with_prior(program, facts, slot + 1u64, limit, has_mask, prior_reused_mask, states, workspace, dominance_scratch, verdict)
@@ -954,7 +952,8 @@ machine compute_machine_inst_span(
                 true -> compute_machine_inst_span(program, block_start, block_count, index + 1u64, acc),
                 false -> {
                     let b_start: u64 = block_row.inst_start as u64;
-                    match b_start <= |lowered_program|::MAX_LOWERED_INSTS && b_count <= |lowered_program|::MAX_LOWERED_INSTS - b_start {
+                    match b_start <= (program.inst_count as u64) && b_count <= (program.inst_count as u64) - b_start && b_start <= program.insts.length
+                            && b_count <= program.insts.length - b_start {
                         false -> MachineInstSpan { valid: false, .. },
                         true -> {
                             let b_end: u64 = b_start + b_count;
@@ -995,7 +994,7 @@ machine diagnose_bodies(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    requires program.crash_route_count <= |lowered_program|::MAX_CRASH_ROUTES
+    requires program.crash_route_count <= program.crash_routes.length
 {
     let count: u64 = program.machine_count as u64;
     let first: u64 = program.wave_start as u64;
@@ -1013,7 +1012,7 @@ machine diagnose_bodies(
         }
     );
     let atoms_ready: bool8 = |cverdict|::prepare_machine_unsafe_atoms(verdict, count);
-    let complete: bool8 = match rows.length == count && count <= |lowered_program|::MAX_LOWERED_MACHINES && prepared && calls_ready && atoms_ready {
+    let complete: bool8 = match rows.length == count && count <= program.machines.length && prepared && calls_ready && atoms_ready {
         false -> false,
         true -> {
             workspace.proof_read_recorder = |proof_read_deps|::proof_read_init(program.machine_count, |check_workspace|::proof_read_seen_mut_slice(workspace));
@@ -1022,7 +1021,7 @@ machine diagnose_bodies(
                 |dominance|::ScratchOutcome::Failed -> false,
                 |dominance|::ScratchOutcome::Ok { scratch as created } -> {
                     mutable scratch: |dominance|::Scratch = move created;
-                    let scanned: bool8 = match |cverdict|::is_ok(verdict) && first <= limit && limit <= rows.length && limit <= |lowered_program|::MAX_LOWERED_MACHINES {
+                    let scanned: bool8 = match |cverdict|::is_ok(verdict) && first <= limit && limit <= rows.length && limit <= (program.machine_count as u64) {
                         true -> scan(program, @mutable rows[..limit], first, states, workspace, @mutable scratch, verdict),
                         false -> false
                     };
@@ -1046,7 +1045,7 @@ machine diagnose_bodies(
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        requires slot <= rows.length && rows.length <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires slot <= rows.length && rows.length <= (program.machine_count as u64)
         terminates by rows.length - slot
     {
         let empty: [u8; 0] = [];

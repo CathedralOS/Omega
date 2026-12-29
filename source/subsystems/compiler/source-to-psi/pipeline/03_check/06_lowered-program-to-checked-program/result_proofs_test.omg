@@ -2223,29 +2223,29 @@ machine build_mul_pred_program(
     let next_atom: |lowered_program|::EmbedAtom = embed_param_atom(next_local);
     let step_atom: |lowered_program|::EmbedAtom = embed_param_atom(step_local);
     // requires: next_remaining + requires_const - remaining == 0
-    mutable requirement_equal: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let requirement_equal: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 3u8,
         ..
     };
-    requirement_equal.terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: none_atom, second: next_atom };
-    requirement_equal.terms[1] = |lowered_program|::EmbedMonomial { coeff: requires_const, first: none_atom, second: none_atom };
-    requirement_equal.terms[2] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: none_atom, second: rem_atom };
-    _ = |lowered_program|::append_embed_equation(program, requirement_equal, 1u32);
+    mutable requirement_equal_terms: [|lowered_program|::EmbedMonomial; 3];
+    requirement_equal_terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: none_atom, second: next_atom };
+    requirement_equal_terms[1] = |lowered_program|::EmbedMonomial { coeff: requires_const, first: none_atom, second: none_atom };
+    requirement_equal_terms[2] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: none_atom, second: rem_atom };
+    _ = |lowered_program|::append_embed_equation(program, requirement_equal, @requirement_equal_terms[..], 1u32);
     // ensures: remaining * step - next_remaining * step - step == 0
-    mutable ens_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let ens_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 3u8,
         ..
     };
-    ens_eq.terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: rem_atom, second: step_atom };
-    ens_eq.terms[1] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: next_atom, second: step_atom };
-    ens_eq.terms[2] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: none_atom, second: step_atom };
-    _ = |lowered_program|::append_embed_equation(program, ens_eq, 1u32);
+    mutable ens_eq_terms: [|lowered_program|::EmbedMonomial; 3];
+    ens_eq_terms[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: rem_atom, second: step_atom };
+    ens_eq_terms[1] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: next_atom, second: step_atom };
+    ens_eq_terms[2] = |lowered_program|::EmbedMonomial { coeff: -1i64, first: none_atom, second: step_atom };
+    _ = |lowered_program|::append_embed_equation(program, ens_eq, @ens_eq_terms[..], 1u32);
 }
 
 machine build_mul_twice_chain_program(
@@ -2269,42 +2269,42 @@ machine build_mul_twice_chain_program(
     |test_support|::declare_param(program, first_block, |lowered_types|::TYPE_U64, first_doubled_local);
     |test_support|::return_block(program, first_block, 0u32);
     |test_support|::set_machine(program, 0, 1u32, |lowered_types|::TYPE_UNIT, 0u32, 3u32, 3u32, 0u32, first_block, 1u32);
-    mutable machine_1_requirement: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let machine_1_requirement: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 2u8,
         ..
     };
-    machine_1_requirement.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable machine_1_requirement_terms: [|lowered_program|::EmbedMonomial; 2];
+    machine_1_requirement_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: none_atom,
         second: embed_param_atom(first_doubled_local)
     };
-    machine_1_requirement.terms[1] = |lowered_program|::EmbedMonomial {
+    machine_1_requirement_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: -2i64,
         first: none_atom,
         second: embed_param_atom(first_step_local)
     };
-    _ = |lowered_program|::append_embed_equation(program, machine_1_requirement, 1u32);
-    mutable machine_1_ens: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    _ = |lowered_program|::append_embed_equation(program, machine_1_requirement, @machine_1_requirement_terms[..], 1u32);
+    let machine_1_ens: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 2u8,
         ..
     };
-    machine_1_ens.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable machine_1_ens_terms: [|lowered_program|::EmbedMonomial; 2];
+    machine_1_ens_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: embed_param_atom(first_half_local),
         second: embed_param_atom(first_doubled_local)
     };
-    machine_1_ens.terms[1] = |lowered_program|::EmbedMonomial {
+    machine_1_ens_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: -2i64,
         first: embed_param_atom(first_half_local),
         second: embed_param_atom(first_step_local)
     };
-    _ = |lowered_program|::append_embed_equation(program, machine_1_ens, 1u32);
+    _ = |lowered_program|::append_embed_equation(program, machine_1_ens, @machine_1_ens_terms[..], 1u32);
 
     // Machine 2: sink(count, stride, half, doubled, acc)
     //   requires acc + half * doubled - count * stride == 0
@@ -2323,29 +2323,29 @@ machine build_mul_twice_chain_program(
     |test_support|::declare_param(program, second_block, |lowered_types|::TYPE_U64, eighth_u64_parameter_local);
     |test_support|::return_block(program, second_block, 0u32);
     |test_support|::set_machine(program, 1, 2u32, |lowered_types|::TYPE_UNIT, m2_start, 5u32, 5u32, b2_start, second_block, 1u32);
-    mutable machine_2_requirement: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let machine_2_requirement: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 2u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 3u8,
         ..
     };
-    machine_2_requirement.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable machine_2_requirement_terms: [|lowered_program|::EmbedMonomial; 3];
+    machine_2_requirement_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: none_atom,
         second: embed_param_atom(eighth_u64_parameter_local)
     };
-    machine_2_requirement.terms[1] = |lowered_program|::EmbedMonomial {
+    machine_2_requirement_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: embed_param_atom(second_half_local),
         second: embed_param_atom(second_doubled_local)
     };
-    machine_2_requirement.terms[2] = |lowered_program|::EmbedMonomial {
+    machine_2_requirement_terms[2] = |lowered_program|::EmbedMonomial {
         coeff: -1i64,
         first: embed_param_atom(first_count_local),
         second: embed_param_atom(first_stride_local)
     };
-    _ = |lowered_program|::append_embed_equation(program, machine_2_requirement, 2u32);
+    _ = |lowered_program|::append_embed_equation(program, machine_2_requirement, @machine_2_requirement_terms[..], 2u32);
 
     // Machine 3: caller(count, stride, half, step, doubled, acc)
     //   requires acc + 2 * half * step - count * stride == 0
@@ -2399,52 +2399,105 @@ machine build_mul_twice_chain_program(
     |test_support|::return_block(program, third_block, 0u32);
     |test_support|::set_machine(program, 2, 3u32, |lowered_types|::TYPE_UNIT, m3_start, 6u32, 6u32, b3_start, third_block, 1u32);
     program.machine_count = 3u32;
-    mutable machine_3_inv: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let machine_3_inv: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 3u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
-        term_count: 3u8,
         ..
     };
-    machine_3_inv.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable machine_3_inv_terms: [|lowered_program|::EmbedMonomial; 3];
+    machine_3_inv_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: none_atom,
         second: embed_param_atom(fourteenth_u64_parameter_local)
     };
-    machine_3_inv.terms[1] = |lowered_program|::EmbedMonomial {
+    machine_3_inv_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: 2i64,
         first: embed_param_atom(third_half_local),
         second: embed_param_atom(second_step_local)
     };
-    machine_3_inv.terms[2] = |lowered_program|::EmbedMonomial {
+    machine_3_inv_terms[2] = |lowered_program|::EmbedMonomial {
         coeff: -1i64,
         first: embed_param_atom(second_count_local),
         second: embed_param_atom(second_stride_local)
     };
-    _ = |lowered_program|::append_embed_equation(program, machine_3_inv, 3u32);
+    _ = |lowered_program|::append_embed_equation(program, machine_3_inv, @machine_3_inv_terms[..], 3u32);
     match call_right_lemma {
         true -> {
-            mutable machine_3_dbl: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+            let machine_3_dbl: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
                 machine_id: 3u32,
                 is_ensures: false,
                 relation: |lowered_program|::EMBED_REL_EQ,
-                term_count: 2u8,
                 ..
             };
-            machine_3_dbl.terms[0] = |lowered_program|::EmbedMonomial {
+            mutable machine_3_dbl_terms: [|lowered_program|::EmbedMonomial; 2];
+            machine_3_dbl_terms[0] = |lowered_program|::EmbedMonomial {
                 coeff: 1i64,
                 first: none_atom,
                 second: embed_param_atom(third_doubled_local)
             };
-            machine_3_dbl.terms[1] = |lowered_program|::EmbedMonomial {
+            machine_3_dbl_terms[1] = |lowered_program|::EmbedMonomial {
                 coeff: -2i64,
                 first: none_atom,
                 second: embed_param_atom(second_step_local)
             };
-            _ = |lowered_program|::append_embed_equation(program, machine_3_dbl, 3u32);
+            _ = |lowered_program|::append_embed_equation(program, machine_3_dbl, @machine_3_dbl_terms[..], 3u32);
         },
         false -> {}
     };
+}
+
+public machine test_seventh_monomial_decides_the_postcondition()
+    satisfies EmbedEquationTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |test_support|::create_program();
+    build(@mutable program, -1i64);
+    |test_support|::expect_admitted(@program);
+    build(@mutable program, -2i64);
+    |test_support|::expect_refused(@program, |checked_verdict|::CHECK_REFUSAL_POSTCONDITION);
+    |lowered_program|::lowered_program_release(move program);
+
+    machine build(
+        program: @mutable |lowered_program|::LoweredProgram,
+        promised_constant: i64
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |fixture_types|::seed(@mutable program.types);
+        |lowered_program|::init_lowered_program(program);
+        let number: u32 = |lowered_types|::TYPE_U64;
+        let width: u32 = |test_support|::append_param(program, 1, number);
+        let height: u32 = |test_support|::append_param(program, 2, number);
+        let depth: u32 = |test_support|::append_param(program, 3, number);
+        let entry: u32 = |lowered_program|::append_block(program);
+        |test_support|::declare_param(program, entry, number, width);
+        |test_support|::declare_param(program, entry, number, height);
+        |test_support|::declare_param(program, entry, number, depth);
+        |test_support|::return_block(program, entry, 0);
+        |test_support|::set_single_machine(program, 1, |lowered_types|::TYPE_UNIT, 3, 3, entry, 1);
+        let wide: |lowered_program|::EmbedAtom = embed_param_atom(width);
+        let high: |lowered_program|::EmbedAtom = embed_param_atom(height);
+        let deep: |lowered_program|::EmbedAtom = embed_param_atom(depth);
+        // Six distinct products are shared. Only the final constant distinguishes
+        // the two promises. Ignoring the suffix would admit the negative twin.
+        mutable terms: [|lowered_program|::EmbedMonomial; 7] = [
+            |lowered_program|::EmbedMonomial { coeff: 1, first: wide, second: wide },
+            |lowered_program|::EmbedMonomial { coeff: 1, first: wide, second: high },
+            |lowered_program|::EmbedMonomial { coeff: 1, first: wide, second: deep },
+            |lowered_program|::EmbedMonomial { coeff: 1, first: high, second: high },
+            |lowered_program|::EmbedMonomial { coeff: 1, first: high, second: deep },
+            |lowered_program|::EmbedMonomial { coeff: 1, first: deep, second: deep },
+            |lowered_program|::EmbedMonomial { coeff: -1i64, .. }
+        ];
+        mutable equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation { machine_id: 1, relation: |lowered_program|::EMBED_REL_EQ, .. };
+        |test_support|::require_ok(|lowered_program|::append_embed_equation(program, equation, @terms[..], 1));
+        terms[6].coeff = promised_constant;
+        equation.is_ensures = true;
+        |test_support|::require_ok(|lowered_program|::append_embed_equation(program, equation, @terms[..], 1));
+    }
 }
 
 public machine test_embed_mul_pred_lemma_admits()
@@ -8193,10 +8246,8 @@ machine build_case_ensures_program(
         |lowered_program|::ResultExcludedVariant { owner: 0u64, variant_symbol: 11u32 },
         0u32
     ));
-    mutable disj: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction { owner: 0u64, variant_count: 2u8, .. };
-    disj.variants[0] = 12u32;
-    disj.variants[1] = 13u32;
-    |test_support|::require_ok(|lowered_program|::append_result_case_disjunction(program, disj, 0u32));
+    let variants: [u32; 2] = [12u32, 13u32];
+    |test_support|::require_ok(|lowered_program|::append_result_case_disjunction(program, 0u64, @variants[..], 0u32));
     |test_support|::require_ok(|lowered_program|::append_ensures_field_bound(
         program,
         |lowered_program|::EnsuresFieldBound {
@@ -8229,6 +8280,59 @@ public trait CaseEnsuresAndCfgTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
+}
+
+public machine test_ninth_variant_decides_the_result_contract()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |test_support|::create_program();
+    build(@mutable program, 13);
+    |test_support|::expect_admitted(@program);
+    build(@mutable program, 30);
+    |test_support|::expect_refused(@program, |checked_verdict|::CHECK_REFUSAL_POSTCONDITION);
+    |lowered_program|::lowered_program_release(move program);
+
+    machine build(
+        program: @mutable |lowered_program|::LoweredProgram,
+        last_variant: u32
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        build_case_ensures_program(program, 0);
+        let sum_type: u32 = |test_support|::intern_data_type(program, 10);
+        add_empty_cases(program, sum_type, 23);
+        |lowered_program|::set_record_at(program, 9, |lowered_program|::SourceRecord::Cases { first: 0, count: 11 });
+        // The two live arms return 12 and 13. The second arm can satisfy
+        // this additional disjunction only through its ninth variant.
+        let variants: [u32; 9] = [12, 23, 24, 25, 26, 27, 28, 29, last_variant];
+        |test_support|::require_ok(|lowered_program|::append_result_case_disjunction(program, 0, @variants[..], 1));
+    }
+
+    machine add_empty_cases(
+        program: @mutable |lowered_program|::LoweredProgram,
+        sum_type: u32,
+        symbol: u32
+    )
+        requires symbol >= 23u32 && symbol <= 31u32
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+        terminates by 31u32 - symbol
+    {
+        match symbol == 31u32 {
+            true -> {},
+            false -> {
+                let slot: u64 = (symbol - 1u32) as u64;
+                |test_support|::require_ok(|lowered_types|::set_sym_type_at(@mutable program.types, slot, sum_type));
+                |test_support|::require_ok(|lowered_types|::set_variant_owner(@mutable program.types, slot, 10));
+                |test_support|::require_ok(|lowered_types|::set_variant_arity(@mutable program.types, slot, 0));
+                |test_support|::require_ok(|lowered_program|::append_case(program, |lowered_program|::SourceCase { symbol: symbol, first: 2, count: 0,.. }));
+                add_empty_cases(program, sum_type, symbol + 1u32)
+            }
+        };
+    }
 }
 
 public machine test_case_ensures_excluded_variant_and_guarded_field_bound_twins()

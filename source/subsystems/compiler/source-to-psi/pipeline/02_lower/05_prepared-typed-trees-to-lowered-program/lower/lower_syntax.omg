@@ -73,7 +73,7 @@ const WORKLIST_INLINE_CAP: u64 = 32u64;
 // the whole page with a shallow stack. Budget expansion and completion
 // for each expression, statement visits and the materialized output
 // (including arguments expanded from another page's prepared arrays).
-const OUTPUT_WORK_LIMIT: u64 = 3u64 * |lowered_program|::MAX_ROW_COUNT;
+const OUTPUT_WORK_LIMIT: u64 = 3u64 * 4294967294u64;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -4569,24 +4569,24 @@ machine schedule_aggregate(
         true ->
             match |typed_syntax_side_table|::array_length(@typed.pool, ty) {
                 |typed_syntax_side_table|::FixedArrayLength::Literal { value as size } -> size,
-                |typed_syntax_side_table|::FixedArrayLength::Missing -> |lowered_program|::MAX_ROW_COUNT + 1,
-                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> |lowered_program|::MAX_ROW_COUNT + 1,
-                |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> |lowered_program|::MAX_ROW_COUNT + 1
+                |typed_syntax_side_table|::FixedArrayLength::Missing -> 4294967295u64,
+                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> 4294967295u64,
+                |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> 4294967295u64
             },
         false ->
             match value.record_owner != 0 && (kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE)
                     && |typed_syntax_side_table|::type_data_a(@typed.pool, ty) == value.record_owner {
                 true -> |prepared_syntax_side_table|::get_sym_field_count(prepared, value.record_owner) as u64,
-                false -> |lowered_program|::MAX_ROW_COUNT + 1
+                false -> 4294967295u64
             }
     };
     let first: u64 = value.u64_val -| 1;
     let arguments: u32 = program.arg_count;
     let end: u64 = (arguments as u64) +| count;
     match {
-        value.u64_val == 0 || count > |lowered_program|::MAX_ROW_COUNT || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.aggregate_operand_count || first +| count > prepared.aggregate_operands.length ->
+        value.u64_val == 0 || count > 4294967294u64 || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.aggregate_operand_count || first +| count > prepared.aggregate_operands.length ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        end > |lowered_program|::MAX_ROW_COUNT || !|lowered_program|::ensure_args_len(program, end) ->
+        end > 4294967294u64 || !|lowered_program|::ensure_args_len(program, end) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
         _ -> {
             program.arg_count = end as u32;
@@ -10432,7 +10432,7 @@ machine lower_instance(
                 false -> program.machine_count as u64
             };
             let first_literal: u64 = program.literal_count;
-            match mslot < |lowered_program|::MAX_ROW_COUNT {
+            match mslot < 4294967294u64 {
                 false ->
                     |lowered_program|::record_refusal(
                         program,

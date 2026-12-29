@@ -115,7 +115,7 @@ machine get_value_kb(
         true -> |s6_kb|::kb_unknown(fallback_width),
         false -> {
             let value_slot: u64 = (value_id - 1u32) as u64;
-            match value_slot < |lowered_program|::MAX_LOWERED_INSTS {
+            match |check_workspace|::inst_slot_in_window(workspace, value_slot) {
                 true -> {
                     let stored_width: u32 = |check_workspace|::val_kb_width_at(workspace, value_slot);
                     |s6_kb|::KnownBits {
@@ -210,7 +210,7 @@ machine store_value_kb(
         true -> {},
         false -> {
             let value_slot: u64 = (value_id - 1u32) as u64;
-            match value_slot < |lowered_program|::MAX_LOWERED_INSTS {
+            match |check_workspace|::inst_slot_in_window(workspace, value_slot) {
                 true -> {
                     |check_workspace|::mark_val_dirty(workspace, value_slot);
                     |check_workspace|::set_val_kb(workspace, value_slot, known.mask, known.value, known.width);

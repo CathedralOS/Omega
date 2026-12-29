@@ -148,7 +148,7 @@ machine prior_call(
     terminates by remaining
 {
     let position: u64 = effect as u64;
-    let outcome: u32 = match remaining == 0 || effect == 0 || position > |lowered|::MAX_LOWERED_INSTS || position > program.insts.length {
+    let outcome: u32 = match remaining == 0 || effect == 0 || position >(program.inst_count as u64) || position > program.insts.length {
         true -> 0,
         false -> {
             let row: |lowered|::LoweredInst = |lowered|::insts_at(program, position - 1);

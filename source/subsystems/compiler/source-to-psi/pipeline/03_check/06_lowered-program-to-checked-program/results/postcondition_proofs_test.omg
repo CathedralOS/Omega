@@ -339,14 +339,9 @@ machine build_variant_const_postcondition_program(
     require_ok(|lpir|::append_machine(program, |fixture|::row(1u32, alloc_ty, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, a_b0, 1u32))) != |lpir|::MACHINE_NONE);
     require_ok(|lpir|::append_machine(program, |fixture|::row(2u32, alloc_ty, |fixture|::parameters(1u32, 0u32), |fixture|::block_range(1u32, e_b0, 1u32))) != |lpir|::MACHINE_NONE);
 
-    mutable d0: |lpir|::ResultCaseDisjunction = |lpir|::ResultCaseDisjunction { owner: 0u64, variant_count: 2u8, .. };
-    d0.variants[0] = failed_sym;
-    d0.variants[1] = ready_sym;
-    mutable d1: |lpir|::ResultCaseDisjunction = |lpir|::ResultCaseDisjunction { owner: 1u64, variant_count: 2u8, .. };
-    d1.variants[0] = failed_sym;
-    d1.variants[1] = ready_sym;
-    require_ok(|lpir|::append_result_case_disjunction(program, d0, 1u32));
-    require_ok(|lpir|::append_result_case_disjunction(program, d1, 2u32));
+    let variants: [u32; 2] = [failed_sym, ready_sym];
+    require_ok(|lpir|::append_result_case_disjunction(program, 0u64, @variants[..], 1u32));
+    require_ok(|lpir|::append_result_case_disjunction(program, 1u64, @variants[..], 2u32));
 
     mutable b0_row: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
         owner: 0u64,
@@ -537,14 +532,14 @@ machine build_depth3_retire_chunk_program(
     require_ok(|lpir|::append_field_bound(program, fb_slk));
 
     // EmbedEquations on retire_plain (machine 1) ensures:
-    mutable eq0: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let eq0: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: true,
         relation: |lpir|::EMBED_REL_EQ,
-        term_count: 2u8,
         ..
     };
-    eq0.terms[0] = |lpir|::EmbedMonomial {
+    mutable eq0_terms: [|lpir|::EmbedMonomial; 2];
+    eq0_terms[0] = |lpir|::EmbedMonomial {
         coeff: 1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_RESULT,
@@ -553,7 +548,7 @@ machine build_depth3_retire_chunk_program(
         },
         second: |lpir|::EmbedAtom { .. }
     };
-    eq0.terms[1] = |lpir|::EmbedMonomial {
+    eq0_terms[1] = |lpir|::EmbedMonomial {
         coeff: -1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -564,14 +559,14 @@ machine build_depth3_retire_chunk_program(
         second: |lpir|::EmbedAtom { .. }
     };
 
-    mutable eq1: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let eq1: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: true,
         relation: |lpir|::EMBED_REL_EQ,
-        term_count: 3u8,
         ..
     };
-    eq1.terms[0] = |lpir|::EmbedMonomial {
+    mutable eq1_terms: [|lpir|::EmbedMonomial; 3];
+    eq1_terms[0] = |lpir|::EmbedMonomial {
         coeff: 1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_RESULT,
@@ -580,7 +575,7 @@ machine build_depth3_retire_chunk_program(
         },
         second: |lpir|::EmbedAtom { .. }
     };
-    eq1.terms[1] = |lpir|::EmbedMonomial {
+    eq1_terms[1] = |lpir|::EmbedMonomial {
         coeff: -8i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -590,7 +585,7 @@ machine build_depth3_retire_chunk_program(
         },
         second: |lpir|::EmbedAtom { .. }
     };
-    eq1.terms[2] = |lpir|::EmbedMonomial {
+    eq1_terms[2] = |lpir|::EmbedMonomial {
         coeff: -1i64,
         first: |lpir|::EmbedAtom {
             kind: |lpir|::EMBED_ATOM_PARAM,
@@ -601,19 +596,15 @@ machine build_depth3_retire_chunk_program(
         second: |lpir|::EmbedAtom { .. }
     };
 
-    require_ok(|lpir|::append_embed_equation(program, eq0, 1u32));
-    require_ok(|lpir|::append_embed_equation(program, eq1, 1u32));
+    require_ok(|lpir|::append_embed_equation(program, eq0, @eq0_terms[..], 1u32));
+    require_ok(|lpir|::append_embed_equation(program, eq1, @eq1_terms[..], 1u32));
 
     match mode != 1u8 {
         true -> {
             // SlabChunk (record_sym = 14) depth-3 invariants:
-            mutable eq2: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
-                record_sym: 14u32,
-                relation: |lpir|::EMBED_REL_EQ,
-                term_count: 2u8,
-                ..
-            };
-            eq2.terms[0] = |lpir|::EmbedMonomial {
+            let eq2: |lpir|::EmbedEquation = |lpir|::EmbedEquation { record_sym: 14u32, relation: |lpir|::EMBED_REL_EQ, .. };
+            mutable eq2_terms: [|lpir|::EmbedMonomial; 2];
+            eq2_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -622,7 +613,7 @@ machine build_depth3_retire_chunk_program(
                 },
                 second: |lpir|::EmbedAtom { .. }
             };
-            eq2.terms[1] = |lpir|::EmbedMonomial {
+            eq2_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -632,13 +623,9 @@ machine build_depth3_retire_chunk_program(
                 second: |lpir|::EmbedAtom { .. }
             };
 
-            mutable eq3: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
-                record_sym: 14u32,
-                relation: |lpir|::EMBED_REL_EQ,
-                term_count: 3u8,
-                ..
-            };
-            eq3.terms[0] = |lpir|::EmbedMonomial {
+            let eq3: |lpir|::EmbedEquation = |lpir|::EmbedEquation { record_sym: 14u32, relation: |lpir|::EMBED_REL_EQ, .. };
+            mutable eq3_terms: [|lpir|::EmbedMonomial; 3];
+            eq3_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 8i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -647,7 +634,7 @@ machine build_depth3_retire_chunk_program(
                 },
                 second: |lpir|::EmbedAtom { .. }
             };
-            eq3.terms[1] = |lpir|::EmbedMonomial {
+            eq3_terms[1] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -656,7 +643,7 @@ machine build_depth3_retire_chunk_program(
                 },
                 second: |lpir|::EmbedAtom { .. }
             };
-            eq3.terms[2] = |lpir|::EmbedMonomial {
+            eq3_terms[2] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_SELF,
@@ -666,8 +653,8 @@ machine build_depth3_retire_chunk_program(
                 second: |lpir|::EmbedAtom { .. }
             };
 
-            require_ok(|lpir|::append_embed_equation(program, eq2, 14u32));
-            require_ok(|lpir|::append_embed_equation(program, eq3, 14u32));
+            require_ok(|lpir|::append_embed_equation(program, eq2, @eq2_terms[..], 14u32));
+            require_ok(|lpir|::append_embed_equation(program, eq3, @eq3_terms[..], 14u32));
         },
         false -> {}
     };

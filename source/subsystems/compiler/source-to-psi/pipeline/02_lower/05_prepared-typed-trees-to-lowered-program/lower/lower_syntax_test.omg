@@ -463,7 +463,7 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
     |support|::require_ok(|lowered_program|::blocks_at(@program, 3).terminator_kind == |lowered_program|::TERM_RETURN);
     |support|::require_ok(|lowered_program|::blocks_at(@program, 3).inst_count == 1u32);
     let phi_slot: u64 = |lowered_program|::blocks_at(@program, 3).inst_start as u64;
-    match phi_slot < |lowered_program|::MAX_LOWERED_INSTS {
+    match phi_slot < program.insts.length {
         true -> |support|::require_ok(|lowered_program|::insts_at(@program, phi_slot).op == |lowered_program|::OP_BLOCK_PARAM),
         false -> {
             crash Trap;
@@ -875,7 +875,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
     // Join block emitted OP_SHL with wrapping suffix (1u64) and OP_BIT_NOT.
     let join_start: u64 = |lowered_program|::blocks_at(@program, 3).inst_start as u64;
     |support|::require_ok(|lowered_program|::blocks_at(@program, 3).inst_count == 4u32);
-    match join_start + 3u64 < |lowered_program|::MAX_LOWERED_INSTS {
+    match join_start + 3u64 < program.insts.length {
         true -> {
             |support|::require_ok(|lowered_program|::insts_at(@program, join_start + 2u64).op == |lowered_program|::OP_SHL);
             |support|::require_ok(|lowered_program|::insts_at(@program, join_start + 2u64).imm_u64 == 1u64);
@@ -1827,7 +1827,7 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     |syntax_lowerer|::init_lowered_program(@mutable program);
     |spelling_fixtures|::prepare(@mutable tables.spellings, "");
     let record_id: u64 = record as u64;
-    |support|::require_ok(record_id > 0 && record_id <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(record_id > 0 && record_id <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_record_at(@mutable program, record_id -| 1u64, |lowered_program|::SourceRecord::Fields { first: 0, count: 1 });
     |support|::require_ok(|lowered_program|::append_field(@mutable program, |lowered_program|::SourceField { symbol: field, type_id: grid,.. }));
     |lowered_program|::set_zeroable_record(@mutable program, record_id -| 1u64, true);
@@ -1946,7 +1946,7 @@ public machine test_omitted_case_field_uses_its_declaring_page()
     |support|::set_symbol_type(@mutable typed, child, field_type);
     |support|::require_ok(variant > 0u32);
     |support|::require_ok(nested > 0u32);
-    |support|::require_ok((variant as u64) <= typed.variant_owner.length && (nested as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok((variant as u64) <= typed.variant_owner.length && (nested as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |typed_syntax_side_table|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
     |typed_syntax_side_table|::variant_arity_set(@mutable typed, (variant - 1) as u64, 1);
     mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
@@ -3020,10 +3020,10 @@ public machine test_domain_bounds_follow_symbol_ownership()
     satisfies LowerSyntaxTests::run
     crashes? Trap
 {
-    |support|::require_ok(|lowered_program|::MAX_DOMAIN_BOUNDS >= 4096 && |lowered_program|::MAX_RECORD_SYMBOLS >= 1310720);
     mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
     |lowered_program|::init_lowered_program(@mutable program);
-    let last: u32 = |lowered_program|::MAX_RECORD_SYMBOLS as u32;
+    // The last representable ID must use one sparse row, regardless of its magnitude.
+    let last: u32 = |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT as u32;
     let initial: |lowered_program|::DomainBounds = |lowered_program|::DomainBounds {
         carrier: |typed_syntax_side_table|::TYPE_U64,
         complete: true,
@@ -3159,8 +3159,8 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
     let u16_parameter_local: u32 = |lowered_program|::append_local(@mutable program, second_parameter_symbol, |typed_syntax_side_table|::TYPE_U16, true, false);
     _ = |support|::set_simple_machine_entry(@mutable program, 0, machine_symbol, 0u32, 2u32, |typed_syntax_side_table|::TYPE_BOOL);
     program.machine_count = 1u32;
-    |support|::require_ok(small_symbol > 0u32 && (small_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
-    |support|::require_ok(partial_symbol > 0u32 && (partial_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(small_symbol > 0u32 && (small_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
+    |support|::require_ok(partial_symbol > 0u32 && (partial_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_domain_bounds(
         @mutable program,
         small_symbol,
@@ -3543,10 +3543,10 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         saw_mut_window: @mutable bool8,
         index: u64
     )
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+        match index < (program.inst_count as u64) && index < program.insts.length {
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
                 match {
@@ -4182,10 +4182,10 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         saw_ordering: @mutable bool8,
         index: u64
     )
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+        match index < (program.inst_count as u64) && index < program.insts.length {
             true -> {
                 let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
                 match {
@@ -9449,7 +9449,7 @@ public machine test_boundary_data_retains_an_opaque_shape()
     |support|::init_test_prepared(@mutable prepared);
     |syntax_lowerer|::init_lowered_program(@mutable program);
     let owner: u32 = |support|::declare_data(@mutable resolved, "Context", 0, 0, 1);
-    |support|::require_ok(owner > 0 && (owner as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(owner > 0 && (owner as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     mutable definition: |declarations|::DataDefinition = |declarations|::DataDefinition { supply_mode: |semantics|::SUPPLY_BOUNDARY_OPAQUE, .. };
     definition.generics.type_parameters.count = 1;
     |storage|::lower(@tables, @resolved, @typed, @prepared, definition, owner, @mutable program);
@@ -9459,7 +9459,7 @@ public machine test_boundary_data_retains_an_opaque_shape()
     |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::record_for(@program, owner) in |lowered_program|::SourceRecord::Opaque);
     |support|::require_ok(|lowered_program|::default_fields(@program, owner) in |lowered_program|::SourceRecord::Absent);
     |support|::require_ok(owner > 0u32);
-    |support|::require_ok((owner as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok((owner as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_zeroable_record(@mutable program, (owner - 1) as u64, true);
     |support|::require_ok(!|lowered_program|::can_zero_record(@program, owner));
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
@@ -10889,7 +10889,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     ).right == third_u64_parameter_local && |lowered_program|::ensures_comparisons_at(@program, 0).relation in |lowered_program|::ParameterRelation::Less);
 
     // 2. Fixed-array domain element bound `domain [u16; 4]::ZeroTail requires self[3] == 0` lowers cleanly.
-    |support|::require_ok(domain_symbol > 0u32 && (domain_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(domain_symbol > 0u32 && (domain_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_domain_bounds(
         @mutable program,
         domain_symbol,
@@ -10949,7 +10949,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     };
     |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, premise_declaration, premise_symbol, @mutable program);
     |support|::require_ok(program.predicate_summary_count == 1u64 && |lowered_program|::predicate_summaries_at(@program, 0).kind == |lowered_program|::PRED_KIND_BOOL_PARAM);
-    |support|::require_ok(held_symbol > 0u32 && (held_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(held_symbol > 0u32 && (held_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_domain_bounds(
         @mutable program,
         held_symbol,
@@ -11276,15 +11276,13 @@ public machine test_service_parents_catalog_capacity_twins()
     mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
     mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
 
-    // Positive twin: 40 closed root boundary traits (> MAX_SERVICE_REACH = 32,
-    // <= MAX_SERVICE_CLOSURES = 128) close cleanly in Stage 05 finalization.
+    // Forty distinct root traits exceed the former service row width.
     seed_closed_boundary_traits(@mutable resolved, 40u64, 0u64);
     |lowered_program|::init_lowered_program(@mutable program);
     |syntax_lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
     |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 40u64);
 
-    // Dynamic growth: 129 closed root boundary traits (> legacy MAX_SERVICE_CLOSURES = 128)
-    // grow the dynamic service_closures buffer cleanly.
+    // The directory also grows beyond the former 128 service entries.
     seed_closed_boundary_traits(@mutable resolved, 129u64, 40u64);
     |lowered_program|::init_lowered_program(@mutable program);
     |syntax_lowerer|::finish_lowered_program(@resolved, @typed, @mutable program);
@@ -12564,7 +12562,7 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     tables.statements.handle_count = 1u32;
     let body_declaration: |machine_declarations|::Machine = |machine_declarations|::Machine { statements: |support|::make_span(0u64, 1u64), .. };
     |lowered_program|::init_lowered_program(@mutable program);
-    |support|::require_ok(box_symbol > 0u32 && (box_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(box_symbol > 0u32 && (box_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_record_at(@mutable program, (box_symbol -| 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
     |support|::require_ok(|lowered_program|::append_field(
         @mutable program,
@@ -12579,7 +12577,7 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     |resolved_syntax_side_table|::multiplicity_set(@mutable resolved, (region_symbol -| 1u32) as u64, |semantics|::MULTIPLICITY_UNRESTRICTED);
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, alias_symbol);
     |lowered_program|::init_lowered_program(@mutable program);
-    |support|::require_ok(region_symbol > 0u32 && (region_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && (region_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(region_symbol > 0u32 && (region_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_record_at(@mutable program, (region_symbol - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 0u32 });
     |lowered_program|::set_zeroable_record(@mutable program, (region_symbol - 1u32) as u64, true);
     |spelling_fixtures|::prepare(@mutable tables.spellings, "build_box");
@@ -12589,7 +12587,7 @@ public machine test_core_primitives_erased_linear_omission_and_aliased_construct
     // Negative twin: mismatched non-alias constructor symbol refuses with LOWER_REFUSAL_INVALID_HANDLE.
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0, other_symbol);
     |lowered_program|::init_lowered_program(@mutable program);
-    |support|::require_ok(region_symbol > 0u32 && (region_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && (region_symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS);
+    |support|::require_ok(region_symbol > 0u32 && (region_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
     |lowered_program|::set_record_at(@mutable program, (region_symbol - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 0u32 });
     |lowered_program|::set_zeroable_record(@mutable program, (region_symbol - 1u32) as u64, true);
     |spelling_fixtures|::prepare(@mutable tables.spellings, "build_box");
@@ -13118,10 +13116,10 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
         saw_f32_nan: @mutable bool8,
         saw_f64_nan: @mutable bool8
     )
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS && index < program.insts.length {
+        match index < (program.inst_count as u64) && index < program.insts.length {
             false -> {},
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
@@ -13416,10 +13414,10 @@ machine run_atomic_case(
         expected_arguments: u64,
         index: u64
     ) -> bool8
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < program.insts.length {
             false -> false,
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
@@ -13436,10 +13434,10 @@ machine run_atomic_case(
         program: @|lowered_program|::LoweredProgram,
         index: u64
     ) -> bool8
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < program.insts.length {
             false -> false,
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
@@ -13457,10 +13455,10 @@ machine run_atomic_case(
         expected_value: u64,
         index: u64
     ) -> bool8
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < program.insts.length {
             false -> false,
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
@@ -14047,10 +14045,10 @@ public machine test_service_closure_and_propagation_above_inline_width()
     |syntax_lowerer|::finish_callable_projection(@resolved, @typed, @mutable program);
     |support|::require_ok(|lowered_program|::is_ok(@program) && program.service_closure_count == 40);
     let root: |lowered_program|::ServiceClosure = |lowered_program|::service_closures_at(@program, 0);
-    |support|::require_ok(root.owner == 2 && root.count == 40 && root.overflow_start >= 40 && root.overflow_start < program.service_closures.length);
+    |support|::require_ok(root.owner == 2 && root.count == 40 && |lowered_program|::service_closure_symbols(@program, root).length == 40);
     |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 0) == 40 && |lowered_program|::service_row_count(@program.reach, 1) == 40);
     check_symbols(@program, root, 0);
-    |support|::require_ok(!|lowered_program|::set_service_row_symbol(@mutable program.reach, 1, |lowered_program|::MAX_ROW_COUNT, 42));
+    |support|::require_ok(!|lowered_program|::set_service_row_symbol(@mutable program.reach, 1, 4294967294u64, 42));
     |support|::require_ok(!|lowered_program|::set_service_row_count(@mutable program.reach, 1, 4294967295u64));
     |support|::require_ok(|lowered_program|::service_row_count(@program.reach, 1) == 40);
     |support|::release_resolved_typed_program(move resolved, move typed, move program);
@@ -14090,11 +14088,8 @@ public machine test_service_closure_and_propagation_above_inline_width()
                 let pool: @[u64] = |lowered_program|::service_row_symbols_slice(@program.reach);
                 |support|::require_ok(caller < pool.length && pool[caller] == index + 2);
                 |support|::require_ok(leaf < pool.length && pool[leaf] == index + 2);
-                let page: |lowered_program|::ServiceClosure = match index < 32 {
-                    true -> root,
-                    false -> |lowered_program|::service_closures_at(program, root.overflow_start)
-                };
-                |support|::require_ok(page.symbols[index % 32u64] == index + 2);
+                let symbols: @[u64] = |lowered_program|::service_closure_symbols(program, root);
+                |support|::require_ok(index < symbols.length && symbols[index] == index + 2);
                 check_symbols(program, root, index + 1)
             }
         };
@@ -15437,10 +15432,10 @@ public machine test_const_float_and_deferred_call_lowering_twins()
         expected_bits: u64,
         index: u64
     ) -> bool8
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < program.insts.length {
             false -> false,
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
@@ -15458,10 +15453,10 @@ public machine test_const_float_and_deferred_call_lowering_twins()
         program: @|lowered_program|::LoweredProgram,
         index: u64
     ) -> bool8
-        requires index <= |lowered_program|::MAX_LOWERED_INSTS
-        terminates by |lowered_program|::MAX_LOWERED_INSTS - index
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
     {
-        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lowered_program|::MAX_LOWERED_INSTS {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < program.insts.length {
             false -> false,
             true -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);

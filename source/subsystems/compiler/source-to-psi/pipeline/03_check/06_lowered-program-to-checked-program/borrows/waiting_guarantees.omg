@@ -123,7 +123,7 @@ public machine seed(
     waits: @mutable Waiting,
     needed: bool8
 ) -> bool8
-    requires slot <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot <= count && count <= (program.machine_count as u64)
     terminates by count - slot
 {
     let outcome: bool8 = match slot < count {
@@ -168,7 +168,7 @@ public machine check(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |virtual_memory|::OsPageMemory
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     let blocks: u64 = program.block_count as u64;
     // Each changing pass loses at least one of the two bits on one
@@ -214,7 +214,7 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |virtual_memory|::OsPageMemory
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count <= (program.machine_count as u64)
     {
         match dynamic_scratch_create(blocks) {
             DynamicScratchCreate::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -243,7 +243,7 @@ public machine check_dynamic(
     waits: @mutable Waiting,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
     reaches |virtual_memory|::OsPageMemory
 {
     let blocks: u64 = program.block_count as u64;
@@ -287,10 +287,10 @@ machine check_dynamic_large(
     waits: @mutable Waiting,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
     reaches |virtual_memory|::OsPageMemory
 {
-    match blocks > |lowered_program|::MAX_LOWERED_BLOCKS || count == 0u64 {
+    match blocks > program.blocks.length || blocks >(program.block_count as u64) || count == 0u64 {
         true -> {
             match count == 0u64 {
                 true -> verify(waits, 0, count, verdict),
@@ -325,8 +325,8 @@ machine run_dynamic_wave_core(
     edge_cap: u64,
     waits: @mutable Waiting
 ) -> bool8
-    requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-    blocks <= |lowered_program|::MAX_LOWERED_BLOCKS && edge_cap >= 1u64
+    requires count > 0u64 && count <= (program.machine_count as u64) &&
+    blocks <= (program.block_count as u64) && edge_cap >= 1u64
     reaches |virtual_memory|::OsPageMemory
 {
     let block_cap: u64 = match blocks == 0u64 {
@@ -353,14 +353,10 @@ machine run_dynamic_wave_core(
         waits: @mutable Waiting,
         s_blocks: @mutable |dynamic_buffer|::DynamicBuffer<|operational|::OpEffectBlock>
     ) -> bool8
-        requires count > 0u64
-            && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && block_cap >= 1u64
-            && block_cap <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && block_cap >= 1u64 && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(block_cap * 2u64) {
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(block_cap *| 2u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> false,
             |dynamic_buffer|::CreateOutcome::Ok { buffer as b_succs } -> {
                 mutable s_succs: |dynamic_buffer|::DynamicBuffer<u32> = move b_succs;
@@ -382,11 +378,7 @@ machine run_dynamic_wave_core(
         s_blocks: @mutable |dynamic_buffer|::DynamicBuffer<|operational|::OpEffectBlock>,
         s_succs: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64
-            && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && block_cap >= 1u64
-            && block_cap <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && block_cap >= 1u64 && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<bool8>(block_cap) {
@@ -412,11 +404,7 @@ machine run_dynamic_wave_core(
         s_succs: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         s_reach: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
     ) -> bool8
-        requires count > 0u64
-            && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && block_cap >= 1u64
-            && block_cap <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && block_cap >= 1u64 && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(block_cap) {
@@ -443,11 +431,7 @@ machine run_dynamic_wave_core(
         s_reach: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
         s_inc: @mutable |dynamic_buffer|::DynamicBuffer<u8>
     ) -> bool8
-        requires count > 0u64
-            && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && block_cap >= 1u64
-            && block_cap <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && block_cap >= 1u64 && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<bool8>(block_cap) {
@@ -487,11 +471,7 @@ machine run_dynamic_wave_core(
         s_inc: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         s_queued: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
     ) -> bool8
-        requires count > 0u64
-            && count <= |lowered_program|::MAX_LOWERED_MACHINES
-            && block_cap >= 1u64
-            && block_cap <= |lowered_program|::MAX_LOWERED_BLOCKS
-            && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && block_cap >= 1u64 && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(block_cap) {
@@ -531,7 +511,7 @@ machine run_dynamic_wave_core(
         s_queued: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
         s_wl: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_cap) {
@@ -573,7 +553,7 @@ machine run_dynamic_wave_core(
         s_wl: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         sources: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_cap) {
@@ -617,7 +597,7 @@ machine run_dynamic_wave_core(
         sources: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(count + 1u64) {
@@ -663,7 +643,7 @@ machine run_dynamic_wave_core(
         targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         dep_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES && edge_cap >= 1u64
+        requires count > 0u64 && count <= (program.machine_count as u64) && edge_cap >= 1u64
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_cap) {
@@ -709,7 +689,7 @@ machine run_dynamic_wave_core(
         dep_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         dep_items: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count > 0u64 && count <= (program.machine_count as u64)
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|waves|::ProofDagNode>(count) {
@@ -757,7 +737,7 @@ machine run_dynamic_wave_core(
         dep_items: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         nodes: @mutable |dynamic_buffer|::DynamicBuffer<|waves|::ProofDagNode>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count > 0u64 && count <= (program.machine_count as u64)
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(count + 1u64) {
@@ -807,7 +787,7 @@ machine run_dynamic_wave_core(
         nodes: @mutable |dynamic_buffer|::DynamicBuffer<|waves|::ProofDagNode>,
         comp_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count > 0u64 && count <= (program.machine_count as u64)
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(count + 1u64) {
@@ -859,7 +839,7 @@ machine run_dynamic_wave_core(
         comp_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         wave_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires count > 0u64 && count <= (program.machine_count as u64)
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
@@ -909,7 +889,7 @@ machine count_wave_edges(
     machine_count: u64,
     block_count: u64
 ) -> WaveEdges
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && block_count <= |lowered_program|::MAX_LOWERED_BLOCKS
+    requires machine_count <= (program.machine_count as u64) && block_count <= (program.block_count as u64)
 {
     walk_machines(program, graph, 0u64, machine_count, block_count, 0u64)
 
@@ -921,8 +901,8 @@ machine count_wave_edges(
         blocks: u64,
         edge_count: u64
     ) -> WaveEdges
-        requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS
+        requires slot <= limit && limit <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64)
         terminates by limit - slot
     {
         let outcome: WaveEdges = match slot < limit {
@@ -958,7 +938,7 @@ machine count_wave_edges(
         end: u64,
         edge_count: u64
     ) -> WaveEdges
-        requires index <= end && end <= |lowered_program|::MAX_LOWERED_BLOCKS
+        requires index <= end
         terminates by end - index
     {
         let outcome: WaveEdges = match index < end {
@@ -1010,7 +990,7 @@ machine collect_wave_edges(
     sources: @mutable [u32],
     targets: @mutable [u32]
 ) -> WaveEdges
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && block_count <= |lowered_program|::MAX_LOWERED_BLOCKS
+    requires machine_count <= (program.machine_count as u64) && block_count <= (program.block_count as u64)
 {
     walk_machines(program, graph, 0u64, machine_count, block_count, sources, targets, 0u64)
 
@@ -1024,8 +1004,8 @@ machine collect_wave_edges(
         targets: @mutable [u32],
         edge_count: u64
     ) -> WaveEdges
-        requires slot <= limit && limit <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS
+        requires slot <= limit && limit <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64)
         terminates by limit - slot
     {
         let outcome: WaveEdges = match slot < limit {
@@ -1064,7 +1044,7 @@ machine collect_wave_edges(
         targets: @mutable [u32],
         edge_count: u64
     ) -> WaveEdges
-        requires index <= end && end <= |lowered_program|::MAX_LOWERED_BLOCKS
+        requires index <= end
         terminates by end - index
     {
         let outcome: WaveEdges = match index < end {
@@ -1144,7 +1124,7 @@ machine refresh_component_masks(
     s_blocks: @mutable [|operational|::OpEffectBlock]
 ) -> bool8
     requires cursor <= end && end <= schedule.length &&
-    blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+    blocks <= (program.block_count as u64) &&
     blocks <= s_blocks.length
     terminates by end - cursor
 {
@@ -1152,7 +1132,7 @@ machine refresh_component_masks(
         false -> true,
         true -> {
             let slot: u64 = schedule[cursor] as u64;
-            match slot < (program.machine_count as u64) && slot < |lowered_program|::MAX_LOWERED_MACHINES {
+            match slot < (program.machine_count as u64) && slot < program.machines.length {
                 false -> false,
                 true -> {
                     let block_start: u64 = |lowered_program|::machines_at(program, slot).block_start as u64;
@@ -1161,7 +1141,7 @@ machine refresh_component_masks(
                         false -> false,
                         true -> {
                             let block_end: u64 = block_start + block_length;
-                            match block_start <= block_end && block_end <= |lowered_program|::MAX_LOWERED_BLOCKS && block_end <= s_blocks.length {
+                            match block_start <= block_end && block_end <= (program.block_count as u64) && block_end <= s_blocks.length {
                                 false -> false,
                                 true ->
                                     match refresh_blocks(program, graph, waits, block_start, block_end, s_blocks) {
@@ -1185,7 +1165,7 @@ machine refresh_component_masks(
         limit: u64,
         s_blocks: @mutable [|operational|::OpEffectBlock]
     ) -> bool8
-        requires index <= limit && limit <= |lowered_program|::MAX_LOWERED_BLOCKS && limit <= s_blocks.length
+        requires index <= limit && limit <= (program.block_count as u64) && limit <= s_blocks.length
         terminates by limit - index
     {
         let outcome: bool8 = match index < limit {
@@ -1225,7 +1205,7 @@ machine converge_in_waves(
     wave_offsets: @mutable [u32],
     schedule: @mutable [u32]
 ) -> bool8
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     let status: u8 = converge_in_waves_only(
         program,
@@ -1274,12 +1254,12 @@ machine converge_in_waves_only(
     wave_offsets: @mutable [u32],
     schedule: @mutable [u32]
 ) -> u8
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     let blocks: u64 = program.block_count as u64;
     let outcome: u8 = match {
         count == 0u64 -> WAVE_DONE,
-        blocks > |lowered_program|::MAX_LOWERED_BLOCKS || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
+        blocks > program.blocks.length || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
             WAVE_FAILED,
         count >= dep_offsets.length || count >= comp_offsets.length || count >= wave_offsets.length || count > nodes.length || count > schedule.length ->
             WAVE_NEED_FALLBACK,
@@ -1337,8 +1317,8 @@ machine converge_in_waves_only(
         wave_offsets: @mutable [u32],
         schedule: @mutable [u32]
     ) -> u8
-        requires count > 0u64 && count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        requires count > 0u64 && count <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1423,8 +1403,8 @@ machine converge_in_waves_only(
         plan: |waves|::ProofDagSchedule,
         wave: u64
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        requires count <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1500,8 +1480,8 @@ machine converge_in_waves_only(
         comp: u64,
         comp_end: u64
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        requires count <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1585,8 +1565,8 @@ machine converge_in_waves_only(
         end: u64,
         budget: u64
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        requires count <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1660,8 +1640,8 @@ machine converge_in_waves_only(
         end: u64,
         changed: bool8
     ) -> bool8
-        requires count <= |lowered_program|::MAX_LOWERED_MACHINES &&
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        requires count <= (program.machine_count as u64) &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1673,7 +1653,7 @@ machine converge_in_waves_only(
             false -> changed,
             true -> {
                 let slot: u64 = schedule[cursor] as u64;
-                match slot < count && slot < |lowered_program|::MAX_LOWERED_MACHINES {
+                match slot < count && slot < program.machines.length {
                     false -> changed,
                     true -> {
                         let entry: u64 = |lowered_program|::machines_at(program, slot).entry_block as u64;
@@ -1730,12 +1710,12 @@ machine converge_slices(
     s_worklist: @mutable [u32],
     budget: u64
 ) -> bool8
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
     terminates by budget
 {
     let blocks: u64 = program.block_count as u64;
     let outcome: bool8 = match {
-        budget == 0 || blocks > |lowered_program|::MAX_LOWERED_BLOCKS || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
+        budget == 0 || blocks > program.blocks.length || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
             false,
         !fill(program, graph, waits, 0, blocks, s_blocks, s_successors) -> false,
         !update(program, 0, count, blocks, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, false) -> true,
@@ -1757,9 +1737,9 @@ machine converge_slices(
         s_worklist: @mutable [u32],
         changed: bool8
     ) -> bool8
-        requires slot <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES
+        requires slot <= count && count <= (program.machine_count as u64)
         requires
-        blocks <= |lowered_program|::MAX_LOWERED_BLOCKS &&
+        blocks <= (program.block_count as u64) &&
         blocks <= s_blocks.length &&
         blocks <= s_reachable.length &&
         blocks <= s_incoming.length &&
@@ -1804,7 +1784,7 @@ machine verify(
     count: u64,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires slot <= count && count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot <= count && count <= 4294967295u64
     terminates by count - slot
 {
     match slot < count {
@@ -1961,7 +1941,7 @@ machine run_converge_dynamic(
     waits: @mutable Waiting,
     scratch: @mutable DynamicScratch
 ) -> bool8
-    requires count <= |lowered_program|::MAX_LOWERED_MACHINES
+    requires count <= (program.machine_count as u64)
 {
     converge_slices(
         program,
@@ -1989,7 +1969,7 @@ machine fill(
     s_blocks: @mutable [|operational|::OpEffectBlock],
     s_successors: @mutable [u32]
 ) -> bool8
-    requires index <= count && count <= |lowered_program|::MAX_LOWERED_BLOCKS && count <= s_blocks.length
+    requires index <= count && count <= (program.block_count as u64) && count <= s_blocks.length
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
@@ -2024,8 +2004,8 @@ machine fill(
                                 is_return: kind == |lowered_program|::TERM_RETURN && jump == 0,
                                 body_must_mask: mask,
                                 edge_must_mask: 0,
-                                succ_start: edge as u32,
-                                succ_end: (edge + width) as u32
+                                succ_start: edge,
+                                succ_end: edge + width
                             };
                             fill(program, graph, waits, index + 1, count, s_blocks, s_successors)
                         }
@@ -2043,9 +2023,7 @@ machine loop_target(
     program: @|lowered_program|::LoweredProgram,
     graph: @|calls|::CallGraph,
     index: u64
-) -> u32
-    requires index < |lowered_program|::MAX_LOWERED_BLOCKS
-{
+) -> u32 {
     let caller: u64 = |calls|::tail_caller_at(graph, index) as u64;
     let outcome: u32 = match {
         caller == 0 || caller > graph.component.length -> 0,
@@ -2054,7 +2032,7 @@ machine loop_target(
             let target_slot: u64 = target -| 1;
             let group: u64 = |calls|::component_at(graph, caller - 1);
             match {
-                target_slot >= |lowered_program|::MAX_LOWERED_MACHINES || target == 0 || group == 0 -> 0,
+                target_slot >= (program.machine_count as u64) || target == 0 || group == 0 -> 0,
                 group != |calls|::component_at(graph, target_slot) -> 0,
                 _ -> |lowered_program|::machines_at(program, target_slot).entry_block
             }

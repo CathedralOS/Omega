@@ -25,7 +25,7 @@ machine find_result_lower_slot(
     offset: u64,
     limit: u64
 ) -> u64
-    requires offset <= limit && limit <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    requires offset <= limit && limit <= program.result_lower_bounds.length
     terminates by limit - offset
 {
     let outcome: u64 = match offset == limit {
@@ -46,7 +46,7 @@ machine find_result_lower_slot_for_param(
     offset: u64,
     limit: u64
 ) -> u64
-    requires offset <= limit && limit <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    requires offset <= limit && limit <= program.result_lower_bounds.length
     terminates by limit - offset
 {
     let outcome: u64 = match offset == limit {
@@ -67,20 +67,17 @@ machine ensure_result_lower_slot_for_param(
     owner: u64,
     param_local: u32
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
-        true -> program.result_lower_bound_count,
-        false ->
-            match program.result_lower_bounds.length <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS {
-                true -> program.result_lower_bounds.length,
-                false -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+    let limit: u64 = program.result_lower_bound_count;
+    let outcome: u64 = match limit <= program.result_lower_bounds.length {
+        false -> program.result_lower_bounds.length,
+        true -> {
+            let found: u64 = find_result_lower_slot_for_param(program, owner, param_local, 0u64, limit);
+            match {
+                found < limit -> found,
+                |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) -> limit,
+                _ -> program.result_lower_bounds.length
             }
-    };
-    let found: u64 = find_result_lower_slot_for_param(program, owner, param_local, 0u64, limit);
-    let outcome: u64 = match {
-        found < limit -> found,
-        limit < |lowered_program|::MAX_RESULT_LOWER_BOUNDS && |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) ->
-            limit,
-        _ -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+        }
     };
     outcome
 }
@@ -89,20 +86,17 @@ machine ensure_result_lower_slot(
     program: @mutable |lowered_program|::LoweredProgram,
     owner: u64
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
-        true -> program.result_lower_bound_count,
-        false ->
-            match program.result_lower_bounds.length <= |lowered_program|::MAX_RESULT_LOWER_BOUNDS {
-                true -> program.result_lower_bounds.length,
-                false -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+    let limit: u64 = program.result_lower_bound_count;
+    let outcome: u64 = match limit <= program.result_lower_bounds.length {
+        false -> program.result_lower_bounds.length,
+        true -> {
+            let found: u64 = find_result_lower_slot(program, owner, 0u64, limit);
+            match {
+                found < limit -> found,
+                |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) -> limit,
+                _ -> program.result_lower_bounds.length
             }
-    };
-    let found: u64 = find_result_lower_slot(program, owner, 0u64, limit);
-    let outcome: u64 = match {
-        found < limit -> found,
-        limit < |lowered_program|::MAX_RESULT_LOWER_BOUNDS && |lowered_program|::append_result_lower_bound(program, |lowered_program|::ResultLowerBound { owner: owner,.. }) ->
-            limit,
-        _ -> |lowered_program|::MAX_RESULT_LOWER_BOUNDS
+        }
     };
     outcome
 }
@@ -298,7 +292,7 @@ public machine retain_result_lower_param(
         !is_result_expr(resolved, typed, target, carrier, generation, result_handle) || parameter_local == |lowered_program|::LOCAL_NONE -> false,
         _ -> {
             let slot: u64 = ensure_result_lower_slot_for_param(program, owner, parameter_local);
-            match slot >= |lowered_program|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
+            match slot >= program.result_lower_bounds.length {
                 true -> false,
                 false -> {
                     let existing: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, slot);
@@ -483,7 +477,7 @@ public machine retain_result_zero_or_lower(
             false -> {
                 let minimum_value: u64 = literal_u64_value(tables, typed, prepared, carrier, generation, const_handle);
                 let slot: u64 = ensure_result_lower_slot(program, owner);
-                match slot >= |lowered_program|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
+                match slot >= program.result_lower_bounds.length {
                     true -> false,
                     false -> {
                         let existing: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, slot);

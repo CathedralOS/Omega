@@ -33,6 +33,7 @@ use read/proofs/predicate_summaries.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/declarations.omg;
 use read/bodies/casts.omg;
+use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/storage/record_storage.omg;
 use read/typing/instance_types.omg;
 
@@ -1011,6 +1012,78 @@ public machine test_match_rows_past_legacy_arm_capacity_and_zero_handle_sentinel
     |syntax_trees|::syntax_tree_tables_release(move tables);
 }
 
+public machine test_ninth_result_case_is_retained_or_refused_as_a_whole()
+    satisfies Stage05GrowthTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(17, 0);
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(17, 0);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(17, 0);
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    |support|::require_ok(|typed_syntax_side_table|::ensure_symbol_len(@mutable typed, 12));
+    let target: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine { sym_id: 11, spec_id: 1, .. };
+    |support|::require_ok(|lowered_program|::append_machine(@mutable program, target) == 1);
+    |support|::set_name_node(@mutable tables.expressions, 0, |support|::make_span(0, 1));
+    |resolved_syntax_side_table|::result_owner_set(@mutable resolved, 0, target.sym_id);
+    // Slots 1..9 are individual result memberships. The left side of
+    // the outer OR is a left-associated tree with the first eight leaves.
+    memberships(@mutable tables, @mutable resolved, @mutable typed, 1);
+    tables.expressions.count = 17;
+    |support|::require_ok(|ensures_and_linear|::retain_result_case_disjunction(@tables, @resolved, @typed, @prepared, target, 0, 1, 16, 9, @mutable program));
+    let row: |lowered_program|::ResultCaseDisjunction = |lowered_program|::result_case_disjunctions_at(@program, 0);
+    let variants: @[u32] = |lowered_program|::case_variants(@program, row);
+    |support|::require_ok(variants.length == 9 && variants[0] == 2 && variants[8] == 10);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, 9, 0);
+    |support|::require_ok(!|ensures_and_linear|::retain_result_case_disjunction(@tables, @resolved, @typed, @prepared, target, 0, 1, 16, 9, @mutable program));
+    |support|::require_ok(program.result_case_disjunction_count == 1 && program.result_case_variants.length == 9 && program.ensures_field_bound_count == 0);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+
+    machine memberships(
+        tables: @mutable |syntax_trees|::SyntaxTreeTables,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot >= 1 && slot <= 10
+        reaches |virtual_memory|::OsPageMemory
+        terminates by 10u64 - slot
+    {
+        match slot == 10 {
+            true -> {},
+            false -> {
+                let member: u32 = |expression_values|::store_membership(
+                    @mutable tables.expressions,
+                    |expression_values|::TableMembershipExpression { value: |support|::make_indexed_handle(1), .. }
+                );
+                |expression_values|::expr_nodes_set(@mutable tables.expressions, slot, |expression_values|::ExpressionNode::Membership { slot: member });
+                |resolved_syntax_side_table|::expr_syms_set(resolved, slot, (slot + 1) as u32);
+                |typed_syntax_side_table|::variant_owner_set(typed, slot, 1);
+                match slot > 1 && slot < 9 {
+                    true -> {
+                        let left: u64 = match slot == 2 {
+                            true -> 1,
+                            false -> slot + 7
+                        };
+                        |support|::set_binary_expression(
+                            tables,
+                            typed,
+                            slot + 8,
+                            |expression_values|::BinaryOperator::Or,
+                            |support|::make_indexed_handle(left + 1),
+                            |support|::make_indexed_handle(slot + 1),
+                            |typed_syntax_side_table|::TYPE_BOOL
+                        );
+                    },
+                    false -> {}
+                };
+                memberships(tables, resolved, typed, slot + 1)
+            }
+        };
+    }
+}
+
 public machine test_stage05_embed_strict_comparisons_twins_suite()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap
@@ -1160,11 +1233,17 @@ public machine test_stage05_embed_strict_comparisons_twins(
         false -> false,
         true -> {
             let equation: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 2u64);
-            equation.relation == |lowered_program|::EMBED_REL_LE && equation.term_count == 3u8 && equation.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM
-                && equation.terms[0].second.local == base_local && equation.terms[0].coeff == 1i64 && equation.terms[1].second.kind == |lowered_program|::EMBED_ATOM_BIG_CONST
-                && equation.terms[1].coeff == -1i64 && equation.terms[1].second.type_id <= 1u32 && |lowered_program|::embed_atom_big_const_value(equation.terms[1].second) == 18446744073709551616i128
-                && equation.terms[2].first.kind == |lowered_program|::EMBED_ATOM_NONE && equation.terms[2].second.kind == |lowered_program|::EMBED_ATOM_NONE
-                && equation.terms[2].coeff == 1i64
+            let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@program, equation);
+            match terms.length == 3u64 {
+                false -> false,
+                true -> {
+                    let constant: |lowered_program|::EmbedAtom = terms[1].second;
+                    equation.relation == |lowered_program|::EMBED_REL_LE && terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM && terms[0].second.local == base_local
+                        && terms[0].coeff == 1i64 && constant.kind == |lowered_program|::EMBED_ATOM_BIG_CONST && terms[1].coeff == -1i64 && constant.type_id <= 1u32
+                        && |lowered_program|::embed_atom_big_const_value(constant) == 18446744073709551616i128 && terms[2].first.kind == |lowered_program|::EMBED_ATOM_NONE
+                        && terms[2].second.kind == |lowered_program|::EMBED_ATOM_NONE && terms[2].coeff == 1i64
+                }
+            }
         }
     };
     let third_ok: bool8 = third_retained && program.embed_equation_count == 3u64 && third_equation_ok;
@@ -1193,16 +1272,65 @@ public machine test_stage05_embed_strict_comparisons_twins(
     );
     let fifth_ok: bool8 = !fifth_retained && program.embed_equation_count == 3u64;
 
+    // count + base + count*count + count*base + base*base + address.Bound <= 10
+    // has seven distinct terms after moving the constant to the left.
+    let multiply: |expression_values|::BinaryOperator = |expression_values|::BinaryOperator::Multiply;
+    let add: |expression_values|::BinaryOperator = |expression_values|::BinaryOperator::Add;
+    binary(@mutable tables, @mutable typed, math_int_type, 8, multiply, 1, 1);
+    binary(@mutable tables, @mutable typed, math_int_type, 9, multiply, 1, 3);
+    binary(@mutable tables, @mutable typed, math_int_type, 10, multiply, 3, 3);
+    binary(@mutable tables, @mutable typed, math_int_type, 11, add, 1, 3);
+    binary(@mutable tables, @mutable typed, math_int_type, 12, add, 11, 8);
+    binary(@mutable tables, @mutable typed, math_int_type, 13, add, 12, 9);
+    binary(@mutable tables, @mutable typed, math_int_type, 14, add, 13, 10);
+    binary(@mutable tables, @mutable typed, math_int_type, 15, add, 14, 6);
+    binary(@mutable tables, @mutable typed, math_int_type, 16, add, 14, 7);
+    tables.expressions.count = 17u64;
+    let wide: bool8 = retain_comparison(@tables, @resolved, @typed, @prepared, |expression_values|::BinaryOperator::LessOrEqual, 15, 5, @mutable program);
+    let wide_row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 3);
+    let wide_terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@program, wide_row);
+    let wide_ok: bool8 = wide && program.embed_equation_count == 4 && wide_row.relation == |lowered_program|::EMBED_REL_LE && wide_terms.length == 7
+        && wide_terms[6].coeff == -10i64 && wide_terms[6].first.kind == |lowered_program|::EMBED_ATOM_NONE && wide_terms[6].second.kind == |lowered_program|::EMBED_ATOM_NONE;
+    // Replacing address.Bound with an unknown name cannot publish a prefix.
+    let saved_terms: u64 = program.embed_terms.length;
+    let malformed: bool8 = retain_comparison(@tables, @resolved, @typed, @prepared, |expression_values|::BinaryOperator::LessOrEqual, 16, 5, @mutable program);
+    let malformed_refused: bool8 = !malformed && program.embed_equation_count == 4 && program.embed_terms.length == saved_terms;
+
     let result_code: i32 = match {
         !first_ok -> 11i32,
         !second_ok -> 12i32,
         !third_ok -> 13i32,
         !fourth_ok -> 14i32,
         !fifth_ok -> 15i32,
+        !wide_ok -> 16i32,
+        !malformed_refused -> 17i32,
         _ -> 0i32
     };
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
     result_code
+
+    machine binary(
+        tables: @mutable |syntax_trees|::SyntaxTreeTables,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        math_type: u32,
+        slot: u64,
+        operator: |expression_values|::BinaryOperator,
+        left: u64,
+        right: u64
+    )
+        requires left < 4294967295u64 && right < 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |support|::set_binary_expression(
+            tables,
+            typed,
+            slot,
+            operator,
+            |support|::make_indexed_handle(left + 1),
+            |support|::make_indexed_handle(right + 1),
+            math_type
+        );
+    }
 
     machine set_embed_call(
         tables: @mutable |syntax_trees|::SyntaxTreeTables,
@@ -1274,16 +1402,17 @@ public machine test_stage05_embed_strict_comparisons_twins(
             false -> false,
             true -> {
                 let equation: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, equation_index);
-                let first_is_constant: bool8 = equation.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && equation.terms[0].second.kind == |lowered_program|::EMBED_ATOM_NONE
-                    && equation.terms[0].coeff == expected_constant;
-                let second_is_constant: bool8 = equation.terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && equation.terms[1].second.kind == |lowered_program|::EMBED_ATOM_NONE
-                    && equation.terms[1].coeff == expected_constant;
-                let first_is_parameter: bool8 = equation.terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && equation.terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM
-                    && equation.terms[0].second.local == expected_local && equation.terms[0].second.field == 0u32 && equation.terms[0].coeff == expected_coefficient;
-                let second_is_parameter: bool8 = equation.terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && equation.terms[1].second.kind == |lowered_program|::EMBED_ATOM_PARAM
-                    && equation.terms[1].second.local == expected_local && equation.terms[1].second.field == 0u32 && equation.terms[1].coeff == expected_coefficient;
-                equation.relation == |lowered_program|::EMBED_REL_LE && equation.term_count == 2u8 && ((first_is_constant && second_is_parameter)
-                    || (first_is_parameter && second_is_constant))
+                let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, equation);
+                let first_is_constant: bool8 = terms.length == 2u64 && terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && terms[0].second.kind == |lowered_program|::EMBED_ATOM_NONE
+                    && terms[0].coeff == expected_constant;
+                let second_is_constant: bool8 = terms.length == 2u64 && terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && terms[1].second.kind == |lowered_program|::EMBED_ATOM_NONE
+                    && terms[1].coeff == expected_constant;
+                let first_is_parameter: bool8 = terms.length == 2u64 && terms[0].first.kind == |lowered_program|::EMBED_ATOM_NONE && terms[0].second.kind == |lowered_program|::EMBED_ATOM_PARAM
+                    && terms[0].second.local == expected_local && terms[0].second.field == 0u32 && terms[0].coeff == expected_coefficient;
+                let second_is_parameter: bool8 = terms.length == 2u64 && terms[1].first.kind == |lowered_program|::EMBED_ATOM_NONE && terms[1].second.kind == |lowered_program|::EMBED_ATOM_PARAM
+                    && terms[1].second.local == expected_local && terms[1].second.field == 0u32 && terms[1].coeff == expected_coefficient;
+                equation.relation == |lowered_program|::EMBED_REL_LE && terms.length == 2u64 && ((first_is_constant && second_is_parameter) || (first_is_parameter
+                    && second_is_constant))
             }
         };
         outcome
@@ -1570,8 +1699,9 @@ public machine test_binary_distinct_predicate_summary_and_embed_neq_twins()
     |support|::require_ok(|lowered_program|::is_ok(@program) && !|lowered_program|::residual_requires_at(@program, 0u64));
     |support|::require_ok(program.embed_equation_count == 1u64);
     let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@program, 0u64);
-    |support|::require_ok(eq_row.machine_id == 1u32 && !eq_row.is_ensures && eq_row.relation == |lowered_program|::EMBED_REL_NEQ && eq_row.term_count == 2u8
-        && eq_row.terms[0].second.local == x_local && eq_row.terms[1].second.local == y_local);
+    let neq_terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@program, eq_row);
+    |support|::require_ok(eq_row.machine_id == 1u32 && !eq_row.is_ensures && eq_row.relation == |lowered_program|::EMBED_REL_NEQ && eq_row.term_count == 2u64
+        && neq_terms.length == 2u64 && neq_terms[0].second.local == x_local && neq_terms[1].second.local == y_local);
 
     // Negative twin 2: `requires distinct(o_x, o_y) == false` does NOT emit EMBED_REL_NEQ and marks residual_requires == true.
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 1u64, 1u64, 0u64, false, @mutable program);

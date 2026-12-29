@@ -304,7 +304,7 @@ machine atomic_update_preserves_domain(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let domain: u64 = match slot < |lowered_program|::MAX_LOWERED_INSTS {
+    let domain: u64 = match slot < (program.inst_count as u64) {
         true -> |lowered_program|::atomic_domain_at(program, slot) as u64,
         false -> 0
     };
@@ -314,9 +314,9 @@ machine atomic_update_preserves_domain(
         false -> 1u64
     };
     let outcome: bool8 = match {
-        slot >= |lowered_program|::MAX_LOWERED_INSTS -> false,
+        slot >= (program.inst_count as u64) -> false,
         domain == 0 || inst.arg_a == |lowered_program|::ATOMIC_OP_LOAD -> true,
-        domain > |lowered_program|::MAX_RECORD_SYMBOLS || index >= program.args.length || index >= (program.arg_count as u64) -> false,
+        domain > |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || index >= program.args.length || index >= (program.arg_count as u64) -> false,
         _ -> {
             let bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, domain);
             let operand: u32 = |lowered_program|::args_at(program, index);
@@ -1952,7 +1952,7 @@ machine sub_or_field_guard_proves_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -4248,9 +4248,9 @@ machine direct_nonzero_guard(
             true -> false,
             false -> {
                 let col_local: u32 = |branch_bounds|::stable_local(program, |lowered_program|::insts_at(program, did - 1u64).arg_a);
-                let second_guard_limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+                let second_guard_limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
                     true -> program.result_bool_guard_count,
-                    false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+                    false -> program.result_bool_guards.length
                 };
                 match col_local == 0u32 {
                     true -> false,
@@ -4307,7 +4307,7 @@ machine direct_nonzero_guard(
             slot: u64,
             clim: u64
         ) -> bool8
-            requires glimit <= program.guards.length && slot <= clim && clim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+            requires glimit <= program.guards.length && slot <= clim && clim <= program.result_bool_guards.length
             terminates by clim - slot
         {
             let outcome: bool8 = match slot >= clim || machine_idx == 0u32 {
@@ -4456,7 +4456,7 @@ machine branch_proves_field_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -5186,7 +5186,7 @@ machine call_normal_binary_range(
     is_signed: bool8,
     carrier: |cverdict|::Interval
 ) -> |cverdict|::Interval
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
 {
     let operation_code: u8 = equation.op;
     let suffix: u64 = equation.imm_u64;
@@ -5339,7 +5339,7 @@ machine check_instruction(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> u32
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     mutable completed_callee: u32 = |lowered_program|::MACHINE_NONE;
     let instruction_id: u32 = (inst_slot + 1u64) as u32;
@@ -5603,7 +5603,7 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_PARAM -> {
             let local_end: u64 = (local_start as u64) + (local_count as u64);
             match instruction.arg_a == |lowered_program|::LOCAL_NONE || (instruction.arg_a - 1u32) < local_start || ((instruction.arg_a - 1u32) as u64) >= local_end
-                    || ((instruction.arg_a - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_LOCALS {
+                    || ((instruction.arg_a - 1u32) as u64) >= (program.local_count as u64) {
                 true ->
                     |cverdict|::record_refusal(
                         verdict,
@@ -5687,7 +5687,7 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_LOAD_LOCAL -> {
             let local_end: u64 = (local_start as u64) + (local_count as u64);
             match instruction.arg_a == |lowered_program|::LOCAL_NONE || (instruction.arg_a - 1u32) < local_start || ((instruction.arg_a - 1u32) as u64) >= local_end
-                    || ((instruction.arg_a - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_LOCALS {
+                    || ((instruction.arg_a - 1u32) as u64) >= (program.local_count as u64) {
                 true ->
                     |cverdict|::record_refusal(
                         verdict,
@@ -5775,7 +5775,7 @@ machine check_instruction(
                 true -> {
                     let local_end: u64 = (local_start as u64) + (local_count as u64);
                     match instruction.arg_a == |lowered_program|::LOCAL_NONE || (instruction.arg_a - 1u32) < local_start || ((instruction.arg_a - 1u32) as u64) >= local_end
-                            || ((instruction.arg_a - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_LOCALS {
+                            || ((instruction.arg_a - 1u32) as u64) >= (program.local_count as u64) {
                         true ->
                             |cverdict|::record_refusal(
                                 verdict,
@@ -5841,7 +5841,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                     let loaded: u64 = (instruction.arg_b as u64) -| 1;
-                                    match |cverdict|::is_ok(verdict) && loaded < |lowered_program|::MAX_LOWERED_INSTS && loaded < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                    match |cverdict|::is_ok(verdict) && loaded < (program.inst_count as u64) && loaded < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         true -> {
                                             let source: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, loaded);
                                             match source.op == |lowered_program|::OP_MACHINE_VALUE {
@@ -5885,12 +5885,12 @@ machine check_instruction(
                                             @facts.pool,
                                             local.type_id as u32
                                         ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, local.type_id as u32)
-                                            && instruction.arg_b > 0 && ((instruction.arg_b - 1) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                                            && instruction.arg_b > 0 && ((instruction.arg_b - 1) as u64) < (program.inst_count as u64) {
                                         true -> {
                                             let source_slot: u64 = (instruction.arg_b - 1) as u64;
                                             let source_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source_slot);
                                             let effective_source_slot: u64 = match source_inst.op == |lowered_program|::OP_CAST && source_inst.arg_a > 0u32
-                                                    && ((source_inst.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                                                    && ((source_inst.arg_a - 1u32) as u64) < (program.inst_count as u64) {
                                                 true -> (source_inst.arg_a - 1u32) as u64,
                                                 false -> source_slot
                                             };
@@ -7291,7 +7291,7 @@ machine check_instruction(
                                     };
                                 },
                                 false ->
-                                    match (operation_code == |lowered_program|::OP_DEREF && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS) {
+                                    match (operation_code == |lowered_program|::OP_DEREF && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < (program.inst_count as u64)) {
                                         true -> {
                                             let source_slot: u64 = (instruction.arg_a - 1u32) as u64;
                                             |check_workspace|::copy_collection_length(workspace, inst_slot, source_slot);
@@ -7379,7 +7379,7 @@ machine check_instruction(
                                 verdict
                             )
                     };
-                    match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                    match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < (program.inst_count as u64) {
                         true -> {
                             let source_slot: u64 = (instruction.arg_a - 1u32) as u64;
                             |check_workspace|::set_val_origin_local(workspace, inst_slot, |check_workspace|::val_origin_local_at(workspace, source_slot));
@@ -7584,7 +7584,7 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_FIELD_READ -> {
             |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < (program.inst_count as u64) {
                 true -> {
                     let recv_slot_pm: u64 = (instruction.arg_a - 1u32) as u64;
                     let recv_root_pm: u32 = |check_workspace|::val_origin_local_at(workspace, recv_slot_pm);
@@ -7606,7 +7606,7 @@ machine check_instruction(
                 },
                 false -> {}
             };
-            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < (program.inst_count as u64) {
                 true -> {
                     let branch_case: u32 = |branch_bounds|::payload_case(
                         program,
@@ -7663,7 +7663,8 @@ machine check_instruction(
                         },
                         false -> {}
                     };
-                    match case_proved && receiver_clean && constructor_value != |lowered_program|::VALUE_NONE && ((constructor_value - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS {
+                    match case_proved && receiver_clean && constructor_value != |lowered_program|::VALUE_NONE && constructor_value <= program.inst_count
+                            && |check_workspace|::inst_slot_in_window(workspace, (constructor_value as u64) -| 1u64) {
                         true -> {
                             let ctor_slot: u64 = (constructor_value - 1u32) as u64;
                             let ctor_length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, ctor_slot);
@@ -7829,7 +7830,7 @@ machine check_instruction(
             |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
             |ssa|::check_ssa_use(instruction.arg_b, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let fw_recv_slot: u64 = (instruction.arg_a as u64) -| 1u64;
-            let fw_root: u32 = match instruction.arg_a > 0u32 && fw_recv_slot < |lowered_program|::MAX_LOWERED_INSTS {
+            let fw_root: u32 = match instruction.arg_a > 0u32 && fw_recv_slot < (program.inst_count as u64) {
                 true -> |check_workspace|::val_origin_local_at(workspace, fw_recv_slot),
                 false -> 0u32
             };
@@ -7838,11 +7839,11 @@ machine check_instruction(
                 true -> 1u64 << instruction.imm_u64,
                 false -> 0u64
             };
-            let fw_prev_mask: u64 = match fw_root != 0u32 && fw_root_slot < |lowered_program|::MAX_LOWERED_LOCALS {
+            let fw_prev_mask: u64 = match fw_root != 0u32 && fw_root_slot < (program.local_count as u64) {
                 true -> |check_workspace|::state_restorable_field_at(states, fw_root_slot),
                 false -> 0u64
             };
-            let fw_restoring_partial: bool8 = fw_root != 0u32 && fw_root_slot < |lowered_program|::MAX_LOWERED_LOCALS && fw_root_slot < program.locals.length
+            let fw_restoring_partial: bool8 = fw_root != 0u32 && fw_root_slot < (program.local_count as u64) && fw_root_slot < program.locals.length
                 && |lowered_program|::locals_at(program, fw_root_slot).is_mutable && !|check_workspace|::val_origin_has_field_at(workspace, fw_recv_slot)
                 && fw_field_bit != 0u64 && (fw_prev_mask & fw_field_bit) != 0u64;
             |borrow_checks|::check_projected_write(program, instruction, machine_idx, block_idx, instruction_id, fw_restoring_partial, workspace, verdict);
@@ -7861,7 +7862,7 @@ machine check_instruction(
             match fw_restoring_partial && |cverdict|::is_ok(verdict) {
                 true -> {
                     let fw_rhs_slot: u64 = (instruction.arg_b as u64) -| 1u64;
-                    match instruction.arg_b > 0u32 && fw_rhs_slot < |lowered_program|::MAX_LOWERED_INSTS && fw_rhs_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                    match instruction.arg_b > 0u32 && fw_rhs_slot < (program.inst_count as u64) && fw_rhs_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                         true ->
                             |value_transfer|::transfer_value(
                                 program,
@@ -7948,7 +7949,7 @@ machine check_instruction(
                     );
                     match write && |cverdict|::is_ok(verdict) {
                         true -> {
-                            match instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < |lowered_program|::MAX_LOWERED_INSTS && !|check_workspace|::collection_length_known_at(
+                            match instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < (program.inst_count as u64) && !|check_workspace|::collection_length_known_at(
                                     workspace,
                                     (instruction.arg_a - 1u32) as u64
                                 ) {
@@ -7975,7 +7976,7 @@ machine check_instruction(
                             match operation_code == |lowered_program|::OP_INDEX_WRITE && |cverdict|::is_ok(verdict) && instruction.imm_u64 <= 4294967295u64 {
                                 true -> {
                                     let iw_recv_slot: u64 = (instruction.arg_a as u64) -| 1u64;
-                                    let iw_root: u32 = match instruction.arg_a > 0u32 && iw_recv_slot < |lowered_program|::MAX_LOWERED_INSTS {
+                                    let iw_root: u32 = match instruction.arg_a > 0u32 && iw_recv_slot < (program.inst_count as u64) {
                                         true -> |check_workspace|::val_origin_local_at(workspace, iw_recv_slot),
                                         false -> 0u32
                                     };
@@ -8003,7 +8004,7 @@ machine check_instruction(
             // constrain a value assembled from several bytes.
             let base: u64 = instruction.arg_a as u64;
             match operation_code == |lowered_program|::OP_INDEX_READ && |cverdict|::is_ok(verdict) && base > 0 && base <= program.insts.length
-                    && base <= |lowered_program|::MAX_LOWERED_INSTS {
+                    && base <= (program.inst_count as u64) {
                 false -> {},
                 true -> {
                     let type_id: u32 = |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::insts_at(program, base - 1).type_id as u32);
@@ -8305,7 +8306,7 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_BOUNDARY_CALL -> {
             let signature: u32 = |lowered_types|::applied_boundary_signature(facts, instruction.arg_a);
             match {
-                instruction.imm_u64 > |lowered_program|::MAX_LOWERED_ARGS || !|instruction_shapes|::valid_boundary_call(program, facts, instruction, signature) || !|instruction_shapes|::valid_selection(program, facts, instruction) ->
+                instruction.imm_u64 >(program.arg_count as u64) || !|instruction_shapes|::valid_boundary_call(program, facts, instruction, signature) || !|instruction_shapes|::valid_selection(program, facts, instruction) ->
                     |cverdict|::record_refusal(
                         verdict,
                         |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
@@ -8566,7 +8567,7 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_ATOMIC_OP -> {
             // An atomic operation alone establishes no lock identity.
             |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
-            match |instruction_shapes|::valid_atomic_op_shape(instruction) && instruction.imm_u64 <= |lowered_program|::MAX_LOWERED_ARGS && |instruction_shapes|::valid_atomic_op_ordering(
+            match |instruction_shapes|::valid_atomic_op_shape(instruction) && instruction.imm_u64 <= (program.arg_count as u64) && |instruction_shapes|::valid_atomic_op_ordering(
                     program,
                     instruction,
                     inst_slot
@@ -8664,7 +8665,7 @@ machine check_instruction(
                 false -> {}
             };
             |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length && instruction.imm_u64 <= |lowered_program|::MAX_LOWERED_ARGS {
+            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length && instruction.imm_u64 <= (program.arg_count as u64) {
                 false -> {
                     match |cverdict|::is_ok(verdict) {
                         true ->
@@ -8825,7 +8826,7 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_CALL -> {
             let callee_id: u32 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a);
-            match callee_id == |lowered_program|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= |lowered_program|::MAX_LOWERED_MACHINES {
+            match callee_id == |lowered_program|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= (program.machine_count as u64) {
                 true ->
                     |cverdict|::record_refusal(
                         verdict,
@@ -9332,7 +9333,7 @@ machine check_borrow_at(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
     match inst.arg_b != 0u32 {
@@ -9425,7 +9426,7 @@ machine check_upgrade_mutability(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
     match |cverdict|::is_ok(verdict) {
@@ -9479,7 +9480,7 @@ machine check_upgrade_mutability(
                             ),
                         _ -> {
                             |borrow_checks|::register_and_check_upgrade_borrow(program, inst.arg_a, machine_idx, block_idx, inst_id, workspace, verdict);
-                            match |cverdict|::is_ok(verdict) && source_slot < |lowered_program|::MAX_LOWERED_INSTS {
+                            match |cverdict|::is_ok(verdict) && source_slot < (program.inst_count as u64) {
                                 true -> {
                                     |check_workspace|::set_val_origin_local(workspace, inst_slot, src_root);
                                     |check_workspace|::set_val_origin_has_field(
@@ -9887,7 +9888,7 @@ machine propagate_same_carrier_cast_metadata(
     inst_slot: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
 {
     let source: u64 = inst.arg_a as u64;
     match inst.selection == 0u32 && source > 0u64 && source <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, source - 1u64)
@@ -9919,7 +9920,7 @@ machine propagate_boundary_result_length(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && app_slot < facts.boundary_applications.length
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && app_slot < facts.boundary_applications.length
 {
     let member: u32 = |lowered_types|::boundary_application_at(facts, app_slot).symbol;
     let promise: |lowered_program|::BoundaryResultRange = |lowered_program|::lookup_boundary_result_range(program, member);
@@ -10699,7 +10700,7 @@ machine window_field_sum_ok(
         true -> win_e,
         false -> |collection_bounds|::window_call_bound_sum(program, facts, @workspace.history, arg_b, arg_a)
     };
-    win_id != 0u32 && (win_id as u64) <= |lowered_program|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, (win_id as u64) - 1u64).known
+    win_id != 0u32 && (win_id as u64) <= (program.inst_count as u64) && |check_workspace|::collection_length_at(workspace, (win_id as u64) - 1u64).known
 }
 
 data PhiAddWork [copy] {
@@ -13562,7 +13563,7 @@ machine signed_transitivity_cast_fits(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires inst_slot < |lowered_program|::MAX_LOWERED_INSTS && block_local_slot < 4294967294u64
+    requires inst_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT && block_local_slot < 4294967294u64
 {
     let local_block_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
     let source: u32 = inst.arg_a;
@@ -15434,10 +15435,7 @@ machine disjunctive_u64_add_fits(
             true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
             false -> program.guard_count
         };
-        let budget: u64 = match indexed {
-            true -> |lowered_program|::MAX_ENTRY_GUARDS,
-            false -> program.guard_count
-        };
+        let budget: u64 = program.guard_count;
         (machine_idx != 0u32 && program.guard_count > 0u64 && check_alt_guards(
             program,
             verdict,

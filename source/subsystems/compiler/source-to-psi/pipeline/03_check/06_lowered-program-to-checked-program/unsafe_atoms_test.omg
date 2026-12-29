@@ -154,7 +154,7 @@ machine add_const_machine(
     symbol: u32,
     value: u64
 )
-    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot < 4294967294u64
     reaches |virtual_memory|::OsPageMemory
 {
     let block_start: u32 = program.block_count;
@@ -183,7 +183,7 @@ machine add_calling_machine(
     symbol: u32,
     callee_machine: u32
 )
-    requires slot < |lowered_program|::MAX_LOWERED_MACHINES
+    requires slot < 4294967294u64
     reaches |virtual_memory|::OsPageMemory
 {
     let block_start: u32 = program.block_count;
@@ -214,9 +214,7 @@ public machine test_stage06_per_machine_unsafe_atom_export()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    require_ok(|cverdict|::CHECKED_VALUE_HANDLE_LIMIT >= |lowered_program|::MAX_LOWERED_INSTS);
     require_ok(|cverdict|::CHECKED_VALUE_HANDLE_LIMIT >= 6291456u64);
-    require_ok(|lowered_program|::MAX_LOWERED_BLOCKS >= 2097152u64);
 
     mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);

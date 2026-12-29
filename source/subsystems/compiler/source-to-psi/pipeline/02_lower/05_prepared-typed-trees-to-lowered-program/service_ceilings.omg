@@ -544,13 +544,11 @@ machine seed_native_borrow_reach(
             true -> false,
             false -> {
                 let count: u64 = |lowered_program|::service_row_count(rows, slot);
-                let base: u64 = match count > 0u64 {
-                    true -> |lowered_program|::service_row_base(rows, slot),
-                    false -> 0u64
-                };
+                let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, slot);
                 match {
-                    count > 0u64 && contains_symbol(|lowered_program|::service_row_symbols_slice(rows), base, count, symbol) -> true,
-                    count >= |lowered_program|::MAX_ROW_COUNT -> false,
+                    rows.overflowed || symbols.length != count -> false,
+                    contains_symbol(symbols, 0u64, symbol) -> true,
+                    count == 18446744073709551615u64 -> false,
                     _ ->
                         |lowered_program|::set_service_row_symbol(rows, slot, count, symbol) && |lowered_program|::set_service_row_count(
                             rows,
@@ -564,18 +562,17 @@ machine seed_native_borrow_reach(
     }
 
     machine contains_symbol(
-        pool: @[u64],
-        base: u64,
-        remaining: u64,
+        symbols: @[u64],
+        index: u64,
         symbol: u64
     ) -> bool8
-        terminates by remaining
+        requires index <= symbols.length
+        terminates by symbols.length - index
     {
         transition {
-            remaining == 0u64 -> false,
-            base >= pool.length -> false,
-            pool[base] == symbol -> true,
-            _ -> contains_symbol(pool, base + 1u64, remaining - 1u64, symbol)
+            index == symbols.length -> false,
+            symbols[index] == symbol -> true,
+            _ -> contains_symbol(symbols, index + 1u64, symbol)
         }
     }
 
@@ -661,18 +658,15 @@ machine finish_dynamic(
 {
     // A machine can inherit the union of every distinct service in
     // the graph, even when each authored row contains only one service.
-    let width: u64 = match program.service_closure_count > |lowered_program|::MAX_SERVICE_REACH {
-        true -> program.service_closure_count,
-        false -> |lowered_program|::MAX_SERVICE_REACH
+    let width: u64 = match program.service_closure_count == 0 {
+        true -> 1u64,
+        false -> program.service_closure_count
     };
     match |dynamic_buffer|::allocate_zeroed::<u64>(width) {
         |dynamic_buffer|::CreateOutcome::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
             mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move created;
-            match scratch.length >= |lowered_program|::MAX_SERVICE_REACH && scratch.length <= |lowered_program|::MAX_ROW_COUNT {
-                true -> finish_allocated(typed, program, n, req_n, direct_n, boundary_n, derive, |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch)),
-                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
-            };
+            finish_allocated(typed, program, n, req_n, direct_n, boundary_n, derive, |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch));
             |dynamic_buffer|::release::<u64>(move scratch);
         }
     };
@@ -690,9 +684,10 @@ machine finish_allocated(
 )
     reaches |virtual_memory|::OsPageMemory
     requires n <= 4294967294u64 && req_n <= 4294967294u64 && direct_n <= 4294967294u64 && boundary_n <= 4294967294u64
-    requires scratch.length >= |lowered_program|::MAX_SERVICE_REACH && scratch.length <= |lowered_program|::MAX_ROW_COUNT
 {
-    let dense_cells: u64 = n * scratch.length;
+    // A saturated length cannot be allocated for u64 cells. Allocation
+    // failure is reported before any reach row is changed.
+    let dense_cells: u64 = n *| scratch.length;
     match dynamic_calls_part_a_create(n, req_n, direct_n, boundary_n) {
         DynamicCallsPartACreate::Failed -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         DynamicCallsPartACreate::Ok { part as created_a } -> {
@@ -1004,12 +999,7 @@ machine finish_with_buffers(
     scratch: @mutable [u64]
 )
     reaches |virtual_memory|::OsPageMemory
-    requires n <= 4294967294u64
-        && targets.length <= 4294967294u64
-        && n <= slots.length
-        && n <= dense_counts.length
-        && |lowered_program|::MAX_SERVICE_REACH <= scratch.length
-        && targets.length <= links.length
+    requires n <= 4294967294u64 && targets.length <= 4294967294u64 && n <= slots.length && n <= dense_counts.length && targets.length <= links.length
 {
     mutable metadata: CallsMeta = CallsMeta {
         boundary_used: 0u64,
@@ -1116,14 +1106,13 @@ machine propagate(
         && count <= requirements.length
         && n <= slots.length
         && n <= dense_counts.length
-        && |lowered_program|::MAX_SERVICE_REACH <= scratch.length
         && targets.length <= links.length
 {
     let outcome: bool8 = match count == 0 && !has_services(rows, n) {
         true -> true,
         false -> {
             let width: u64 = scratch.length;
-            match width <= |lowered_program|::MAX_ROW_COUNT && n * width <= dense_rows.length && unpack_rows(rows, dense_rows, dense_counts, 0u64, n, width) {
+            match width > 0u64 && n *| width <= dense_rows.length && unpack_rows(rows, dense_rows, dense_counts, 0u64, n, width) {
                 false -> false,
                 true -> {
                     apply_authorship(machines, rows, n, count != 0);
@@ -1159,7 +1148,7 @@ machine propagate(
         n: u64,
         width: u64
     ) -> bool8
-        requires width <= |lowered_program|::MAX_ROW_COUNT && index <= n && n <= 4294967294u64 && n <= dense_counts.length
+        requires index <= n && n <= dense_counts.length
         terminates by n - index
     {
         let outcome: bool8 = match index == n {
@@ -1170,9 +1159,10 @@ machine propagate(
                 let check_passed: bool8 = match row_count == 0u64 {
                     true -> true,
                     false -> {
-                        let base: u64 = index * width;
-                        match base < dense_rows.length && width <= dense_rows.length - base {
-                            true -> |lowered_program|::copy_service_row(rows, index, @mutable dense_rows[base..base + width]),
+                        let base: u64 = index *| width;
+                        let end: u64 = base +| row_count;
+                        match row_count <= width && base <= end && end <= dense_rows.length && end - base == row_count {
+                            true -> |lowered_program|::copy_service_row(rows, index, @mutable dense_rows[base..end]),
                             false -> false
                         }
                     }
@@ -1195,51 +1185,21 @@ machine propagate(
         width: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        requires width <= |lowered_program|::MAX_ROW_COUNT && index <= n && n <= 4294967294u64 && n <= dense_counts.length
+        requires index <= n && n <= dense_counts.length
         terminates by n - index
     {
         let outcome: bool8 = match index == n {
             true -> true,
             false -> {
                 let row_count: u64 = dense_counts[index];
-                let check_passed: bool8 = match row_count == 0u64 {
-                    true -> |lowered_program|::set_service_row_count(rows, index, 0u64),
-                    false -> {
-                        let source_base: u64 = index * width;
-                        |lowered_program|::set_service_row_count(rows, index, row_count) && copy_one(rows, dense_rows, index, source_base, 0u64, row_count)
-                    }
+                let base: u64 = index *| width;
+                let end: u64 = base +| row_count;
+                let check_passed: bool8 = match row_count <= width && base <= end && end <= dense_rows.length && end - base == row_count {
+                    true -> |lowered_program|::write_service_row(rows, index, @dense_rows[base..end]),
+                    false -> false
                 };
                 match check_passed {
                     true -> pack_rows(rows, dense_rows, dense_counts, index + 1u64, n, width),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine copy_one(
-        rows: @mutable |lowered_program|::ServiceRows,
-        dense_rows: @[u64],
-        slot: u64,
-        src_base: u64,
-        offset: u64,
-        count: u64
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        requires offset <= count
-        terminates by count - offset
-    {
-        let outcome: bool8 = match offset == count {
-            true -> true,
-            false -> {
-                match src_base < dense_rows.length && offset < dense_rows.length - src_base && |lowered_program|::set_service_row_symbol(
-                        rows,
-                        slot,
-                        offset,
-                        dense_rows[src_base + offset]
-                    ) {
-                    true -> copy_one(rows, dense_rows, slot, src_base, offset + 1u64, count),
                     false -> false
                 }
             }
@@ -1392,14 +1352,19 @@ machine index_requirements(
         n > requirements.length -> false,
         _ -> {
             let slot: u64 = n - 1;
-            let start: u64 = |lowered_program|::service_row_base(rows, slot);
-            requirements[slot] = |reach|::BoundaryReachInput {
-                boundary_id: n,
-                ceiling_start: start,
-                ceiling_count: |lowered_program|::service_row_count(rows, slot),
-                ..
-            };
-            index_requirements(rows, requirements, slot)
+            let count: u64 = |lowered_program|::service_row_count(rows, slot);
+            match !rows.overflowed && count == |lowered_program|::service_row_symbols(rows, slot).length {
+                false -> false,
+                true -> {
+                    requirements[slot] = |reach|::BoundaryReachInput {
+                        boundary_id: n,
+                        ceiling_start: |lowered_program|::service_row_base(rows, slot),
+                        ceiling_count: count,
+                        ..
+                    };
+                    index_requirements(rows, requirements, slot)
+                }
+            }
         }
     };
     outcome

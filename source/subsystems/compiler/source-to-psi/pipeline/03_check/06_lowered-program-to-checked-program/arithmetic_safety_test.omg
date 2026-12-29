@@ -1889,20 +1889,20 @@ machine check_ensures_sub_lt_const(
     };
 
     let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-    mutable nu_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let nu_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_LE,
-        term_count: 2u8,
         ..
     };
-    nu_eq.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable nu_eq_terms: [|lowered_program|::EmbedMonomial; 2];
+    nu_eq_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: empty_atom,
         second: |lowered_program|::EmbedAtom { kind: |lowered_program|::EMBED_ATOM_RESULT, field: 0u32, .. }
     };
-    nu_eq.terms[1] = |lowered_program|::EmbedMonomial {
+    nu_eq_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: -1i64,
         first: empty_atom,
         second: |lowered_program|::EmbedAtom {
@@ -1912,17 +1912,17 @@ machine check_ensures_sub_lt_const(
             ..
         }
     };
-    require_ok(|lowered_program|::append_embed_equation(@mutable program, nu_eq, 1u32));
+    require_ok(|lowered_program|::append_embed_equation(@mutable program, nu_eq, @nu_eq_terms[..], 1u32));
 
-    mutable lt_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let lt_eq: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_LE,
-        term_count: 3u8,
         ..
     };
-    lt_eq.terms[0] = |lowered_program|::EmbedMonomial {
+    mutable lt_eq_terms: [|lowered_program|::EmbedMonomial; 3];
+    lt_eq_terms[0] = |lowered_program|::EmbedMonomial {
         coeff: 1i64,
         first: empty_atom,
         second: |lowered_program|::EmbedAtom {
@@ -1932,13 +1932,13 @@ machine check_ensures_sub_lt_const(
             ..
         }
     };
-    lt_eq.terms[1] = |lowered_program|::EmbedMonomial {
+    lt_eq_terms[1] = |lowered_program|::EmbedMonomial {
         coeff: -1i64,
         first: empty_atom,
         second: |lowered_program|::EmbedAtom { kind: |lowered_program|::EMBED_ATOM_RESULT, field: 0u32, .. }
     };
-    lt_eq.terms[2] = |lowered_program|::EmbedMonomial { coeff: -63i64, first: empty_atom, second: empty_atom };
-    require_ok(|lowered_program|::append_embed_equation(@mutable program, lt_eq, 1u32));
+    lt_eq_terms[2] = |lowered_program|::EmbedMonomial { coeff: -63i64, first: empty_atom, second: empty_atom };
+    require_ok(|lowered_program|::append_embed_equation(@mutable program, lt_eq, @lt_eq_terms[..], 1u32));
 
     let entry: u32 = |lowered_program|::append_block(@mutable program);
     let t_blk: u32 = |lowered_program|::append_block(@mutable program);

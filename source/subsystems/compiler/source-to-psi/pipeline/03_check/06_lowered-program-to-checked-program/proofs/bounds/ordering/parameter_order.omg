@@ -432,7 +432,7 @@ machine close_on_path(
     ) -> Bounds
         terminates by program.result_bool_guard_count -| slot
     {
-        let outcome: Bounds = match slot >= program.result_bool_guard_count || slot >= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: Bounds = match slot >= program.result_bool_guard_count || slot >= program.result_bool_guards.length {
             true -> known,
             false -> {
                 let next: Bounds = match active_order(program, query.owner, slot, false, edges, positive, negative) {
@@ -537,7 +537,7 @@ machine bounded_parameters(
     ) -> Endpoints
         terminates by program.result_bool_guard_count -| slot
     {
-        let outcome: Endpoints = match slot >= program.result_bool_guard_count || slot >= |lowered_program|::MAX_RESULT_BOOL_GUARDS || (positive.limit == 0
+        let outcome: Endpoints = match slot >= program.result_bool_guard_count || slot >= program.result_bool_guards.length || (positive.limit == 0
                 && negative.limit == 0) {
             true -> known,
             false -> {

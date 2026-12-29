@@ -30,7 +30,6 @@ public machine record_predicate_summary(
         (declaration.parameters.count != 1u32 && declaration.parameters.count != 2u32) || declaration.parameters.start.arena_index == 0u32 || declaration.clauses.count != 0u32 -> {},
         declaration.statements.count != 1u32 || statement_first == 0u64 || declaration.statements.start.generation != generation -> {},
         statement_first >(tables.statements.handle_count as u64) || statement_first > tables.statements.handles.length -> {},
-        program.predicate_summary_count >= |lowered_program|::MAX_PREDICATE_SUMMARIES -> {},
         _ -> {
             let statement_handle: |relocation|::PageHandle = |flow|::stmt_handles_get(@tables.statements, statement_first - 1u64);
             let statement_index: u64 = statement_handle.arena_index as u64;
@@ -514,7 +513,6 @@ machine match_elem_cmp(
     let outcome: bool8 = match {
         !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
         |prepared_syntax_side_table|::expr_const_get(prepared, const_slot).kind != |prepared_syntax_side_table|::CONST_UINT -> false,
-        program.predicate_conjunct_count >= |lowered_program|::MAX_PREDICATE_CONJUNCTS -> false,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, indexed_slot) {
                 |exprs|::ExpressionNode::Indexed { expression } -> {

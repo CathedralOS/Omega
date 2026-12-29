@@ -2418,9 +2418,9 @@ machine visit_call_record(
     terminates by (remaining, 1u64, 0u64)
 {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.ensures_field_bound_count <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS {
+    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
         true -> program.ensures_field_bound_count,
-        false -> |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+        false -> program.ensures_field_bounds.length
     };
     let outcome: bool8 = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
             || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) {
@@ -2471,7 +2471,7 @@ machine visit_call_record(
         index: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+        requires index <= limit && limit <= program.ensures_field_bounds.length
         terminates by limit - index
     {
         let outcome: u32 = match index >= limit {
@@ -2508,7 +2508,7 @@ machine visit_call_record(
         limit: u64,
         allow_peer: bool8
     ) -> bool8
-        requires remaining > 0u64 && slot < count && count <= pending.length && index <= limit && limit <= |lowered_program|::MAX_ENSURES_FIELD_BOUNDS
+        requires remaining > 0u64 && slot < count && count <= pending.length && index <= limit && limit <= program.ensures_field_bounds.length
         terminates by (remaining, 0u64, limit - index)
     {
         let outcome: bool8 = match index >= limit {

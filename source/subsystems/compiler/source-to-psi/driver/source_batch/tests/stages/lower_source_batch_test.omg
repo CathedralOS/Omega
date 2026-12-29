@@ -12,6 +12,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
@@ -1062,7 +1063,7 @@ public machine test_record_defaults_follow_the_declaring_page()
             _ = |lowered_program|::set_insts_at(@mutable program, 0, updated_row_831);
             let owner: u64 = |resolve_batch|::symbol_at(@pair.symbols, pair.bindings[1].root_syms, 0) as u64;
             check(owner > 0);
-            check(owner <= |lowered_program|::MAX_RECORD_SYMBOLS);
+            check(owner <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT);
             |lowered_program|::set_zeroable_record(@mutable program, owner - 1u64, false);
             |checking|::check_lowered_program(@program, @mutable checked);
             check(!|checking|::is_admitted(@checked));

@@ -398,15 +398,15 @@ machine build_embed_big_const_arith_program(
                 |fixture|::row(831u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, b0, 1u32))
             );
 
-            mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 1u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lpir|::EMBED_REL_LE,
-                term_count: 2u8,
                 ..
             };
-            eq.terms[0] = |lpir|::EmbedMonomial {
+            mutable eq_terms: [|lpir|::EmbedMonomial; 2];
+            eq_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_PARAM,
@@ -425,12 +425,12 @@ machine build_embed_big_const_arith_program(
                 true -> 18446744073709551616i128,
                 false -> 18446744073709551615i128
             };
-            eq.terms[1] = |lpir|::EmbedMonomial {
+            eq_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::embed_atom_big_const(bound_val),
                 second: |lpir|::EmbedAtom { .. }
             };
-            _ = |lpir|::append_embed_equation(program, eq, 831u32);
+            _ = |lpir|::append_embed_equation(program, eq, @eq_terms[..], 831u32);
 
             match mode != 2u32 {
                 true -> {
@@ -465,15 +465,15 @@ machine build_embed_big_const_arith_program(
                 |fixture|::row(832u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
             );
 
-            mutable eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 1u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lpir|::EMBED_REL_LE,
-                term_count: 3u8,
                 ..
             };
-            eq.terms[0] = |lpir|::EmbedMonomial {
+            mutable eq_terms: [|lpir|::EmbedMonomial; 3];
+            eq_terms[0] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_PARAM,
@@ -483,7 +483,7 @@ machine build_embed_big_const_arith_program(
                 },
                 second: |lpir|::EmbedAtom { .. }
             };
-            eq.terms[1] = |lpir|::EmbedMonomial {
+            eq_terms[1] = |lpir|::EmbedMonomial {
                 coeff: 1i64,
                 first: |lpir|::EmbedAtom {
                     kind: |lpir|::EMBED_ATOM_PARAM,
@@ -497,12 +497,12 @@ machine build_embed_big_const_arith_program(
                 true -> 18446744073709551615i128,
                 false -> 18446744073709551616i128
             };
-            eq.terms[2] = |lpir|::EmbedMonomial {
+            eq_terms[2] = |lpir|::EmbedMonomial {
                 coeff: -1i64,
                 first: |lpir|::embed_atom_big_const(bound_val),
                 second: |lpir|::EmbedAtom { .. }
             };
-            _ = |lpir|::append_embed_equation(program, eq, 832u32);
+            _ = |lpir|::append_embed_equation(program, eq, @eq_terms[..], 832u32);
         }
     };
 }

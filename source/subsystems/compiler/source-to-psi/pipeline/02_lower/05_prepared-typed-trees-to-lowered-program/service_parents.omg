@@ -11,9 +11,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 data Graph [linear] {
     defs: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceNodeDef>;
-    count: u64;
     parents: |dynamic_buffer|::DynamicBuffer<u64>;
-    used: u64;
 }
 
 data GraphCreateOutcome {
@@ -33,15 +31,7 @@ machine graph_create(
                     |dynamic_buffer|::release::<|reach|::ServiceNodeDef>(move defs);
                     GraphCreateOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as parents } ->
-                    GraphCreateOutcome::Ok {
-                        graph: Graph {
-                            defs: move defs,
-                            count: 0u64,
-                            parents: move parents,
-                            used: 0u64
-                        }
-                    }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as parents } -> GraphCreateOutcome::Ok { graph: Graph { defs: move defs, parents: move parents } }
             }
         }
     };
@@ -53,7 +43,7 @@ machine graph_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { defs, count as _, parents, used as _ } = move graph;
+    let { defs, parents } = move graph;
     |dynamic_buffer|::release::<u64>(move parents);
     |dynamic_buffer|::release::<|reach|::ServiceNodeDef>(move defs);
 }
@@ -64,18 +54,11 @@ machine add(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let entry_position: u64 = graph.count;
+    let entry_position: u64 = graph.defs.length;
     let outcome: bool8 = match {
         owner == 0 -> false,
         known(|dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs), entry_position, owner) -> true,
-        entry_position >= 4294967294u64 -> false,
-        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|reach|::ServiceNodeDef>(@mutable graph.defs, entry_position + 1u64) -> false,
-        _ -> {
-            let mutable_definitions: @mutable [|reach|::ServiceNodeDef] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceNodeDef>(@mutable graph.defs);
-            mutable_definitions[entry_position] = |reach|::ServiceNodeDef { id: owner, .. };
-            graph.count = entry_position + 1;
-            true
-        }
+        _ -> |dynamic_buffer|::push_in_place::<|reach|::ServiceNodeDef>(@mutable graph.defs, |reach|::ServiceNodeDef { id: owner,.. })
     };
     outcome
 
@@ -140,16 +123,10 @@ machine add_rows(
             match count == 0u64 {
                 true -> add_rows(graph, rows, n - 1u64),
                 false -> {
-                    let one_based: u64 = |lowered_program|::service_row_slot_at(rows, n - 1u64) as u64;
-                    match one_based == 0u64 || one_based > rows.row_count {
-                        true -> false,
-                        false -> {
-                            let base: u64 = |lowered_program|::service_row_base(rows, n - 1u64);
-                            match add_row(graph, |lowered_program|::service_row_symbols_slice(rows), base, count) {
-                                false -> false,
-                                true -> add_rows(graph, rows, n - 1u64)
-                            }
-                        }
+                    let symbols: @[u64] = |lowered_program|::service_row_symbols(rows, n - 1u64);
+                    match symbols.length == count && add_row(graph, symbols, 0u64) {
+                        false -> false,
+                        true -> add_rows(graph, rows, n - 1u64)
                     }
                 }
             }
@@ -159,18 +136,17 @@ machine add_rows(
 
     machine add_row(
         graph: @mutable Graph,
-        row: @[u64],
-        at: u64,
-        n: u64
+        symbols: @[u64],
+        index: u64
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
-        terminates by n
+        requires index <= symbols.length
+        terminates by symbols.length - index
     {
         let outcome: bool8 = match {
-            n == 0 -> true,
-            at >= row.length -> false,
-            !add(graph, row[at]) -> false,
-            _ -> add_row(graph, row, at + 1, n - 1)
+            index == symbols.length -> true,
+            !add(graph, symbols[index]) -> false,
+            _ -> add_row(graph, symbols, index + 1u64)
         };
         outcome
     }
@@ -255,12 +231,12 @@ machine expand(
     terminates by budget
 {
     let outcome: bool8 = match {
-        at == graph.count -> true,
+        at == graph.defs.length -> true,
         budget == 0u64 || at >= graph.defs.length -> false,
         _ -> {
             let definitions_view: @[|reach|::ServiceNodeDef] = |dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs);
             let owner: u64 = definitions_view[at].id;
-            let first: u64 = graph.used;
+            let first: u64 = graph.parents.length;
             match {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.has_applied_boundary_parent.length -> false,
                 |symbols|::has_applied_boundary_parent_get(resolved, owner - 1) -> false,
@@ -269,7 +245,7 @@ machine expand(
                 _ -> {
                     let mutable_definitions: @mutable [|reach|::ServiceNodeDef] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceNodeDef>(@mutable graph.defs);
                     mutable_definitions[at].parent_start = first;
-                    mutable_definitions[at].parent_count = graph.used -| first;
+                    mutable_definitions[at].parent_count = graph.parents.length -| first;
                     expand(graph, resolved, at + 1, budget - 1u64)
                 }
             }
@@ -287,25 +263,14 @@ machine append_parents(
     reaches |virtual_memory|::OsPageMemory
     terminates by n
 {
-    let entry_position: u64 = graph.used;
     let parents: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.boundary_parents);
     let outcome: bool8 = match {
         n == 0 -> true,
         n > parents.length -> false,
         (parents[n - 1].child as u64) != owner -> append_parents(graph, resolved, owner, n - 1),
-        entry_position >= 4294967294u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable graph.parents, entry_position + 1u64) || entry_position >= graph.parents.length ->
-            false,
         _ -> {
             let parent: u64 = parents[n - 1].parent as u64;
-            let mutable_parents: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable graph.parents);
-            match entry_position < mutable_parents.length {
-                true -> {
-                    mutable_parents[entry_position] = parent;
-                },
-                false -> {}
-            };
-            graph.used = entry_position + 1;
-            match add(graph, parent) {
+            match |dynamic_buffer|::push_in_place::<u64>(@mutable graph.parents, parent) && add(graph, parent) {
                 false -> false,
                 true -> append_parents(graph, resolved, owner, n - 1)
             }
@@ -314,36 +279,32 @@ machine append_parents(
     outcome
 }
 
+// Each definition can enter and leave the traversal once. Check that their
+// sum fits before calling the walk, which clears the slots for each root set.
 machine closure(
     graph: @Graph,
     roots: @[u64],
+    slots: @mutable [|reach|::ClosureSlot],
     output: @mutable [u64]
 ) -> u64
-    reaches |virtual_memory|::OsPageMemory
+    reaches none
 {
-    let needed: u64 = graph.count;
-    let outcome: u64 = match needed > graph.defs.length || needed > 4294967294u64 {
-        true -> 0u64,
-        false -> {
-            match |dynamic_buffer|::allocate_zeroed::<|reach|::ClosureSlot>(needed) {
-                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_buf } -> {
-                    mutable slots: |dynamic_buffer|::DynamicBuffer<|reach|::ClosureSlot> = move slots_buf;
-                    let result: |reach|::ClosureOut = |reach|::compute_source_closure(
-                        |dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs),
-                        needed,
-                        |dynamic_buffer|::as_slice::<u64>(@graph.parents),
-                        roots,
-                        roots.length,
-                        |dynamic_buffer|::as_mut_slice::<|reach|::ClosureSlot>(@mutable slots),
-                        output
-                    );
-                    |dynamic_buffer|::release::<|reach|::ClosureSlot>(move slots);
-                    match result.status == |reach|::CLOSURE_OK {
-                        true -> result.count,
-                        false -> 0u64
-                    }
-                }
+    let needed: u64 = graph.defs.length;
+    let outcome: u64 = match needed <= slots.length && needed <= 18446744073709551615u64 - needed {
+        false -> 0u64,
+        true -> {
+            let result: |reach|::ClosureOut = |reach|::compute_source_closure(
+                |dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs),
+                needed,
+                |dynamic_buffer|::as_slice::<u64>(@graph.parents),
+                roots,
+                roots.length,
+                slots,
+                output
+            );
+            match result.status == |reach|::CLOSURE_OK {
+                true -> result.count,
+                false -> 0u64
             }
         }
     };
@@ -354,140 +315,55 @@ machine retain(
     graph: @Graph,
     program: @mutable |lowered_program|::LoweredProgram,
     scratch: @mutable [u64],
-    next_page: u64,
-    n: u64
+    slots: @mutable [|reach|::ClosureSlot],
+    index: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    terminates by n
+    requires index <= graph.defs.length
+    terminates by graph.defs.length - index
 {
     let outcome: bool8 = match {
-        n == 0 -> true,
-        n > program.service_closures.length || n > graph.defs.length -> false,
+        index == graph.defs.length -> true,
         _ -> {
-            let definitions_view: @[|reach|::ServiceNodeDef] = |dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs);
-            let owner: u64 = definitions_view[n - 1].id;
+            let definitions: @[|reach|::ServiceNodeDef] = |dynamic_buffer|::as_slice::<|reach|::ServiceNodeDef>(@graph.defs);
+            let owner: u64 = definitions[index].id;
             let root: [u64; 1] = [owner];
-            let count: u64 = closure(graph, @root[..], scratch);
-            let pages: u64 = (count -| 1u64) / |lowered_program|::MAX_SERVICE_REACH;
-            match count == 0 || count > scratch.length || pages > |lowered_program|::MAX_ROW_COUNT || next_page > |lowered_program|::MAX_ROW_COUNT
-                    || next_page + pages > |lowered_program|::MAX_ROW_COUNT || !|lowered_program|::ensure_service_closures_len(program, next_page + pages) {
-                true -> false,
-                false -> {
-                    match store_closure(|lowered_program|::service_closures_mut_slice(program), n - 1, owner, next_page, @scratch[..count]) {
-                        true -> retain(graph, program, scratch, next_page + pages, n - 1),
-                        false -> false
-                    }
-                }
+            let count: u64 = closure(graph, @root[..], slots, scratch);
+            match count > 0 && count <= scratch.length && |lowered_program|::append_service_closure(program, owner, @scratch[..count]) {
+                false -> false,
+                true -> retain(graph, program, scratch, slots, index + 1u64)
             }
         }
     };
     outcome
-
-    machine store_closure(
-        rows: @mutable [|lowered_program|::ServiceClosure],
-        slot: u64,
-        owner: u64,
-        next_page: u64,
-        symbols: @[u64]
-    ) -> bool8 {
-        let outcome: bool8 = match slot >= rows.length {
-            true -> false,
-            false -> {
-                rows[slot].owner = owner;
-                rows[slot].count = symbols.length;
-                rows[slot].overflow_start = next_page;
-                copy_pages(rows, slot, next_page, symbols, 0)
-            }
-        };
-        outcome
-    }
-
-    machine copy_pages(
-        rows: @mutable [|lowered_program|::ServiceClosure],
-        slot: u64,
-        next_page: u64,
-        symbols: @[u64],
-        index: u64
-    ) -> bool8
-        requires index <= symbols.length
-        terminates by symbols.length - index
-    {
-        let page: u64 = match index < |lowered_program|::MAX_SERVICE_REACH {
-            true -> slot,
-            false -> next_page +| ((index - |lowered_program|::MAX_SERVICE_REACH) / |lowered_program|::MAX_SERVICE_REACH)
-        };
-        let position: u64 = index % |lowered_program|::MAX_SERVICE_REACH;
-        let outcome: bool8 = match index == symbols.length {
-            true -> true,
-            false -> {
-                match page < rows.length && position < rows[page].symbols.length {
-                    false -> false,
-                    true -> {
-                        rows[page].symbols[position] = symbols[index];
-                        copy_pages(rows, slot, next_page, symbols, index + 1)
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine close_row_symbols(
     graph: @Graph,
     rows: @mutable |lowered_program|::ServiceRows,
     scratch: @mutable [u64],
+    slots: @mutable [|reach|::ClosureSlot],
     slot: u64,
     size: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let base: u64 = |lowered_program|::service_row_base(rows, slot);
-    let roots: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
-    let outcome: bool8 = match base >= roots.length || size > roots.length - base {
+    let roots: @[u64] = |lowered_program|::service_row_symbols(rows, slot);
+    let outcome: bool8 = match size != roots.length {
         true -> false,
         false -> {
-            let count: u64 = closure(graph, @roots[base..base + size], scratch);
-            match count == 0 || count > scratch.length || !|lowered_program|::set_service_row_count(rows, slot, count) {
-                true -> false,
-                false -> {
-                    let start: u64 = |lowered_program|::service_row_base(rows, slot);
-                    let symbols: @mutable [u64] = |lowered_program|::service_row_symbols_mut_slice(rows);
-                    match start >= symbols.length || count > symbols.length - start {
-                        true -> false,
-                        false -> {
-                            copy(@scratch[..count], @mutable symbols[start..start + count], count);
-                            true
-                        }
-                    }
-                }
-            }
+            let count: u64 = closure(graph, roots, slots, scratch);
+            count > 0 && count <= scratch.length && |lowered_program|::write_service_row(rows, slot, @scratch[..count])
         }
     };
     outcome
-
-    machine copy(
-        src: @[u64],
-        dest: @mutable [u64],
-        n: u64
-    )
-        requires n <= src.length && n <= dest.length
-        terminates by n
-    {
-        match n == 0 {
-            true -> {},
-            false -> {
-                dest[n - 1] = src[n - 1];
-                copy(src, dest, n - 1)
-            }
-        };
-    }
 }
 
 machine close_rows(
     graph: @Graph,
     rows: @mutable |lowered_program|::ServiceRows,
     scratch: @mutable [u64],
+    slots: @mutable [|reach|::ClosureSlot],
     n: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -497,9 +373,8 @@ machine close_rows(
         true -> true,
         false -> {
             let size: u64 = |lowered_program|::service_row_count(rows, n - 1u64);
-            let one_based: u64 = |lowered_program|::service_row_slot_at(rows, n - 1u64) as u64;
-            match size == 0 || (one_based > 0 && one_based <= rows.row_count && close_row_symbols(graph, rows, scratch, n - 1, size)) {
-                true -> close_rows(graph, rows, scratch, n - 1),
+            match size == 0 || close_row_symbols(graph, rows, scratch, slots, n - 1, size) {
+                true -> close_rows(graph, rows, scratch, slots, n - 1),
                 false -> false
             }
         }
@@ -528,29 +403,35 @@ machine close_with_graph(
         !add_rows(graph, @program.requirement_reach, program.requirement_count) || !add_rows(graph, @program.types.requirement_entries, program.requirement_count) ->
             false,
         !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
-        ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
+        ((roots in ServiceRoots::Callable) || graph.defs.length != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
             false,
         !expand(graph, resolved, 0u64, budget) -> false,
-        !|lowered_program|::ensure_service_closures_len(program, graph.count) -> false,
         _ -> {
-            match |dynamic_buffer|::allocate_zeroed::<u64>(graph.count) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(graph.defs.length) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
                     mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move created;
-                    let symbols: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch);
-                    let ok: bool8 = retain(graph, program, symbols, graph.count, graph.count) && close_rows(
-                        graph,
-                        @mutable program.requirement_reach,
-                        symbols,
-                        program.requirement_count
-                    ) && close_rows(graph, @mutable program.reach, symbols, n);
-                    |dynamic_buffer|::release::<u64>(move scratch);
-                    match ok {
-                        true -> {
-                            program.service_closure_count = graph.count;
-                        },
-                        false -> {}
+                    let ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|reach|::ClosureSlot>(graph.defs.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated } -> {
+                            mutable work: |dynamic_buffer|::DynamicBuffer<|reach|::ClosureSlot> = move allocated;
+                            let symbols: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch);
+                            let slots: @mutable [|reach|::ClosureSlot] = |dynamic_buffer|::as_mut_slice::<|reach|::ClosureSlot>(@mutable work);
+                            program.service_closure_count = 0u64;
+                            |dynamic_buffer|::clear::<|lowered_program|::ServiceClosure>(@mutable program.service_closures);
+                            |dynamic_buffer|::clear::<u64>(@mutable program.service_closure_symbols);
+                            let closed: bool8 = retain(graph, program, symbols, slots, 0u64) && close_rows(
+                                graph,
+                                @mutable program.requirement_reach,
+                                symbols,
+                                slots,
+                                program.requirement_count
+                            ) && close_rows(graph, @mutable program.reach, symbols, slots, n);
+                            |dynamic_buffer|::release::<|reach|::ClosureSlot>(move work);
+                            closed
+                        }
                     };
+                    |dynamic_buffer|::release::<u64>(move scratch);
                     ok
                 }
             }

@@ -4182,33 +4182,94 @@ machine tighten_from_call_ensures_sub(
         res_f: u32,
         row: |lowered_program|::EmbedEquation
     ) -> u64 {
-        let first_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[0];
-        let second_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[1];
-        let third_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[2];
-        let check_passed: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |lowered_program|::EMBED_REL_EQ && row.guard_kind == |lowered_program|::EMBED_GUARD_NONE
-            && row.term_count == 3u8 && first_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && second_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE
-            && third_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && (first_embed_monomial.coeff == 1i64 || first_embed_monomial.coeff == -1i64)
-            && (second_embed_monomial.coeff == 1i64 || second_embed_monomial.coeff == -1i64) && (third_embed_monomial.coeff == 1i64 || third_embed_monomial.coeff == -1i64);
-        let outcome: u64 = match !check_passed {
-            true -> 0u64,
-            false -> {
-                let d0: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, first_embed_monomial, second_embed_monomial, third_embed_monomial);
-                let d1: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, first_embed_monomial, third_embed_monomial, second_embed_monomial);
-                let d2: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, second_embed_monomial, first_embed_monomial, third_embed_monomial);
-                let d3: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, second_embed_monomial, third_embed_monomial, first_embed_monomial);
-                let d4: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, third_embed_monomial, first_embed_monomial, second_embed_monomial);
-                let d5: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, third_embed_monomial, second_embed_monomial, first_embed_monomial);
-                match {
-                    d0 > 0u64 -> d0,
-                    d1 > 0u64 -> d1,
-                    d2 > 0u64 -> d2,
-                    d3 > 0u64 -> d3,
-                    d4 > 0u64 -> d4,
-                    _ -> d5
-                }
+        let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, row);
+        let matched: u64 = match terms.length == 3u64 {
+            false -> 0u64,
+            true -> {
+                let first_embed_monomial: |lowered_program|::EmbedMonomial = terms[0];
+                let second_embed_monomial: |lowered_program|::EmbedMonomial = terms[1];
+                let third_embed_monomial: |lowered_program|::EmbedMonomial = terms[2];
+                let check_passed: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |lowered_program|::EMBED_REL_EQ && row.guard_kind == |lowered_program|::EMBED_GUARD_NONE
+                    && first_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && second_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE
+                    && third_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && (first_embed_monomial.coeff == 1i64 || first_embed_monomial.coeff == -1i64)
+                    && (second_embed_monomial.coeff == 1i64 || second_embed_monomial.coeff == -1i64) && (third_embed_monomial.coeff == 1i64 || third_embed_monomial.coeff == -1i64);
+                let outcome: u64 = match !check_passed {
+                    true -> 0u64,
+                    false -> {
+                        let d0: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            first_embed_monomial,
+                            second_embed_monomial,
+                            third_embed_monomial
+                        );
+                        let d1: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            first_embed_monomial,
+                            third_embed_monomial,
+                            second_embed_monomial
+                        );
+                        let d2: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            second_embed_monomial,
+                            first_embed_monomial,
+                            third_embed_monomial
+                        );
+                        let d3: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            second_embed_monomial,
+                            third_embed_monomial,
+                            first_embed_monomial
+                        );
+                        let d4: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            third_embed_monomial,
+                            first_embed_monomial,
+                            second_embed_monomial
+                        );
+                        let d5: u64 = check_perm_sub(
+                            program,
+                            caller_mid,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            third_embed_monomial,
+                            second_embed_monomial,
+                            first_embed_monomial
+                        );
+                        match {
+                            d0 > 0u64 -> d0,
+                            d1 > 0u64 -> d1,
+                            d2 > 0u64 -> d2,
+                            d3 > 0u64 -> d3,
+                            d4 > 0u64 -> d4,
+                            _ -> d5
+                        }
+                    }
+                };
+                outcome
             }
         };
-        outcome
+        matched
     }
 
     machine scan_ensures(

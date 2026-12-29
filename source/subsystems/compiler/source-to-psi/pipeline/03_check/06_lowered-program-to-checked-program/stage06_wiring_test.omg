@@ -303,8 +303,8 @@ public machine test_stage06_calls_and_effects_check()
     require_ok(cc_bad.reason != |s6_eff_cc|::REFUSAL_OK && cc_bad.detail_code == |s6_eff_cc|::DETAIL_SERVICE_ROW_NOT_INCREASING);
 
     // 3. effects_check/operational: reachable normal return positive & cycle negative twin
-    let operation_return_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
-    let operation_loop_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: false, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 1u32 }];
+    let operation_return_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u64, succ_end: 0u64 }];
+    let operation_loop_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: false, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u64, succ_end: 1u64 }];
     let loop_succs: [u32; 1] = [0u32];
     mutable reach_buffer: [bool8; 2];
     mutable dfs_stack: [u32; 4];
@@ -761,13 +761,14 @@ public machine test_waiting_guarantees_dynamic_512_dag()
 
         // Positive twin: leaf 511 preserves MUST_SUSPEND -> entire 512-machine chain proves MUST_SUSPEND.
         |cverdict|::init_checked_verdict_for_values(verdict, 0u64);
-        |s6_waiting|::check_dynamic(program, graph, total, waits, verdict);
+        require_ok((program.machine_count as u64) == total);
+        |s6_waiting|::check_dynamic(program, graph, program.machine_count as u64, waits, verdict);
         require_ok(|cverdict|::is_ok(verdict) && |s6_waiting|::waiting_summary_at(waits, 0u64) == |s6_eff_op|::MUST_SUSPEND);
 
         // Negative twin: leaf 511 loses MUST_SUSPEND -> propagates through all 512 waves and refuses root 0.
         |s6_waiting|::waiting_set_summary(waits, total - 1u64, 0u8);
         |cverdict|::init_checked_verdict_for_values(verdict, 0u64);
-        |s6_waiting|::check_dynamic(program, graph, total, waits, verdict);
+        |s6_waiting|::check_dynamic(program, graph, program.machine_count as u64, waits, verdict);
         require_ok(!|cverdict|::is_ok(verdict) && |s6_waiting|::waiting_summary_at(waits, 0u64) == 0u8 && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
     }
 }
@@ -789,7 +790,8 @@ public machine test_waiting_guarantees_dynamic_512_with_scc()
     |s6_call_progress|::record_block_call_edge(@mutable graph, 502u64, 500u64);
     |s6_waiting|::waiting_set_required(@mutable waits, 0u64, |s6_eff_op|::MUST_SUSPEND);
     |cverdict|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    |s6_waiting|::check_dynamic(@program, @graph, total, @mutable waits, @mutable verdict);
+    require_ok((program.machine_count as u64) == total);
+    |s6_waiting|::check_dynamic(@program, @graph, program.machine_count as u64, @mutable waits, @mutable verdict);
     require_ok(|cverdict|::is_ok(@verdict) && |s6_waiting|::waiting_summary_at(@waits, 0u64) == |s6_eff_op|::MUST_SUSPEND);
     |cverdict|::verdict_release(move verdict);
     |s6_waiting|::waiting_release(move waits);

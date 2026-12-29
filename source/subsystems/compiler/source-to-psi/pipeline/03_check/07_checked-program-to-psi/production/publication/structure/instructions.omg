@@ -2038,15 +2038,13 @@ machine emit_indirect_call(
     ) -> bool8 {
         let callee_count: u64 = |lowered_ir|::service_row_count(rows, callee_slot);
         let owner_count: u64 = |lowered_ir|::service_row_count(rows, owner_slot);
-        let symbols: @[u64] = |lowered_ir|::service_row_symbols_slice(rows);
-        let callee_base: u64 = |lowered_ir|::service_row_base(rows, callee_slot);
-        let owner_base: u64 = |lowered_ir|::service_row_base(rows, owner_slot);
+        let callee: @[u64] = |lowered_ir|::service_row_symbols(rows, callee_slot);
+        let owner: @[u64] = |lowered_ir|::service_row_symbols(rows, owner_slot);
         let outcome: bool8 = match {
+            rows.overflowed || callee.length != callee_count || owner.length != owner_count -> false,
             callee_count == 0u64 -> true,
             owner_count == 0u64 -> false,
-            callee_base > symbols.length || callee_count > symbols.length - callee_base -> false,
-            owner_base > symbols.length || owner_count > symbols.length - owner_base -> false,
-            _ -> all_present(@symbols[callee_base..callee_base + callee_count], @symbols[owner_base..owner_base + owner_count], 0u64)
+            _ -> all_present(callee, owner, 0u64)
         };
         outcome
 

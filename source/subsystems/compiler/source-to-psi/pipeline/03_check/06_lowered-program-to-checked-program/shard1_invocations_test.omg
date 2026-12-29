@@ -2974,28 +2974,28 @@ machine check_embed_window_call(
             |fixture|::block_range(first_block -| 1u32, first_block, 1u32)
         )
     );
-    mutable eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_LE,
         guard_kind: |lowered_program|::EMBED_GUARD_NONE,
         guard_field: 0u32,
-        term_count: 3u8,
         ..
     };
-    eq_row.terms[0] = |support|::embed_monomial(
+    mutable eq_row_terms: [|lowered_program|::EmbedMonomial; 3];
+    eq_row_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, offset_local, 0u32, |types|::TYPE_U64),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    eq_row.terms[1] = |support|::embed_monomial(8i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
-    eq_row.terms[2] = |support|::embed_monomial(
+    eq_row_terms[1] = |support|::embed_monomial(8i64, |support|::embed_atom(0u8, 0u32, 0u32, 0u32), |support|::embed_atom(0u8, 0u32, 0u32, 0u32));
+    eq_row_terms[2] = |support|::embed_monomial(
         -1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM_LENGTH, buffer_local, 0u32, |types|::TYPE_U64),
         |support|::embed_atom(0u8, 0u32, 0u32, 0u32)
     );
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, 0u32);
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, @eq_row_terms[..], 0u32);
 
     let second_slice_parameter_local: u32 = |support|::add_parameter(@mutable program, 3u32, slice_type);
     let second_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 4u32, |types|::TYPE_U64);
@@ -5647,25 +5647,25 @@ machine run_pass8_embed_fixed_len_eq(
             |fixture|::block_range(first_block -| 1u32, first_block, 1u32)
         )
     );
-    mutable eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: 1u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_EQ,
         guard_kind: |lowered_program|::EMBED_GUARD_NONE,
-        term_count: 2u8,
         ..
     };
-    eq_row.terms[0] = |support|::embed_monomial(
+    mutable eq_row_terms: [|lowered_program|::EmbedMonomial; 2];
+    eq_row_terms[0] = |support|::embed_monomial(
         1i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM_LENGTH, first_array_local, 0u32, 0u32),
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_NONE, 0u32, 0u32, 0u32)
     );
-    eq_row.terms[1] = |support|::embed_monomial(
+    eq_row_terms[1] = |support|::embed_monomial(
         -3i64,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_NONE, 0u32, 0u32, 0u32),
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_NONE, 0u32, 0u32, 0u32)
     );
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, 3109u32);
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, @eq_row_terms[..], 3109u32);
 
     // Caller (spec 3110): passes @[u64; 3] or @[u64; 2]
     let second_array_local: u32 = |support|::add_parameter(
@@ -6012,21 +6012,21 @@ machine run_pass10_merge_adj_4(
         )
     );
     let empty: |lowered_program|::EmbedAtom = |support|::embed_atom(0u8, 0u32, 0u32, 0u32);
-    mutable eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MERGE_ADJ,
         guard_kind: |lowered_program|::EMBED_GUARD_NONE,
         guard_field: 0u32,
-        term_count: 4u8,
         ..
     };
-    eq_row.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, first_u64_parameter_local, 0u32, 0u32));
-    eq_row.terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, second_u64_parameter_local, 0u32, 0u32));
-    eq_row.terms[2] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, third_u64_parameter_local, 0u32, 0u32));
-    eq_row.terms[3] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, fourth_u64_parameter_local, 0u32, 0u32));
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, 3301u32);
+    mutable eq_row_terms: [|lowered_program|::EmbedMonomial; 4];
+    eq_row_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, first_u64_parameter_local, 0u32, 0u32));
+    eq_row_terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, second_u64_parameter_local, 0u32, 0u32));
+    eq_row_terms[2] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, third_u64_parameter_local, 0u32, 0u32));
+    eq_row_terms[3] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, fourth_u64_parameter_local, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, @eq_row_terms[..], 3301u32);
 
     // Machine 2 (spec 3302): caller() calls callee(100, 16, rb, rl)
     let second_block: u32 = |lowered_program|::append_block(@mutable program);
@@ -6579,20 +6579,20 @@ machine run_pass11_lr_call_ensures_eq(
         0u32
     );
     let empty: |lowered_program|::EmbedAtom = |support|::embed_atom(0u8, 0u32, 0u32, 0u32);
-    mutable eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: first_machine_id,
         record_sym: 0u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_EQ,
         guard_kind: |lowered_program|::EMBED_GUARD_NONE,
         guard_field: 0u32,
-        term_count: 3u8,
         ..
     };
-    eq_row.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 2u32, 0u32));
-    eq_row.terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_requirement_local, 0u32, 0u32));
-    eq_row.terms[2] = |support|::embed_monomial(-1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_tot, 0u32, 0u32));
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, 3403u32);
+    mutable eq_row_terms: [|lowered_program|::EmbedMonomial; 3];
+    eq_row_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 2u32, 0u32));
+    eq_row_terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_requirement_local, 0u32, 0u32));
+    eq_row_terms[2] = |support|::embed_monomial(-1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_tot, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, @eq_row_terms[..], 3403u32);
 
     // Machine 2 (spec 3404): lemma(total: u64, left: u64, right: u64) requires right + left == total
     let lp_tot: u32 = |support|::add_parameter(@mutable program, 3u32, |types|::TYPE_U64);
@@ -6827,20 +6827,20 @@ machine run_pass11_call_ensures_sub(
         0u32
     );
     let empty: |lowered_program|::EmbedAtom = |support|::embed_atom(0u8, 0u32, 0u32, 0u32);
-    mutable eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: first_machine_id,
         record_sym: 0u32,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_EQ,
         guard_kind: |lowered_program|::EMBED_GUARD_NONE,
         guard_field: 0u32,
-        term_count: 3u8,
         ..
     };
-    eq_row.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 2u32, 0u32));
-    eq_row.terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_requirement_local, 0u32, 0u32));
-    eq_row.terms[2] = |support|::embed_monomial(-1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_tot, 0u32, 0u32));
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, 3408u32);
+    mutable eq_row_terms: [|lowered_program|::EmbedMonomial; 3];
+    eq_row_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 2u32, 0u32));
+    eq_row_terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_requirement_local, 0u32, 0u32));
+    eq_row_terms[2] = |support|::embed_monomial(-1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, sp_tot, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_row, @eq_row_terms[..], 3408u32);
 
     // Machine 2 (spec 3409): adopt(len: u64) requires len >= 1
     let third_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 3u32, |types|::TYPE_U64);
@@ -7102,20 +7102,20 @@ machine check_p12_const_mod_call(
             |fixture|::block_range(first_block -| 1u32, first_block, 1u32)
         )
     );
-    mutable first_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let first_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: first_machine_id,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    first_embed_equation.terms[0] = |support|::embed_monomial(
+    mutable first_embed_equation_terms: [|lowered_program|::EmbedMonomial; 2];
+    first_embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         empty,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, first_offset_local, 0u32, 0u32)
     );
-    first_embed_equation.terms[1] = |support|::embed_monomial(callee_div, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, first_embed_equation, 0u32);
+    first_embed_equation_terms[1] = |support|::embed_monomial(callee_div, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, first_embed_equation, @first_embed_equation_terms[..], 0u32);
 
     // Caller m2(off: u64) requires off <= 1024, off % caller_div == 0 -> calls m1(off + add_step)
     let second_offset_local: u32 = |support|::add_parameter(@mutable program, 3502u32, |types|::TYPE_U64);
@@ -7146,20 +7146,20 @@ machine check_p12_const_mod_call(
             |fixture|::block_range(second_block -| 1u32, second_block, 1u32)
         )
     );
-    mutable second_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let second_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: second_machine_id,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    second_embed_equation.terms[0] = |support|::embed_monomial(
+    mutable second_embed_equation_terms: [|lowered_program|::EmbedMonomial; 2];
+    second_embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         empty,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, second_offset_local, 0u32, 0u32)
     );
-    second_embed_equation.terms[1] = |support|::embed_monomial(caller_div, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, second_embed_equation, 0u32);
+    second_embed_equation_terms[1] = |support|::embed_monomial(caller_div, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, second_embed_equation, @second_embed_equation_terms[..], 0u32);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -7181,16 +7181,16 @@ machine check_p12_established_mod(
         @mutable program,
         |fixture|::row(3511u32, |types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(first_block -| 1u32, first_block, 1u32))
     );
-    mutable first_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let first_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: first_machine_id,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    first_embed_equation.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 0u32, 0u32));
-    first_embed_equation.terms[1] = |support|::embed_monomial(8i64, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, first_embed_equation, 0u32);
+    mutable first_embed_equation_terms: [|lowered_program|::EmbedMonomial; 2];
+    first_embed_equation_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 0u32, 0u32));
+    first_embed_equation_terms[1] = |support|::embed_monomial(8i64, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, first_embed_equation, @first_embed_equation_terms[..], 0u32);
 
     // m2: consumer(x: u64) requires x % want_div == 0
     let first_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 3512u32, |types|::TYPE_U64);
@@ -7207,20 +7207,20 @@ machine check_p12_established_mod(
             |fixture|::block_range(second_block -| 1u32, second_block, 1u32)
         )
     );
-    mutable second_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let second_embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: second_machine_id,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    second_embed_equation.terms[0] = |support|::embed_monomial(
+    mutable second_embed_equation_terms: [|lowered_program|::EmbedMonomial; 2];
+    second_embed_equation_terms[0] = |support|::embed_monomial(
         1i64,
         empty,
         |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, first_u64_parameter_local, 0u32, 0u32)
     );
-    second_embed_equation.terms[1] = |support|::embed_monomial(want_div, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, second_embed_equation, 0u32);
+    second_embed_equation_terms[1] = |support|::embed_monomial(want_div, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, second_embed_equation, @second_embed_equation_terms[..], 0u32);
 
     // m3: caller(raw: u64) -> calls m1() if call_lemma else passes raw directly to m2
     let second_u64_parameter_local: u32 = |support|::add_parameter(@mutable program, 3513u32, |types|::TYPE_U64);
@@ -7277,16 +7277,16 @@ machine check_p12_ensures_mod_mul(
         @mutable program,
         |fixture|::row(3521u32, |types|::TYPE_U64, |fixture|::parameters(u64_parameter_local -| 1u32, 1u32), |fixture|::block_range(block -| 1u32, block, 1u32))
     );
-    mutable embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let embed_equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    embed_equation.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 0u32, 0u32));
-    embed_equation.terms[1] = |support|::embed_monomial(16i64, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, embed_equation, 0u32);
+    mutable embed_equation_terms: [|lowered_program|::EmbedMonomial; 2];
+    embed_equation_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_RESULT, 0u32, 0u32, 0u32));
+    embed_equation_terms[1] = |support|::embed_monomial(16i64, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, embed_equation, @embed_equation_terms[..], 0u32);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -7310,28 +7310,28 @@ machine check_p12_ensures_mod_sub(
         |fixture|::row(3531u32, |types|::TYPE_U64, |fixture|::parameters(ptot -| 1u32, 3u32), |fixture|::block_range(block -| 1u32, block, 1u32))
     );
     // requires total % 16 == 0, [left % 16 == 0], right + left == total
-    mutable eq_t: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_t: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    eq_t.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, ptot, 0u32, 0u32));
-    eq_t.terms[1] = |support|::embed_monomial(16i64, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_t, 0u32);
+    mutable eq_t_terms: [|lowered_program|::EmbedMonomial; 2];
+    eq_t_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, ptot, 0u32, 0u32));
+    eq_t_terms[1] = |support|::embed_monomial(16i64, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_t, @eq_t_terms[..], 0u32);
     match have_left_mod {
         true -> {
-            mutable eq_l: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+            let eq_l: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
                 machine_id: machine_id,
                 is_ensures: false,
                 relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-                term_count: 2u8,
                 ..
             };
-            eq_l.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pleft, 0u32, 0u32));
-            eq_l.terms[1] = |support|::embed_monomial(16i64, empty, empty);
-            _ = |lowered_program|::append_embed_equation(@mutable program, eq_l, 0u32);
+            mutable eq_l_terms: [|lowered_program|::EmbedMonomial; 2];
+            eq_l_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pleft, 0u32, 0u32));
+            eq_l_terms[1] = |support|::embed_monomial(16i64, empty, empty);
+            _ = |lowered_program|::append_embed_equation(@mutable program, eq_l, @eq_l_terms[..], 0u32);
         },
         false -> {}
     };
@@ -7352,16 +7352,16 @@ machine check_p12_ensures_mod_sub(
         0u32
     );
     // ensures right % 16 == 0
-    mutable eq_e: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_e: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    eq_e.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pright, 0u32, 0u32));
-    eq_e.terms[1] = |support|::embed_monomial(16i64, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_e, 0u32);
+    mutable eq_e_terms: [|lowered_program|::EmbedMonomial; 2];
+    eq_e_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pright, 0u32, 0u32));
+    eq_e_terms[1] = |support|::embed_monomial(16i64, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_e, @eq_e_terms[..], 0u32);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -7388,16 +7388,16 @@ machine check_p12_ensures_finite_domain(
         @mutable program,
         |fixture|::row(3541u32, |types|::TYPE_U64, |fixture|::parameters(pbase -| 1u32, 2u32), |fixture|::block_range(block -| 1u32, block, 1u32))
     );
-    mutable eq_r: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_r: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         is_ensures: false,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    eq_r.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pbase, 0u32, 0u32));
-    eq_r.terms[1] = |support|::embed_monomial(16i64, empty, empty);
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_r, 0u32);
+    mutable eq_r_terms: [|lowered_program|::EmbedMonomial; 2];
+    eq_r_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pbase, 0u32, 0u32));
+    eq_r_terms[1] = |support|::embed_monomial(16i64, empty, empty);
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_r, @eq_r_terms[..], 0u32);
     match exclude_three {
         true -> {
             _ = |lowered_program|::append_guard(
@@ -7413,16 +7413,16 @@ machine check_p12_ensures_finite_domain(
         },
         false -> {}
     };
-    mutable eq_e: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+    let eq_e: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
         machine_id: machine_id,
         is_ensures: true,
         relation: |lowered_program|::EMBED_REL_MOD_ZERO,
-        term_count: 2u8,
         ..
     };
-    eq_e.terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pbase, 0u32, 0u32));
-    eq_e.terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, palign, 0u32, 0u32));
-    _ = |lowered_program|::append_embed_equation(@mutable program, eq_e, 0u32);
+    mutable eq_e_terms: [|lowered_program|::EmbedMonomial; 2];
+    eq_e_terms[0] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, pbase, 0u32, 0u32));
+    eq_e_terms[1] = |support|::embed_monomial(1i64, empty, |support|::embed_atom(|lowered_program|::EMBED_ATOM_PARAM, palign, 0u32, 0u32));
+    _ = |lowered_program|::append_embed_equation(@mutable program, eq_e, @eq_e_terms[..], 0u32);
     |support|::check_and_release_refusal_kind(move program)
 }
 

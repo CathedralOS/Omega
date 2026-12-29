@@ -210,7 +210,7 @@ public machine test_machine_pages_and_capacity(
     fill(@mutable bufs.program, 0u32);
     require_true(bufs.program.machine_count == DYNAMIC_MACHINE_GROWTH_COUNT && bufs.program.machine_spec_indexed_count == DYNAMIC_MACHINE_GROWTH_COUNT);
     check(@bufs.program, 0u32);
-    |lowered_program|::rebuild_machine_spec_index(@mutable bufs.program);
+    require_true(|lowered_program|::rebuild_machine_spec_index(@mutable bufs.program));
     check(@bufs.program, 0u32);
     // Verify widened u32 type_id beyond legacy u16 ceiling (65,535) succeeds cleanly on locals and insts.
     let wide_local: u32 = |lowered_program|::append_local(@mutable bufs.program, 11u32, 70000u32, true, false);
@@ -298,7 +298,7 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     bufs.program.machine_count = 5u32;
     require_true(bufs.program.machine_spec_indexed_count != bufs.program.machine_count);
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
-    |lowered_program|::rebuild_machine_spec_index(@mutable bufs.program);
+    require_true(|lowered_program|::rebuild_machine_spec_index(@mutable bufs.program));
     require_true(bufs.program.machine_spec_indexed_count == 5u32);
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
@@ -1200,10 +1200,8 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     |lowered_program|::init_lowered_program(@mutable bufs.program);
     let excluded: |lowered_program|::ResultExcludedVariant = |lowered_program|::ResultExcludedVariant { owner: 3u64, variant_symbol: 41u32 };
     require_true(|lowered_program|::append_result_excluded_variant(@mutable bufs.program, excluded, 0u32));
-    mutable disj: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction { owner: 3u64, variant_count: 2u8, .. };
-    disj.variants[0] = 42u32;
-    disj.variants[1] = 43u32;
-    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, disj, 0u32));
+    let variants: [u32; 2] = [42u32, 43u32];
+    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, 3u64, @variants[..], 0u32));
     let guarded: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: 3u64, guard_variant: 42u32, upper: true, .. };
     require_true(|lowered_program|::append_ensures_field_bound(@mutable bufs.program, guarded, 0u32));
 
@@ -1214,7 +1212,9 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     require_true(bufs.program.result_excluded_variant_count == 1u64);
     require_true(ex_s.length > 0u64 && ex_s[0u64].owner == 3u64 && ex_s[0u64].variant_symbol == 41u32);
     require_true(bufs.program.result_case_disjunction_count == 1u64);
-    require_true(dj_s.length > 0u64 && dj_s[0u64].variant_count == 2u8 && dj_s[0u64].variants[1] == 43u32);
+    require_true(dj_s.length > 0u64 && dj_s[0u64].owner == 3u64 && dj_s[0u64].variant_count == 2u64);
+    let retained: @[u32] = |lowered_program|::case_variants(@bufs.program, dj_s[0u64]);
+    require_true(retained.length == 2u64 && retained[1] == 43u32);
     require_true(bufs.program.ensures_field_bound_count == 1u64 && ef_s.length > 0u64 && ef_s[0u64].guard_variant == 42u32);
 
     // Reset clears counts in O(1), and appending grows dynamically without static ceilings.
@@ -1224,6 +1224,301 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     require_true(bufs.program.ensures_field_bound_count == 0u64);
     require_true(|lowered_program|::append_result_excluded_variant(@mutable bufs.program, excluded, 99u32));
     require_true(bufs.program.result_excluded_variant_count == 1u64 && |lowered_program|::is_ok(@bufs.program));
+}
+
+public machine test_variable_length_contract_rows_retain_the_last_item_and_reset(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let variants: [u32; 9] = [10, 11, 12, 13, 14, 15, 16, 17, 18];
+    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, 1, @variants[..1], 0));
+    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, 2, @variants[..], 0));
+    let earlier: @[u32] = |lowered_program|::case_variants(@bufs.program, |lowered_program|::result_case_disjunctions_at(@bufs.program, 0));
+    let later: @[u32] = |lowered_program|::case_variants(@bufs.program, |lowered_program|::result_case_disjunctions_at(@bufs.program, 1));
+    require_true(earlier.length == 1 && earlier[0] == 10 && later.length == 9 && later[0] == 10 && later[8] == 18);
+
+    mutable terms: [|lowered_program|::EmbedMonomial; 7];
+    terms[0].coeff = 3i64;
+    terms[6].coeff = -5i64;
+    let equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation { machine_id: 1, .. };
+    require_true(|lowered_program|::append_embed_equation(@mutable bufs.program, equation, @terms[..1], 1));
+    require_true(|lowered_program|::append_embed_equation(@mutable bufs.program, equation, @terms[..], 1));
+    let first: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@bufs.program, |lowered_program|::embed_equations_at(@bufs.program, 0));
+    let second: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@bufs.program, |lowered_program|::embed_equations_at(@bufs.program, 1));
+    require_true(first.length == 1 && first[0].coeff == 3i64 && second.length == 7 && second[6].coeff == -5i64);
+    let malformed: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation { term_start: 2, term_count: 7, .. };
+    require_true(|lowered_program|::equation_terms(@bufs.program, malformed).length == 0);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(bufs.program.embed_terms.length == 0 && bufs.program.result_case_variants.length == 0);
+    require_true(bufs.program.embed_equation_count == 0 && bufs.program.result_case_disjunction_count == 0);
+}
+
+public machine test_pending_equation_keeps_a_wide_range_after_scratch_reuse(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    // Leave one preceding term in the parsing scratch and exceed a byte
+    // count. Publication must not include the prefix or retain a scratch view.
+    require_true(|dynamic_buffer|::resize_zeroed_in_place::<|lowered_program|::EmbedMonomial>(@mutable bufs.program.pending_embed_terms, 258u64));
+    let scratch: @mutable [|lowered_program|::EmbedMonomial] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::EmbedMonomial>(@mutable bufs.program.pending_embed_terms);
+    require_true(scratch.length == 258u64);
+    fill(scratch, 0u64);
+    let equation: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+        machine_id: 1,
+        relation: |lowered_program|::EMBED_REL_EQ,
+        term_start: 1,
+        term_count: 257,
+        ..
+    };
+    require_true(|lowered_program|::append_pending_embed_equation(@mutable bufs.program, equation, 1));
+    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable bufs.program.pending_embed_terms);
+    let stored: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(@bufs.program, 0);
+    let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(@bufs.program, stored);
+    require_true(stored.term_count == 257 && terms.length == 257 && terms[0].second.local == 2 && terms[256].second.local == 258);
+    require_true(!|lowered_program|::append_pending_embed_equation(@mutable bufs.program, equation, 1));
+    require_true(bufs.program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+    require_true(bufs.program.embed_equation_count == 1 && bufs.program.embed_terms.length == 257);
+
+    machine fill(
+        terms: @mutable [|lowered_program|::EmbedMonomial],
+        index: u64
+    )
+        requires terms.length == 258u64 && index <= terms.length
+        terminates by terms.length - index
+    {
+        match index < terms.length {
+            false -> {},
+            true -> {
+                terms[index] = |lowered_program|::EmbedMonomial {
+                    coeff: 1i64,
+                    second: |lowered_program|::EmbedAtom {
+                        kind: |lowered_program|::EMBED_ATOM_PARAM,
+                        local: (index + 1u64) as u32,
+                        ..
+                    },
+                    ..
+                };
+                fill(terms, index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_invalid_ninth_variant_refuses_the_entire_disjunction(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let variants: [u32; 9] = [10, 11, 12, 13, 14, 15, 16, 17, 0];
+    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, 1, @variants[..8], 0));
+    require_true(!|lowered_program|::append_result_case_disjunction(@mutable bufs.program, 2, @variants[..], 0));
+    require_true(bufs.program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+    require_true(bufs.program.result_case_disjunction_count == 1 && bufs.program.result_case_variants.length == 8);
+}
+
+public machine test_inconsistent_machine_index_refuses_to_publish_a_missing_key(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let first: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine { spec_id: 23, .. };
+    require_true(|lowered_program|::append_machine(@mutable bufs.program, first) == 1);
+    // A damaged table can claim spare capacity even when every bucket
+    // is occupied. No second ID may escape if probing exhausts the table.
+    let epoch: u64 = bufs.program.machine_spec_epoch as u64;
+    let buckets: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.program.machine_spec_buckets);
+    require_true(buckets.length >= 4);
+    occupy(buckets, (epoch << 32u64) | 1u64, 0u64);
+    let second: |lowered_program|::LoweredMachine = |lowered_program|::LoweredMachine { spec_id: 29, .. };
+    require_true(|lowered_program|::append_machine(@mutable bufs.program, second) == |lowered_program|::MACHINE_NONE);
+    require_true(bufs.program.machine_count == 1 && bufs.program.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 23) == 1);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 29) == |lowered_program|::MACHINE_NONE);
+
+    machine occupy(
+        buckets: @mutable [u64],
+        entry: u64,
+        slot: u64
+    )
+        requires slot <= buckets.length
+        terminates by buckets.length - slot
+    {
+        match slot < buckets.length {
+            false -> {},
+            true -> {
+                buckets[slot] = entry;
+                occupy(buckets, entry, slot + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_late_machine_local_field_and_crash_route_keep_their_ids(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    // Start each writer at the former last count. Growth must allocate the
+    // row and every companion column before publishing its one-based ID.
+    // The sparse prefix has no specialization keys or route owners. Start
+    // with its empty indices in sync to exercise incremental insertion.
+    // The dense fill test above separately checks complete reindexing.
+    bufs.program.machine_count = 262144u32;
+    bufs.program.machine_spec_indexed_count = bufs.program.machine_count;
+    require_true(|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable bufs.program.machine_spec_buckets, (bufs.program.machine_count as u64) * 4u64));
+    let new_machine: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 17, spec_id: 7,.. });
+    require_true(new_machine == 262145 && bufs.program.machine_meta.length >= 262145);
+    require_true(|lowered_program|::machines_at(@bufs.program, 262144).sym_id == 17);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 7) == new_machine);
+    bufs.program.local_count = 2097152u32;
+    let new_local: u32 = |lowered_program|::append_local(@mutable bufs.program, 31, 19, false, true);
+    require_true(new_local == 2097153 && |lowered_program|::locals_at(@bufs.program, 2097152).sym_id == 31);
+    bufs.program.field_count = 131072u64;
+    require_true(|lowered_program|::append_field(@mutable bufs.program, |lowered_program|::SourceField { symbol: 43,.. }));
+    require_true(bufs.program.field_count == 131073 && |lowered_program|::fields_at(@bufs.program, 131072).symbol == 43);
+    bufs.program.crash_route_count = 524288u64;
+    bufs.program.crash_route_indexed_count = bufs.program.crash_route_count;
+    let route: |lowered_program|::LoweredCrashRoute = |lowered_program|::LoweredCrashRoute {
+        machine_id: new_machine,
+        cause: |lowered_program|::CRASH_TRAP,
+        unconditional: true,
+        ..
+    };
+    require_true(|lowered_program|::append_crash_route(@mutable bufs.program, route, 17));
+    require_true(bufs.program.crash_route_count == 524289 && bufs.program.crash_conditions.length >= 524289);
+    require_true(|lowered_program|::crash_routes_at(@bufs.program, 524288).machine_id == new_machine && |lowered_program|::is_ok(@bufs.program));
+    require_true(|lowered_program|::first_crash_route_for_machine(@bufs.program, new_machine) == 524289);
+    bufs.program.machine_count = 4294967294u32;
+    require_true(|lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { .. }) == |lowered_program|::MACHINE_NONE);
+    require_true(bufs.program.machine_count == 4294967294u32 && bufs.program.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY);
+}
+
+public machine test_native_bindings_keep_byte_offsets_across_growth_and_refuse_overflow(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    // The next row crosses both former limits, 4,096 bindings and 128 KiB.
+    let name: [u8; 8] = [115, 121, 109, 98, 111, 108, 48, 49];
+    let object_name: [u8; 16] = [
+        108, 105, 98, 114, 97, 114, 121, 95, 110, 97, 109, 101, 46, 100, 108, 108
+    ];
+    fill(@mutable bufs.program, @object_name[..], @name[..], 0u32);
+    let last: |lowered_program|::NativeBinding = |lowered_program|::native_bindings_at(@bufs.program, 4096);
+    require_true(bufs.program.native_binding_count == 4097 && bufs.program.native_binding_bytes_used == 131104);
+    require_true(last.requirement_member == 4097 && last.object_start == 131072 && last.symbol_start == 131088 && last.version_start == 131096);
+    let bytes: @[u8] = |lowered_program|::native_binding_bytes_slice(@bufs.program);
+    require_true(bytes.length >= 131104 && bytes[0] == 108 && bytes[131072] == 108 && bytes[131088] == 115 && bytes[131103] == 49);
+    require_true(|lowered_program|::record_function_field_binding(@mutable bufs.program, 4098, 1, 17u64, true, @object_name[..], @name[..], @name[..]));
+    let field: |lowered_program|::NativeBinding = |lowered_program|::native_bindings_at(@bufs.program, 4097);
+    require_true(field.binding_kind == |lowered_program|::NATIVE_BINDING_FUNCTION_FIELD && field.requirement_member == 4098);
+    require_true(field.table_parameter_position == 17u64 && field.field_is_erased && !last.field_is_erased);
+    require_true(field.object_start == 131104 && field.symbol_start == 131120 && field.version_start == 131128);
+    require_true(bufs.program.native_binding_count == 4098 && bufs.program.native_binding_bytes_used == 131136);
+    bufs.program.native_binding_bytes_used = 4294967295u64;
+    require_true(!|lowered_program|::record_native_binding(
+        @mutable bufs.program,
+        4099,
+        |lowered_program|::NATIVE_BINDING_DLL_IMPORT,
+        1,
+        1,
+        0,
+        0,
+        @object_name[..],
+        @name[..],
+        @name[..]
+    ));
+    require_true(bufs.program.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY && bufs.program.native_binding_count == 4098);
+    require_true(bufs.program.native_binding_bytes_used == 4294967295u64 && |lowered_program|::native_bindings_at(@bufs.program, 4096).version_start == 131096);
+    require_true(|lowered_program|::native_bindings_at(@bufs.program, 4097).version_start == 131128);
+
+    machine fill(
+        program: @mutable |lowered_program|::LoweredProgram,
+        object_name: @[u8],
+        name: @[u8],
+        index: u32
+    )
+        requires index <= 4097u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by 4097u32 - index
+    {
+        match index < 4097u32 {
+            false -> {},
+            true -> {
+                require_true(|lowered_program|::record_native_binding(
+                    program,
+                    index + 1u32,
+                    |lowered_program|::NATIVE_BINDING_DLL_IMPORT,
+                    1,
+                    1,
+                    0,
+                    0,
+                    object_name,
+                    name,
+                    name
+                ));
+                fill(program, object_name, name, index + 1u32)
+            }
+        };
+    }
+}
+
+public machine test_service_rows_are_independent_after_eight_thousand_slots(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    fill(@mutable bufs.program.reach, 0u64);
+    require_true(bufs.program.reach.row_count == 8193);
+    let first: @[u64] = |lowered_program|::service_row_symbols(@bufs.program.reach, 0);
+    let last: @[u64] = |lowered_program|::service_row_symbols(@bufs.program.reach, 8192);
+    require_true(first.length == 1 && first[0] == 1 && last.length == 1 && last[0] == 8193);
+    mutable empty: [u64; 0] = [];
+    require_true(!|lowered_program|::copy_service_row(@bufs.program.reach, 8192, @mutable empty[..]));
+    require_true(!bufs.program.reach.overflowed && |lowered_program|::service_row_count(@bufs.program.reach, 8192) == 1);
+
+    machine fill(
+        rows: @mutable |lowered_program|::ServiceRows,
+        slot: u64
+    )
+        requires slot <= 8193u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by 8193u64 - slot
+    {
+        match slot == 8193u64 {
+            true -> {},
+            false -> {
+                require_true(|lowered_program|::set_service_row_symbol(rows, slot, 0, slot + 1));
+                require_true(|lowered_program|::set_service_row_count(rows, slot, 1));
+                fill(rows, slot + 1)
+            }
+        };
+    }
 }
 
 public machine test_dynamic_ir_growth_past_legacy_caps(
@@ -1242,8 +1537,8 @@ public machine test_dynamic_ir_growth_past_legacy_caps(
     fill_service_row(@mutable bufs.program.reach, 1u64, 40u64);
     require_true(|lowered_program|::set_service_row_count(@mutable bufs.program.reach, 0u64, 40u64));
     verify_service_row(@bufs.program.reach, 0u64, 40u64);
-    // Negative twin: index at/past MAX_ROW_COUNT fails closed.
-    require_true(!|lowered_program|::set_service_row_symbol(@mutable bufs.program.reach, 0u64, |lowered_program|::MAX_ROW_COUNT, 999u64));
+    // The one-based handle would collide with the all-ones sentinel.
+    require_true(!|lowered_program|::set_service_row_symbol(@mutable bufs.program.reach, 0u64, 4294967294u64, 999u64));
 
     // 2. Kernel assumptions, callback delegations, and CPU feature guards grow unboundedly past 256 / 1024.
     fill_assumptions(@mutable bufs.program, 0u32, 300u32);

@@ -712,7 +712,8 @@ public machine test_refuse_incomplete_analysis(
     updated_entry_47.block_count = 0;
     _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_entry_47);
     |test_helpers|::require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.program.machine_count = (|lowered|::MAX_LOWERED_MACHINES + 1u64) as u32;
+    |test_helpers|::require_true(workspace.program.machines.length < 4294967294u64);
+    workspace.program.machine_count = (workspace.program.machines.length + 1u64) as u32;
     match plan_helper(workspace) {
         |analysis|::Outcome::Refused { reason } -> |test_helpers|::require_true(reason in |analysis|::Refusal::MachineCapacity),
         _ -> {

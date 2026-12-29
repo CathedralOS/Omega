@@ -122,9 +122,9 @@ machine matches_subject(
                 false -> |bounds|::loaded_local(program, root)
             };
             match {
-                local == 0 || local != expected || prior == 0 || prior > |lowered_program|::MAX_LOWERED_INSTS -> false,
+                local == 0 || local != expected || prior == 0 || prior >(program.inst_count as u64) -> false,
                 entry -> history.latest == 0 && |projections|::previous_at(history, prior) == 0,
-                borrowed && history.latest == passed && borrow > 0 && borrow <= |lowered_program|::MAX_LOWERED_INSTS ->
+                borrowed && history.latest == passed && borrow > 0 && borrow <= (program.inst_count as u64) ->
                     |projections|::previous_at(history, prior) == |projections|::previous_at(history, borrow),
                 _ -> |projections|::previous_at(history, prior) == history.latest
             }
@@ -1078,7 +1078,7 @@ machine inherited_ref_length_bound(
         0u32,
         rec_local,
         field_one_based as u64,
-        |lowered_program|::MAX_LOWERED_INSTS
+        program.inst_count as u64
     );
     let outcome: bool8 = match valid {
         false -> false,
@@ -1271,7 +1271,7 @@ machine entry_operand(
     let outcome: bool8 = match subject.field == 0 {
         true -> subject.local != 0 && |bounds|::stable_local(program, origin) == subject.local,
         false ->
-            origin != 0 && slot < |lowered_program|::MAX_LOWERED_INSTS && read.op == |lowered_program|::OP_FIELD_READ && read.imm_u64 == 0 && read.arg_b == subject.field - 1
+            origin != 0 && slot < (program.inst_count as u64) && read.op == |lowered_program|::OP_FIELD_READ && read.imm_u64 == 0 && read.arg_b == subject.field - 1
                 && subject.local != 0 && |bounds|::loaded_local(program, read.arg_a) == subject.local && |projections|::unchanged(
                 program,
                 history,
@@ -1279,7 +1279,7 @@ machine entry_operand(
                 0,
                 subject.local,
                 subject.field as u64,
-                |lowered_program|::MAX_LOWERED_INSTS
+                program.inst_count as u64
             )
     };
     outcome
@@ -3936,9 +3936,9 @@ public machine record_call_ensures_no_wrap(
     block_slot: u64,
     workspace: @mutable |flow|::MachineCheckWorkspace
 ) {
-    let limit: u64 = match program.ensures_guard_count <= |lowered_program|::MAX_ENSURES_GUARDS {
+    let limit: u64 = match program.ensures_guard_count <= program.ensures_guards.length {
         true -> program.ensures_guard_count,
-        false -> |lowered_program|::MAX_ENSURES_GUARDS
+        false -> program.ensures_guards.length
     };
     scan(program, callee_id, call, block_slot, 0u64, limit, workspace);
 
@@ -3951,7 +3951,7 @@ public machine record_call_ensures_no_wrap(
         limit: u64,
         workspace: @mutable |flow|::MachineCheckWorkspace
     )
-        requires index <= limit && limit <= |lowered_program|::MAX_ENSURES_GUARDS
+        requires index <= limit && limit <= program.ensures_guards.length
         terminates by limit - index
     {
         match index >= limit {
@@ -8258,9 +8258,9 @@ machine quotient_upper_call_holds(
                         v_inst.arg_b,
                         divisor
                     );
-                    let glim: u64 = match program.guard_count <= |lowered_program|::MAX_ENTRY_GUARDS {
+                    let glim: u64 = match program.guard_count <= program.guards.length {
                         true -> program.guard_count,
-                        false -> |lowered_program|::MAX_ENTRY_GUARDS
+                        false -> program.guards.length
                     };
                     by_zero || by_div || scan_caller_quotient(
                         program,
@@ -8337,7 +8337,7 @@ machine quotient_upper_call_holds(
         idx: u64,
         lim: u64
     ) -> bool8
-        requires idx <= lim && lim <= |lowered_program|::MAX_ENTRY_GUARDS
+        requires idx <= lim && lim <= program.guards.length
         terminates by lim - idx
     {
         let outcome: bool8 = match idx == lim {
@@ -9097,9 +9097,9 @@ machine find_call_result_offset(
     require_exact_equal: bool8
 ) -> CallOffsetStep {
     let callee_machine_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-    let limit: u64 = match program.result_upper_bound_count <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS {
+    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
         true -> program.result_upper_bound_count,
-        false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        false -> program.result_upper_bounds.length
     };
     let outcome: CallOffsetStep = match callee_machine_id == 0u64 || callee_machine_id >(program.machine_count as u64) || callee_machine_id > program.machines.length
             || callee_machine_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_machine_id - 1u64) || limit == 0u64 {
@@ -9123,7 +9123,7 @@ machine find_call_result_offset(
         index: u64,
         limit: u64
     ) -> CallOffsetStep
-        requires index <= limit && limit <= |lowered_program|::MAX_RESULT_UPPER_BOUNDS
+        requires index <= limit && limit <= program.result_upper_bounds.length
         terminates by limit - index
     {
         let outcome: CallOffsetStep = match index >= limit {
@@ -13776,7 +13776,7 @@ machine lr_caller_entry_eq_holds(
                             0u32,
                             entry_subj.local,
                             arg_field as u64,
-                            |lowered_program|::MAX_LOWERED_INSTS
+                            program.inst_count as u64
                         )
                     }
                 }
@@ -13879,7 +13879,7 @@ machine lr_field_upper_plus_const_holds(
                 0u32,
                 caller_rec,
                 la_field as u64,
-                |lowered_program|::MAX_LOWERED_INSTS
+                program.inst_count as u64
             );
             let r_min: i128 = arg_u64_min(program, verdict, r_arg);
             let via_pfb: bool8 = unchanged_now && pfb_upper_fits(
@@ -14061,7 +14061,7 @@ machine lr_field_upper_plus_const_holds(
                     0u32,
                     caller_rec,
                     la_field as u64,
-                    |lowered_program|::MAX_LOWERED_INSTS
+                    program.inst_count as u64
                 );
                 let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, mid - 1u64);
                 let callee_id: u32 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a);
@@ -15501,7 +15501,7 @@ machine entry_field_current(
                 0u32,
                 local,
                 member,
-                |lowered_program|::MAX_LOWERED_INSTS
+                program.inst_count as u64
             )
         }
     };

@@ -418,61 +418,68 @@ machine eg_lr_call_ensures_eq_holds(
         res_is_lhs: bool8,
         row: |lowered_program|::EmbedEquation
     ) -> bool8 {
-        let first_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[0];
-        let second_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[1];
-        let third_embed_monomial: |lowered_program|::EmbedMonomial = row.terms[2];
-        let linear_ok: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |lowered_program|::EMBED_REL_EQ && row.guard_kind == |lowered_program|::EMBED_GUARD_NONE
-            && row.term_count == 3u8 && first_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && second_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE
-            && third_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && (first_embed_monomial.coeff == 1i64 || first_embed_monomial.coeff == -1i64)
-            && (second_embed_monomial.coeff == 1i64 || second_embed_monomial.coeff == -1i64) && (third_embed_monomial.coeff == 1i64 || third_embed_monomial.coeff == -1i64);
-        let outcome: bool8 = match !linear_ok {
-            true -> false,
-            false ->
-                check_perm(
-                    program,
-                    facts,
-                    src_call,
-                    src_mid,
-                    res_f,
-                    o1_v,
-                    o1_f,
-                    o2_v,
-                    o2_f,
-                    res_is_lhs,
-                    first_embed_monomial,
-                    second_embed_monomial,
-                    third_embed_monomial
-                ) || check_perm(
-                    program,
-                    facts,
-                    src_call,
-                    src_mid,
-                    res_f,
-                    o1_v,
-                    o1_f,
-                    o2_v,
-                    o2_f,
-                    res_is_lhs,
-                    second_embed_monomial,
-                    first_embed_monomial,
-                    third_embed_monomial
-                ) || check_perm(
-                    program,
-                    facts,
-                    src_call,
-                    src_mid,
-                    res_f,
-                    o1_v,
-                    o1_f,
-                    o2_v,
-                    o2_f,
-                    res_is_lhs,
-                    third_embed_monomial,
-                    first_embed_monomial,
-                    second_embed_monomial
-                )
+        let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, row);
+        let matched: bool8 = match terms.length == 3u64 {
+            false -> false,
+            true -> {
+                let first_embed_monomial: |lowered_program|::EmbedMonomial = terms[0];
+                let second_embed_monomial: |lowered_program|::EmbedMonomial = terms[1];
+                let third_embed_monomial: |lowered_program|::EmbedMonomial = terms[2];
+                let linear_ok: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |lowered_program|::EMBED_REL_EQ && row.guard_kind == |lowered_program|::EMBED_GUARD_NONE
+                    && first_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && second_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE
+                    && third_embed_monomial.first.kind == |lowered_program|::EMBED_ATOM_NONE && (first_embed_monomial.coeff == 1i64 || first_embed_monomial.coeff == -1i64)
+                    && (second_embed_monomial.coeff == 1i64 || second_embed_monomial.coeff == -1i64) && (third_embed_monomial.coeff == 1i64 || third_embed_monomial.coeff == -1i64);
+                let outcome: bool8 = match !linear_ok {
+                    true -> false,
+                    false ->
+                        check_perm(
+                            program,
+                            facts,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            o1_v,
+                            o1_f,
+                            o2_v,
+                            o2_f,
+                            res_is_lhs,
+                            first_embed_monomial,
+                            second_embed_monomial,
+                            third_embed_monomial
+                        ) || check_perm(
+                            program,
+                            facts,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            o1_v,
+                            o1_f,
+                            o2_v,
+                            o2_f,
+                            res_is_lhs,
+                            second_embed_monomial,
+                            first_embed_monomial,
+                            third_embed_monomial
+                        ) || check_perm(
+                            program,
+                            facts,
+                            src_call,
+                            src_mid,
+                            res_f,
+                            o1_v,
+                            o1_f,
+                            o2_v,
+                            o2_f,
+                            res_is_lhs,
+                            third_embed_monomial,
+                            first_embed_monomial,
+                            second_embed_monomial
+                        )
+                };
+                outcome
+            }
         };
-        outcome
+        matched
     }
 
     machine check_perm(
@@ -580,9 +587,9 @@ public machine prove_entry_cond_orders(
     callee_owner: u64,
     callee_id: u32
 ) -> u32 {
-    let result_bool_guard_limit: u64 = match program.result_bool_guard_count <= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+    let result_bool_guard_limit: u64 = match program.result_bool_guard_count <= program.result_bool_guards.length {
         true -> program.result_bool_guard_count,
-        false -> |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        false -> program.result_bool_guards.length
     };
     transition result_bool_guard_limit == 0u64 || callee_owner >= program.machines.length || caller_machine_idx == 0u32 {
         true -> 0u32,
@@ -643,7 +650,7 @@ public machine prove_entry_cond_orders(
         let outcome: |checks|::Interval = match {
             arg_val == 0u32 || subj.field != 0u32 -> |checks|::Interval { .. },
             subj.is_length ->
-                match argument_value_id <= |lowered_program|::MAX_LOWERED_INSTS {
+                match argument_value_id <= (program.inst_count as u64) {
                     true -> |flow|::collection_length_at(workspace, argument_value_id - 1u64),
                     false -> |checks|::Interval { .. }
                 },
@@ -1156,7 +1163,7 @@ public machine prove_entry_cond_orders(
         idx: u64,
         lim: u64
     ) -> bool8
-        requires idx <= lim && lim <= |lowered_program|::MAX_ENTRY_GUARDS
+        requires idx <= lim && lim <= program.guards.length
         terminates by lim - idx
     {
         let outcome: bool8 = match idx >= lim || lo.local == 0u32 || hi.local == 0u32 {
@@ -1381,7 +1388,7 @@ public machine prove_entry_cond_orders(
         idx: u64,
         lim: u64
     ) -> bool8
-        requires idx <= lim && lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires idx <= lim && lim <= program.result_bool_guards.length
         terminates by lim - idx
     {
         let outcome: bool8 = match idx >= lim || flag_loc == 0u32 || lo.local == 0u32 || upper_argument == 0u32 {
@@ -1418,7 +1425,7 @@ public machine prove_entry_cond_orders(
         rbg_lim: u64,
         depth: u64
     ) -> bool8
-        requires rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires rbg_lim <= program.result_bool_guards.length
     {
         mutable work: [u32; 8];
         work[0] = flag_arg;
@@ -1439,7 +1446,7 @@ public machine prove_entry_cond_orders(
             count: u64,
             fuel: u64
         ) -> bool8
-            requires rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS && count <= 8u64
+            requires rbg_lim <= program.result_bool_guards.length && count <= 8u64
             terminates by fuel
         {
             let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
@@ -1508,7 +1515,7 @@ public machine prove_entry_cond_orders(
         hi_arg: u32,
         rbg_lim: u64
     ) -> bool8
-        requires rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires rbg_lim <= program.result_bool_guards.length
     {
         let outcome: bool8 = match caller_owner >= program.machines.length || flag_arg == 0u32 || lo_arg == 0u32 || hi_arg == 0u32 {
             true -> false,
@@ -1567,7 +1574,7 @@ public machine prove_entry_cond_orders(
             hi_arg: u32,
             rbg_lim: u64
         ) -> bool8
-            requires rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+            requires rbg_lim <= program.result_bool_guards.length
         {
             let by_flag: bool8 = flag_arm_holds(program, facts, workspace, verdict, block, rbg.entry_flag_local, rbg.entry_flag_value, arm_flag);
             let lo_subj: |lowered_program|::GuardSubject = caller_subject_for_arg(program, facts, arm_lo, lower);
@@ -1937,7 +1944,7 @@ public machine prove_entry_cond_orders(
         idx: u64,
         lim: u64
     ) -> bool8
-        requires idx <= lim && lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires idx <= lim && lim <= program.result_bool_guards.length
         terminates by lim - idx
     {
         let outcome: bool8 = match idx >= lim || flag_loc == 0u32 || subj.local == 0u32 {
@@ -1997,7 +2004,7 @@ public machine prove_entry_cond_orders(
         flag_arg: u32,
         rbg_lim: u64
     ) -> bool8
-        requires callee_owner < program.machines.length && rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires callee_owner < program.machines.length && rbg_lim <= program.result_bool_guards.length
     {
         let is_upper_bound: bool8 = lower.local != 0u32 && upper.local == 0u32;
         let is_lower_bound: bool8 = lower.local == 0u32 && upper.local != 0u32;
@@ -2082,7 +2089,7 @@ public machine prove_entry_cond_orders(
         flag_arg: u32,
         rbg_lim: u64
     ) -> bool8
-        requires callee_owner < program.machines.length && rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires callee_owner < program.machines.length && rbg_lim <= program.result_bool_guards.length
     {
         let lower_argument: u32 = arg_for_local(program, base, callee_owner, lower.local);
         let upper_argument: u32 = arg_for_local(program, base, callee_owner, upper.local);
@@ -2120,9 +2127,9 @@ public machine prove_entry_cond_orders(
                     true -> program.comparison_count,
                     false -> program.comparisons.length
                 };
-                let guard_limit: u64 = match program.guard_count <= |lowered_program|::MAX_ENTRY_GUARDS {
+                let guard_limit: u64 = match program.guard_count <= program.guards.length {
                     true -> program.guard_count,
-                    false -> |lowered_program|::MAX_ENTRY_GUARDS
+                    false -> program.guards.length
                 };
                 caller_comp_proves(program, caller_owner, c_lo, c_hi, rbg.strict, 0u64, comparison_limit) || caller_guard_proves(
                     program,
@@ -2177,7 +2184,7 @@ public machine prove_entry_cond_orders(
         rbg: |lowered_program|::ResultBoolGuard,
         rbg_lim: u64
     ) -> bool8
-        requires callee_owner < program.machines.length && rbg_lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires callee_owner < program.machines.length && rbg_lim <= program.result_bool_guards.length
     {
         let outcome: bool8 = match rbg.predicate {
             |lowered_program|::ScalarGuard::Ordered { lower, upper,.. } -> {
@@ -2240,7 +2247,7 @@ public machine prove_entry_cond_orders(
         idx: u64,
         lim: u64
     ) -> u32
-        requires callee_owner < program.machines.length && idx <= lim && lim <= |lowered_program|::MAX_RESULT_BOOL_GUARDS
+        requires callee_owner < program.machines.length && idx <= lim && lim <= program.result_bool_guards.length
         terminates by lim - idx
     {
         let outcome: u32 = match idx >= lim {
@@ -2991,7 +2998,7 @@ public machine eg_widened_length_bound_holds(
                         true -> |checks|::value_range_at(verdict, (value_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let second_interval: |checks|::Interval = match (col_arg as u64) <= |lowered_program|::MAX_LOWERED_INSTS {
+                    let second_interval: |checks|::Interval = match (col_arg as u64) <= (program.inst_count as u64) {
                         true -> |flow|::collection_length_at(workspace, (col_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
@@ -3368,7 +3375,7 @@ public machine prove_param_element_comparisons(
             prior_effect,
             col_local,
             0u64,
-            |lowered_program|::MAX_LOWERED_INSTS
+            program.inst_count as u64
         ))
     }
 
@@ -4919,7 +4926,7 @@ machine eg_reaching_init_before(
         terminates by limit
     {
         let outcome: u32 = match {
-            effect == 0u64 || effect >= limit || effect > program.insts.length || effect > |lowered_program|::MAX_LOWERED_INSTS -> 0u32,
+            effect == 0u64 || effect >= limit || effect > program.insts.length || effect >(program.inst_count as u64) -> 0u32,
             _ -> {
                 let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, effect - 1u64);
                 let step_local: u64 = step.arg_a as u64;

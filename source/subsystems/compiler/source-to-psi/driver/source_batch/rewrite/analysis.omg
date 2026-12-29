@@ -654,7 +654,7 @@ machine direct_call_may_invoke(
     callee: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        callee >= program.machines.length || callee >= |lowered_ir|::MAX_LOWERED_MACHINES || caller >= program.machine_meta.length -> true,
+        callee >= program.machines.length || callee >= program.machine_count as u64 || caller >= program.machine_meta.length -> true,
         |lowered_ir|::service_row_authored(@program.entries, callee) || |lowered_ir|::service_row_count(@program.entries, callee) != 0 -> true,
         _ ->
             |lowered_ir|::callback_symbol_at(program, caller) != 0 && |lowered_ir|::callback_symbol_at(program, caller) == |lowered_ir|::machines_at(

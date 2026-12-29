@@ -17,6 +17,7 @@ use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
 use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/float_and_intervals.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
@@ -704,7 +705,7 @@ public machine retain_guard(
     let slot: u64 = program.guard_count;
     let owner: u32 = match target {
         |pb_root|::Target::Machine { machine_index, postcondition } ->
-            match !postcondition && machine_index < |lowered_program|::MAX_ROW_COUNT {
+            match !postcondition && machine_index < 4294967294u64 {
                 true -> (machine_index + 1) as u32,
                 false -> 0
             },
@@ -712,7 +713,7 @@ public machine retain_guard(
     };
     let outcome: bool8 = match {
         owner == 0 && !(target in |pb_root|::Target::Record) -> false,
-        slot >= |lowered_program|::MAX_ENTRY_GUARDS -> {
+        slot >= 4294967294u64 -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner);
             false
         },
@@ -1814,7 +1815,7 @@ public machine retain_element_predicate(
         _ ->
             match target {
                 |pb_root|::Target::Domain { symbol, subject } ->
-                    symbol > 0 && (symbol as u64) <= |lowered_program|::MAX_RECORD_SYMBOLS && |exprs|::expr_nodes_get(@tables.expressions, arg_slot) in |exprs|::ExpressionNode::Name
+                    symbol > 0 && (symbol as u64) <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |exprs|::expr_nodes_get(@tables.expressions, arg_slot) in |exprs|::ExpressionNode::Name
                         && |resolved_syntax_side_table|::expr_syms_get(resolved, arg_slot) == subject && emit_domain_elem_conjuncts(
                         program,
                         symbol,
@@ -1893,7 +1894,7 @@ public machine retain_element_predicate(
                     summary.conjunct_start as u64,
                     summary.conjunct_count as u64
                 );
-                match emitted && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                match emitted && machine_index < 4294967294u64 {
                     true -> {
                         _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                     },
@@ -1957,7 +1958,7 @@ public machine retain_element_predicate(
     {
         let outcome: bool8 = match {
             remaining == 0u64 -> true,
-            index >= program.predicate_conjunct_count || index >= |lowered_program|::MAX_PREDICATE_CONJUNCTS -> false,
+            index >= program.predicate_conjunct_count || index >= program.predicate_conjuncts.length -> false,
             _ -> {
                 let conjunct: |lowered_program|::PredicateElementConjunct = |lowered_program|::predicate_conjuncts_at(program, index);
                 let append_domain_element_bound_succeeded: bool8 = |lowered_program|::append_domain_element_bound(
@@ -1990,7 +1991,7 @@ public machine retain_element_predicate(
     {
         let outcome: bool8 = match {
             remaining == 0u64 -> true,
-            index >= program.predicate_conjunct_count || index >= |lowered_program|::MAX_PREDICATE_CONJUNCTS -> false,
+            index >= program.predicate_conjunct_count || index >= program.predicate_conjuncts.length -> false,
             _ -> {
                 let conjunct: |lowered_program|::PredicateElementConjunct = |lowered_program|::predicate_conjuncts_at(program, index);
                 mutable row: |lowered_program|::ParameterFieldBound = prefix;
@@ -2019,7 +2020,7 @@ public machine retain_element_predicate(
     {
         let outcome: bool8 = match {
             remaining == 0u64 -> true,
-            index >= program.predicate_conjunct_count || index >= |lowered_program|::MAX_PREDICATE_CONJUNCTS -> false,
+            index >= program.predicate_conjunct_count || index >= program.predicate_conjuncts.length -> false,
             _ -> {
                 let conjunct: |lowered_program|::PredicateElementConjunct = |lowered_program|::predicate_conjuncts_at(program, index);
                 mutable row: |lowered_program|::EnsuresFieldBound = template;
@@ -2092,7 +2093,7 @@ public machine retain_ensures_parameters(
                 },
                 target.sym_id
             );
-            match appended && owner < |lowered_program|::MAX_ROW_COUNT {
+            match appended && owner < 4294967294u64 {
                 true -> {
                     _ = |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other);
                 },
@@ -2648,7 +2649,7 @@ public machine retain_ensures_param_field_add_const(
                         lhs_bound.strict = false;
                         lhs_bound.endpoint = 0u64;
                         let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
-                        match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                        match appended && machine_index < 4294967294u64 {
                             true -> {
                                 _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                             },
@@ -2698,7 +2699,7 @@ public machine retain_ensures_param_field_add_const(
                                         lhs_bound.strict = false;
                                         lhs_bound.endpoint = delta_u;
                                         let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
-                                        match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                                        match appended && machine_index < 4294967294u64 {
                                             true -> {
                                                 _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                                             },
@@ -2739,7 +2740,7 @@ public machine retain_ensures_param_field_add_const(
                                                 lhs_bound.strict = false;
                                                 lhs_bound.endpoint = delta_u;
                                                 let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, lhs_bound, row.sym_id);
-                                                match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                                                match appended && machine_index < 4294967294u64 {
                                                     true -> {
                                                         _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                                                     },
@@ -2849,7 +2850,7 @@ machine retain_ensures_same_path_param_field(
                 true -> {
                     left_operand_bound.value_param = right_operand_probe.param_local;
                     let appended: bool8 = |lowered_program|::append_ensures_field_bound(program, left_operand_bound, row.sym_id);
-                    match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                    match appended && machine_index < 4294967294u64 {
                         true -> {
                             _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                         },
@@ -3002,7 +3003,7 @@ machine retain_ensures_field_bound_param_mode(
                                         && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64))
                             };
                             let appended: bool8 = found && |lowered_program|::append_ensures_field_bound(program, bound, row.sym_id);
-                            match appended && machine_index < |lowered_program|::MAX_ROW_COUNT {
+                            match appended && machine_index < 4294967294u64 {
                                 true -> {
                                     _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                                 },
@@ -4177,215 +4178,97 @@ public machine retain_linear_relation(
         outcome
     }
 
-    // Pass 11 (P11-1): peel left-associated unsigned subtraction chains `a < r - b1 - b2 [- b3]`
-    // (`1 <= k <= 3` subtractions) into exact `EMBED_REL_LE`: `a + b1 + ... + bk - r + 1 <= 0`.
+    // For a < r - b1 - ... - bk retain a + b1 + ... + bk - r + 1 <= 0.
+    // Descending expression slots bound the walk independently of the term count.
     machine emit_chained_strict_sub_embed_le(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         target: |pb_root|::Target,
-        a_subj: |lowered_program|::GuardSubject,
+        left: |lowered_program|::GuardSubject,
         rhs_slot: u64,
         program: @mutable |lowered_program|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match target {
             |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && machine_index < 4294967294u64 -> {
-                mutable subs: [|lowered_program|::GuardSubject; 3];
-                let count: u64 = peel_sub_chain(tables, resolved, typed, prepared, program, target, rhs_slot, @mutable subs[..], 0u64, 4u64);
-                let root_slot: u64 = find_sub_root(tables, typed, rhs_slot, count);
-                match count == 0u64 || count > 3u64 || root_slot >= tables.expressions.nodes.length {
-                    true -> false,
-                    false -> {
-                        let r_subj: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, root_slot);
-                        match r_subj.local == 0u32 || r_subj.is_length {
-                            true -> false,
-                            false -> {
-                                let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                                mutable row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
-                                    machine_id: (machine_index + 1u64) as u32,
-                                    record_sym: 0u32,
-                                    is_ensures: false,
-                                    relation: |lowered_program|::EMBED_REL_LE,
-                                    guard_kind: |lowered_program|::EMBED_GUARD_NONE,
-                                    guard_field: 0u32,
-                                    term_count: (count + 3u64) as u8,
-                                    ..
-                                };
-                                row.terms[0] = |lowered_program|::EmbedMonomial {
-                                    coeff: 1i64,
-                                    first: empty,
-                                    second: |lowered_program|::EmbedAtom {
-                                        kind: |lowered_program|::EMBED_ATOM_PARAM,
-                                        local: a_subj.local,
-                                        field: a_subj.field,
-                                        ..
-                                    }
-                                };
-                                row.terms[1] = |lowered_program|::EmbedMonomial {
-                                    coeff: -1i64,
-                                    first: empty,
-                                    second: |lowered_program|::EmbedAtom {
-                                        kind: |lowered_program|::EMBED_ATOM_PARAM,
-                                        local: r_subj.local,
-                                        field: r_subj.field,
-                                        ..
-                                    }
-                                };
-                                row.terms[2] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: empty };
-                                fill_sub_terms(@mutable row, @subs[..], 0u64, count);
-                                |lowered_program|::append_embed_equation(program, row, |lowered_program|::machines_at(program, machine_index).sym_id)
-                            }
-                        }
+                |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
+                let machine_id: u32 = (machine_index + 1u64) as u32;
+                let symbol: u32 = |lowered_program|::machines_at(program, machine_index).sym_id;
+                match append_subject(program, left, 1i64) && peel_sub_chain(tables, resolved, typed, prepared, program, target, rhs_slot) && |dynamic_buffer|::push_in_place::<|lowered_program|::EmbedMonomial>(
+                        @mutable program.pending_embed_terms,
+                        |lowered_program|::EmbedMonomial { coeff: 1i64, .. }
+                    ) {
+                    false -> false,
+                    true -> {
+                        let row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
+                            machine_id: machine_id,
+                            relation: |lowered_program|::EMBED_REL_LE,
+                            term_count: program.pending_embed_terms.length,
+                            ..
+                        };
+                        |lowered_program|::append_pending_embed_equation(program, row, symbol)
                     }
                 }
             },
             _ -> false
         };
         outcome
+
+        machine append_subject(
+            program: @mutable |lowered_program|::LoweredProgram,
+            subject_value: |lowered_program|::GuardSubject,
+            coefficient: i64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let term: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial {
+                coeff: coefficient,
+                second: |lowered_program|::EmbedAtom {
+                    kind: |lowered_program|::EMBED_ATOM_PARAM,
+                    local: subject_value.local,
+                    field: subject_value.field,
+                    ..
+                },
+                ..
+            };
+            subject_value.local != 0u32 && !subject_value.is_length && |dynamic_buffer|::push_in_place::<|lowered_program|::EmbedMonomial>(
+                @mutable program.pending_embed_terms,
+                term
+            )
+        }
 
         machine peel_sub_chain(
             tables: @|trees|::SyntaxTreeTables,
             resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
             typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
             prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-            program: @|lowered_program|::LoweredProgram,
+            program: @mutable |lowered_program|::LoweredProgram,
             target: |pb_root|::Target,
-            slot: u64,
-            subs: @mutable [|lowered_program|::GuardSubject],
-            count: u64,
-            fuel: u64
-        ) -> u64
-            terminates by fuel
+            slot: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            terminates by slot
         {
-            let outcome: u64 = match fuel == 0u64 || count > subs.length {
-                true -> 0u64,
-                false -> {
-                    let pair: Pair = binary_pair(tables, typed, slot);
-                    match pair.valid && pair.suffix == 0u64 && (pair.operator in |exprs|::BinaryOperator::Subtract) {
-                        false -> count,
-                        true -> {
-                            let eighth_guard_subject: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, pair.right);
-                            match eighth_guard_subject.local == 0u32 || eighth_guard_subject.is_length || count >= subs.length {
-                                true -> 0u64,
-                                false -> {
-                                    subs[count] = eighth_guard_subject;
-                                    peel_sub_chain(tables, resolved, typed, prepared, program, target, pair.left, subs, count + 1u64, fuel - 1u64)
-                                }
-                            }
-                        }
+            let pair: Pair = binary_pair(tables, typed, slot);
+            let outcome: bool8 = match {
+                slot >= tables.expressions.nodes.length -> false,
+                pair.valid && pair.suffix == 0u64 && (pair.operator in |exprs|::BinaryOperator::Subtract) -> {
+                    let subtrahend: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, pair.right);
+                    match pair.left < slot && append_subject(program, subtrahend, 1i64) {
+                        false -> false,
+                        true -> peel_sub_chain(tables, resolved, typed, prepared, program, target, pair.left)
                     }
+                },
+                _ -> {
+                    let root: |lowered_program|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
+                    program.pending_embed_terms.length > 1u64 && append_subject(program, root, -1i64)
                 }
             };
             outcome
         }
-
-        machine find_sub_root(
-            tables: @|trees|::SyntaxTreeTables,
-            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-            slot: u64,
-            steps: u64
-        ) -> u64
-            terminates by steps
-        {
-            let outcome: u64 = match steps == 0u64 {
-                true -> slot,
-                false -> {
-                    let pair: Pair = binary_pair(tables, typed, slot);
-                    match pair.valid && pair.suffix == 0u64 && (pair.operator in |exprs|::BinaryOperator::Subtract) {
-                        true -> find_sub_root(tables, typed, pair.left, steps - 1u64),
-                        false -> tables.expressions.nodes.length
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine fill_sub_terms(
-            row: @mutable |lowered_program|::EmbedEquation,
-            subs: @[|lowered_program|::GuardSubject],
-            idx: u64,
-            count: u64
-        )
-            requires idx <= count && count <= 3u64 && count <= subs.length
-            terminates by count - idx
-        {
-            match idx == count {
-                true -> {},
-                false -> {
-                    let ninth_guard_subject: |lowered_program|::GuardSubject = subs[idx];
-                    row.terms[3u64 + idx] = |lowered_program|::EmbedMonomial {
-                        coeff: 1i64,
-                        first: |lowered_program|::EmbedAtom { .. },
-                        second: |lowered_program|::EmbedAtom {
-                            kind: |lowered_program|::EMBED_ATOM_PARAM,
-                            local: ninth_guard_subject.local,
-                            field: ninth_guard_subject.field,
-                            ..
-                        }
-                    };
-                    fill_sub_terms(row, subs, idx + 1u64, count)
-                }
-            };
-        }
-    }
-
-    machine emit_strict_sub_embed_le(
-        program: @mutable |lowered_program|::LoweredProgram,
-        target: |pb_root|::Target,
-        a_subj: |lowered_program|::GuardSubject,
-        b_subj: |lowered_program|::GuardSubject,
-        r_subj: |lowered_program|::GuardSubject
-    ) -> bool8 {
-        let outcome: bool8 = match target {
-            |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) -> {
-                let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                mutable row: |lowered_program|::EmbedEquation = |lowered_program|::EmbedEquation {
-                    machine_id: (machine_index + 1u64) as u32,
-                    record_sym: 0u32,
-                    is_ensures: false,
-                    relation: |lowered_program|::EMBED_REL_LE,
-                    guard_kind: |lowered_program|::EMBED_GUARD_NONE,
-                    guard_field: 0u32,
-                    term_count: 4u8,
-                    ..
-                };
-                row.terms[0] = |lowered_program|::EmbedMonomial {
-                    coeff: 1i64,
-                    first: empty,
-                    second: |lowered_program|::EmbedAtom {
-                        kind: |lowered_program|::EMBED_ATOM_PARAM,
-                        local: a_subj.local,
-                        field: a_subj.field,
-                        ..
-                    }
-                };
-                row.terms[1] = |lowered_program|::EmbedMonomial {
-                    coeff: 1i64,
-                    first: empty,
-                    second: |lowered_program|::EmbedAtom {
-                        kind: |lowered_program|::EMBED_ATOM_PARAM,
-                        local: b_subj.local,
-                        field: b_subj.field,
-                        ..
-                    }
-                };
-                row.terms[2] = |lowered_program|::EmbedMonomial {
-                    coeff: -1i64,
-                    first: empty,
-                    second: |lowered_program|::EmbedAtom {
-                        kind: |lowered_program|::EMBED_ATOM_PARAM,
-                        local: r_subj.local,
-                        field: r_subj.field,
-                        ..
-                    }
-                };
-                row.terms[3] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty, second: empty };
-                |lowered_program|::append_embed_equation(program, row, |lowered_program|::machines_at(program, machine_index).sym_id)
-            },
-            _ -> false
-        };
-        outcome
     }
 
     machine lower_oriented_linear(
@@ -4468,7 +4351,7 @@ public machine retain_linear_relation(
                     // Case 1b (Pass 10): strict unsigned `a < r - b` (e.g. `bc < storage.length - b_lo`)
                     // Exact mathematical equivalence: `embed(a) + embed(b) + 1 <= embed(r)`.
                     carrier == |typed_syntax_side_table|::TYPE_U64 && !is_eq && strict && !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && !first_linear_term.var_a.is_length && second_linear_term.is_sub && second_linear_term.var_a.local != 0u32 && second_linear_term.sub_var.local != 0u32 && second_linear_term.constant == 0u64 && !second_linear_term.var_a.is_length && !second_linear_term.sub_var.is_length ->
-                        emit_strict_sub_embed_le(program, target, first_linear_term.var_a, second_linear_term.sub_var, second_linear_term.var_a),
+                        emit_chained_strict_sub_embed_le(tables, resolved, typed, prepared, target, first_linear_term.var_a, rhs_slot, program),
                     // Case 1: `a == / <= / < (r + C) - b` or `C - b` (and symmetric `(r + C) - b == a`)
                     !first_linear_term.is_sub && first_linear_term.var_a.local != 0u32 && first_linear_term.var_b.local == 0u32 && first_linear_term.constant == 0u64 && second_linear_term.is_sub && second_linear_term.sub_var.local != 0u32 && (!strict || second_linear_term.constant >= 1u64) -> {
                         let adj_const: u64 = match strict {
@@ -4678,6 +4561,14 @@ public machine retain_linear_relation(
     }
 }
 
+// The pending traversal, flattened branches and current branch's conjuncts
+// share storage but have independent cursors.
+data CaseWork [copy] {
+    pending: u64;
+    branch: u64;
+    conjunct: u64;
+}
+
 // Lower `ensures ((result in V1) && <bounds1>) || ((result in V2) && <bounds2>) || ...`
 // into a `ResultCaseDisjunction` row plus variant-guarded `EnsuresFieldBound` rows
 // (`guard_variant = V_k`). Fails closed and rolls back partial rows if any disjunct
@@ -4696,167 +4587,123 @@ public machine retain_result_case_disjunction(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable branches: [u64; |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS];
-    let need_work: u64 = tables.expressions.count +| 2u64;
-    let branch_count: u64 = match need_work <= 16u64 {
-        true -> {
-            mutable work: [u64; 16];
-            work[0] = right_slot;
-            work[1] = left_slot;
-            flatten_or_branches(tables, generation, @mutable work[..], 2u64, @mutable branches[..], 0u64, need_work +| need_work)
-        },
-        false ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(need_work) {
-                |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_raw } -> {
-                    mutable work_buf: |dynamic_buffer|::DynamicBuffer<u64> = move work_raw;
-                    let work_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable work_buf);
-                    let count: u64 = match work_slice.length >= 2u64 {
-                        false -> 0u64,
-                        true -> {
-                            work_slice[0] = right_slot;
-                            work_slice[1] = left_slot;
-                            flatten_or_branches(tables, generation, work_slice, 2u64, @mutable branches[..], 0u64, need_work +| need_work)
+    let fuel: u64 = (tables.expressions.count +| 2u64) *| 2u64;
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<CaseWork>(2u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable work: |dynamic_buffer|::DynamicBuffer<CaseWork> = move buffer;
+            let stack: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(@mutable work);
+            stack[0].pending = right_slot;
+            stack[1].pending = left_slot;
+            let count: u64 = flatten(tables, generation, @mutable work, true, 2u64, 0u64, fuel);
+            let retained: bool8 = match count < 2u64 || count > work.length {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } -> {
+                            mutable variants: |dynamic_buffer|::DynamicBuffer<u32> = move symbols;
+                            let saved_bounds: u64 = program.ensures_field_bound_count;
+                            let lowered: bool8 = lower_case_branches(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target_row,
+                                owner,
+                                generation,
+                                @mutable work,
+                                0u64,
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable variants),
+                                fuel,
+                                program
+                            );
+                            let complete: bool8 = match lowered {
+                                false -> false,
+                                true ->
+                                    |lowered_program|::append_result_case_disjunction(
+                                        program,
+                                        owner,
+                                        |dynamic_buffer|::as_slice::<u32>(@variants),
+                                        target_row.sym_id
+                                    )
+                            };
+                            |dynamic_buffer|::release::<u32>(move variants);
+                            match complete {
+                                true -> {
+                                    match owner < program.machine_meta.length {
+                                        true -> {
+                                            _ = |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {
+                                    program.ensures_field_bound_count = saved_bounds;
+                                }
+                            };
+                            complete
                         }
-                    };
-                    |dynamic_buffer|::release::<u64>(move work_buf);
-                    count
-                }
-            }
-    };
-    let outcome: bool8 = match branch_count < 2u64 || branch_count > |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS {
-        true -> false,
-        false -> {
-            let saved_bounds: u64 = program.ensures_field_bound_count;
-            mutable disj: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction { owner: owner, .. };
-            let lower_case_branches_succeeded: bool8 = lower_case_branches(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                target_row,
-                owner,
-                generation,
-                @branches[..],
-                0u64,
-                branch_count,
-                @mutable disj,
-                program
-            );
-            match lower_case_branches_succeeded && disj.variant_count > 0u8 && |lowered_program|::append_result_case_disjunction(
-                    program,
-                    disj,
-                    target_row.sym_id
-                ) {
-                true -> {
-                    match owner < program.machine_meta.length {
-                        true -> {
-                            _ = |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other);
-                        },
-                        false -> {}
-                    };
-                    true
-                },
-                false -> {
-                    program.ensures_field_bound_count = saved_bounds;
-                    false
-                }
-            }
+                    }
+            };
+            |dynamic_buffer|::release::<CaseWork>(move work);
+            retained
         }
     };
     outcome
 
-    machine flatten_or_branches(
+    machine flatten(
         tables: @|trees|::SyntaxTreeTables,
         generation: u32,
-        work: @mutable [u64],
-        work_count: u64,
-        out_branches: @mutable [u64],
-        out_count: u64,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<CaseWork>,
+        disjunction: bool8,
+        pending: u64,
+        written: u64,
         fuel: u64
     ) -> u64
-        requires work_count <= work.length && out_count <= out_branches.length
+        reaches |virtual_memory|::OsPageMemory
         terminates by fuel
     {
+        let entries: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(work);
         let outcome: u64 = match {
-            work_count == 0u64 -> out_count,
-            fuel == 0u64 -> 0u64,
+            pending == 0u64 -> written,
+            fuel == 0u64 || pending > entries.length -> 0u64,
             _ -> {
-                let top: u64 = work_count - 1u64;
-                let slot: u64 = work[top];
+                let top: u64 = pending - 1u64;
+                let slot: u64 = entries[top].pending;
                 match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
                     true -> 0u64,
                     false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && ((disjunction && (expression.operator in |exprs|::BinaryOperator::Or)) || (!disjunction && (expression.operator in |exprs|::BinaryOperator::And))) -> {
                                 let left_index: u64 = expression.left.arena_index as u64;
                                 let right_index: u64 = expression.right.arena_index as u64;
                                 match expression.left.generation == generation && expression.right.generation == generation && left_index > 0u64
-                                        && right_index > 0u64 && left_index <= slot && right_index <= slot && work.length >= 2u64 && top <= work.length - 2u64 {
+                                        && right_index > 0u64 && left_index <= slot && right_index <= slot && pending < 18446744073709551615u64
+                                        && |dynamic_buffer|::ensure_len_zeroed_in_place::<CaseWork>(work, pending + 1u64) {
                                     false -> 0u64,
                                     true -> {
-                                        work[top] = right_index - 1u64;
-                                        work[top + 1u64] = left_index - 1u64;
-                                        flatten_or_branches(tables, generation, work, top + 2u64, out_branches, out_count, fuel - 1u64)
+                                        let stack: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(work);
+                                        stack[pending - 1u64].pending = right_index - 1u64;
+                                        stack[pending].pending = left_index - 1u64;
+                                        flatten(tables, generation, work, disjunction, pending + 1u64, written, fuel - 1u64)
                                     }
                                 }
                             },
                             _ ->
-                                match out_count < out_branches.length {
+                                match written < 18446744073709551615u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<CaseWork>(work, written + 1u64) {
                                     false -> 0u64,
                                     true -> {
-                                        out_branches[out_count] = slot;
-                                        flatten_or_branches(tables, generation, work, top, out_branches, out_count + 1u64, fuel - 1u64)
-                                    }
-                                }
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine flatten_and_conjuncts(
-        tables: @|trees|::SyntaxTreeTables,
-        generation: u32,
-        work: @mutable [u64],
-        work_count: u64,
-        out_items: @mutable [u64],
-        out_count: u64,
-        fuel: u64
-    ) -> u64
-        requires work_count <= work.length && out_count <= out_items.length
-        terminates by fuel
-    {
-        let outcome: u64 = match {
-            work_count == 0u64 -> out_count,
-            fuel == 0u64 -> 0u64,
-            _ -> {
-                let top: u64 = work_count - 1u64;
-                let slot: u64 = work[top];
-                match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
-                    true -> 0u64,
-                    false ->
-                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
-                                let left_index: u64 = expression.left.arena_index as u64;
-                                let right_index: u64 = expression.right.arena_index as u64;
-                                match expression.left.generation == generation && expression.right.generation == generation && left_index > 0u64
-                                        && right_index > 0u64 && left_index <= slot && right_index <= slot && work.length >= 2u64 && top <= work.length - 2u64 {
-                                    false -> 0u64,
-                                    true -> {
-                                        work[top] = right_index - 1u64;
-                                        work[top + 1u64] = left_index - 1u64;
-                                        flatten_and_conjuncts(tables, generation, work, top + 2u64, out_items, out_count, fuel - 1u64)
-                                    }
-                                }
-                            },
-                            _ ->
-                                match out_count < out_items.length {
-                                    false -> 0u64,
-                                    true -> {
-                                        out_items[out_count] = slot;
-                                        flatten_and_conjuncts(tables, generation, work, top, out_items, out_count + 1u64, fuel - 1u64)
+                                        let output: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(work);
+                                        match disjunction {
+                                            true -> {
+                                                output[written].branch = slot;
+                                            },
+                                            false -> {
+                                                output[written].conjunct = slot;
+                                            }
+                                        };
+                                        flatten(tables, generation, work, disjunction, top, written + 1u64, fuel - 1u64)
                                     }
                                 }
                         }
@@ -4952,7 +4799,7 @@ public machine retain_result_case_disjunction(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         target_row: |lowered_program|::LoweredMachine,
         generation: u32,
-        items: @[u64],
+        items: @[CaseWork],
         index: u64,
         count: u64,
         found_variant: u32
@@ -4963,7 +4810,7 @@ public machine retain_result_case_disjunction(
         let outcome: u32 = match index >= count {
             true -> found_variant,
             false -> {
-                let pair: Pair = binary_pair(tables, typed, items[index]);
+                let pair: Pair = binary_pair(tables, typed, items[index].conjunct);
                 match !pair.valid {
                     true -> 0u32,
                     false -> {
@@ -4991,7 +4838,7 @@ public machine retain_result_case_disjunction(
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         target_row: |lowered_program|::LoweredMachine,
         generation: u32,
-        items: @[u64],
+        items: @[CaseWork],
         index: u64,
         count: u64,
         found_variant: u32
@@ -5002,7 +4849,7 @@ public machine retain_result_case_disjunction(
         let outcome: u32 = match index >= count {
             true -> found_variant,
             false -> {
-                let candidate: u32 = result_membership_variant(tables, resolved, typed, target_row, generation, items[index]);
+                let candidate: u32 = result_membership_variant(tables, resolved, typed, target_row, generation, items[index].conjunct);
                 match {
                     candidate == 0u32 -> find_branch_variant(tables, resolved, typed, target_row, generation, items, index + 1u64, count, found_variant),
                     found_variant == 0u32 || found_variant == candidate ->
@@ -5022,7 +4869,7 @@ public machine retain_result_case_disjunction(
         target_row: |lowered_program|::LoweredMachine,
         owner: u64,
         generation: u32,
-        items: @[u64],
+        items: @[CaseWork],
         index: u64,
         count: u64,
         variant_sym: u32,
@@ -5034,7 +4881,7 @@ public machine retain_result_case_disjunction(
         let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
-                let slot: u64 = items[index];
+                let slot: u64 = items[index].conjunct;
                 let mem_var: u32 = result_membership_variant(tables, resolved, typed, target_row, generation, slot);
                 match mem_var == variant_sym {
                     true ->
@@ -5214,23 +5061,26 @@ public machine retain_result_case_disjunction(
         target_row: |lowered_program|::LoweredMachine,
         owner: u64,
         generation: u32,
-        branches: @[u64],
+        work: @mutable |dynamic_buffer|::DynamicBuffer<CaseWork>,
         index: u64,
-        count: u64,
-        disj: @mutable |lowered_program|::ResultCaseDisjunction,
+        variants: @mutable [u32],
+        fuel: u64,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8
-        requires index <= count && count <= branches.length && count <= |lowered_program|::MAX_CASE_DISJUNCTION_VARIANTS
-        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= variants.length
+        terminates by variants.length - index
     {
-        let outcome: bool8 = match index >= count {
-            true -> true,
-            false -> {
-                mutable conj_work: [u64; 16];
-                mutable conj_items: [u64; 16];
-                conj_work[0] = branches[index];
-                let item_count: u64 = flatten_and_conjuncts(tables, generation, @mutable conj_work[..], 1u64, @mutable conj_items[..], 0u64, 32u64);
-                match item_count == 0u64 || item_count > 16u64 {
+        let outcome: bool8 = match {
+            index == variants.length -> true,
+            index >= work.length -> false,
+            _ -> {
+                let entries: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(work);
+                let branch: u64 = entries[index].branch;
+                entries[0].pending = branch;
+                let item_count: u64 = flatten(tables, generation, work, false, 1u64, 0u64, fuel);
+                let conj_items: @mutable [CaseWork] = |dynamic_buffer|::as_mut_slice::<CaseWork>(work);
+                match item_count == 0u64 || item_count > conj_items.length {
                     true -> false,
                     false -> {
                         let explicit_variant: u32 = find_branch_variant(
@@ -5271,8 +5121,7 @@ public machine retain_result_case_disjunction(
                                     false -> false,
                                     true -> {
                                         stamp_variant_guard(program, before_bounds, after_bounds, variant_symbol);
-                                        disj.variants[index] = variant_symbol;
-                                        disj.variant_count = (index + 1u64) as u8;
+                                        variants[index] = variant_symbol;
                                         lower_case_branches(
                                             tables,
                                             resolved,
@@ -5281,10 +5130,10 @@ public machine retain_result_case_disjunction(
                                             target_row,
                                             owner,
                                             generation,
-                                            branches,
+                                            work,
                                             index + 1u64,
-                                            count,
-                                            disj,
+                                            variants,
+                                            fuel,
                                             program
                                         )
                                     }
@@ -5546,7 +5395,7 @@ public machine retain_result_match(
                     )));
                     match exhaustive {
                         true -> {
-                            match machine_index < |lowered_program|::MAX_ROW_COUNT {
+                            match machine_index < 4294967294u64 {
                                 true -> {
                                     _ = |lowered_program|::set_guarantee(program, machine_index, |lowered_program|::ScalarGuarantee::Other);
                                 },
@@ -6414,8 +6263,7 @@ public machine retain_entry_cond_order_disjunction(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let slot: u64 = program.result_bool_guard_count;
-        let outcome: bool8 = match flag_local == 0u32 || slot >= |lowered_program|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: bool8 = match flag_local == 0u32 {
             true -> false,
             false -> {
                 let row: |lowered_program|::ResultBoolGuard = |lowered_program|::ResultBoolGuard {
@@ -6430,13 +6278,7 @@ public machine retain_entry_cond_order_disjunction(
                     entry_flag_value: flag_val,
                     ..
                 };
-                match |lowered_program|::set_result_bool_guards_at(program, slot, row) {
-                    true -> {
-                        program.result_bool_guard_count = slot + 1u64;
-                        true
-                    },
-                    false -> false
-                }
+                |lowered_program|::append_result_bool_guard_row(program, row)
             }
         };
         outcome

@@ -3234,7 +3234,8 @@ public machine test_call_edges_keep_the_worst_site_for_each_caller()
         @verdict.calls,
         1
     ).caller_slot == 1);
-    |progress|::check(@mutable graph.calls, @program, @program.types, 2, false, @mutable verdict);
+    |test_support|::require_ok(program.machine_count == 2u32);
+    |progress|::check(@mutable graph.calls, @program, @program.types, program.machine_count as u64, false, @mutable verdict);
     |test_support|::require_ok(verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_UNRANKED_CYCLE && verdict.refusal.machine_index == 1);
     |check_workspace|::workspace_release(move graph);
     |checked_verdict|::verdict_release(move verdict);
@@ -3306,7 +3307,8 @@ public machine test_call_progress_compares_ordered_ranks()
         |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, 3, true);
         |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, 4, true);
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
-        |progress|::check(@mutable graph.calls, program, @program.types, 1, false, @mutable verdict);
+        |test_support|::require_ok(program.machine_count == 1u32);
+        |progress|::check(@mutable graph.calls, program, @program.types, program.machine_count as u64, false, @mutable verdict);
         let checker_admitted: bool8 = |checked_verdict|::is_ok(@verdict);
         |check_workspace|::workspace_release(move graph);
         |checked_verdict|::verdict_release(move verdict);
@@ -3363,9 +3365,15 @@ public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
         |checked_verdict|::init_checked_verdict(@mutable verdict);
         |test_support|::require_ok(|checked_verdict|::checked_calls_prepare(@mutable verdict.calls, program.inst_count as u64));
         |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, 2, proved);
-        |progress|::record_machine_stores(@mutable graph.calls, program, 0u64, 1u64);
+        match program.blocks.length >= 1u64 {
+            true -> |progress|::record_machine_stores(@mutable graph.calls, program, 0u64, 1u64),
+            false -> {
+                crash Trap;
+            }
+        };
         |progress|::record(@mutable graph, program, @program.types, 1, 1, 1, call, @mutable verdict);
-        |progress|::check(@mutable graph.calls, program, @program.types, 1, false, @mutable verdict);
+        |test_support|::require_ok(program.machine_count == 1u32);
+        |progress|::check(@mutable graph.calls, program, @program.types, program.machine_count as u64, false, @mutable verdict);
         let checker_admitted: bool8 = |checked_verdict|::is_ok(@verdict);
         |check_workspace|::workspace_release(move graph);
         |checked_verdict|::verdict_release(move verdict);
@@ -11681,7 +11689,7 @@ public machine test_nested_field_loans_compare_the_full_place()
         workspace: @mutable |check_workspace|::MachineCheckWorkspace,
         verdict: @mutable |checked_verdict|::CheckedProgramVerdict
     )
-        requires target > 0 && target <= |lowered_program|::MAX_LOWERED_INSTS
+        requires target > 0 && target <= 4294967294u32
     {
         let slot: u64 = (target -1) as u64;
         |check_workspace|::set_val_origin_local(workspace, slot, 1);

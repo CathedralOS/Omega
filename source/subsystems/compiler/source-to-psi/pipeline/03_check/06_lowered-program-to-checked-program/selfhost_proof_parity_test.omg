@@ -319,22 +319,22 @@ machine append_dummy_params_and_eqs(
                 field: 0u32,
                 type_id: 0u32
             };
-            mutable noise_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+            let noise_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
                 machine_id: 1u32,
                 record_sym: 0u32,
                 is_ensures: false,
                 relation: |lpir|::EMBED_REL_EQ,
                 guard_kind: |lpir|::EMBED_GUARD_NONE,
-                term_count: 2u8,
                 ..
             };
-            noise_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: dummy_atom, second: empty_atom };
-            noise_eq.terms[1] = |lpir|::EmbedMonomial {
+            mutable noise_eq_terms: [|lpir|::EmbedMonomial; 2];
+            noise_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: dummy_atom, second: empty_atom };
+            noise_eq_terms[1] = |lpir|::EmbedMonomial {
                 coeff: -(next_symbol as i64),
                 first: empty_atom,
                 second: empty_atom
             };
-            _ = |lpir|::append_embed_equation(program, noise_eq, 982u32);
+            _ = |lpir|::append_embed_equation(program, noise_eq, @noise_eq_terms[..], 982u32);
             append_dummy_params_and_eqs(program, block_id, count_remaining - 1u64, next_symbol +| 1u32)
         }
     };
@@ -414,57 +414,58 @@ machine build_embed_overflow_frontier_program(
     };
 
     // Slot 71 (overflows 64-slot cap): `lo + hi - total == 0` (or `- 1 == 0` in negative twin).
-    mutable sum_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let sum_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lpir|::EMBED_REL_EQ,
         guard_kind: |lpir|::EMBED_GUARD_NONE,
-        term_count: match corrupt_sum_equation {
-            true -> 4u8,
-            false -> 3u8
-        },
         ..
     };
-    sum_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: lo_atom, second: empty_atom };
-    sum_eq.terms[1] = |lpir|::EmbedMonomial { coeff: 1i64, first: hi_atom, second: empty_atom };
-    sum_eq.terms[2] = |lpir|::EmbedMonomial { coeff: -1i64, first: total_atom, second: empty_atom };
+    let sum_eq_count: u64 = match corrupt_sum_equation {
+        true -> 4u64,
+        false -> 3u64
+    };
+    mutable sum_eq_terms: [|lpir|::EmbedMonomial; 4];
+    sum_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: lo_atom, second: empty_atom };
+    sum_eq_terms[1] = |lpir|::EmbedMonomial { coeff: 1i64, first: hi_atom, second: empty_atom };
+    sum_eq_terms[2] = |lpir|::EmbedMonomial { coeff: -1i64, first: total_atom, second: empty_atom };
     match corrupt_sum_equation {
         true -> {
-            sum_eq.terms[3] = |lpir|::EmbedMonomial { coeff: -1i64, first: empty_atom, second: empty_atom };
+            sum_eq_terms[3] = |lpir|::EmbedMonomial { coeff: -1i64, first: empty_atom, second: empty_atom };
         },
         false -> {}
     };
-    _ = |lpir|::append_embed_equation(program, sum_eq, 982u32);
+    _ = |lpir|::append_embed_equation(program, sum_eq, @sum_eq_terms[..sum_eq_count], 982u32);
 
     // Slot 72 (overflows 64-slot cap): `res_len - lo * size - hi * size == 0`.
-    mutable prod_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let prod_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: false,
         relation: |lpir|::EMBED_REL_EQ,
         guard_kind: |lpir|::EMBED_GUARD_NONE,
-        term_count: 3u8,
         ..
     };
-    prod_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: res_param_atom, second: empty_atom };
-    prod_eq.terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: lo_atom, second: size_atom };
-    prod_eq.terms[2] = |lpir|::EmbedMonomial { coeff: -1i64, first: hi_atom, second: size_atom };
-    _ = |lpir|::append_embed_equation(program, prod_eq, 982u32);
+    mutable prod_eq_terms: [|lpir|::EmbedMonomial; 3];
+    prod_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: res_param_atom, second: empty_atom };
+    prod_eq_terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: lo_atom, second: size_atom };
+    prod_eq_terms[2] = |lpir|::EmbedMonomial { coeff: -1i64, first: hi_atom, second: size_atom };
+    _ = |lpir|::append_embed_equation(program, prod_eq, @prod_eq_terms[..], 982u32);
 
     // Machine `ensures`: `result - total * size == 0`.
-    mutable ensures_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+    let ensures_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
         machine_id: 1u32,
         record_sym: 0u32,
         is_ensures: true,
         relation: |lpir|::EMBED_REL_EQ,
         guard_kind: |lpir|::EMBED_GUARD_NONE,
-        term_count: 2u8,
         ..
     };
-    ensures_eq.terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: result_atom, second: empty_atom };
-    ensures_eq.terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: total_atom, second: size_atom };
-    _ = |lpir|::append_embed_equation(program, ensures_eq, 982u32);
+    mutable ensures_eq_terms: [|lpir|::EmbedMonomial; 2];
+    ensures_eq_terms[0] = |lpir|::EmbedMonomial { coeff: 1i64, first: result_atom, second: empty_atom };
+    ensures_eq_terms[1] = |lpir|::EmbedMonomial { coeff: -1i64, first: total_atom, second: size_atom };
+    _ = |lpir|::append_embed_equation(program, ensures_eq, @ensures_eq_terms[..], 982u32);
 }
 
 public machine test_embed_equations_overflow_goal_local_frontier_twins()
