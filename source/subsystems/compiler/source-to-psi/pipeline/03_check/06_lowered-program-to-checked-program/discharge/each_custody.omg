@@ -65,6 +65,20 @@ public const CUSTODY_REFUSE_OVERLAPPING_LOAN: u8 = 10u8;
 public const CUSTODY_REFUSE_UNRETURNED_LOAN: u8 = 11u8;
 public const CUSTODY_REFUSE_CONSERVATION_MISMATCH: u8 = 12u8;
 public const CUSTODY_REFUSE_CAPACITY_EXHAUSTED: u8 = 13u8;
+public const CUSTODY_REFUSE_NON_EMPTY_DROP: u8 = 14u8;
+
+public const NON_SPARSE_MOVE_VALUE: u8 = 1u8;
+public const NON_SPARSE_MOVE_FIELD: u8 = 2u8;
+public const NON_SPARSE_STORE_FIELD: u8 = 3u8;
+public const NON_SPARSE_ESTABLISH_RECORD_FIELD: u8 = 4u8;
+public const NON_SPARSE_ESTABLISH_REF: u8 = 5u8;
+public const NON_SPARSE_CLOBBER_DEST: u8 = 6u8;
+
+public const CUSTODY_STEP_CORE_EACH: u8 = 1u8;
+public const CUSTODY_STEP_NON_SPARSE: u8 = 2u8;
+public const CUSTODY_STEP_RELEASE_LOAN: u8 = 3u8;
+public const CUSTODY_STEP_DROP_KEY: u8 = 4u8;
+public const CUSTODY_STEP_MACHINE_EXIT: u8 = 5u8;
 
 // Prover-supplied term relation fact kinds.
 public const TERM_REL_EQUAL: u8 = 1u8;
@@ -432,34 +446,8 @@ public machine key_reparent(
     new_prefix: SparseKey
 ) -> SparseKeyResolution
     reaches none
-    terminates by candidate.field_depth
 {
-    let outcome: SparseKeyResolution = match {
-        candidate.place_id != old_prefix.place_id || candidate.field_depth < old_prefix.field_depth ->
-            SparseKeyResolution { resolved: false, key: key_root(0u64) },
-        candidate.field_depth == old_prefix.field_depth -> SparseKeyResolution { resolved: key_eq(candidate, old_prefix), key: new_prefix },
-        candidate.tail == 0u64 || candidate.tail > fields.length || candidate.field_depth == 0u64 ->
-            SparseKeyResolution { resolved: false, key: key_root(0u64) },
-        _ -> {
-            let link: FieldLink = fields[candidate.tail - 1u64];
-            match link.depth == candidate.field_depth && link.parent < candidate.tail {
-                false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
-                true -> {
-                    let parent: SparseKey = SparseKey {
-                        place_id: candidate.place_id,
-                        tail: link.parent,
-                        field_depth: candidate.field_depth - 1u64
-                    };
-                    let moved: SparseKeyResolution = key_reparent(fields, parent, old_prefix, new_prefix);
-                    match moved.resolved {
-                        false -> moved,
-                        true -> key_with_field(fields, moved.key, link.identity)
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    reparent_key_tail(fields, candidate, old_prefix, new_prefix)
 }
 
 public machine empty_domain_entry(
@@ -3073,4 +3061,688 @@ public machine merge_custody_use_verdict(
         }
     };
     outcome
+}
+
+// ---------------------------------------------------------------------------
+// Non-empty drop / machine-exit retirement checks, simultaneous edge-binding
+// transfers, non-sparse structural propagation, and unified machine custody
+// driver (1:1 parity with `each_custody.rs`).
+// ---------------------------------------------------------------------------
+
+public data NonSparseStepInput [copy] {
+    kind: u8;
+    operation_id: u64;
+    enforce_linear_drop: bool8;
+    has_source: bool8;
+    source_key: SparseKey;
+    has_dest: bool8;
+    dest_key: SparseKey;
+    dest_place_id: u64;
+}
+
+public data MachineCustodyStep [copy] {
+    step_kind: u8;
+    operation_id: u64;
+    core_op: CoreEachOpInput;
+    non_sparse: NonSparseStepInput;
+    loan_id: u64;
+    drop_key: SparseKey;
+}
+
+public data MachineCustodyResult [copy] {
+    status: u8;
+    use_count: u64;
+    counts: CustodyStateCounts;
+}
+
+machine any_active_loan_step(
+    loans: @[ActiveLoanEntry],
+    loan_count: u64,
+    slot_index: u64
+) -> bool8
+    requires slot_index <= loan_count && loan_count <= loans.length
+    terminates by loan_count - slot_index
+{
+    let outcome: bool8 = match slot_index < loan_count {
+        false -> false,
+        true ->
+            match loans[slot_index].occupied {
+                true -> true,
+                false -> any_active_loan_step(loans, loan_count, slot_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine check_subtree_empty_step(
+    fields: @[FieldLink],
+    domains: @[SparseDomainEntry],
+    domain_count: u64,
+    intervals: @[SparseInterval],
+    target_key: SparseKey,
+    check_all: bool8,
+    facts: @[TermRelationFact],
+    slot_index: u64
+) -> u8
+    requires slot_index <= domain_count && domain_count <= domains.length
+    terminates by domain_count - slot_index
+{
+    let outcome: u8 = match slot_index < domain_count {
+        false -> CUSTODY_OK,
+        true -> {
+            let entry: SparseDomainEntry = domains[slot_index];
+            let selected: bool8 = entry.occupied && (check_all || key_starts_with(fields, entry.key, target_key));
+            match !selected {
+                true -> check_subtree_empty_step(fields, domains, domain_count, intervals, target_key, check_all, facts, slot_index + 1u64),
+                false ->
+                    match entry.interval_offset <= intervals.length && entry.interval_count <= intervals.length - entry.interval_offset {
+                        false -> CUSTODY_REFUSE_NON_EMPTY_DROP,
+                        true ->
+                            match all_intervals_empty_step(intervals, entry.interval_offset, entry.interval_count, facts, 0u64) {
+                                false -> CUSTODY_REFUSE_NON_EMPTY_DROP,
+                                true -> check_subtree_empty_step(fields, domains, domain_count, intervals, target_key, check_all, facts, slot_index + 1u64)
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine check_drop_domain_empty(
+    fields: @[FieldLink],
+    target_key: SparseKey,
+    domains: @[SparseDomainEntry],
+    domain_count: u64,
+    intervals: @[SparseInterval],
+    loans: @[ActiveLoanEntry],
+    loan_count: u64,
+    facts: @[TermRelationFact]
+) -> u8
+    requires domain_count <= domains.length
+    requires loan_count <= loans.length
+{
+    let outcome: u8 = match has_active_loan_for_carrier(fields, loans, loan_count, target_key) {
+        true -> CUSTODY_REFUSE_UNRETURNED_LOAN,
+        false -> check_subtree_empty_step(fields, domains, domain_count, intervals, target_key, false, facts, 0u64)
+    };
+    outcome
+}
+
+public machine check_all_domains_retired_on_exit(
+    fields: @[FieldLink],
+    domains: @[SparseDomainEntry],
+    domain_count: u64,
+    intervals: @[SparseInterval],
+    loans: @[ActiveLoanEntry],
+    loan_count: u64,
+    facts: @[TermRelationFact]
+) -> u8
+    requires domain_count <= domains.length
+    requires loan_count <= loans.length
+{
+    let outcome: u8 = match any_active_loan_step(loans, loan_count, 0u64) {
+        true -> CUSTODY_REFUSE_UNRETURNED_LOAN,
+        false -> check_subtree_empty_step(fields, domains, domain_count, intervals, key_root(0u64), true, facts, 0u64)
+    };
+    outcome
+}
+
+data StageExtractResult [copy] {
+    status: u8;
+    staged_count: u64;
+}
+
+machine append_key_suffix_tail(
+    fields: @mutable [FieldLink],
+    candidate: SparseKey,
+    cursor_depth: u64,
+    accumulated: SparseKey
+) -> SparseKeyResolution
+    requires cursor_depth <= candidate.field_depth
+    terminates by candidate.field_depth - cursor_depth
+{
+    let outcome: SparseKeyResolution = match cursor_depth < candidate.field_depth {
+        false -> SparseKeyResolution { resolved: true, key: accumulated },
+        true -> {
+            let anc: SparseKeyResolution = ancestor(@fields[..], candidate, cursor_depth + 1u64);
+            match anc.resolved && anc.key.tail > 0u64 && anc.key.tail <= fields.length {
+                false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+                true -> {
+                    let field_id: u64 = fields[anc.key.tail - 1u64].identity;
+                    let pushed: SparseKeyResolution = key_with_field(fields, accumulated, field_id);
+                    match pushed.resolved {
+                        false -> pushed,
+                        true -> append_key_suffix_tail(fields, candidate, cursor_depth + 1u64, pushed.key)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine reparent_key_tail(
+    fields: @mutable [FieldLink],
+    candidate: SparseKey,
+    old_prefix: SparseKey,
+    new_prefix: SparseKey
+) -> SparseKeyResolution {
+    let outcome: SparseKeyResolution = match !key_starts_with(@fields[..], candidate, old_prefix) || old_prefix.field_depth > candidate.field_depth {
+        true -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
+        false ->
+            match old_prefix.field_depth == 0u64 && new_prefix.field_depth == 0u64 {
+                true ->
+                    SparseKeyResolution {
+                        resolved: true,
+                        key: SparseKey {
+                            place_id: new_prefix.place_id,
+                            field_depth: candidate.field_depth,
+                            tail: candidate.tail
+                        }
+                    },
+                false -> append_key_suffix_tail(fields, candidate, old_prefix.field_depth, new_prefix)
+            }
+    };
+    outcome
+}
+
+machine stage_single_source_subtree_step(
+    fields: @mutable [FieldLink],
+    domains: @mutable [SparseDomainEntry],
+    domain_count: u64,
+    source_key: SparseKey,
+    dest_key: SparseKey,
+    staged_domains: @mutable [SparseDomainEntry],
+    staged_cursor: u64,
+    slot_index: u64
+) -> StageExtractResult
+    requires slot_index <= domain_count && domain_count <= domains.length
+    requires staged_cursor <= staged_domains.length
+    ensures result.staged_count <= staged_domains.length
+    terminates by domain_count - slot_index
+{
+    let outcome: StageExtractResult = match slot_index < domain_count {
+        false -> StageExtractResult { status: CUSTODY_OK, staged_count: staged_cursor },
+        true -> {
+            let entry: SparseDomainEntry = domains[slot_index];
+            match entry.occupied && key_starts_with(@fields[..], entry.key, source_key) {
+                false -> stage_single_source_subtree_step(fields, domains, domain_count, source_key, dest_key, staged_domains, staged_cursor, slot_index + 1u64),
+                true -> {
+                    let reparented: SparseKeyResolution = reparent_key_tail(fields, entry.key, source_key, dest_key);
+                    match !reparented.resolved {
+                        true -> StageExtractResult {
+                                status: CUSTODY_REFUSE_UNRESOLVED_OPERAND,
+                                staged_count: staged_cursor
+                            },
+                        false ->
+                            match staged_cursor < staged_domains.length {
+                                false -> StageExtractResult {
+                                        status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
+                                        staged_count: staged_cursor
+                                    },
+                                true -> {
+                                    staged_domains[staged_cursor] = SparseDomainEntry {
+                                        occupied: true,
+                                        key: reparented.key,
+                                        interval_offset: entry.interval_offset,
+                                        interval_count: entry.interval_count
+                                    };
+                                    domains[slot_index] = empty_domain_entry();
+                                    stage_single_source_subtree_step(
+                                        fields,
+                                        domains,
+                                        domain_count,
+                                        source_key,
+                                        dest_key,
+                                        staged_domains,
+                                        staged_cursor + 1u64,
+                                        slot_index + 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine stage_all_owned_sources_step(
+    fields: @mutable [FieldLink],
+    bindings: @[EdgeBindingInput],
+    domains: @mutable [SparseDomainEntry],
+    domain_count: u64,
+    staged_domains: @mutable [SparseDomainEntry],
+    staged_cursor: u64,
+    binding_index: u64
+) -> StageExtractResult
+    requires domain_count <= domains.length
+    requires staged_cursor <= staged_domains.length
+    requires binding_index <= bindings.length
+    ensures result.staged_count <= staged_domains.length
+    terminates by bindings.length - binding_index
+{
+    let outcome: StageExtractResult = match binding_index < bindings.length {
+        false -> StageExtractResult { status: CUSTODY_OK, staged_count: staged_cursor },
+        true -> {
+            let binding: EdgeBindingInput = bindings[binding_index];
+            match binding.access_mode == ARG_ACCESS_OWNED && binding.source_resolved {
+                false -> stage_all_owned_sources_step(fields, bindings, domains, domain_count, staged_domains, staged_cursor, binding_index + 1u64),
+                true -> {
+                    let extracted: StageExtractResult = stage_single_source_subtree_step(
+                        fields,
+                        domains,
+                        domain_count,
+                        binding.source_key,
+                        key_root(binding.parameter_place_id),
+                        staged_domains,
+                        staged_cursor,
+                        0u64
+                    );
+                    match extracted.status != CUSTODY_OK {
+                        true -> extracted,
+                        false ->
+                            stage_all_owned_sources_step(fields, bindings, domains, domain_count, staged_domains, extracted.staged_count, binding_index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine clear_destinations_and_install_aliases_step(
+    fields: @mutable [FieldLink],
+    bindings: @[EdgeBindingInput],
+    domains: @mutable [SparseDomainEntry],
+    aliases: @mutable [ReferenceAliasEntry],
+    counts: CustodyStateCounts,
+    binding_index: u64
+) -> CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.alias_count <= aliases.length
+    requires binding_index <= bindings.length
+    ensures result.counts.domain_count <= domains.length
+    ensures result.counts.alias_count <= aliases.length
+    terminates by bindings.length - binding_index
+{
+    let outcome: CustodyCheckOutcome = match binding_index < bindings.length {
+        false -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
+        true -> {
+            let binding: EdgeBindingInput = bindings[binding_index];
+            let dest_key: SparseKey = key_root(binding.parameter_place_id);
+            remove_domain_subtree(fields, domains, counts.domain_count, dest_key);
+            match binding.access_mode != ARG_ACCESS_OWNED && binding.source_resolved {
+                false -> clear_destinations_and_install_aliases_step(fields, bindings, domains, aliases, counts, binding_index + 1u64),
+                true -> {
+                    let next_aliases: u64 = set_reference_alias(aliases, counts.alias_count, binding.parameter_place_id, binding.source_key);
+                    match next_aliases <= aliases.length {
+                        false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
+                        true ->
+                            clear_destinations_and_install_aliases_step(
+                                fields,
+                                bindings,
+                                domains,
+                                aliases,
+                                CustodyStateCounts {
+                                    domain_count: counts.domain_count,
+                                    interval_count: counts.interval_count,
+                                    alias_count: next_aliases,
+                                    loan_count: counts.loan_count
+                                },
+                                binding_index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data DomainInstallResult [copy] {
+    status: u8;
+    domain_count: u64;
+}
+
+machine install_staged_domains_step(
+    staged_domains: @[SparseDomainEntry],
+    staged_count: u64,
+    domains: @mutable [SparseDomainEntry],
+    domain_count: u64,
+    staged_index: u64
+) -> DomainInstallResult
+    requires staged_index <= staged_count && staged_count <= staged_domains.length
+    requires domain_count <= domains.length
+    ensures result.domain_count <= domains.length
+    terminates by staged_count - staged_index
+{
+    let outcome: DomainInstallResult = match staged_index < staged_count {
+        false -> DomainInstallResult { status: CUSTODY_OK, domain_count: domain_count },
+        true -> {
+            let entry: SparseDomainEntry = staged_domains[staged_index];
+            match !entry.occupied {
+                true -> install_staged_domains_step(staged_domains, staged_count, domains, domain_count, staged_index + 1u64),
+                false -> {
+                    let next_domains: u64 = set_domain_slice(domains, domain_count, entry.key, entry.interval_offset, entry.interval_count);
+                    match next_domains <= domains.length {
+                        false -> DomainInstallResult {
+                                status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
+                                domain_count: domain_count
+                            },
+                        true -> install_staged_domains_step(staged_domains, staged_count, domains, next_domains, staged_index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine apply_edge_bindings_simultaneous(
+    fields: @mutable [FieldLink],
+    bindings: @[EdgeBindingInput],
+    domains: @mutable [SparseDomainEntry],
+    aliases: @mutable [ReferenceAliasEntry],
+    staged_domains: @mutable [SparseDomainEntry],
+    counts: CustodyStateCounts
+) -> CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.alias_count <= aliases.length
+    ensures result.counts.domain_count <= domains.length
+    ensures result.counts.alias_count <= aliases.length
+    ensures result.counts.interval_count == counts.interval_count
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let extracted: StageExtractResult = stage_all_owned_sources_step(fields, bindings, domains, counts.domain_count, staged_domains, 0u64, 0u64);
+    let outcome: CustodyCheckOutcome = match extracted.status != CUSTODY_OK {
+        true -> CustodyCheckOutcome { status: extracted.status, counts: counts },
+        false -> {
+            let cleared: CustodyCheckOutcome = clear_destinations_and_install_aliases_step(fields, bindings, domains, aliases, counts, 0u64);
+            match cleared.status != CUSTODY_OK {
+                true ->
+                    CustodyCheckOutcome {
+                        status: cleared.status,
+                        counts: CustodyStateCounts {
+                            domain_count: cleared.counts.domain_count,
+                            interval_count: counts.interval_count,
+                            alias_count: cleared.counts.alias_count,
+                            loan_count: counts.loan_count
+                        }
+                    },
+                false -> {
+                    let installed: DomainInstallResult = install_staged_domains_step(
+                        @staged_domains[..],
+                        extracted.staged_count,
+                        domains,
+                        cleared.counts.domain_count,
+                        0u64
+                    );
+                    CustodyCheckOutcome {
+                        status: installed.status,
+                        counts: CustodyStateCounts {
+                            domain_count: installed.domain_count,
+                            interval_count: counts.interval_count,
+                            alias_count: cleared.counts.alias_count,
+                            loan_count: counts.loan_count
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine step_non_sparse_operation(
+    fields: @mutable [FieldLink],
+    step: NonSparseStepInput,
+    domains: @mutable [SparseDomainEntry],
+    intervals: @[SparseInterval],
+    aliases: @mutable [ReferenceAliasEntry],
+    loans: @[ActiveLoanEntry],
+    counts: CustodyStateCounts,
+    facts: @[TermRelationFact]
+) -> CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.interval_count <= intervals.length
+    requires counts.alias_count <= aliases.length
+    requires counts.loan_count <= loans.length
+    ensures result.counts.domain_count <= domains.length
+    ensures result.counts.interval_count == counts.interval_count
+    ensures result.counts.alias_count <= aliases.length
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match step.kind {
+        1u8 -> step_non_sparse_move(fields, step, domains, intervals, loans, counts, facts),
+        2u8 -> step_non_sparse_move(fields, step, domains, intervals, loans, counts, facts),
+        3u8 -> step_non_sparse_move(fields, step, domains, intervals, loans, counts, facts),
+        4u8 -> step_non_sparse_move(fields, step, domains, intervals, loans, counts, facts),
+        5u8 ->
+            match !step.has_source || !step.has_dest {
+                true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
+                false -> {
+                    let next_aliases: u64 = set_reference_alias(aliases, counts.alias_count, step.dest_place_id, step.source_key);
+                    match next_aliases <= aliases.length {
+                        false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
+                        true ->
+                            CustodyCheckOutcome {
+                                status: CUSTODY_OK,
+                                counts: CustodyStateCounts {
+                                    domain_count: counts.domain_count,
+                                    interval_count: counts.interval_count,
+                                    alias_count: next_aliases,
+                                    loan_count: counts.loan_count
+                                }
+                            }
+                    }
+                }
+            },
+        6u8 ->
+            match !step.has_dest {
+                true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
+                false -> {
+                    let drop_status: u8 = match step.enforce_linear_drop {
+                        true ->
+                            check_drop_domain_empty(@fields[..], step.dest_key, @domains[..], counts.domain_count, intervals, loans, counts.loan_count, facts),
+                        false -> CUSTODY_OK
+                    };
+                    remove_domain_subtree(fields, domains, counts.domain_count, step.dest_key);
+                    CustodyCheckOutcome { status: drop_status, counts: counts }
+                }
+            },
+        _ -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNKNOWN_OP, counts: counts }
+    };
+    outcome
+}
+
+machine step_non_sparse_move(
+    fields: @mutable [FieldLink],
+    step: NonSparseStepInput,
+    domains: @mutable [SparseDomainEntry],
+    intervals: @[SparseInterval],
+    loans: @[ActiveLoanEntry],
+    counts: CustodyStateCounts,
+    facts: @[TermRelationFact]
+) -> CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.loan_count <= loans.length
+    ensures result.counts.domain_count == counts.domain_count
+    ensures result.counts.interval_count == counts.interval_count
+    ensures result.counts.alias_count == counts.alias_count
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !step.has_dest {
+        true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
+        false -> {
+            let overwrite_status: u8 = match step.enforce_linear_drop && (!step.has_source || !key_eq(step.source_key, step.dest_key)) {
+                true -> check_drop_domain_empty(@fields[..], step.dest_key, @domains[..], counts.domain_count, intervals, loans, counts.loan_count, facts),
+                false -> CUSTODY_OK
+            };
+            match overwrite_status != CUSTODY_OK {
+                true -> CustodyCheckOutcome { status: overwrite_status, counts: counts },
+                false ->
+                    match !step.has_source {
+                        true -> {
+                            remove_domain_subtree(fields, domains, counts.domain_count, step.dest_key);
+                            CustodyCheckOutcome { status: CUSTODY_OK, counts: counts }
+                        },
+                        false -> {
+                            let move_status: u8 = move_domain_subtree(fields, domains, counts.domain_count, step.source_key, step.dest_key);
+                            CustodyCheckOutcome { status: move_status, counts: counts }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine check_machine_each_custody(
+    fields: @mutable [FieldLink],
+    steps: @[MachineCustodyStep],
+    domains: @mutable [SparseDomainEntry],
+    intervals: @mutable [SparseInterval],
+    aliases: @mutable [ReferenceAliasEntry],
+    loans: @mutable [ActiveLoanEntry],
+    scratch: @mutable [SparseInterval],
+    uses: @mutable [StorageUseRow],
+    initial_use_count: u64,
+    initial_counts: CustodyStateCounts,
+    facts: @[TermRelationFact]
+) -> MachineCustodyResult
+    requires initial_use_count <= uses.length
+    requires initial_counts.domain_count <= domains.length
+    requires initial_counts.interval_count <= intervals.length
+    requires initial_counts.alias_count <= aliases.length
+    requires initial_counts.loan_count <= loans.length
+{
+    check_machine_each_custody_loop(
+        fields,
+        steps,
+        0u64,
+        domains,
+        intervals,
+        aliases,
+        loans,
+        scratch,
+        uses,
+        initial_use_count,
+        initial_counts,
+        facts,
+        CUSTODY_OK
+    )
+}
+
+machine check_machine_each_custody_loop(
+    fields: @mutable [FieldLink],
+    steps: @[MachineCustodyStep],
+    step_index: u64,
+    domains: @mutable [SparseDomainEntry],
+    intervals: @mutable [SparseInterval],
+    aliases: @mutable [ReferenceAliasEntry],
+    loans: @mutable [ActiveLoanEntry],
+    scratch: @mutable [SparseInterval],
+    uses: @mutable [StorageUseRow],
+    use_count: u64,
+    counts: CustodyStateCounts,
+    facts: @[TermRelationFact],
+    first_failure: u8
+) -> MachineCustodyResult
+    requires step_index <= steps.length
+    requires use_count <= uses.length
+    requires counts.domain_count <= domains.length
+    requires counts.interval_count <= intervals.length
+    requires counts.alias_count <= aliases.length
+    requires counts.loan_count <= loans.length
+    terminates by steps.length - step_index
+{
+    let outcome_res: MachineCustodyResult = match step_index < steps.length {
+        false -> MachineCustodyResult { status: first_failure, use_count: use_count, counts: counts },
+        true -> {
+            let step: MachineCustodyStep = steps[step_index];
+            let outcome: CustodyCheckOutcome = match step.step_kind {
+                1u8 -> {
+                    let core_res: CustodyCheckOutcome = check_core_each_operation(fields, step.core_op, domains, intervals, loans, scratch, counts, facts);
+                    CustodyCheckOutcome {
+                        status: core_res.status,
+                        counts: CustodyStateCounts {
+                            domain_count: core_res.counts.domain_count,
+                            interval_count: core_res.counts.interval_count,
+                            alias_count: counts.alias_count,
+                            loan_count: core_res.counts.loan_count
+                        }
+                    }
+                },
+                2u8 -> step_non_sparse_operation(fields, step.non_sparse, domains, @intervals[..], aliases, @loans[..], counts, facts),
+                3u8 -> {
+                    _ = release_position_loan(loans, counts.loan_count, step.loan_id);
+                    CustodyCheckOutcome { status: CUSTODY_OK, counts: counts }
+                },
+                4u8 -> {
+                    let drop_rc: u8 = check_drop_domain_empty(
+                        @fields[..],
+                        step.drop_key,
+                        @domains[..],
+                        counts.domain_count,
+                        @intervals[..],
+                        @loans[..],
+                        counts.loan_count,
+                        facts
+                    );
+                    remove_domain_subtree(fields, domains, counts.domain_count, step.drop_key);
+                    CustodyCheckOutcome { status: drop_rc, counts: counts }
+                },
+                5u8 -> {
+                    let exit_rc: u8 = check_all_domains_retired_on_exit(
+                        @fields[..],
+                        @domains[..],
+                        counts.domain_count,
+                        @intervals[..],
+                        @loans[..],
+                        counts.loan_count,
+                        facts
+                    );
+                    CustodyCheckOutcome { status: exit_rc, counts: counts }
+                },
+                _ -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNKNOWN_OP, counts: counts }
+            };
+            let next_first_failure: u8 = match first_failure == CUSTODY_OK {
+                true -> outcome.status,
+                false -> first_failure
+            };
+            let merged: UseMergeResult = merge_custody_use_verdict(uses, use_count, step.operation_id, outcome.status);
+            let final_failure: u8 = match next_first_failure == CUSTODY_OK {
+                true -> merged.status,
+                false -> next_first_failure
+            };
+            match outcome.counts.domain_count <= domains.length && outcome.counts.interval_count <= intervals.length && outcome.counts.alias_count <= aliases.length
+                    && outcome.counts.loan_count <= loans.length {
+                false -> MachineCustodyResult {
+                        status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED,
+                        use_count: merged.use_count,
+                        counts: counts
+                    },
+                true ->
+                    check_machine_each_custody_loop(
+                        fields,
+                        steps,
+                        step_index + 1u64,
+                        domains,
+                        intervals,
+                        aliases,
+                        loans,
+                        scratch,
+                        uses,
+                        merged.use_count,
+                        outcome.counts,
+                        facts,
+                        final_failure
+                    )
+            }
+        }
+    };
+    outcome_res
 }

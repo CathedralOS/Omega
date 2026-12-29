@@ -1,0 +1,512 @@
+// Positive + fail-closed negative twin tests for Stage 06 `sync_termination.omg`
+// independent witness verification (mirroring all 4 Rust `sync_termination.rs`
+// unit tests plus 1-hop helper, mismatched word, and multi-block unguarded spin).
+
+use sync_termination.omg;
+use control_flow.omg;
+
+public trait SyncTerminationFullTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+const OWNER_CORE: [u8; 16] = [
+    116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 40u8, 114u8, 101u8, 118u8, 52u8, 50u8, 41u8
+];
+const IDENT_AUTHENTIC: [u8; 72] = [
+    110u8, 111u8, 109u8, 105u8, 110u8, 97u8, 108u8, 40u8, 116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 40u8, 114u8, 101u8, 118u8, 52u8, 50u8,
+    41u8, 44u8, 112u8, 97u8, 116u8, 104u8, 40u8, 99u8, 111u8, 110u8, 99u8, 117u8, 114u8, 114u8, 101u8, 110u8, 99u8, 121u8, 47u8, 115u8, 121u8, 110u8, 99u8,
+    104u8, 114u8, 111u8, 110u8, 105u8, 122u8, 97u8, 116u8, 105u8, 111u8, 110u8, 46u8, 111u8, 109u8, 103u8, 58u8, 58u8, 114u8, 101u8, 115u8, 101u8, 114u8, 118u8,
+    101u8, 41u8, 41u8
+];
+const IDENT_FORGED: [u8; 70] = [
+    110u8, 111u8, 109u8, 105u8, 110u8, 97u8, 108u8, 40u8, 112u8, 107u8, 103u8, 40u8, 117u8, 110u8, 116u8, 114u8, 117u8, 115u8, 116u8, 101u8, 100u8, 41u8, 44u8,
+    112u8, 97u8, 116u8, 104u8, 40u8, 99u8, 111u8, 110u8, 99u8, 117u8, 114u8, 114u8, 101u8, 110u8, 99u8, 121u8, 47u8, 115u8, 121u8, 110u8, 99u8, 104u8, 114u8,
+    111u8, 110u8, 105u8, 122u8, 97u8, 116u8, 105u8, 111u8, 110u8, 46u8, 111u8, 109u8, 103u8, 58u8, 58u8, 114u8, 101u8, 115u8, 101u8, 114u8, 118u8, 101u8, 41u8,
+    41u8
+];
+const IDENT_WRONG_FILE: [u8; 54] = [
+    110u8, 111u8, 109u8, 105u8, 110u8, 97u8, 108u8, 40u8, 116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 40u8, 114u8, 101u8, 118u8, 52u8, 50u8,
+    41u8, 44u8, 112u8, 97u8, 116u8, 104u8, 40u8, 117u8, 115u8, 101u8, 114u8, 47u8, 115u8, 112u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8, 58u8, 58u8, 114u8,
+    101u8, 115u8, 101u8, 114u8, 118u8, 101u8, 41u8, 41u8
+];
+const SEM_PARKING: [u8; 24] = [
+    116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 58u8, 58u8, 65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 80u8, 97u8, 114u8, 107u8, 105u8, 110u8,
+    103u8
+];
+const CALL_WAIT: [u8; 19] = [
+    65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 80u8, 97u8, 114u8, 107u8, 105u8, 110u8, 103u8, 58u8, 58u8, 119u8, 97u8, 105u8, 116u8
+];
+const CALL_PROG: [u8; 35] = [
+    65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 80u8, 97u8, 114u8, 107u8, 105u8, 110u8, 103u8, 58u8, 58u8, 97u8, 99u8, 113u8, 117u8, 105u8, 115u8, 105u8, 116u8,
+    105u8, 111u8, 110u8, 95u8, 112u8, 114u8, 111u8, 103u8, 114u8, 101u8, 115u8, 115u8
+];
+const METHOD_WAIT: [u8; 4] = [119u8, 97u8, 105u8, 116u8];
+const METHOD_PROG: [u8; 20] = [
+    97u8, 99u8, 113u8, 117u8, 105u8, 115u8, 105u8, 116u8, 105u8, 111u8, 110u8, 95u8, 112u8, 114u8, 111u8, 103u8, 114u8, 101u8, 115u8, 115u8
+];
+const TY_OUTCOME: [u8; 39] = [
+    116u8, 111u8, 111u8, 108u8, 99u8, 104u8, 97u8, 105u8, 110u8, 58u8, 58u8, 65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 67u8, 111u8, 109u8, 112u8, 97u8, 114u8,
+    101u8, 69u8, 120u8, 99u8, 104u8, 97u8, 110u8, 103u8, 101u8, 79u8, 117u8, 116u8, 99u8, 111u8, 109u8, 101u8
+];
+const CASE_MISMATCHED: [u8; 40] = [
+    65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 67u8, 111u8, 109u8, 112u8, 97u8, 114u8, 101u8, 69u8, 120u8, 99u8, 104u8, 97u8, 110u8, 103u8, 101u8, 79u8, 117u8,
+    116u8, 99u8, 111u8, 109u8, 101u8, 58u8, 58u8, 77u8, 105u8, 115u8, 109u8, 97u8, 116u8, 99u8, 104u8, 101u8, 100u8
+];
+const CASE_EXCHANGED: [u8; 39] = [
+    65u8, 116u8, 111u8, 109u8, 105u8, 99u8, 67u8, 111u8, 109u8, 112u8, 97u8, 114u8, 101u8, 69u8, 120u8, 99u8, 104u8, 97u8, 110u8, 103u8, 101u8, 79u8, 117u8,
+    116u8, 99u8, 111u8, 109u8, 101u8, 58u8, 58u8, 69u8, 120u8, 99u8, 104u8, 97u8, 110u8, 103u8, 101u8, 100u8
+];
+
+public machine test_authentic_core_ownership_and_parked_wait_twins()
+    satisfies SyncTerminationFullTests::run
+    crashes? Trap
+{
+    assert_true(|control_flow|::cf_is_authentic_core_sync_identity(@IDENT_AUTHENTIC[..], @OWNER_CORE[..]));
+    assert_true(!|control_flow|::cf_is_authentic_core_sync_identity(@IDENT_FORGED[..], @OWNER_CORE[..]));
+    assert_true(!|control_flow|::cf_is_authentic_core_sync_identity(@IDENT_WRONG_FILE[..], @OWNER_CORE[..]));
+    assert_true(!|control_flow|::cf_is_authentic_core_sync_identity(@IDENT_AUTHENTIC[..], @OWNER_CORE[0u64..0u64]));
+    assert_true(|sync_termination|::is_atomic_parking_boundary(@SEM_PARKING[..], @CALL_WAIT[..], @METHOD_WAIT[..]));
+    assert_true(|sync_termination|::is_atomic_parking_boundary(@SEM_PARKING[..], @CALL_PROG[..], @METHOD_PROG[..]));
+    assert_true(!|sync_termination|::is_atomic_parking_boundary(@SEM_PARKING[..], @CALL_WAIT[..], @METHOD_PROG[..]));
+    assert_true(|sync_termination|::is_mismatched_outcome_case(@TY_OUTCOME[..], @CASE_MISMATCHED[..]));
+    assert_true(!|sync_termination|::is_mismatched_outcome_case(@TY_OUTCOME[..], @CASE_EXCHANGED[..]));
+
+    let aliases: [|sync_termination|::SyncPlaceAliasEdge; 1] = [|sync_termination|::SyncPlaceAliasEdge { left_place: 1u64, right_place: 2u64, whole_or_referent: true }];
+    mutable roots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|control_flow|::cf_compute_canonical_place_roots(3u64, @aliases[..], @mutable roots[..]) == |sync_termination|::SYNC_TERM_OK);
+    assert_true(roots[1u64] == 1u64 && roots[2u64] == 1u64);
+
+    let loads: [|sync_termination|::SyncAtomicObserveRow; 1] = [|sync_termination|::SyncAtomicObserveRow { result_value_id: 1u64, word_place_id: 2u64, whole_or_referent: true }];
+    let arg_edges: [|sync_termination|::SyncScalarArgEdge; 1] = [|sync_termination|::SyncScalarArgEdge { arg_value_id: 1u64, param_value_id: 2u64 }];
+    mutable observed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|control_flow|::cf_compute_atomic_observed_words(3u64, @loads[..], @arg_edges[..], @roots[..], @mutable observed[..]) == |sync_termination|::SYNC_TERM_OK);
+    assert_true(observed[1u64] == 1u64 && observed[2u64] == 1u64);
+
+    let cycles: [|sync_termination|::SyncRetryCycleSpec; 1] = [|sync_termination|::SyncRetryCycleSpec { block_start: 0u64, block_count: 1u64, edge_start: 0u64, edge_count: 1u64 }];
+    let cycle_blocks: [u64; 1] = [1u64];
+    let parked_edges: [|sync_termination|::SyncRetryCycleEdge; 1] = [|sync_termination|::SyncRetryCycleEdge { edge_id: 1u64, source_block: 1u64, target_block: 1u64, kind: |sync_termination|::SYNC_RETRY_PARKED_WAIT }];
+    let spin_edges: [|sync_termination|::SyncRetryCycleEdge; 1] = [|sync_termination|::SyncRetryCycleEdge { edge_id: 1u64, source_block: 1u64, target_block: 1u64, kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW }];
+    let park_ok: [|sync_termination|::SyncParkedWaitOp; 1] = [|sync_termination|::SyncParkedWaitOp { block_id: 1u64, is_direct_boundary_wait: true, block_calls_progress: true, helper_id: 0u64, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 2u64 }];
+    let park_no_progress: [|sync_termination|::SyncParkedWaitOp; 1] = [|sync_termination|::SyncParkedWaitOp { block_id: 1u64, is_direct_boundary_wait: true, block_calls_progress: false, helper_id: 0u64, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 2u64 }];
+    let helper_ok: [|sync_termination|::SyncParkHelperSummary; 1] = [|sync_termination|::SyncParkHelperSummary { helper_id: 99u64, is_authentic_core_sync: true, is_acyclic: true, has_word_param: true, has_expected_param: true, calls_progress: true, calls_wait_on_word_and_expected: true }];
+    let park_via_helper: [|sync_termination|::SyncParkedWaitOp; 1] = [|sync_termination|::SyncParkedWaitOp { block_id: 1u64, is_direct_boundary_wait: false, block_calls_progress: false, helper_id: 99u64, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 2u64 }];
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_ce: [|sync_termination|::SyncStructuralCaseEdge; 1] = [|sync_termination|::SyncStructuralCaseEdge { block_id: 0u64, edge_id: 0u64, case_place_id: 0u64, path_is_empty: false, arm_case_id: 0u64, is_mismatched_outcome: false }];
+    let empty_dc: [|sync_termination|::SyncDirectCasOp; 1] = [|sync_termination|::SyncDirectCasOp { block_id: 0u64, word_place_id: 0u64, whole_or_referent: false, expected_value_id: 0u64, result_place_id: 0u64, is_mismatched_outcome: false }];
+    let empty_prod: [|sync_termination|::SyncCaseProducerRow; 1] = [|sync_termination|::SyncCaseProducerRow { block_id: 0u64, result_place_id: 0u64, producer_kind: 0u8, result_case_id: 0u64, is_mismatched_outcome: false }];
+    let empty_pred: [|sync_termination|::SyncPredCasDiamondRow; 1] = [|sync_termination|::SyncPredCasDiamondRow { pred_block_id: 0u64, target_block_id: 0u64, when_true_target: 0u64, when_false_target: 0u64, has_boolean_not: false, eq_matches_prior_and_expected: false, word_place_id: 0u64, whole_or_referent: false, expected_value_id: 0u64 }];
+    mutable cf_src: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable cf_dst: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_off: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_cur: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_tgt: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable color: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable s_node: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable s_edge: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Positive twin 1: authentic core sync + direct parked wait with progress.
+    let r_ok: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @cycles[..],
+        @cycle_blocks[..],
+        @parked_edges[..],
+        @empty_u64[0u64..0u64],
+        @park_ok[..],
+        @helper_ok[..],
+        @empty_ce[0u64..0u64],
+        @empty_dc[0u64..0u64],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_ok.status == |sync_termination|::SYNC_TERM_OK && r_ok.guarded_word_root == 1u64);
+
+    // Positive twin 2: authentic 1-hop park helper.
+    let r_helper: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @cycles[..],
+        @cycle_blocks[..],
+        @parked_edges[..],
+        @empty_u64[0u64..0u64],
+        @park_via_helper[..],
+        @helper_ok[..],
+        @empty_ce[0u64..0u64],
+        @empty_dc[0u64..0u64],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_helper.status == |sync_termination|::SYNC_TERM_OK);
+
+    // Negative twin 1: forged non-core owner rejected.
+    let r_forged: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_FORGED[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @cycles[..],
+        @cycle_blocks[..],
+        @parked_edges[..],
+        @empty_u64[0u64..0u64],
+        @park_ok[..],
+        @helper_ok[..],
+        @empty_ce[0u64..0u64],
+        @empty_dc[0u64..0u64],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_forged.status == |sync_termination|::SYNC_TERM_NOT_CORE_SYNC);
+
+    // Negative twin 2: missing acquisition_progress rejected.
+    let r_noprog: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @cycles[..],
+        @cycle_blocks[..],
+        @parked_edges[..],
+        @empty_u64[0u64..0u64],
+        @park_no_progress[..],
+        @helper_ok[..],
+        @empty_ce[0u64..0u64],
+        @empty_dc[0u64..0u64],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_noprog.status == |sync_termination|::SYNC_TERM_INVALID_PARKED_WAIT);
+
+    // Negative twin 3: unguarded atomic spin loop rejected.
+    let r_spin: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @cycles[..],
+        @cycle_blocks[..],
+        @spin_edges[..],
+        @empty_u64[0u64..0u64],
+        @park_ok[..],
+        @helper_ok[..],
+        @empty_ce[0u64..0u64],
+        @empty_dc[0u64..0u64],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_spin.status == |sync_termination|::SYNC_TERM_NO_WITNESS);
+}
+
+public machine test_cas_contention_direct_and_scalar_diamond_twins()
+    satisfies SyncTerminationFullTests::run
+    crashes? Trap
+{
+    let aliases: [|sync_termination|::SyncPlaceAliasEdge; 2] = [
+        |sync_termination|::SyncPlaceAliasEdge { left_place: 4u64, right_place: 2u64, whole_or_referent: true },
+        |sync_termination|::SyncPlaceAliasEdge { left_place: 4u64, right_place: 3u64, whole_or_referent: true }
+    ];
+    mutable roots: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|control_flow|::cf_compute_canonical_place_roots(5u64, @aliases[..], @mutable roots[..]) == |sync_termination|::SYNC_TERM_OK);
+    let loads: [|sync_termination|::SyncAtomicObserveRow; 1] = [|sync_termination|::SyncAtomicObserveRow { result_value_id: 1u64, word_place_id: 1u64, whole_or_referent: true }];
+    let empty_sargs: [|sync_termination|::SyncScalarArgEdge; 1] = [|sync_termination|::SyncScalarArgEdge { arg_value_id: 0u64, param_value_id: 0u64 }];
+    mutable observed: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|control_flow|::cf_compute_atomic_observed_words(3u64, @loads[..], @empty_sargs[0u64..0u64], @roots[..], @mutable observed[..]) == |sync_termination|::SYNC_TERM_OK);
+
+    let params: [u64; 1] = [1u64];
+    let empty_park: [|sync_termination|::SyncParkedWaitOp; 1] = [|sync_termination|::SyncParkedWaitOp { block_id: 0u64, is_direct_boundary_wait: false, block_calls_progress: false, helper_id: 0u64, word_place_id: 0u64, whole_or_referent: false, expected_value_id: 0u64 }];
+    let empty_helpers: [|sync_termination|::SyncParkHelperSummary; 1] = [|sync_termination|::SyncParkHelperSummary { helper_id: 0u64, is_authentic_core_sync: false, is_acyclic: false, has_word_param: false, has_expected_param: false, calls_progress: false, calls_wait_on_word_and_expected: false }];
+    let empty_dc: [|sync_termination|::SyncDirectCasOp; 1] = [|sync_termination|::SyncDirectCasOp { block_id: 0u64, word_place_id: 0u64, whole_or_referent: false, expected_value_id: 0u64, result_place_id: 0u64, is_mismatched_outcome: false }];
+    let empty_prod: [|sync_termination|::SyncCaseProducerRow; 1] = [|sync_termination|::SyncCaseProducerRow { block_id: 0u64, result_place_id: 0u64, producer_kind: 0u8, result_case_id: 0u64, is_mismatched_outcome: false }];
+    let empty_pred: [|sync_termination|::SyncPredCasDiamondRow; 1] = [|sync_termination|::SyncPredCasDiamondRow { pred_block_id: 0u64, target_block_id: 0u64, when_true_target: 0u64, when_false_target: 0u64, has_boolean_not: false, eq_matches_prior_and_expected: false, word_place_id: 0u64, whole_or_referent: false, expected_value_id: 0u64 }];
+    mutable cf_src: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable cf_dst: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_off: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_cur: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable csr_tgt: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable color: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable s_node: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable s_edge: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // 1. Path A: Direct structural CAS admits Mismatched arm and rejects Exchanged arm.
+    let single_cycle: [|sync_termination|::SyncRetryCycleSpec; 1] = [|sync_termination|::SyncRetryCycleSpec { block_start: 0u64, block_count: 1u64, edge_start: 0u64, edge_count: 1u64 }];
+    let b1_only: [u64; 1] = [1u64];
+    let direct_edge: [|sync_termination|::SyncRetryCycleEdge; 1] = [|sync_termination|::SyncRetryCycleEdge { edge_id: 1u64, source_block: 1u64, target_block: 1u64, kind: |sync_termination|::SYNC_RETRY_CAS_CONTENTION }];
+    let ce_mismatched: [|sync_termination|::SyncStructuralCaseEdge; 1] = [|sync_termination|::SyncStructuralCaseEdge { block_id: 1u64, edge_id: 1u64, case_place_id: 2u64, path_is_empty: true, arm_case_id: 1u64, is_mismatched_outcome: true }];
+    let ce_exchanged: [|sync_termination|::SyncStructuralCaseEdge; 1] = [|sync_termination|::SyncStructuralCaseEdge { block_id: 1u64, edge_id: 1u64, case_place_id: 2u64, path_is_empty: true, arm_case_id: 2u64, is_mismatched_outcome: false }];
+    let dc_ok: [|sync_termination|::SyncDirectCasOp; 1] = [|sync_termination|::SyncDirectCasOp { block_id: 1u64, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 1u64, result_place_id: 2u64, is_mismatched_outcome: true }];
+    let r_direct_ok: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @single_cycle[..],
+        @b1_only[..],
+        @direct_edge[..],
+        @params[..],
+        @empty_park[0u64..0u64],
+        @empty_helpers[0u64..0u64],
+        @ce_mismatched[..],
+        @dc_ok[..],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_direct_ok.status == |sync_termination|::SYNC_TERM_OK);
+    let r_direct_exchanged: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @single_cycle[..],
+        @b1_only[..],
+        @direct_edge[..],
+        @params[..],
+        @empty_park[0u64..0u64],
+        @empty_helpers[0u64..0u64],
+        @ce_exchanged[..],
+        @dc_ok[..],
+        @empty_prod[0u64..0u64],
+        @empty_pred[0u64..0u64],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_direct_exchanged.status == |sync_termination|::SYNC_TERM_INVALID_CAS_CONTENTION);
+
+    // 2. Path B: Stage 05 lowered scalar-CAS diamond admits when_false Mismatched & rejects swapped arms.
+    let diamond_cycle: [|sync_termination|::SyncRetryCycleSpec; 1] = [|sync_termination|::SyncRetryCycleSpec { block_start: 0u64, block_count: 4u64, edge_start: 0u64, edge_count: 5u64 }];
+    let diamond_blocks: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let diamond_edges: [|sync_termination|::SyncRetryCycleEdge; 5] = [
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 1u64,
+            source_block: 1u64,
+            target_block: 2u64,
+            kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW
+        },
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 2u64,
+            source_block: 1u64,
+            target_block: 3u64,
+            kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW
+        },
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 3u64,
+            source_block: 2u64,
+            target_block: 4u64,
+            kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW
+        },
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 4u64,
+            source_block: 3u64,
+            target_block: 4u64,
+            kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW
+        },
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 5u64,
+            source_block: 4u64,
+            target_block: 1u64,
+            kind: |sync_termination|::SYNC_RETRY_CAS_CONTENTION
+        }
+    ];
+    let ce_join: [|sync_termination|::SyncStructuralCaseEdge; 1] = [|sync_termination|::SyncStructuralCaseEdge { block_id: 4u64, edge_id: 5u64, case_place_id: 4u64, path_is_empty: true, arm_case_id: 1u64, is_mismatched_outcome: true }];
+    let diamond_producers: [|sync_termination|::SyncCaseProducerRow; 2] = [
+        |sync_termination|::SyncCaseProducerRow {
+            block_id: 2u64,
+            result_place_id: 2u64,
+            producer_kind: |sync_termination|::PRODUCER_ESTABLISH_CASE,
+            result_case_id: 2u64,
+            is_mismatched_outcome: false
+        },
+        |sync_termination|::SyncCaseProducerRow {
+            block_id: 3u64,
+            result_place_id: 3u64,
+            producer_kind: |sync_termination|::PRODUCER_ESTABLISH_CASE,
+            result_case_id: 1u64,
+            is_mismatched_outcome: true
+        }
+    ];
+    let pred_ok: [|sync_termination|::SyncPredCasDiamondRow; 1] = [|sync_termination|::SyncPredCasDiamondRow { pred_block_id: 1u64, target_block_id: 3u64, when_true_target: 2u64, when_false_target: 3u64, has_boolean_not: false, eq_matches_prior_and_expected: true, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 1u64 }];
+    let pred_swapped: [|sync_termination|::SyncPredCasDiamondRow; 1] = [|sync_termination|::SyncPredCasDiamondRow { pred_block_id: 1u64, target_block_id: 3u64, when_true_target: 3u64, when_false_target: 2u64, has_boolean_not: false, eq_matches_prior_and_expected: true, word_place_id: 1u64, whole_or_referent: true, expected_value_id: 1u64 }];
+    let r_diam_ok: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @diamond_cycle[..],
+        @diamond_blocks[..],
+        @diamond_edges[..],
+        @params[..],
+        @empty_park[0u64..0u64],
+        @empty_helpers[0u64..0u64],
+        @ce_join[..],
+        @empty_dc[0u64..0u64],
+        @diamond_producers[..],
+        @pred_ok[..],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_diam_ok.status == |sync_termination|::SYNC_TERM_OK);
+
+    let r_diam_swap: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @diamond_cycle[..],
+        @diamond_blocks[..],
+        @diamond_edges[..],
+        @params[..],
+        @empty_park[0u64..0u64],
+        @empty_helpers[0u64..0u64],
+        @ce_join[..],
+        @empty_dc[0u64..0u64],
+        @diamond_producers[..],
+        @pred_swapped[..],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_diam_swap.status == |sync_termination|::SYNC_TERM_INVALID_CAS_CONTENTION);
+
+    // 3. Negative twin: extra unguarded ControlFlow back-edge (B2 -> B1) fails closed.
+    let leaky_cycle: [|sync_termination|::SyncRetryCycleSpec; 1] = [|sync_termination|::SyncRetryCycleSpec { block_start: 0u64, block_count: 4u64, edge_start: 0u64, edge_count: 6u64 }];
+    let leaky_edges: [|sync_termination|::SyncRetryCycleEdge; 6] = [
+        diamond_edges[0u64],
+        diamond_edges[1u64],
+        diamond_edges[2u64],
+        diamond_edges[3u64],
+        diamond_edges[4u64],
+        |sync_termination|::SyncRetryCycleEdge {
+            edge_id: 6u64,
+            source_block: 2u64,
+            target_block: 1u64,
+            kind: |sync_termination|::SYNC_RETRY_CONTROL_FLOW
+        }
+    ];
+    let r_leaky: |sync_termination|::SyncVerifyOutcome = |control_flow|::cf_verify_sync_retry_cycles_full(
+        @IDENT_AUTHENTIC[..],
+        @OWNER_CORE[..],
+        |sync_termination|::TERMINATION_TERMINATES,
+        1u64,
+        @leaky_cycle[..],
+        @diamond_blocks[..],
+        @leaky_edges[..],
+        @params[..],
+        @empty_park[0u64..0u64],
+        @empty_helpers[0u64..0u64],
+        @ce_join[..],
+        @empty_dc[0u64..0u64],
+        @diamond_producers[..],
+        @pred_ok[..],
+        @roots[..],
+        @observed[..],
+        @mutable cf_src[..],
+        @mutable cf_dst[..],
+        @mutable csr_off[..],
+        @mutable csr_cur[..],
+        @mutable csr_tgt[..],
+        @mutable color[..],
+        @mutable s_node[..],
+        @mutable s_edge[..]
+    );
+    assert_true(r_leaky.status == |sync_termination|::SYNC_TERM_UNGUARDED_CYCLE);
+}

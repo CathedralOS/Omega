@@ -21,6 +21,11 @@ public const DEADLOCK_SIGNAL_RESET: u8 = 3u8;
 public const DEADLOCK_HELD_WAIT: u8 = 4u8;
 public const DEADLOCK_CALLBACK_UNPROVED: u8 = 5u8;
 public const DEADLOCK_IRQ_PREEMPT: u8 = 6u8;
+public const DEADLOCK_IRQ_MASKED_WAIT: u8 = 7u8;
+public const DEADLOCK_TOKEN_CRASH: u8 = 8u8;
+public const DEADLOCK_TOKEN_SUSPEND: u8 = 9u8;
+public const DEADLOCK_TOKEN_BACK_EDGE: u8 = 10u8;
+public const DEADLOCK_TOKEN_ESCAPE: u8 = 11u8;
 
 public data DeadlockGraph {
     has_sync_ops: bool8;
@@ -37,6 +42,11 @@ public data DeadlockGraph {
     held_wait_seen: bool8;
     callback_with_held_seen: bool8;
     irq_preempt_seen: bool8;
+    irq_masked_wait_seen: bool8;
+    token_crash_seen: bool8;
+    token_suspend_seen: bool8;
+    token_back_edge_seen: bool8;
+    token_escape_seen: bool8;
 }
 
 // O(1) clean skip when `!graph.has_sync_ops`; O(lock_count) otherwise.
@@ -62,6 +72,11 @@ public machine reset_deadlock_graph(
             graph.held_wait_seen = false;
             graph.callback_with_held_seen = false;
             graph.irq_preempt_seen = false;
+            graph.irq_masked_wait_seen = false;
+            graph.token_crash_seen = false;
+            graph.token_suspend_seen = false;
+            graph.token_back_edge_seen = false;
+            graph.token_escape_seen = false;
         }
     };
 
@@ -187,6 +202,56 @@ public machine record_signal_wait(
     match graph.held_inline != 0u64 {
         true -> {
             graph.held_wait_seen = true;
+        },
+        false -> {}
+    };
+    match graph.irq_masked {
+        true -> {
+            graph.irq_masked_wait_seen = true;
+        },
+        false -> {}
+    };
+}
+
+public machine record_lock_crash(
+    graph: @mutable DeadlockGraph
+) {
+    match graph.has_sync_ops && graph.held_inline != 0u64 {
+        true -> {
+            graph.token_crash_seen = true;
+        },
+        false -> {}
+    };
+}
+
+public machine record_lock_suspend(
+    graph: @mutable DeadlockGraph
+) {
+    match graph.has_sync_ops && graph.held_inline != 0u64 {
+        true -> {
+            graph.token_suspend_seen = true;
+        },
+        false -> {}
+    };
+}
+
+public machine record_lock_back_edge(
+    graph: @mutable DeadlockGraph
+) {
+    match graph.has_sync_ops && graph.held_inline != 0u64 {
+        true -> {
+            graph.token_back_edge_seen = true;
+        },
+        false -> {}
+    };
+}
+
+public machine record_lock_escape(
+    graph: @mutable DeadlockGraph
+) {
+    match graph.has_sync_ops && graph.held_inline != 0u64 {
+        true -> {
+            graph.token_escape_seen = true;
         },
         false -> {}
     };
@@ -349,8 +414,13 @@ public machine check_deadlock_graph(
                 graph.self_loop_seen -> DEADLOCK_SELF_LOOP,
                 graph.signal_reset_seen -> DEADLOCK_SIGNAL_RESET,
                 graph.held_wait_seen -> DEADLOCK_HELD_WAIT,
+                graph.irq_masked_wait_seen -> DEADLOCK_IRQ_MASKED_WAIT,
                 graph.callback_with_held_seen -> DEADLOCK_CALLBACK_UNPROVED,
                 graph.irq_preempt_seen -> DEADLOCK_IRQ_PREEMPT,
+                graph.token_crash_seen -> DEADLOCK_TOKEN_CRASH,
+                graph.token_suspend_seen -> DEADLOCK_TOKEN_SUSPEND,
+                graph.token_back_edge_seen -> DEADLOCK_TOKEN_BACK_EDGE,
+                graph.token_escape_seen -> DEADLOCK_TOKEN_ESCAPE,
                 // Signals and IRQ-mask changes can fail above without any locks.
                 graph.lock_count == 0u64 -> DEADLOCK_OK,
                 _ -> {
@@ -386,6 +456,95 @@ public machine record_atomic(
         true -> {
             sync.state = SyncState::HasSyncOps { graph: DeadlockGraph { has_sync_ops: true,.. } };
         },
+        false -> {}
+    };
+}
+
+public machine sync_record_lock_acquire(
+    sync: @mutable MachineSync,
+    lock_id: u64,
+    in_irq: bool8
+) {
+    record_atomic(sync);
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_acquire(@mutable sync.state.graph, lock_id, in_irq),
+        false -> {}
+    };
+}
+
+public machine sync_record_lock_release(
+    sync: @mutable MachineSync,
+    lock_id: u64
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_release(@mutable sync.state.graph, lock_id),
+        false -> {}
+    };
+}
+
+public machine sync_record_signal_wait(
+    sync: @mutable MachineSync,
+    is_resettable: bool8
+) {
+    record_atomic(sync);
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_signal_wait(@mutable sync.state.graph, is_resettable),
+        false -> {}
+    };
+}
+
+public machine sync_record_callback_invoke(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_callback_invoke(@mutable sync.state.graph),
+        false -> {}
+    };
+}
+
+public machine sync_set_irq_masked(
+    sync: @mutable MachineSync,
+    masked: bool8
+) {
+    record_atomic(sync);
+    match sync.state in SyncState::HasSyncOps {
+        true -> set_irq_masked(@mutable sync.state.graph, masked),
+        false -> {}
+    };
+}
+
+public machine sync_record_crash(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_crash(@mutable sync.state.graph),
+        false -> {}
+    };
+}
+
+public machine sync_record_suspend(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_suspend(@mutable sync.state.graph),
+        false -> {}
+    };
+}
+
+public machine sync_record_back_edge(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_back_edge(@mutable sync.state.graph),
+        false -> {}
+    };
+}
+
+public machine sync_record_return(
+    sync: @mutable MachineSync
+) {
+    match sync.state in SyncState::HasSyncOps {
+        true -> record_lock_escape(@mutable sync.state.graph),
         false -> {}
     };
 }
@@ -464,21 +623,25 @@ public machine check_deadlock_csr(
                     false -> {
                         let start_edge: u64 = offsets[root];
                         let end_edge: u64 = offsets[root + 1u64];
-                        match start_edge >= end_edge {
-                            true -> {
-                                color[root] = 2u8;
-                                scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
-                            },
-                            false -> {
-                                color[root] = 1u8;
-                                stack_node[0u64] = root;
-                                stack_edge[0u64] = start_edge;
-                                let budget: u64 = (lock_count *| 2u64) +| targets.length +| 1u64;
-                                match csr_dfs_step(lock_count, offsets, targets, 1u64, budget, color, stack_node, stack_edge) {
-                                    true -> true,
-                                    false -> scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                        match start_edge > end_edge || end_edge > targets.length {
+                            true -> true,
+                            false ->
+                                match start_edge == end_edge {
+                                    true -> {
+                                        color[root] = 2u8;
+                                        scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                                    },
+                                    false -> {
+                                        color[root] = 1u8;
+                                        stack_node[0u64] = root;
+                                        stack_edge[0u64] = start_edge;
+                                        let budget: u64 = (lock_count *| 2u64) +| targets.length +| 1u64;
+                                        match csr_dfs_step(lock_count, offsets, targets, 1u64, budget, color, stack_node, stack_edge) {
+                                            true -> true,
+                                            false -> scan_csr_roots(lock_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                                        }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -521,7 +684,7 @@ public machine check_deadlock_csr(
                                 stack_edge[top] = edge_index + 1u64;
                                 let next_node: u64 = targets[edge_index];
                                 match next_node >= lock_count || next_node >= color.length || next_node >= offsets.length {
-                                    true -> csr_dfs_step(lock_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge),
+                                    true -> true,
                                     false -> {
                                         match {
                                             color[next_node] == 1u8 -> true,

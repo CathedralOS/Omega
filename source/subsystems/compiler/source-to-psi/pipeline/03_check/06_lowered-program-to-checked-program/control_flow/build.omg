@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use control_flow_test.omg as test_mod;
+use sync_termination_test.omg as sync_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_control_flow_check" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "joins" }));
     _ = builder.tests.group::<|test_mod|::ControlFlowTests::run>();
+    _ = builder.tests.group::<|sync_test_mod|::SyncTerminationFullTests::run>();
 }

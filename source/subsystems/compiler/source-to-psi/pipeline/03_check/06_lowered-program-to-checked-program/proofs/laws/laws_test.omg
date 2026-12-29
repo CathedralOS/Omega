@@ -6,6 +6,8 @@ use citations.omg;
 use judgment.omg;
 use laws.omg;
 use arena.omg;
+use proving.omg;
+use theorems.omg;
 
 public trait LawsTests {
     machine run()
@@ -405,4 +407,205 @@ public machine test_laws_counts_beyond_one_million()
 {
     assert_true(|judgment|::signature_step_budget(2000000u64, 10u64) == 20000010u64);
     assert_true(|judgment|::signature_step_budget(18446744073709551615u64, 2u64) == 18446744073709551615u64);
+}
+
+public machine test_stage06_theorems_inductive_and_module_law_twins()
+    satisfies LawsTests::run
+    crashes? Trap
+{
+    let places: [|theorems|::StructuralPlaceInfo; 3] = [
+        |theorems|::StructuralPlaceInfo {
+            place_id: 10u64,
+            in_roots_table: true,
+            is_structural_formal: true,
+            place_kind: |theorems|::PLACE_KIND_PARAMETER,
+            producer_dom: |theorems|::DomInterval { enter: 0u64, exit: 20u64 }
+        },
+        |theorems|::StructuralPlaceInfo {
+            place_id: 11u64,
+            in_roots_table: true,
+            is_structural_formal: false,
+            place_kind: |theorems|::PLACE_KIND_OPERATION_RESULT,
+            producer_dom: |theorems|::DomInterval { enter: 2u64, exit: 15u64 }
+        },
+        |theorems|::StructuralPlaceInfo {
+            place_id: 12u64,
+            in_roots_table: true,
+            is_structural_formal: false,
+            place_kind: |theorems|::PLACE_KIND_OPERATION_RESULT,
+            producer_dom: |theorems|::DomInterval { enter: 16u64, exit: 18u64 }
+        }
+    ];
+    let values: [|theorems|::ScalarValueInfo; 3] = [
+        |theorems|::ScalarValueInfo {
+            value_id: 100u64,
+            declared: true,
+            scalar_type_id: 1u64,
+            is_rigid: false,
+            origin_kind: |theorems|::VALUE_ORIGIN_OPERATION,
+            origin_dom: |theorems|::DomInterval { enter: 1u64, exit: 19u64 }
+        },
+        |theorems|::ScalarValueInfo {
+            value_id: 101u64,
+            declared: true,
+            scalar_type_id: 1u64,
+            is_rigid: true,
+            origin_kind: |theorems|::VALUE_ORIGIN_MACHINE_PARAM,
+            origin_dom: |theorems|::DomInterval { enter: 0u64, exit: 20u64 }
+        },
+        |theorems|::ScalarValueInfo {
+            value_id: 102u64,
+            declared: true,
+            scalar_type_id: 1u64,
+            is_rigid: false,
+            origin_kind: |theorems|::VALUE_ORIGIN_STORAGE_CONTENT,
+            origin_dom: |theorems|::DomInterval { enter: 0u64, exit: 20u64 }
+        }
+    ];
+    let edge_dom: |theorems|::DomInterval = |theorems|::DomInterval { enter: 5u64, exit: 10u64 };
+    let good_subjects: [|theorems|::TheoremSubjectCheckRow; 2] = [
+        |theorems|::TheoremSubjectCheckRow {
+            is_sum_argument: true,
+            is_field_root: false,
+            place_id: 10u64,
+            value_id: 0u64,
+            expected_scalar_type_id: 0u64,
+            edge_dom: edge_dom
+        },
+        |theorems|::TheoremSubjectCheckRow {
+            is_sum_argument: false,
+            is_field_root: true,
+            place_id: 11u64,
+            value_id: 100u64,
+            expected_scalar_type_id: 1u64,
+            edge_dom: edge_dom
+        }
+    ];
+    assert_true(|laws|::validate_theorem_application_subjects(@good_subjects[..], @places[..], @values[..]) == |theorems|::THM_CHECK_OK);
+
+    let bad_sum: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: true, is_field_root: false, place_id: 12u64, value_id: 0u64, expected_scalar_type_id: 0u64, edge_dom: edge_dom }];
+    assert_true(|laws|::validate_theorem_application_subjects(@bad_sum[..], @places[..], @values[..]) == |theorems|::THM_CHECK_FOREIGN_SUM_SUBJECT);
+
+    let bad_rigid: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: false, is_field_root: false, place_id: 0u64, value_id: 101u64, expected_scalar_type_id: 1u64, edge_dom: edge_dom }];
+    assert_true(|laws|::validate_theorem_application_subjects(@bad_rigid[..], @places[..], @values[..]) == |theorems|::THM_CHECK_SCALAR_CARRIER_MISMATCH);
+
+    let bad_origin: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: false, is_field_root: false, place_id: 0u64, value_id: 102u64, expected_scalar_type_id: 1u64, edge_dom: edge_dom }];
+    assert_true(|laws|::validate_theorem_application_subjects(@bad_origin[..], @places[..], @values[..]) == |theorems|::THM_CHECK_UNAVAILABLE_SCALAR);
+
+    let good_cits: [|theorems|::TheoremCitationRow; 2] = [
+        |theorems|::TheoremCitationRow {
+            machine_id: 1u64,
+            site_operation_id: 50u64,
+            proof_position: 0u64,
+            source_kind: |theorems|::CITATION_SOURCE_NAMED,
+            has_existing_derivations: false,
+            source_machine_exists: true,
+            derivation_obligations_proved: true,
+            instantiation_count: 1u64,
+            all_instantiations_proved: true,
+            has_retained_actual: true,
+            retained_actual_digest: 777u64,
+            derived_actual_digest: 777u64,
+            call_site_kind: |theorems|::CALL_SITE_CALL
+        },
+        |theorems|::TheoremCitationRow {
+            machine_id: 1u64,
+            site_operation_id: 50u64,
+            proof_position: 1u64,
+            source_kind: |theorems|::CITATION_SOURCE_FORMAL,
+            has_existing_derivations: true,
+            source_machine_exists: true,
+            derivation_obligations_proved: true,
+            instantiation_count: 0u64,
+            all_instantiations_proved: true,
+            has_retained_actual: false,
+            retained_actual_digest: 0u64,
+            derived_actual_digest: 888u64,
+            call_site_kind: |theorems|::CALL_SITE_CALL_UNIT
+        }
+    ];
+    mutable actuals_out: [u64; 2] = [999u64, 999u64];
+    let fin_ok: |theorems|::CitationFinalizeResult = |laws|::finalize_theorem_citations_two_pass(@good_cits[..], @mutable actuals_out[..]);
+    assert_true(fin_ok.status == |theorems|::THM_CHECK_OK && fin_ok.finalized_count == 2u64);
+    assert_true(actuals_out[0u64] == 777u64 && actuals_out[1u64] == 888u64);
+
+    mutable tampered_cits: [|theorems|::TheoremCitationRow; 2] = [good_cits[0u64], good_cits[1u64]];
+    tampered_cits[1u64].has_retained_actual = true;
+    tampered_cits[1u64].retained_actual_digest = 111u64;
+    mutable untouched_out: [u64; 2] = [42u64, 43u64];
+    let fin_bad: |theorems|::CitationFinalizeResult = |laws|::finalize_theorem_citations_two_pass(@tampered_cits[..], @mutable untouched_out[..]);
+    assert_true(fin_bad.status == |theorems|::THM_CHECK_RETAINED_ACTUAL_MISMATCH && fin_bad.failing_index == 1u64);
+    assert_true(untouched_out[0u64] == 42u64 && untouched_out[1u64] == 43u64);
+
+    mutable bad_order_cits: [|theorems|::TheoremCitationRow; 2] = [good_cits[0u64], good_cits[1u64]];
+    bad_order_cits[1u64].proof_position = 2u64;
+    assert_true(|laws|::finalize_theorem_citations_two_pass(@bad_order_cits[..], @mutable untouched_out[..]).status == |theorems|::THM_CHECK_CITATION_ORDER_INVALID);
+
+    let good_ev: [|theorems|::EvidenceFieldCitationRow; 1] = [|theorems|::EvidenceFieldCitationRow { owner_machine_id: 1u64, cited_machine_exists: true, cited_is_pure_logical: true, citation_goals_well_formed: true, all_three_obligations_proved: true }];
+    assert_true(|laws|::check_evidence_field_citations(@good_ev[..]) == |theorems|::THM_CHECK_OK);
+    let bad_ev: [|theorems|::EvidenceFieldCitationRow; 1] = [|theorems|::EvidenceFieldCitationRow { owner_machine_id: 1u64, cited_machine_exists: true, cited_is_pure_logical: false, citation_goals_well_formed: true, all_three_obligations_proved: true }];
+    assert_true(|laws|::check_evidence_field_citations(@bad_ev[..]) == |theorems|::THM_CHECK_INVALID_EVIDENCE_FIELD);
+
+    let good_calls: [|theorems|::InductiveCallSite; 1] = [|theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: true, has_proved_rank_descent: false }];
+    let bad_calls: [|theorems|::InductiveCallSite; 1] = [|theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: false, has_proved_rank_descent: false }];
+    let good_ind: [|theorems|::InductiveMachineSpec; 1] = [|theorems|::InductiveMachineSpec { machine_id: 7u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: true, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
+    assert_true(|laws|::check_inductive_machine_contracts(@good_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_OK);
+    let false_ensures_ind: [|theorems|::InductiveMachineSpec; 1] = [|theorems|::InductiveMachineSpec { machine_id: 8u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: false, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
+    assert_true(|laws|::check_inductive_machine_contracts(@false_ensures_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_FALSE_ENSURES);
+    assert_true(|laws|::check_inductive_machine_contracts(@good_ind[..], @bad_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_NON_TERMINATING);
+
+    let sig_ok: |proving|::SignatureCheckInput = |proving|::SignatureCheckInput {
+        declaration_count: 1u64,
+        default_conversion_steps: 64u64,
+        signature_check_ok: true,
+        ..
+    };
+    let entries: [|judgment|::SignatureEntrySpec; 1] = [make_signature_entry(|judgment|::ENTRY_RECORD, 1u64)];
+    let decls: [|judgment|::DeclarationSpec; 1] = [make_other_declaration(false)];
+    let ok_law: [|judgment|::LawOutcomeInput; 1] = [|judgment|::LawOutcomeInput { statement_row: 0u64, proof_kind: |judgment|::LAW_PROOF_DIRECT, has_source: true, source_span: 10u64, case_site_start: 0u64, case_site_len: 0u64, outcome: |judgment|::OUTCOME_PROVED, has_theorem: true, theorem_symbol: 55u64, failure: |judgment|::LawFailure { has_case: false, case_index: |judgment|::NO_CASE, cause: |judgment|::CAUSE_NO_DERIVATION, has_call: false, call_span: |judgment|::NO_SPAN } }];
+    let false_law: [|judgment|::LawOutcomeInput; 1] = [|judgment|::LawOutcomeInput { statement_row: 0u64, proof_kind: |judgment|::LAW_PROOF_DIRECT, has_source: true, source_span: 10u64, case_site_start: 0u64, case_site_len: 0u64, outcome: |judgment|::OUTCOME_FAILED, has_theorem: false, theorem_symbol: |judgment|::NO_THEOREM, failure: |judgment|::LawFailure { has_case: false, case_index: |judgment|::NO_CASE, cause: |judgment|::CAUSE_NO_DERIVATION, has_call: false, call_span: |judgment|::NO_SPAN } }];
+    let empty_sites: [|judgment|::LawCaseSite; 1] = [|judgment|::LawCaseSite { has_source: false, source_span: |judgment|::NO_SPAN }];
+    mutable carriers_buf: [|judgment|::DataCarrierPrefix; 2];
+    mutable theorems_buf: [u64; 2];
+    mutable unproved_buf: [|judgment|::UnprovedLawRecord; 2];
+
+    let mod_ok: |laws|::ModuleLawsAndTheoremsResult = |laws|::judge_module_laws_and_theorems(
+        sig_ok,
+        @entries[..],
+        @decls[..],
+        @ok_law[..],
+        @empty_sites[0u64..0u64],
+        @mutable carriers_buf[..],
+        @mutable theorems_buf[..],
+        @mutable unproved_buf[..],
+        @good_subjects[..],
+        @places[..],
+        @values[..],
+        @good_cits[..],
+        @mutable actuals_out[..],
+        @good_ev[..],
+        @good_ind[..],
+        @good_calls[..]
+    );
+    assert_true(mod_ok.ok && mod_ok.law_result.proved_count == 1u64 && mod_ok.law_result.theorem_count == 1u64);
+
+    let mod_false_law: |laws|::ModuleLawsAndTheoremsResult = |laws|::judge_module_laws_and_theorems(
+        sig_ok,
+        @entries[..],
+        @decls[..],
+        @false_law[..],
+        @empty_sites[0u64..0u64],
+        @mutable carriers_buf[..],
+        @mutable theorems_buf[..],
+        @mutable unproved_buf[..],
+        @good_subjects[..],
+        @places[..],
+        @values[..],
+        @good_cits[..],
+        @mutable actuals_out[..],
+        @good_ev[..],
+        @good_ind[..],
+        @good_calls[..]
+    );
+    assert_true(!mod_false_law.ok && !mod_false_law.law_result.ok && mod_false_law.law_result.unproved_count == 1u64);
 }

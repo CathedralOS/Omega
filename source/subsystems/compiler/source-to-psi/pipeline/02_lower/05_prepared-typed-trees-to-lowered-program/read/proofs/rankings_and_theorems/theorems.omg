@@ -1521,3 +1521,243 @@ public machine lower_theorem_formal_application(
             }
     }
 }
+
+// =========================================================================
+// Indexed-data integer-clause validation (`theorems_and_integers.rs:117-315`)
+// and non-skipping inductive machine lowering classification (`#663 SG-05`).
+// =========================================================================
+
+public const IDX_SCALAR_WIDE_INT: u8 = 1u8;
+public const IDX_SCALAR_VALUE: u8 = 2u8;
+public const IDX_SCALAR_SELF_PAYLOAD_FIELD: u8 = 3u8;
+public const IDX_SCALAR_INTEGER_LIT: u8 = 4u8;
+public const IDX_SCALAR_OTHER: u8 = 5u8;
+
+public const IDX_TERM_LITERAL: u8 = 1u8;
+public const IDX_TERM_MATH_VALUE: u8 = 2u8;
+public const IDX_TERM_EMBED: u8 = 3u8;
+public const IDX_TERM_ADD: u8 = 4u8;
+public const IDX_TERM_SUBTRACT: u8 = 5u8;
+public const IDX_TERM_MULTIPLY: u8 = 6u8;
+public const IDX_TERM_SHIFT_LEFT: u8 = 7u8;
+public const IDX_TERM_QUOTIENT: u8 = 8u8;
+public const IDX_TERM_REMAINDER: u8 = 9u8;
+
+public const IDX_PROP_CONJUNCTION: u8 = 1u8;
+public const IDX_PROP_DECLARATION_IDENTITY: u8 = 2u8;
+public const IDX_PROP_EQUAL: u8 = 3u8;
+public const IDX_PROP_LESS_THAN: u8 = 4u8;
+public const IDX_PROP_LESS_OR_EQUAL: u8 = 5u8;
+public const IDX_PROP_MATH_EQUAL: u8 = 6u8;
+public const IDX_PROP_MATH_LESS_THAN: u8 = 7u8;
+public const IDX_PROP_MATH_LESS_OR_EQUAL: u8 = 8u8;
+public const IDX_PROP_OTHER: u8 = 9u8;
+
+public const INDUCTIVE_ROUTE_STANDARD_BODY: u8 = 1u8;
+public const INDUCTIVE_ROUTE_MATHEMATICAL_LAW: u8 = 2u8;
+public const INDUCTIVE_ROUTE_REFUSE_UNPROVED: u8 = 3u8;
+
+public data IndexedScalarInput [copy] {
+    kind: u8;
+    value_id: u64;
+    index_count: u64;
+    is_self_root: bool8;
+    case_matches_own: bool8;
+    field_in_payload: bool8;
+}
+
+public data IndexedMathTermNode [copy] {
+    kind: u8;
+    scalar_index: u64;
+    left_child: u64;
+    right_child: u64;
+}
+
+public data IndexedClauseItem [copy] {
+    prop_kind: u8;
+    left_index: u64;
+    right_index: u64;
+}
+
+public data InductiveLoweringInput [copy] {
+    takes_or_returns_inductive_data: bool8;
+    is_proof_only_signature: bool8;
+    has_operational_effects: bool8;
+    has_law_or_ensures_proof_obligation: bool8;
+    termination_claimed: bool8;
+}
+
+public machine validate_indexed_integer_scalar(
+    scalar: IndexedScalarInput
+) -> u64 {
+    let outcome: u64 = match scalar.kind {
+        1u8 -> THM_OK,
+        2u8 ->
+            match scalar.value_id > 0u64 && scalar.value_id <= scalar.index_count {
+                true -> THM_OK,
+                false -> THM_REJECT
+            },
+        3u8 ->
+            match scalar.is_self_root && scalar.case_matches_own && scalar.field_in_payload {
+                true -> THM_OK,
+                false -> THM_REJECT
+            },
+        4u8 -> THM_OK,
+        5u8 -> THM_REJECT,
+        _ -> THM_REJECT
+    };
+    outcome
+}
+
+public machine validate_indexed_integer_terms(
+    nodes: @[IndexedMathTermNode],
+    scalars: @[IndexedScalarInput]
+) -> u64 {
+    validate_terms_loop(nodes, scalars, 0u64)
+}
+
+machine validate_terms_loop(
+    nodes: @[IndexedMathTermNode],
+    scalars: @[IndexedScalarInput],
+    node_index: u64
+) -> u64
+    requires node_index <= nodes.length
+    terminates by nodes.length - node_index
+{
+    let outcome: u64 = match node_index < nodes.length {
+        false -> THM_OK,
+        true -> {
+            let node: IndexedMathTermNode = nodes[node_index];
+            let step_rc: u64 = match node.kind {
+                1u8 -> THM_OK,
+                2u8 ->
+                    match node.scalar_index < scalars.length {
+                        true -> validate_indexed_integer_scalar(scalars[node.scalar_index]),
+                        false -> THM_REJECT
+                    },
+                3u8 ->
+                    match node.scalar_index < scalars.length {
+                        true -> validate_indexed_integer_scalar(scalars[node.scalar_index]),
+                        false -> THM_REJECT
+                    },
+                4u8 ->
+                    match node.left_child < node_index && node.right_child < node_index {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                5u8 ->
+                    match node.left_child < node_index && node.right_child < node_index {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                6u8 ->
+                    match node.left_child < node_index && node.right_child < node_index {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                7u8 -> THM_REJECT,
+                8u8 -> THM_REJECT,
+                9u8 -> THM_REJECT,
+                _ -> THM_REJECT
+            };
+            match step_rc != THM_OK {
+                true -> step_rc,
+                false -> validate_terms_loop(nodes, scalars, node_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_indexed_integer_clauses(
+    clauses: @[IndexedClauseItem],
+    scalars: @[IndexedScalarInput],
+    math_terms: @[IndexedMathTermNode]
+) -> u64 {
+    let terms_rc: u64 = validate_indexed_integer_terms(math_terms, scalars);
+    let outcome: u64 = match terms_rc != THM_OK {
+        true -> terms_rc,
+        false -> validate_clauses_loop(clauses, scalars, math_terms.length, 0u64)
+    };
+    outcome
+}
+
+machine validate_clauses_loop(
+    clauses: @[IndexedClauseItem],
+    scalars: @[IndexedScalarInput],
+    term_count: u64,
+    clause_index: u64
+) -> u64
+    requires clause_index <= clauses.length
+    terminates by clauses.length - clause_index
+{
+    let outcome: u64 = match clause_index < clauses.length {
+        false -> THM_OK,
+        true -> {
+            let item: IndexedClauseItem = clauses[clause_index];
+            let rc: u64 = match item.prop_kind {
+                1u8 -> THM_OK,
+                2u8 -> THM_OK,
+                3u8 -> validate_scalar_pair(scalars, item.left_index, item.right_index),
+                4u8 -> validate_scalar_pair(scalars, item.left_index, item.right_index),
+                5u8 -> validate_scalar_pair(scalars, item.left_index, item.right_index),
+                6u8 ->
+                    match item.left_index < term_count && item.right_index < term_count {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                7u8 ->
+                    match item.left_index < term_count && item.right_index < term_count {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                8u8 ->
+                    match item.left_index < term_count && item.right_index < term_count {
+                        true -> THM_OK,
+                        false -> THM_REJECT
+                    },
+                9u8 -> THM_REJECT,
+                _ -> THM_REJECT
+            };
+            match rc != THM_OK {
+                true -> rc,
+                false -> validate_clauses_loop(clauses, scalars, term_count, clause_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_scalar_pair(
+    scalars: @[IndexedScalarInput],
+    left_index: u64,
+    right_index: u64
+) -> u64 {
+    let outcome: u64 = match left_index < scalars.length && right_index < scalars.length {
+        false -> THM_REJECT,
+        true ->
+            match validate_indexed_integer_scalar(scalars[left_index]) == THM_OK && validate_indexed_integer_scalar(scalars[right_index]) == THM_OK {
+                true -> THM_OK,
+                false -> THM_REJECT
+            }
+    };
+    outcome
+}
+
+public machine classify_inductive_machine_lowering(
+    input: InductiveLoweringInput
+) -> u8 {
+    let outcome: u8 = match !input.takes_or_returns_inductive_data {
+        true -> INDUCTIVE_ROUTE_STANDARD_BODY,
+        false ->
+            match input.is_proof_only_signature {
+                false -> INDUCTIVE_ROUTE_STANDARD_BODY,
+                true ->
+                    match input.has_operational_effects || !input.termination_claimed || !input.has_law_or_ensures_proof_obligation {
+                        true -> INDUCTIVE_ROUTE_REFUSE_UNPROVED,
+                        false -> INDUCTIVE_ROUTE_MATHEMATICAL_LAW
+                    }
+            }
+    };
+    outcome
+}

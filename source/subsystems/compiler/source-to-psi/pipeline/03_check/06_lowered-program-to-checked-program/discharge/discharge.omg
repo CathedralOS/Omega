@@ -226,3 +226,58 @@ public machine discharge_verify_proof_dag(
         predicate_binding_count
     )
 }
+
+public machine discharge_check_all_domains_retired_on_exit(
+    fields: @[|each_custody|::FieldLink],
+    domains: @[|each_custody|::SparseDomainEntry],
+    domain_count: u64,
+    intervals: @[|each_custody|::SparseInterval],
+    loans: @[|each_custody|::ActiveLoanEntry],
+    loan_count: u64,
+    facts: @[|each_custody|::TermRelationFact]
+) -> u8
+    requires domain_count <= domains.length
+    requires loan_count <= loans.length
+{
+    |each_custody|::check_all_domains_retired_on_exit(fields, domains, domain_count, intervals, loans, loan_count, facts)
+}
+
+public machine discharge_apply_edge_bindings_simultaneous(
+    fields: @mutable [|each_custody|::FieldLink],
+    bindings: @[|each_custody|::EdgeBindingInput],
+    domains: @mutable [|each_custody|::SparseDomainEntry],
+    aliases: @mutable [|each_custody|::ReferenceAliasEntry],
+    staged_domains: @mutable [|each_custody|::SparseDomainEntry],
+    counts: |each_custody|::CustodyStateCounts
+) -> |each_custody|::CustodyCheckOutcome
+    requires counts.domain_count <= domains.length
+    requires counts.alias_count <= aliases.length
+    ensures result.counts.domain_count <= domains.length
+    ensures result.counts.alias_count <= aliases.length
+    ensures result.counts.interval_count == counts.interval_count
+    ensures result.counts.loan_count == counts.loan_count
+{
+    |each_custody|::apply_edge_bindings_simultaneous(fields, bindings, domains, aliases, staged_domains, counts)
+}
+
+public machine discharge_check_machine_each_custody(
+    fields: @mutable [|each_custody|::FieldLink],
+    steps: @[|each_custody|::MachineCustodyStep],
+    domains: @mutable [|each_custody|::SparseDomainEntry],
+    intervals: @mutable [|each_custody|::SparseInterval],
+    aliases: @mutable [|each_custody|::ReferenceAliasEntry],
+    loans: @mutable [|each_custody|::ActiveLoanEntry],
+    scratch: @mutable [|each_custody|::SparseInterval],
+    uses: @mutable [|each_custody|::StorageUseRow],
+    initial_use_count: u64,
+    initial_counts: |each_custody|::CustodyStateCounts,
+    facts: @[|each_custody|::TermRelationFact]
+) -> |each_custody|::MachineCustodyResult
+    requires initial_use_count <= uses.length
+    requires initial_counts.domain_count <= domains.length
+    requires initial_counts.interval_count <= intervals.length
+    requires initial_counts.alias_count <= aliases.length
+    requires initial_counts.loan_count <= loans.length
+{
+    |each_custody|::check_machine_each_custody(fields, steps, domains, intervals, aliases, loans, scratch, uses, initial_use_count, initial_counts, facts)
+}

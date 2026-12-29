@@ -1076,3 +1076,130 @@ public machine test_substitute_measure_slot_above_256_frames()
     );
     assert_true(!short_out.ok);
 }
+
+public machine test_indexed_integer_clauses_and_inductive_routing_twins()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    let good_scalars: [|theorems|::IndexedScalarInput; 3] = [
+        |theorems|::IndexedScalarInput {
+            kind: |theorems|::IDX_SCALAR_VALUE,
+            value_id: 1u64,
+            index_count: 2u64,
+            is_self_root: false,
+            case_matches_own: false,
+            field_in_payload: false
+        },
+        |theorems|::IndexedScalarInput {
+            kind: |theorems|::IDX_SCALAR_SELF_PAYLOAD_FIELD,
+            value_id: 0u64,
+            index_count: 2u64,
+            is_self_root: true,
+            case_matches_own: true,
+            field_in_payload: true
+        },
+        |theorems|::IndexedScalarInput {
+            kind: |theorems|::IDX_SCALAR_INTEGER_LIT,
+            value_id: 0u64,
+            index_count: 2u64,
+            is_self_root: false,
+            case_matches_own: false,
+            field_in_payload: false
+        }
+    ];
+    let good_terms: [|theorems|::IndexedMathTermNode; 3] = [
+        |theorems|::IndexedMathTermNode {
+            kind: |theorems|::IDX_TERM_EMBED,
+            scalar_index: 0u64,
+            left_child: 0u64,
+            right_child: 0u64
+        },
+        |theorems|::IndexedMathTermNode {
+            kind: |theorems|::IDX_TERM_LITERAL,
+            scalar_index: 0u64,
+            left_child: 0u64,
+            right_child: 0u64
+        },
+        |theorems|::IndexedMathTermNode {
+            kind: |theorems|::IDX_TERM_ADD,
+            scalar_index: 0u64,
+            left_child: 0u64,
+            right_child: 1u64
+        }
+    ];
+    let good_clauses: [|theorems|::IndexedClauseItem; 3] = [
+        |theorems|::IndexedClauseItem {
+            prop_kind: |theorems|::IDX_PROP_EQUAL,
+            left_index: 0u64,
+            right_index: 1u64
+        },
+        |theorems|::IndexedClauseItem {
+            prop_kind: |theorems|::IDX_PROP_MATH_LESS_OR_EQUAL,
+            left_index: 0u64,
+            right_index: 2u64
+        },
+        |theorems|::IndexedClauseItem {
+            prop_kind: |theorems|::IDX_PROP_DECLARATION_IDENTITY,
+            left_index: 0u64,
+            right_index: 0u64
+        }
+    ];
+    assert_true(|rankings_and_theorems|::validate_indexed_integer_clauses(@good_clauses[..], @good_scalars[..], @good_terms[..]) == |theorems|::THM_OK);
+
+    let bad_terms_quot: [|theorems|::IndexedMathTermNode; 3] = [
+        good_terms[0u64],
+        good_terms[1u64],
+        |theorems|::IndexedMathTermNode {
+            kind: |theorems|::IDX_TERM_QUOTIENT,
+            scalar_index: 0u64,
+            left_child: 0u64,
+            right_child: 1u64
+        }
+    ];
+    assert_true(|rankings_and_theorems|::validate_indexed_integer_clauses(@good_clauses[..], @good_scalars[..], @bad_terms_quot[..]) == |theorems|::THM_REJECT);
+
+    let bad_scalars_case: [|theorems|::IndexedScalarInput; 2] = [
+        good_scalars[0u64],
+        |theorems|::IndexedScalarInput {
+            kind: |theorems|::IDX_SCALAR_SELF_PAYLOAD_FIELD,
+            value_id: 0u64,
+            index_count: 2u64,
+            is_self_root: true,
+            case_matches_own: false,
+            field_in_payload: true
+        }
+    ];
+    let bad_clause_case: [|theorems|::IndexedClauseItem; 1] = [|theorems|::IndexedClauseItem { prop_kind: |theorems|::IDX_PROP_EQUAL, left_index: 0u64, right_index: 1u64 }];
+    assert_true(|rankings_and_theorems|::validate_indexed_integer_clauses(@bad_clause_case[..], @bad_scalars_case[..], @good_terms[0u64..1u64]) == |theorems|::THM_REJECT);
+
+    let bad_scalars_oob: [|theorems|::IndexedScalarInput; 1] = [|theorems|::IndexedScalarInput { kind: |theorems|::IDX_SCALAR_VALUE, value_id: 3u64, index_count: 2u64, is_self_root: false, case_matches_own: false, field_in_payload: false }];
+    let bad_clause_oob: [|theorems|::IndexedClauseItem; 1] = [|theorems|::IndexedClauseItem { prop_kind: |theorems|::IDX_PROP_LESS_THAN, left_index: 0u64, right_index: 0u64 }];
+    assert_true(|rankings_and_theorems|::validate_indexed_integer_clauses(@bad_clause_oob[..], @bad_scalars_oob[..], @good_terms[0u64..0u64]) == |theorems|::THM_REJECT);
+
+    let proof_ind_ok: |theorems|::InductiveLoweringInput = |theorems|::InductiveLoweringInput {
+        takes_or_returns_inductive_data: true,
+        is_proof_only_signature: true,
+        has_operational_effects: false,
+        has_law_or_ensures_proof_obligation: true,
+        termination_claimed: true
+    };
+    assert_true(|rankings_and_theorems|::classify_inductive_machine_lowering(proof_ind_ok) == |theorems|::INDUCTIVE_ROUTE_MATHEMATICAL_LAW);
+
+    let proof_ind_unproved: |theorems|::InductiveLoweringInput = |theorems|::InductiveLoweringInput {
+        takes_or_returns_inductive_data: true,
+        is_proof_only_signature: true,
+        has_operational_effects: false,
+        has_law_or_ensures_proof_obligation: true,
+        termination_claimed: false
+    };
+    assert_true(|rankings_and_theorems|::classify_inductive_machine_lowering(proof_ind_unproved) == |theorems|::INDUCTIVE_ROUTE_REFUSE_UNPROVED);
+
+    let exec_ind: |theorems|::InductiveLoweringInput = |theorems|::InductiveLoweringInput {
+        takes_or_returns_inductive_data: true,
+        is_proof_only_signature: false,
+        has_operational_effects: true,
+        has_law_or_ensures_proof_obligation: false,
+        termination_claimed: true
+    };
+    assert_true(|rankings_and_theorems|::classify_inductive_machine_lowering(exec_ind) == |theorems|::INDUCTIVE_ROUTE_STANDARD_BODY);
+}
