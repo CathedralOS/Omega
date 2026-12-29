@@ -10140,6 +10140,110 @@ public machine test_boundary_req_scalar_vs_param_len_twins()
     |support|::require_true(run_boundary_req_scalar_vs_param_len_case(3u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
+machine run_boundary_req_fixed_array_len_and_nonzero_case(
+    mode: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+    |support|::seed_types(@mutable program);
+    let arr_len: u64 = match mode == 1u32 {
+        true -> 0u64,
+        false -> 2048u64
+    };
+    let arr_ty: u32 = |support|::intern_array(@mutable program, |lowered_types|::TYPE_U16, |lowered_types|::FixedArrayLength::Literal { value: arr_len });
+    let ref_ty: u32 = |support|::intern_mutable_reference(@mutable program, arr_ty);
+    |support|::require_true(|support|::append_type_arg(@mutable program, ref_ty));
+    |support|::require_true(|support|::append_type_arg(@mutable program, |lowered_types|::TYPE_U64));
+    let signature: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_MACHINE, 0u32, 2u32, |lowered_types|::TYPE_U64);
+    _ = |support|::set_symbol_type_at(@mutable program, 1u64, signature);
+    _ = |support|::set_boundary_owner(@mutable program, 1u64, 1u32);
+    |support|::set_boundary_type(@mutable program, 2u32, signature);
+
+    |lowered_program|::init_lowered_program(@mutable program);
+    let p_arr: u32 = |support|::add_mutable_parameter(@mutable program, 1u32, ref_ty);
+    let block: u32 = |lowered_program|::append_block(@mutable program);
+    let arr_arg: u32 = |support|::emit_param(@mutable program, block, ref_ty, p_arr);
+    let source_imm: u64 = match mode == 4u32 {
+        true -> 0u64,
+        false -> 1u64
+    };
+    let source_arg: u32 = |support|::emit_int_const(@mutable program, block, |lowered_types|::TYPE_U64, source_imm);
+    _ = |lowered_program|::set_args_at(@mutable program, 0u64, arr_arg);
+    _ = |lowered_program|::set_args_at(@mutable program, 1u64, source_arg);
+    program.arg_count = 2u32;
+    let call_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        block,
+        |lowered_program|::OP_BOUNDARY_CALL,
+        |lowered_types|::TYPE_U64,
+        1u32,
+        0u32,
+        2u64
+    );
+    |support|::terminate_return(@mutable program, block, call_val);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, block, 1u32))
+    );
+    program.machine_count = 1u32;
+
+    let row: |lowered_program|::BoundaryRequirementPrecondition = match {
+        mode == 2u32 ->
+            |lowered_program|::BoundaryRequirementPrecondition {
+                member: 2u32,
+                kind: |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND,
+                param_index: 0u32,
+                upper: true,
+                endpoint: 1024i128,
+                ..
+            },
+        mode == 3u32 || mode == 4u32 ->
+            |lowered_program|::BoundaryRequirementPrecondition {
+                member: 2u32,
+                kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+                param_index: 1u32,
+                lower: true,
+                strict: true,
+                endpoint: 0i128,
+                ..
+            },
+        _ ->
+            |lowered_program|::BoundaryRequirementPrecondition {
+                member: 2u32,
+                kind: |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND,
+                param_index: 0u32,
+                lower: true,
+                strict: true,
+                endpoint: 0i128,
+                ..
+            }
+    };
+    _ = |lowered_program|::set_boundary_requires_at(@mutable program, 0u64, row);
+    program.boundary_requires_count = 1u64;
+
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public machine test_boundary_req_fixed_array_len_and_nonzero_twins()
+    satisfies SignedResultConstSetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // mode 0: positive fixed array [u16; 2048] satisfies Cap > 0 via literal fallback
+    |support|::require_true(run_boundary_req_fixed_array_len_and_nonzero_case(0u32) == |verdict|::CHECK_REFUSAL_NONE);
+    // mode 1: negative zero-length fixed array [u16; 0] fails Cap > 0 fail-closed
+    |support|::require_true(run_boundary_req_fixed_array_len_and_nonzero_case(1u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // mode 2: negative fixed array [u16; 2048] exceeds Cap <= 1024 fail-closed
+    |support|::require_true(run_boundary_req_fixed_array_len_and_nonzero_case(2u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // mode 3: positive unsigned 1u64 satisfies source != 0 (lower > 0)
+    |support|::require_true(run_boundary_req_fixed_array_len_and_nonzero_case(3u32) == |verdict|::CHECK_REFUSAL_NONE);
+    // mode 4: negative unsigned 0u64 fails source != 0 (lower > 0) fail-closed
+    |support|::require_true(run_boundary_req_fixed_array_len_and_nonzero_case(4u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
 // The caller and helper occupy the same SSA slots in different waves.
 // Both call sites must survive replacement of every value.
 machine check_inherited_progress_waves(

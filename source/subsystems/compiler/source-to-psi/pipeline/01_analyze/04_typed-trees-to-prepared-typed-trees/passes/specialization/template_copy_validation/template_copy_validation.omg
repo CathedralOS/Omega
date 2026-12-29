@@ -4,6 +4,7 @@
 
 public const PARAMETER_KIND_TYPE: u8 = 0u8;
 public const PARAMETER_KIND_OTHER: u8 = 1u8;
+public const PARAMETER_KIND_CONST: u8 = 2u8;
 
 public const SUPPLY_MODE_CHECKED_BODY: u8 = 0u8;
 public const SUPPLY_MODE_BOUNDARY: u8 = 1u8;
@@ -272,9 +273,9 @@ machine child_binders_allowed_loop(
         false -> true,
         true -> {
             let entry: BinderEntry = child_binders[child_index];
-            // Check cheap `kind == PARAMETER_KIND_TYPE` first before binary searching
-            // enclosing binders (mirrors `template` nested child check).
-            match entry.kind == PARAMETER_KIND_TYPE {
+            // Check cheap static own-binder kinds (`Type` / `Const`) first before
+            // binary searching enclosing binders.
+            match entry.kind == PARAMETER_KIND_TYPE || entry.kind == PARAMETER_KIND_CONST {
                 true -> child_binders_allowed_loop(enclosing_binders, enclosing_count, child_binders, child_index + 1u64),
                 false ->
                     match contains_symbol_binary_search_loop(enclosing_binders, 0u64, enclosing_count, entry.symbol) {

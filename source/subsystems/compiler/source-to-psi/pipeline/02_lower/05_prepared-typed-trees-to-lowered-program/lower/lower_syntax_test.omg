@@ -4621,6 +4621,212 @@ public machine test_record_match_coverage()
     dispatch_fixture(DispatchCase::RecordFields);
 }
 
+public machine test_boundary_requires_unsigned_ne_zero_and_const_generic_bounds_twins()
+    satisfies NotEqualLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_raw_tables();
+    |syntax_trees|::clear(@mutable tables);
+    |support|::shrink_test_tables(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let member: u32 = |support|::declare_machine(@mutable resolved, "win_copy", 0u32, 0u64, 8u64);
+    let source_param: u32 = |support|::declare_parameter(@mutable resolved, member, "source", 0u32, 0u64, 6u64);
+    let buffer_param: u32 = |support|::declare_parameter(@mutable resolved, member, "buffer", 1u32, 0u64, 6u64);
+    let signed_param: u32 = |support|::declare_parameter(@mutable resolved, member, "signed_val", 2u32, 0u64, 10u64);
+    let cap_sym: u32 = |support|::declare_generic_parameter(@mutable resolved, member, "Cap", 0u32, 0u64, 3u64);
+    let unbound_cap_sym: u32 = |support|::declare_generic_parameter(@mutable resolved, member, "UnboundCap", 1u32, 0u64, 10u64);
+    |support|::require_ok(member > 0u32);
+    |support|::require_ok(source_param > 0u32 && buffer_param > 0u32 && signed_param > 0u32 && cap_sym > 0u32 && unbound_cap_sym > 0u32);
+
+    let arr_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U16,
+        |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol: cap_sym }
+    );
+    let ref_arr_ty: u32 = |support|::intern_reference_type(@mutable typed, arr_ty, |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
+    let args_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, ref_arr_ty));
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_I32));
+    let sig_ty: u32 = |support|::intern_machine_type(@mutable typed, args_start, 3u32, |typed_syntax_side_table|::TYPE_U64);
+    |support|::require_ok(sig_ty != 0u32 && (member as u64) <= typed.sym_types.length);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (member as u64) - 1u64, sig_ty);
+
+    // Expr 0: source (u64); Expr 1: signed_val (i32); Expr 2: 0u64; Expr 3: 5u64; Expr 4: Cap; Expr 5: UnboundCap.
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 0u64, |expression_values|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, source_param);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 1u64, |expression_values|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, signed_param);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_I32);
+
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 2u64, 0u64);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 3u64, 5u64);
+
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 4u64, |expression_values|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 4u64, cap_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 5u64, unbound_cap_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 7 binary comparison expressions in slots 6..12.
+    // 6: source != 0 (positive scalar bound > 0)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        6u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::NotEqual,
+                left: |support|::make_handle(0u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    // 7: 0 != source (flipped positive scalar bound > 0)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        7u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::NotEqual,
+                left: |support|::make_handle(2u64),
+                right: |support|::make_handle(0u64),
+                ..
+            }
+        }
+    );
+    // 8: Cap > 0 (positive array-param length bound > 0 on param 1)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        8u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Greater,
+                left: |support|::make_handle(4u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    // 9: 0 < Cap (flipped positive array-param length bound > 0 on param 1)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        9u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Less,
+                left: |support|::make_handle(2u64),
+                right: |support|::make_handle(4u64),
+                ..
+            }
+        }
+    );
+    // 10: signed_val != 0 (negative twin: signed carrier stays BOUNDARY_REQ_UNPROVED)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        10u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::NotEqual,
+                left: |support|::make_handle(1u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    // 11: source != 5 (negative twin: non-zero endpoint stays BOUNDARY_REQ_UNPROVED)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        11u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::NotEqual,
+                left: |support|::make_handle(0u64),
+                right: |support|::make_handle(3u64),
+                ..
+            }
+        }
+    );
+    // 12: UnboundCap > 0 (negative twin: const generic not tied to an array param stays BOUNDARY_REQ_UNPROVED)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        12u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Greater,
+                left: |support|::make_handle(5u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    tables.expressions.count = 13u64;
+
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(6u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 1u64, |support|::make_handle(7u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 2u64, |support|::make_handle(8u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 3u64, |support|::make_handle(9u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 4u64, |support|::make_handle(10u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 5u64, |support|::make_handle(11u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 6u64, |support|::make_handle(12u64), member);
+    clauses.fact_count = 7u32;
+    |machine_declarations|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machine_declarations|::OperationalClause {
+            kind: |machine_declarations|::ClauseKind::Requires,
+            facts: |support|::make_span(0u64, 7u64),
+            ..
+        }
+    );
+    clauses.used = 1u32;
+
+    let signature: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        boundary: true,
+        bodyless: true,
+        parameters: |support|::make_span(0u64, 3u64),
+        clauses: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    |lowered_program|::init_lowered_program(@mutable program);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.boundary_requires_count == 7u64);
+
+    let r0: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 0u64);
+    let r1: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 1u64);
+    let r2: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 2u64);
+    let r3: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 3u64);
+    let r4: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 4u64);
+    let r5: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 5u64);
+    let r6: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 6u64);
+
+    |support|::require_ok(r0.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND && r0.param_index == 0u32 && r0.lower && !r0.upper && r0.strict
+        && r0.endpoint == 0i128);
+    |support|::require_ok(r1.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND && r1.param_index == 0u32 && r1.lower && !r1.upper && r1.strict
+        && r1.endpoint == 0i128);
+    |support|::require_ok(r2.kind == |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND && r2.param_index == 1u32 && r2.lower && !r2.upper && r2.strict
+        && r2.endpoint == 0i128);
+    |support|::require_ok(r3.kind == |lowered_program|::BOUNDARY_REQ_LENGTH_BOUND && r3.param_index == 1u32 && r3.lower && !r3.upper && r3.strict
+        && r3.endpoint == 0i128);
+    |support|::require_ok(r4.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(r5.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(r6.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
 data DispatchCase [copy] {
     case ParameterOrder;
     case IntegerRange;

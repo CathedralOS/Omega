@@ -2898,11 +2898,28 @@ public machine lower_boundary_requirement_clauses(
         outcome
     }
 
+    machine expr_is_nonneg_carrier(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        handle: |relocation|::PageHandle
+    ) -> bool8 {
+        let entry_index: u64 = handle.arena_index as u64;
+        let outcome: bool8 = match entry_index > 0u64 && entry_index - 1u64 < typed.expr_types.length {
+            false -> false,
+            true -> {
+                let carrier: u32 = |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, entry_index - 1u64));
+                carrier == |typed_syntax_side_table|::TYPE_U8 || carrier == |typed_syntax_side_table|::TYPE_U16 || carrier == |typed_syntax_side_table|::TYPE_U32
+                    || carrier == |typed_syntax_side_table|::TYPE_U64
+            }
+        };
+        outcome
+    }
+
     machine record_cmp(
         path: |float_and_intervals|::BoundaryFieldPath,
         op: |exprs|::BinaryOperator,
         flipped: bool8,
         endpoint: i128,
+        nonneg_carrier: bool8,
         member: u32,
         program: @mutable |lowered_program|::LoweredProgram
     ) {
@@ -2918,9 +2935,11 @@ public machine lower_boundary_requirement_clauses(
                 }
         };
         let is_eq: bool8 = effective_operation in |exprs|::BinaryOperator::Equal;
-        let lower: bool8 = is_eq || effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::GreaterOrEqual;
+        let is_nonneg_ne_zero: bool8 = (effective_operation in |exprs|::BinaryOperator::NotEqual) && endpoint == 0i128 && (path.is_length || path.require_nonneg
+            || nonneg_carrier);
+        let lower: bool8 = is_eq || is_nonneg_ne_zero || effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::GreaterOrEqual;
         let upper: bool8 = is_eq || effective_operation in |exprs|::BinaryOperator::Less || effective_operation in |exprs|::BinaryOperator::LessOrEqual;
-        let strict: bool8 = effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::Less;
+        let strict: bool8 = is_nonneg_ne_zero || effective_operation in |exprs|::BinaryOperator::Greater || effective_operation in |exprs|::BinaryOperator::Less;
         match !lower && !upper {
             true -> append_unproved(program, member),
             false -> {
@@ -3149,7 +3168,15 @@ public machine lower_boundary_requirement_clauses(
             true ->
                 match first_entry_range {
                     |lowered_program|::EntryRange::Bounded { minimum,.. } ->
-                        record_cmp(first_boundary_field_path, comparison_operator, false, minimum, member, program),
+                        record_cmp(
+                            first_boundary_field_path,
+                            comparison_operator,
+                            false,
+                            minimum,
+                            expr_is_nonneg_carrier(typed, expression.left),
+                            member,
+                            program
+                        ),
                     _ ->
                         match try_boundary_scaled_const_generic_cmp(
                                 tables,
@@ -3183,7 +3210,15 @@ public machine lower_boundary_requirement_clauses(
                     true ->
                         match second_entry_range {
                             |lowered_program|::EntryRange::Bounded { minimum,.. } ->
-                                record_cmp(second_boundary_field_path, comparison_operator, true, minimum, member, program),
+                                record_cmp(
+                                    second_boundary_field_path,
+                                    comparison_operator,
+                                    true,
+                                    minimum,
+                                    expr_is_nonneg_carrier(typed, expression.right),
+                                    member,
+                                    program
+                                ),
                             _ ->
                                 match try_boundary_scaled_const_generic_cmp(
                                         tables,
@@ -3201,7 +3236,57 @@ public machine lower_boundary_requirement_clauses(
                                     false -> append_unproved(program, member)
                                 }
                         },
-                    false -> append_unproved(program, member)
+                    false -> {
+                        let left_const_param: u32 = read_const_generic_param_index(tables, resolved, typed, member, expression.left);
+                        match left_const_param != 4294967295u32 {
+                            true ->
+                                match first_entry_range {
+                                    |lowered_program|::EntryRange::Bounded { minimum,.. } ->
+                                        record_cmp(
+                                            |float_and_intervals|::BoundaryFieldPath {
+                                                valid: true,
+                                                is_length: true,
+                                                require_nonneg: false,
+                                                param_index: left_const_param,
+                                                ..
+                                            },
+                                            comparison_operator,
+                                            false,
+                                            minimum,
+                                            true,
+                                            member,
+                                            program
+                                        ),
+                                    _ -> append_unproved(program, member)
+                                },
+                            false -> {
+                                let right_const_param: u32 = read_const_generic_param_index(tables, resolved, typed, member, expression.right);
+                                match right_const_param != 4294967295u32 {
+                                    true ->
+                                        match second_entry_range {
+                                            |lowered_program|::EntryRange::Bounded { minimum,.. } ->
+                                                record_cmp(
+                                                    |float_and_intervals|::BoundaryFieldPath {
+                                                        valid: true,
+                                                        is_length: true,
+                                                        require_nonneg: false,
+                                                        param_index: right_const_param,
+                                                        ..
+                                                    },
+                                                    comparison_operator,
+                                                    true,
+                                                    minimum,
+                                                    true,
+                                                    member,
+                                                    program
+                                                ),
+                                            _ -> append_unproved(program, member)
+                                        },
+                                    false -> append_unproved(program, member)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         };
