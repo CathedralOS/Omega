@@ -1,0 +1,1083 @@
+// Positive and fail-closed negative tests for parameterized child provider
+// specialization registration (`prepare_provider_specs`) and binding
+// (`bind_status`, `bind_status_with_prepared`) in `child_selections.omg`.
+
+use project_build/planning/child_selections.omg;
+use project_build/inputs/build_sources.omg as sources;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/support/provider_members.omg as members;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {wire}/record_views.omg as views;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ChildSelectionsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data FixtureSymbols [copy] {
+    module_scope: u32;
+    reading_trait: u32;
+    reading_tag_param: u32;
+    reading_total: u32;
+    holder_data: u32;
+    holder_t_param: u32;
+    first_conf: u32;
+    first_t_param: u32;
+    first_tag_param: u32;
+    first_total: u32;
+    other_trait: u32;
+    other_tag_param: u32;
+    other_total: u32;
+    other_conf: u32;
+    other_t_param: u32;
+    other_conf_tag_param: u32;
+    other_conf_total: u32;
+    plain_trait: u32;
+    plain_total: u32;
+    plain_conf: u32;
+    plain_t_param: u32;
+    plain_conf_total: u32;
+}
+
+machine append_text_span(
+    retained: @mutable |child_selections|::Retained,
+    bytes: @[u8]
+) -> |views|::FieldSpan
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = retained.text.length;
+    require_true(|dynamic_buffer|::extend_bytes_in_place(@mutable retained.text, bytes));
+    |views|::FieldSpan { offset: start, length: bytes.length }
+}
+
+machine push_type_arg(
+    retained: @mutable |child_selections|::Retained,
+    row: |child_selections|::TypeArg
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let index: u64 = retained.type_args.length;
+    require_true(index <= 4294967295u64);
+    require_true(|dynamic_buffer|::push_in_place::<|child_selections|::TypeArg>(@mutable retained.type_args, row));
+    index as u32
+}
+
+machine push_provider_row(
+    retained: @mutable |child_selections|::Retained,
+    row: |child_selections|::ChildProvider
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_true(|dynamic_buffer|::push_in_place::<|child_selections|::ChildProvider>(@mutable retained.providers, row));
+}
+
+machine make_local_file(
+    retained: @mutable |child_selections|::Retained,
+    path: @[u8]
+) -> |child_selections|::File
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let span: |views|::FieldSpan = append_text_span(retained, path);
+    |child_selections|::File { owner: |child_selections|::Owner::Local, path: span }
+}
+
+machine add_sym(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    parent: u32,
+    name: @[u8],
+    decl_index: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let name_id: u32 = |symbols|::intern_name(@mutable resolved.names, name);
+    require_true(name_id != 0u32);
+    let sym: u32 = |symbols|::insert_symbol_raw(resolved, kind, parent, name_id, true, decl_index, 0u64, name.length);
+    require_true(sym != 0u32);
+    sym
+}
+
+machine set_type_params_span(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    first_one_based: u32,
+    count: u32
+)
+    crashes? Trap
+{
+    require_true(owner != 0u32 && (owner as u64) <= resolved.type_parameters.length);
+    |symbols|::type_parameters_set(
+        resolved,
+        (owner as u64) -| 1u64,
+        |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: first_one_based, generation: 1u32 },
+            count: count
+        }
+    );
+}
+
+machine intern_machine_sig_u64(
+    pool: @mutable |types|::TypePool
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let sig: u32 = |types|::intern_type(pool, |types|::TY_KIND_MACHINE, 0u32, 0u32, |types|::TYPE_U64);
+    require_true(sig != |types|::TYPE_NONE);
+    sig
+}
+
+machine intern_generic_one_arg(
+    pool: @mutable |types|::TypePool,
+    owner: u32,
+    arg_ty: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = pool.args_count as u64;
+    require_true(start < 4294967295u64);
+    require_true(|types|::ensure_type_args(pool, start + 1u64));
+    |types|::pool_args_set(pool, start, arg_ty);
+    pool.args_count = (start + 1u64) as u32;
+    let inst: u32 = |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, start as u32, 1u32);
+    require_true(inst != |types|::TYPE_NONE);
+    inst
+}
+
+machine setup_fixture_symbols(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> FixtureSymbols
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let mod_sym: u32 = add_sym(resolved, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, "provider", 0u32);
+
+    // public boundary trait Reading<const Tag: u64> { machine total() -> u64; }
+    let reading: u32 = add_sym(resolved, |symbols|::KIND_TRAIT, mod_sym, "Reading", 1u32);
+    |symbols|::symbol_is_boundary_trait_set(resolved, (reading as u64) -| 1u64, true);
+    set_type_params_span(resolved, reading, 1u32, 1u32);
+    let reading_tag: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, reading, "Tag", 0u32);
+    |symbols|::parameter_role_set(resolved, (reading_tag as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+    let reading_total: u32 = add_sym(resolved, |symbols|::KIND_STATE, reading, "total", 0u32);
+
+    // data Holder<T> { value: T; }
+    let holder: u32 = add_sym(resolved, |symbols|::KIND_DATA, mod_sym, "Holder", 2u32);
+    set_type_params_span(resolved, holder, 1u32, 1u32);
+    let holder_t: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, holder, "T", 0u32);
+    |symbols|::parameter_role_set(resolved, (holder_t as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+
+    // FirstReading<T, const Tag: u64> satisfies Reading<Tag> { machine total() -> u64 { ... } }
+    let first: u32 = add_sym(resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "FirstReading", 3u32);
+    set_type_params_span(resolved, first, 1u32, 2u32);
+    let first_t: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, first, "T", 0u32);
+    |symbols|::parameter_role_set(resolved, (first_t as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+    let first_tag: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, first, "Tag", 1u32);
+    |symbols|::parameter_role_set(resolved, (first_tag as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+    let first_total: u32 = add_sym(resolved, |symbols|::KIND_MACHINE, first, "total", 0u32);
+
+    // public boundary trait OtherTrait<const Tag: u64> { machine total() -> u64; }
+    let other_tr: u32 = add_sym(resolved, |symbols|::KIND_TRAIT, mod_sym, "OtherTrait", 4u32);
+    |symbols|::symbol_is_boundary_trait_set(resolved, (other_tr as u64) -| 1u64, true);
+    set_type_params_span(resolved, other_tr, 1u32, 1u32);
+    let other_tag: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, other_tr, "Tag", 0u32);
+    |symbols|::parameter_role_set(resolved, (other_tag as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+    let other_tot: u32 = add_sym(resolved, |symbols|::KIND_STATE, other_tr, "total", 0u32);
+
+    // OtherReading<T, const Tag: u64> satisfies OtherTrait<Tag> { machine total() -> u64 { ... } }
+    let other_cf: u32 = add_sym(resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "OtherReading", 5u32);
+    set_type_params_span(resolved, other_cf, 1u32, 2u32);
+    let other_cf_t: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, other_cf, "T", 0u32);
+    |symbols|::parameter_role_set(resolved, (other_cf_t as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+    let other_cf_tag: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, other_cf, "Tag", 1u32);
+    |symbols|::parameter_role_set(resolved, (other_cf_tag as u64) -| 1u64, |symbols|::PARAMETER_VALUE);
+    let other_cf_tot: u32 = add_sym(resolved, |symbols|::KIND_MACHINE, other_cf, "total", 0u32);
+
+    // public boundary trait PlainReading { machine total() -> u64; }
+    // PlainImpl<T> satisfies PlainReading { machine total() -> u64 { ... } }
+    let plain_tr: u32 = add_sym(resolved, |symbols|::KIND_TRAIT, mod_sym, "PlainReading", 6u32);
+    |symbols|::symbol_is_boundary_trait_set(resolved, (plain_tr as u64) -| 1u64, true);
+    let plain_tot: u32 = add_sym(resolved, |symbols|::KIND_STATE, plain_tr, "total", 0u32);
+    let plain_cf: u32 = add_sym(resolved, |symbols|::KIND_CONFORMANCE, mod_sym, "PlainImpl", 7u32);
+    set_type_params_span(resolved, plain_cf, 1u32, 1u32);
+    let plain_cf_t: u32 = add_sym(resolved, |symbols|::KIND_GENERIC_PARAM, plain_cf, "T", 0u32);
+    |symbols|::parameter_role_set(resolved, (plain_cf_t as u64) -| 1u64, |symbols|::PARAMETER_TYPE);
+    let plain_cf_tot: u32 = add_sym(resolved, |symbols|::KIND_MACHINE, plain_cf, "total", 0u32);
+
+    let needed: u64 = resolved.symbol_count as u64;
+    require_true(|types|::ensure_symbol_len(typed, needed));
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable typed.boundary_owner, needed));
+
+    let total_sig: u32 = intern_machine_sig_u64(@mutable typed.pool);
+    |types|::boundary_owner_set(typed, (reading_total as u64) -| 1u64, reading);
+    |types|::sym_types_set(typed, (reading_total as u64) -| 1u64, total_sig);
+    |types|::sym_types_set(typed, (first_total as u64) -| 1u64, total_sig);
+
+    |types|::boundary_owner_set(typed, (other_tot as u64) -| 1u64, other_tr);
+    |types|::sym_types_set(typed, (other_tot as u64) -| 1u64, total_sig);
+    |types|::sym_types_set(typed, (other_cf_tot as u64) -| 1u64, total_sig);
+
+    |types|::boundary_owner_set(typed, (plain_tot as u64) -| 1u64, plain_tr);
+    |types|::sym_types_set(typed, (plain_tot as u64) -| 1u64, total_sig);
+    |types|::sym_types_set(typed, (plain_cf_tot as u64) -| 1u64, total_sig);
+
+    // Declared conformance targets:
+    //   FirstReading<T, const Tag: u64> satisfies Reading<Tag>
+    //   OtherReading<T, const Tag: u64> satisfies OtherTrait<Tag>
+    //   PlainImpl<T> satisfies PlainReading
+    let first_tag_param_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, first_tag, 0u32, 0u32);
+    let first_target_ty: u32 = intern_generic_one_arg(@mutable typed.pool, reading, first_tag_param_ty);
+    |types|::sym_types_set(typed, (first as u64) -| 1u64, first_target_ty);
+
+    let other_tag_param_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, other_cf_tag, 0u32, 0u32);
+    let other_target_ty: u32 = intern_generic_one_arg(@mutable typed.pool, other_tr, other_tag_param_ty);
+    |types|::sym_types_set(typed, (other_cf as u64) -| 1u64, other_target_ty);
+
+    let plain_target_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, plain_tr, 0u32, 0u32);
+    |types|::sym_types_set(typed, (plain_cf as u64) -| 1u64, plain_target_ty);
+
+    FixtureSymbols {
+        module_scope: mod_sym,
+        reading_trait: reading,
+        reading_tag_param: reading_tag,
+        reading_total: reading_total,
+        holder_data: holder,
+        holder_t_param: holder_t,
+        first_conf: first,
+        first_t_param: first_t,
+        first_tag_param: first_tag,
+        first_total: first_total,
+        other_trait: other_tr,
+        other_tag_param: other_tag,
+        other_total: other_tot,
+        other_conf: other_cf,
+        other_t_param: other_cf_t,
+        other_conf_tag_param: other_cf_tag,
+        other_conf_total: other_cf_tot,
+        plain_trait: plain_tr,
+        plain_total: plain_tot,
+        plain_conf: plain_cf,
+        plain_t_param: plain_cf_t,
+        plain_conf_total: plain_cf_tot
+    }
+}
+
+machine append_first_reading_row(
+    retained: @mutable |child_selections|::Retained,
+    pkg_key: |provenance|::PackageKeyIdentity,
+    subject_tag: u64,
+    provider_tag: u64,
+    holder_elem_prim: @[u8]
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let file: |child_selections|::File = make_local_file(retained, "main/provider.omg");
+    let reading_name: |views|::FieldSpan = append_text_span(retained, "Reading");
+    let reading_args_text: |views|::FieldSpan = append_text_span(retained, "<17u64>");
+    let first_name: |views|::FieldSpan = append_text_span(retained, "FirstReading");
+    let first_args_text: |views|::FieldSpan = append_text_span(retained, "<[Holder<u64>; 2], 17u64>");
+    let holder_name: |views|::FieldSpan = append_text_span(retained, "Holder");
+    let prim_name: |views|::FieldSpan = append_text_span(retained, holder_elem_prim);
+
+    // Subject arg: Tag = subject_tag
+    let subj_first: u32 = push_type_arg(retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: subject_tag,.. });
+
+    // Provider args:
+    //   slot P0: [Holder<elem>; 2]  (array, child = H0)
+    //   slot P1: provider_tag       (const u64)
+    //   slot H0: Holder<elem>       (named data, child = E0)
+    //   slot E0: elem               (primitive u64/u32)
+    let prov_first_u64: u64 = retained.type_args.length;
+    require_true(prov_first_u64 <= 4294967295u64);
+    let prov_first: u32 = prov_first_u64 as u32;
+    let holder_slot: u32 = prov_first +| 2u32;
+    let elem_slot: u32 = prov_first +| 3u32;
+    _ = push_type_arg(retained, |child_selections|::TypeArg { is_array: true, const_u64_value: 2u64, first_arg: holder_slot, arg_count: 1u32,.. });
+    _ = push_type_arg(retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: provider_tag,.. });
+    _ = push_type_arg(retained, |child_selections|::TypeArg { file: file, member: holder_name, first_arg: elem_slot, arg_count: 1u32,.. });
+    _ = push_type_arg(retained, |child_selections|::TypeArg { is_primitive: true, member: prim_name,.. });
+
+    push_provider_row(
+        retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file,
+                member: reading_name,
+                arguments: reading_args_text,
+                first_arg: subj_first,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand {
+                file: file,
+                member: first_name,
+                arguments: first_args_text,
+                first_arg: prov_first,
+                arg_count: 2u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+}
+
+machine append_lowered_machine_for_spec(
+    program: @mutable |ir|::LoweredProgram,
+    sym_id: u32,
+    spec_id: u32,
+    requirement_member: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start_slot: u32 = program.machine_count;
+    let mid: u32 = |ir|::append_machine(program, |ir|::LoweredMachine { sym_id: sym_id, spec_id: spec_id, return_type: |types|::TYPE_U64,.. });
+    require_true(mid != |ir|::MACHINE_NONE);
+    |ir|::record_machine_requirement(program, start_slot, requirement_member);
+    mid
+}
+
+public machine test_parameterized_child_provider_positive_and_negative_twins()
+    satisfies ChildSelectionsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_positive_reading_provider_and_dual_spec_disambiguation();
+    test_positive_bare_trait_parameterized_provider();
+    test_negative_fail_closed_refusal_twins();
+}
+
+machine test_positive_reading_provider_and_dual_spec_disambiguation()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pkg_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+        digest: [
+            1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8,
+            27u8, 28u8, 29u8, 30u8, 31u8, 32u8
+        ]
+    };
+    let path_bytes: @[u8] = "main/provider.omg";
+
+    let owned_resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table } -> move table
+    };
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+
+    let owned_typed: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as table } -> move table
+    };
+    mutable typed: |types|::TypedSyntaxSideTable = move owned_typed;
+
+    let owned_prepared: |prepared_table|::PreparedSyntaxSideTable = match |prepared_table|::prepared_syntax_side_table_create() {
+        |prepared_table|::PreparedCreateOutcome::Failed -> {
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |prepared_table|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = move owned_prepared;
+
+    let owned_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    mutable program: |ir|::LoweredProgram = move owned_program;
+
+    let owned_pkg_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers
+    };
+    mutable pkg_bufs: |packages|::ClosureBuffers = move owned_pkg_bufs;
+
+    let owned_retained: |child_selections|::Retained = match |child_selections|::retained_create() {
+        |child_selections|::RetainedOutcome::Failed -> {
+            |packages|::release_closure_buffers(move pkg_bufs);
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |child_selections|::RetainedOutcome::Ok { retained } -> move retained
+    };
+    mutable retained: |child_selections|::Retained = move owned_retained;
+
+    let syms: FixtureSymbols = setup_fixture_symbols(@mutable resolved, @mutable typed);
+
+    mutable workspace: |sources|::Workspace;
+    workspace.retained = 1u64;
+    workspace.entry_binding = |resolution|::ResolvedPage { module_scope: syms.module_scope, .. };
+    mutable files: [|custody|::SourceFile; 1];
+    files[0u64].path = |custody|::TextSpan { start: 0u64, len: path_bytes.length };
+    files[0u64].package_identity = pkg_key;
+    files[0u64].has_package_identity = true;
+    let exec_flags: [bool8; 1] = [false];
+    let no_additional: [|resolution|::ResolvedPage; 0] = [];
+    let view: |sources|::ProductView = |sources|::ProductView {
+        workspace: @workspace,
+        files: @files[..],
+        executable: @exec_flags[..]
+    };
+
+    // Positive 1: Exact `build_target_provider/*` shape:
+    //   Reading<17u64> -> FirstReading<[Holder<u64>; 2], 17u64>
+    append_first_reading_row(@mutable retained, pkg_key, 17u64, 17u64, "u64");
+
+    let prep_status_1: u8 = |child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    );
+    require_true(prep_status_1 == |child_selections|::BIND_OK);
+    require_true(prepared.specs.count == 1u32);
+    require_true(|prepared_table|::spec_template_sym_get(@prepared.specs, 0u64) == syms.first_total);
+    require_true(|prepared_table|::spec_provider_get(@prepared.specs, 0u64) == syms.first_conf);
+    require_true(|prepared_table|::spec_arg_count_get(@prepared.specs, 0u64) == 2u32);
+    let arg0_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, 0u64) as u64;
+    let arg0_ty: u32 = |prepared_table|::argument_type(@prepared.specs, arg0_start, |types|::sym_types_slice(@typed));
+    require_true(|types|::type_kind(@typed.pool, arg0_ty) == |types|::TY_KIND_ARRAY);
+    let arg1_cv: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, arg0_start + 1u64);
+    require_true(arg1_cv.kind == |prepared_table|::CONST_UINT && arg1_cv.u64_val == 17u64);
+
+    // Lower machine 1 for spec 1 (`FirstReading<[Holder<u64>; 2], 17u64>::total`).
+    let m1: u32 = append_lowered_machine_for_spec(@mutable program, syms.first_total, 1u32, syms.reading_total);
+    require_true(m1 == 1u32);
+
+    // Backward-compatible `bind_status` succeeds and records `(Reading::total, Reading<17u64>, 1)`.
+    let bind_compat: u8 = |child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program);
+    require_true(bind_compat == |child_selections|::BIND_OK);
+    require_true(program.boundary_provider_selection_count == 1u64);
+    let sel0: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0u64);
+    require_true(sel0.requirement_member == syms.reading_total);
+    require_true(sel0.receiver != 0u32 && |types|::type_kind(@typed.pool, sel0.receiver) == |types|::TY_KIND_GENERIC_INSTANCE);
+    require_true(|types|::type_data_a(@typed.pool, sel0.receiver) == syms.reading_trait);
+    require_true(sel0.provider_machine == m1);
+
+    // Positive 2: Dual-specialization disambiguation on the SAME generic conformance:
+    //   Reading<17u64> -> FirstReading<[Holder<u64>; 2], 17u64> (spec 1, machine 1)
+    //   Reading<18u64> -> FirstReading<[Holder<u64>; 2], 18u64> (spec 2, machine 2)
+    append_first_reading_row(@mutable retained, pkg_key, 18u64, 18u64, "u64");
+    let prep_status_2: u8 = |child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    );
+    require_true(prep_status_2 == |child_selections|::BIND_OK);
+    require_true(prepared.specs.count == 2u32);
+    let m2: u32 = append_lowered_machine_for_spec(@mutable program, syms.first_total, 2u32, syms.reading_total);
+    require_true(m2 == 2u32);
+
+    // Reset recorded selections and bind both rows with `bind_status_with_prepared`.
+    program.boundary_provider_selection_count = 0u64;
+    let bind_dual: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(bind_dual == |child_selections|::BIND_OK);
+    require_true(program.boundary_provider_selection_count == 2u64);
+    let dual0: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0u64);
+    let dual1: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 1u64);
+    require_true(dual0.provider_machine == m1 && dual1.provider_machine == m2);
+    require_true(dual0.receiver != dual1.receiver);
+
+    // Without `prepared`, two ambiguous machines for `(Reading::total, FirstReading)` fail closed!
+    program.boundary_provider_selection_count = 0u64;
+    let bind_ambiguous: u8 = |child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program);
+    require_true(bind_ambiguous == 10u8 +| |members|::MEMBER_BIND_ERR_IMPLEMENTATION);
+    require_true(program.boundary_provider_selection_count == 0u64);
+
+    |child_selections|::retained_release(move retained);
+    |packages|::release_closure_buffers(move pkg_bufs);
+    |ir|::lowered_program_release(move program);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine test_positive_bare_trait_parameterized_provider()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pkg_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+        digest: [
+            2u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8,
+            27u8, 28u8, 29u8, 30u8, 31u8, 32u8
+        ]
+    };
+    let path_bytes: @[u8] = "main/provider.omg";
+
+    let owned_resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table } -> move table
+    };
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+
+    let owned_typed: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as table } -> move table
+    };
+    mutable typed: |types|::TypedSyntaxSideTable = move owned_typed;
+
+    let owned_prepared: |prepared_table|::PreparedSyntaxSideTable = match |prepared_table|::prepared_syntax_side_table_create() {
+        |prepared_table|::PreparedCreateOutcome::Failed -> {
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |prepared_table|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = move owned_prepared;
+
+    let owned_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    mutable program: |ir|::LoweredProgram = move owned_program;
+
+    let owned_pkg_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers
+    };
+    mutable pkg_bufs: |packages|::ClosureBuffers = move owned_pkg_bufs;
+
+    let owned_retained: |child_selections|::Retained = match |child_selections|::retained_create() {
+        |child_selections|::RetainedOutcome::Failed -> {
+            |packages|::release_closure_buffers(move pkg_bufs);
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |child_selections|::RetainedOutcome::Ok { retained } -> move retained
+    };
+    mutable retained: |child_selections|::Retained = move owned_retained;
+
+    let syms: FixtureSymbols = setup_fixture_symbols(@mutable resolved, @mutable typed);
+
+    mutable workspace: |sources|::Workspace;
+    workspace.retained = 1u64;
+    workspace.entry_binding = |resolution|::ResolvedPage { module_scope: syms.module_scope, .. };
+    mutable files: [|custody|::SourceFile; 1];
+    files[0u64].path = |custody|::TextSpan { start: 0u64, len: path_bytes.length };
+    files[0u64].package_identity = pkg_key;
+    files[0u64].has_package_identity = true;
+    let exec_flags: [bool8; 1] = [false];
+    let no_additional: [|resolution|::ResolvedPage; 0] = [];
+    let view: |sources|::ProductView = |sources|::ProductView {
+        workspace: @workspace,
+        files: @files[..],
+        executable: @exec_flags[..]
+    };
+
+    // Positive 3: Bare boundary trait `PlainReading` supplied by parameterized `PlainImpl<u64>`.
+    let file: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let plain_name: |views|::FieldSpan = append_text_span(@mutable retained, "PlainReading");
+    let impl_name: |views|::FieldSpan = append_text_span(@mutable retained, "PlainImpl");
+    let impl_args: |views|::FieldSpan = append_text_span(@mutable retained, "<u64>");
+    let u64_name: |views|::FieldSpan = append_text_span(@mutable retained, "u64");
+    let arg_slot: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_primitive: true, member: u64_name,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand { file: file, member: plain_name, .. },
+            provider: |child_selections|::Operand {
+                file: file,
+                member: impl_name,
+                arguments: impl_args,
+                first_arg: arg_slot,
+                arg_count: 1u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+
+    let prep_status: u8 = |child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    );
+    require_true(prep_status == |child_selections|::BIND_OK);
+    require_true(prepared.specs.count == 1u32);
+    let m_plain: u32 = append_lowered_machine_for_spec(@mutable program, syms.plain_conf_total, 1u32, syms.plain_total);
+    let bind_res: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(bind_res == |child_selections|::BIND_OK);
+    require_true(program.boundary_provider_selection_count == 1u64);
+    let sel: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0u64);
+    require_true(sel.requirement_member == syms.plain_total && sel.receiver == 0u32 && sel.provider_machine == m_plain);
+
+    |child_selections|::retained_release(move retained);
+    |packages|::release_closure_buffers(move pkg_bufs);
+    |ir|::lowered_program_release(move program);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine test_negative_fail_closed_refusal_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pkg_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+        digest: [
+            3u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8,
+            27u8, 28u8, 29u8, 30u8, 31u8, 32u8
+        ]
+    };
+    let path_bytes: @[u8] = "main/provider.omg";
+
+    let owned_resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table } -> move table
+    };
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+
+    let owned_typed: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as table } -> move table
+    };
+    mutable typed: |types|::TypedSyntaxSideTable = move owned_typed;
+
+    let owned_prepared: |prepared_table|::PreparedSyntaxSideTable = match |prepared_table|::prepared_syntax_side_table_create() {
+        |prepared_table|::PreparedCreateOutcome::Failed -> {
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |prepared_table|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = move owned_prepared;
+
+    let owned_program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    };
+    mutable program: |ir|::LoweredProgram = move owned_program;
+
+    let owned_pkg_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers
+    };
+    mutable pkg_bufs: |packages|::ClosureBuffers = move owned_pkg_bufs;
+
+    let owned_retained: |child_selections|::Retained = match |child_selections|::retained_create() {
+        |child_selections|::RetainedOutcome::Failed -> {
+            |packages|::release_closure_buffers(move pkg_bufs);
+            |ir|::lowered_program_release(move program);
+            |prepared_table|::prepared_syntax_side_table_release(move prepared);
+            |types|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move resolved);
+            crash Trap;
+        },
+        |child_selections|::RetainedOutcome::Ok { retained } -> move retained
+    };
+    mutable retained: |child_selections|::Retained = move owned_retained;
+
+    let syms: FixtureSymbols = setup_fixture_symbols(@mutable resolved, @mutable typed);
+    // Pre-intern Reading<17u64> in pool so binding tests exercise validation rather than missing receiver.
+    let const17: u32 = |types|::intern_u64_argument(@mutable typed.pool, 17u64);
+    _ = intern_generic_one_arg(@mutable typed.pool, syms.reading_trait, const17);
+
+    mutable workspace: |sources|::Workspace;
+    workspace.retained = 1u64;
+    workspace.entry_binding = |resolution|::ResolvedPage { module_scope: syms.module_scope, .. };
+    mutable files: [|custody|::SourceFile; 1];
+    files[0u64].path = |custody|::TextSpan { start: 0u64, len: path_bytes.length };
+    files[0u64].package_identity = pkg_key;
+    files[0u64].has_package_identity = true;
+    let exec_flags: [bool8; 1] = [false];
+    let no_additional: [|resolution|::ResolvedPage; 0] = [];
+    let view: |sources|::ProductView = |sources|::ProductView {
+        workspace: @workspace,
+        files: @files[..],
+        executable: @exec_flags[..]
+    };
+
+    // Negative 1: Mismatched const argument (`FirstReading<..., 18u64>` bound to `Reading<17u64>`).
+    |child_selections|::reset(@mutable retained);
+    append_first_reading_row(@mutable retained, pkg_key, 17u64, 18u64, "u64");
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(program.boundary_provider_selection_count == 0u64);
+
+    // Negative 2: Wrong conformance arity (`FirstReading<u64>` — 1 arg for 2-param conformance).
+    |child_selections|::reset(@mutable retained);
+    let file2: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let r_name2: |views|::FieldSpan = append_text_span(@mutable retained, "Reading");
+    let r_args2: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64>");
+    let f_name2: |views|::FieldSpan = append_text_span(@mutable retained, "FirstReading");
+    let f_args2: |views|::FieldSpan = append_text_span(@mutable retained, "<u64>");
+    let u64_2: |views|::FieldSpan = append_text_span(@mutable retained, "u64");
+    let s2: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    let p2: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_primitive: true, member: u64_2,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file2,
+                member: r_name2,
+                arguments: r_args2,
+                first_arg: s2,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand {
+                file: file2,
+                member: f_name2,
+                arguments: f_args2,
+                first_arg: p2,
+                arg_count: 1u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+
+    // Negative 3: Parameter role mismatch (`FirstReading<17u64, u64>` — const for type T, type for const Tag).
+    |child_selections|::reset(@mutable retained);
+    let file3: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let r_name3: |views|::FieldSpan = append_text_span(@mutable retained, "Reading");
+    let r_args3: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64>");
+    let f_name3: |views|::FieldSpan = append_text_span(@mutable retained, "FirstReading");
+    let f_args3: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64, u64>");
+    let u64_3: |views|::FieldSpan = append_text_span(@mutable retained, "u64");
+    let s3: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    let p3: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_primitive: true, member: u64_3,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file3,
+                member: r_name3,
+                arguments: r_args3,
+                first_arg: s3,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand {
+                file: file3,
+                member: f_name3,
+                arguments: f_args3,
+                first_arg: p3,
+                arg_count: 2u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+
+    // Negative 4: Bare generic conformance without arguments (`FirstReading` for `FirstReading<T, const Tag: u64>`).
+    |child_selections|::reset(@mutable retained);
+    let file4: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let r_name4: |views|::FieldSpan = append_text_span(@mutable retained, "Reading");
+    let r_args4: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64>");
+    let f_name4: |views|::FieldSpan = append_text_span(@mutable retained, "FirstReading");
+    let s4: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file4,
+                member: r_name4,
+                arguments: r_args4,
+                first_arg: s4,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand { file: file4, member: f_name4, .. },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+
+    // Negative 5: Wrong target trait (`OtherReading<u64, 17u64> satisfies OtherTrait<Tag>` bound to `Reading<17u64>`).
+    |child_selections|::reset(@mutable retained);
+    let file5: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let r_name5: |views|::FieldSpan = append_text_span(@mutable retained, "Reading");
+    let r_args5: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64>");
+    let o_name5: |views|::FieldSpan = append_text_span(@mutable retained, "OtherReading");
+    let o_args5: |views|::FieldSpan = append_text_span(@mutable retained, "<u64, 17u64>");
+    let u64_5: |views|::FieldSpan = append_text_span(@mutable retained, "u64");
+    let s5: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    let p5: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_primitive: true, member: u64_5,.. });
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file5,
+                member: r_name5,
+                arguments: r_args5,
+                first_arg: s5,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand {
+                file: file5,
+                member: o_name5,
+                arguments: o_args5,
+                first_arg: p5,
+                arg_count: 2u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+
+    // Negative 6: Unresolved nested type symbol (`FirstReading<[MissingHolder<u64>; 2], 17u64>`).
+    |child_selections|::reset(@mutable retained);
+    let file6: |child_selections|::File = make_local_file(@mutable retained, path_bytes);
+    let r_name6: |views|::FieldSpan = append_text_span(@mutable retained, "Reading");
+    let r_args6: |views|::FieldSpan = append_text_span(@mutable retained, "<17u64>");
+    let f_name6: |views|::FieldSpan = append_text_span(@mutable retained, "FirstReading");
+    let f_args6: |views|::FieldSpan = append_text_span(@mutable retained, "<[MissingHolder<u64>; 2], 17u64>");
+    let missing_name6: |views|::FieldSpan = append_text_span(@mutable retained, "MissingHolder");
+    let u64_6: |views|::FieldSpan = append_text_span(@mutable retained, "u64");
+    let s6: u32 = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    let p6_u64: u64 = retained.type_args.length;
+    require_true(p6_u64 <= 4294967295u64);
+    let p6: u32 = p6_u64 as u32;
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_array: true, const_u64_value: 2u64, first_arg: p6 +| 2u32, arg_count: 1u32,.. });
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_const_u64: true, const_u64_value: 17u64,.. });
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { file: file6, member: missing_name6, first_arg: p6 +| 3u32, arg_count: 1u32,.. });
+    _ = push_type_arg(@mutable retained, |child_selections|::TypeArg { is_primitive: true, member: u64_6,.. });
+    push_provider_row(
+        @mutable retained,
+        |child_selections|::ChildProvider {
+            package_key: pkg_key,
+            subject: |child_selections|::Operand {
+                file: file6,
+                member: r_name6,
+                arguments: r_args6,
+                first_arg: s6,
+                arg_count: 1u32
+            },
+            provider: |child_selections|::Operand {
+                file: file6,
+                member: f_name6,
+                arguments: f_args6,
+                first_arg: p6,
+                arg_count: 2u32
+            },
+            target: 0u8,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+
+    // Negative 7: Valid specialization registered, but missing lowered machine in `LoweredProgram` -> fail closed + rollback.
+    |child_selections|::reset(@mutable retained);
+    append_first_reading_row(@mutable retained, pkg_key, 17u64, 17u64, "u64");
+    require_true(|child_selections|::prepare_provider_specs(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @mutable typed,
+        @mutable prepared
+    ) == |child_selections|::BIND_OK);
+    let missing_impl: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(missing_impl == 10u8 +| |members|::MEMBER_BIND_ERR_IMPLEMENTATION);
+    require_true(program.boundary_provider_selection_count == 0u64);
+
+    |child_selections|::retained_release(move retained);
+    |packages|::release_closure_buffers(move pkg_bufs);
+    |ir|::lowered_program_release(move program);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}
