@@ -150,46 +150,122 @@ machine local_frame_slot(
     }
 }
 
+data TestPools {
+    instruction_operands: [|return_transport|::RegisterOperand; 128];
+    instruction_operand_count: u64;
+    constraint_operands: [|return_transport|::ConstraintOperand; 32];
+    constraint_operand_count: u64;
+    u32_pool: [u32; 128];
+    u32_count: u64;
+}
+
+machine push_instruction_operand(
+    pools: @mutable TestPools,
+    operand: |return_transport|::RegisterOperand
+) -> u64
+    crashes? Trap
+{
+    let index: u64 = pools.instruction_operand_count;
+    require_true(index < 128u64);
+    let outcome: u64 = match index < 128u64 {
+        false -> 0u64,
+        true -> {
+            pools.instruction_operands[index] = operand;
+            pools.instruction_operand_count = index + 1u64;
+            index
+        }
+    };
+    outcome
+}
+
+machine push_constraint_operand(
+    pools: @mutable TestPools,
+    operand: |return_transport|::ConstraintOperand
+) -> u64
+    crashes? Trap
+{
+    let index: u64 = pools.constraint_operand_count;
+    require_true(index < 32u64);
+    let outcome: u64 = match index < 32u64 {
+        false -> 0u64,
+        true -> {
+            pools.constraint_operands[index] = operand;
+            pools.constraint_operand_count = index + 1u64;
+            index
+        }
+    };
+    outcome
+}
+
+machine push_u32(
+    pools: @mutable TestPools,
+    value: u32
+) -> u64
+    crashes? Trap
+{
+    let index: u64 = pools.u32_count;
+    require_true(index < 128u64);
+    let outcome: u64 = match index < 128u64 {
+        false -> 0u64,
+        true -> {
+            pools.u32_pool[index] = value;
+            pools.u32_count = index + 1u64;
+            index
+        }
+    };
+    outcome
+}
+
 machine default_word_spill_rows(
-) -> |return_transport|::SpillRows {
+    pools: @mutable TestPools
+) -> |return_transport|::SpillRows
+    crashes? Trap
+{
     mutable rows: |return_transport|::SpillRows;
     rows.has_word = true;
     rows.word.key = 88u32;
+    rows.word.operand_start = push_constraint_operand(
+        pools,
+        |return_transport|::ConstraintOperand {
+            operand: 0u32,
+            access: |return_transport|::ACCESS_DEF,
+            class: 1u8,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    );
     rows.word.operand_count = 1u64;
-    rows.word.operands[0u64] = |return_transport|::ConstraintOperand {
-        operand: 0u32,
-        access: |return_transport|::ACCESS_DEF,
-        class: 1u8,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
     rows
 }
 
 machine configure_copy_i64(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     source_vreg: u32,
     destination_vreg: u32,
     has_value_provenance: bool8,
     value_provenance: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = |return_transport|::KIND_COPY_I64;
+    instruction.operand_start = push_instruction_operand(pools, use_operand(0u32, source_vreg));
+    _ = push_instruction_operand(pools, def_operand(1u32, destination_vreg));
     instruction.operand_count = 2u64;
-    instruction.operands[0u64] = use_operand(0u32, source_vreg);
-    instruction.operands[1u64] = def_operand(1u32, destination_vreg);
     match has_value_provenance {
         true -> {
+            instruction.provenance.value_start = push_u32(pools, value_provenance);
             instruction.provenance.value_count = 1u64;
-            instruction.provenance.values[0u64] = value_provenance;
         },
         false -> {}
     };
 }
 
 machine configure_load64(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     address_vreg: u32,
@@ -197,24 +273,27 @@ machine configure_load64(
     has_provenance: bool8,
     operation_provenance: u32,
     value_provenance: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = |return_transport|::KIND_LOAD64;
+    instruction.operand_start = push_instruction_operand(pools, use_operand(0u32, address_vreg));
+    _ = push_instruction_operand(pools, def_operand(1u32, destination_vreg));
     instruction.operand_count = 2u64;
-    instruction.operands[0u64] = use_operand(0u32, address_vreg);
-    instruction.operands[1u64] = def_operand(1u32, destination_vreg);
     match has_provenance {
         true -> {
+            instruction.provenance.operation_start = push_u32(pools, operation_provenance);
             instruction.provenance.operation_count = 1u64;
-            instruction.provenance.operations[0u64] = operation_provenance;
+            instruction.provenance.value_start = push_u32(pools, value_provenance);
             instruction.provenance.value_count = 1u64;
-            instruction.provenance.values[0u64] = value_provenance;
         },
         false -> {}
     };
 }
 
 machine configure_frame_address(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     slot: |return_transport|::FrameSlotRef,
@@ -222,63 +301,74 @@ machine configure_frame_address(
     has_provenance: bool8,
     operation_provenance: u32,
     value_provenance: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = |return_transport|::KIND_FRAME_ADDRESS;
     instruction.slot = slot;
+    instruction.operand_start = push_instruction_operand(pools, def_operand(0u32, destination_vreg));
     instruction.operand_count = 1u64;
-    instruction.operands[0u64] = def_operand(0u32, destination_vreg);
     match has_provenance {
         true -> {
+            instruction.provenance.operation_start = push_u32(pools, operation_provenance);
             instruction.provenance.operation_count = 1u64;
-            instruction.provenance.operations[0u64] = operation_provenance;
+            instruction.provenance.value_start = push_u32(pools, value_provenance);
             instruction.provenance.value_count = 1u64;
-            instruction.provenance.values[0u64] = value_provenance;
         },
         false -> {}
     };
 }
 
 machine configure_floating_control(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     kind: u8,
     operation: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = kind;
     instruction.slot = local_frame_slot(|return_transport|::LOCAL_SLOT_BOUNDARY, operation, 0u32);
+    instruction.provenance.operation_start = push_u32(pools, operation);
     instruction.provenance.operation_count = 1u64;
-    instruction.provenance.operations[0u64] = operation;
 }
 
 machine configure_store64_spill(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     spilled_vreg: u32,
     scratch_vreg: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = |return_transport|::KIND_STORE64;
     instruction.slot = local_frame_slot(|return_transport|::LOCAL_SLOT_SPILL, 0u32, spilled_vreg);
+    instruction.operand_start = push_instruction_operand(pools, use_operand(0u32, spilled_vreg));
+    _ = push_instruction_operand(pools, def_operand(1u32, scratch_vreg));
     instruction.operand_count = 2u64;
-    instruction.operands[0u64] = use_operand(0u32, spilled_vreg);
-    instruction.operands[1u64] = def_operand(1u32, scratch_vreg);
 }
 
 machine configure_load64_frame_spill(
+    pools: @mutable TestPools,
     instruction: @mutable |return_transport|::SelectedInstruction,
     id: u32,
     spilled_vreg: u32,
     destination_vreg: u32,
     constraint_key: u32
-) {
+)
+    crashes? Trap
+{
     instruction.id = id;
     instruction.kind = |return_transport|::KIND_LOAD64_FRAME;
     instruction.slot = local_frame_slot(|return_transport|::LOCAL_SLOT_SPILL, 0u32, spilled_vreg);
     instruction.constraint = constraint_key;
+    instruction.operand_start = push_instruction_operand(pools, def_operand(0u32, destination_vreg));
     instruction.operand_count = 1u64;
-    instruction.operands[0u64] = def_operand(0u32, destination_vreg);
 }
 
 machine make_indirect_i64_call_record(
@@ -300,11 +390,6 @@ machine make_indirect_i64_call_record(
     record.result_placement.byte_size = 8u64;
     record.result_placement.alignment = 8u64;
     record.result_placement.is_complete_scalar_result = true;
-    record.result_placement.location_count = 1u64;
-    record.result_placement.locations[0u64] = |return_transport|::ValueLocation {
-        kind: |return_transport|::LOCATION_INDIRECT,
-        value_byte_offset: 0u32
-    };
     record.requires_floating_control_preservation = requires_floating_control;
     record
 }

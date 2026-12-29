@@ -25,6 +25,9 @@ data TestBlock {
 public data ForeignCallTestBufs {
     func: TestFunc;
     block: TestBlock;
+    pools: |test_support|::TestPools;
+    placement_locations: [|return_transport|::ValueLocation; 8];
+    placement_location_count: u64;
     result_regs: [u32; 8];
 }
 
@@ -261,8 +264,11 @@ machine reset_return_transport_buffers(
 ) {
     let empty_function: TestFunc;
     let empty_block: TestBlock;
+    let empty_pools: |test_support|::TestPools;
     buffers.func = empty_function;
     buffers.block = empty_block;
+    buffers.pools = empty_pools;
+    buffers.placement_location_count = 0u64;
 }
 
 machine test_resolve(
@@ -287,28 +293,67 @@ machine test_resolve(
         true -> buffers.block.instruction_count,
         false -> 0u64
     };
-    let location_count: u64 = match record.result_placement.location_count <= 8u64 {
-        true -> record.result_placement.location_count,
+    let location_count: u64 = match buffers.placement_location_count <= 8u64 {
+        true -> buffers.placement_location_count,
         false -> 0u64
     };
     let clamped_call_index: u64 = match call_index < 32u64 {
         true -> call_index,
         false -> 0u64
     };
-    let operand_count: u64 = match buffers.block.instructions[clamped_call_index].operand_count <= 8u64 {
-        true -> buffers.block.instructions[clamped_call_index].operand_count,
+    let call_op_start: u64 = buffers.block.instructions[clamped_call_index].operand_start;
+    let call_op_count: u64 = buffers.block.instructions[clamped_call_index].operand_count;
+    let pool_op_count: u64 = match buffers.pools.instruction_operand_count <= 128u64 {
+        true -> buffers.pools.instruction_operand_count,
         false -> 0u64
     };
-    |return_transport|::resolve_into_slice(
-        @buffers.func.virtual_registers[0u64..vreg_count],
-        @buffers.func.local_storage_slots[0u64..slot_count],
-        @buffers.block.instructions[0u64..instruction_count],
-        @terminator,
-        record,
-        @record.result_placement.locations[0u64..location_count],
-        @buffers.block.instructions[clamped_call_index].operands[0u64..operand_count],
-        @mutable buffers.result_regs[..]
-    )
+    let pool_u32_count: u64 = match buffers.pools.u32_count <= 128u64 {
+        true -> buffers.pools.u32_count,
+        false -> 0u64
+    };
+    let outcome: |return_transport|::ReturnTransportHeader = match call_op_start <= 128u64 && call_op_count <= 128u64 - call_op_start {
+        true -> {
+            let call_op_end: u64 = call_op_start + call_op_count;
+            let op_slice: @[|return_transport|::RegisterOperand] = @buffers.pools.instruction_operands[..];
+            match call_op_start <= call_op_end && call_op_end <= op_slice.length {
+                true ->
+                    |return_transport|::resolve_into_slice(
+                        @buffers.func.virtual_registers[0u64..vreg_count],
+                        @buffers.func.local_storage_slots[0u64..slot_count],
+                        @buffers.block.instructions[0u64..instruction_count],
+                        @buffers.pools.instruction_operands[0u64..pool_op_count],
+                        @buffers.pools.u32_pool[0u64..pool_u32_count],
+                        @terminator,
+                        record,
+                        @buffers.placement_locations[0u64..location_count],
+                        @op_slice[call_op_start..call_op_end],
+                        @mutable buffers.result_regs[..]
+                    ),
+                false ->
+                    |return_transport|::ReturnTransportHeader {
+                        call_position: 0u64,
+                        restore_position: 0u64,
+                        normalization_position: 0u64,
+                        result_register_count: 0u64,
+                        flags: 0u64
+                    }
+            }
+        },
+        false ->
+            |return_transport|::resolve_into_slice(
+                @buffers.func.virtual_registers[0u64..vreg_count],
+                @buffers.func.local_storage_slots[0u64..slot_count],
+                @buffers.block.instructions[0u64..instruction_count],
+                @buffers.pools.instruction_operands[0u64..pool_op_count],
+                @buffers.pools.u32_pool[0u64..pool_u32_count],
+                @terminator,
+                record,
+                @buffers.placement_locations[0u64..location_count],
+                @buffers.pools.instruction_operands[0u64..0u64],
+                @mutable buffers.result_regs[..]
+            )
+    };
+    outcome
 }
 
 public machine test_return_transport_resolve_direct_structural_indirect_and_exit(
@@ -325,8 +370,8 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     buffers.block.terminator_kind = |return_transport|::TERMINATOR_HOSTED_EXIT_PROCESS;
     buffers.block.terminator_completion_edge = 42u32;
     buffers.block.terminator_instruction.kind = |return_transport|::KIND_CRASH;
+    buffers.block.terminator_instruction.provenance.edge_start = |test_support|::push_u32(@mutable buffers.pools, 42u32);
     buffers.block.terminator_instruction.provenance.edge_count = 1u64;
-    buffers.block.terminator_instruction.provenance.edges[0u64] = 42u32;
 
     mutable exit_record: |return_transport|::SelectedNormalizedForeignCall;
     exit_record.instruction = 10u32;
@@ -365,11 +410,17 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     buffers.block.instruction_count = 4u64;
     buffers.block.instructions[0u64].id = 100u32;
     buffers.block.instructions[0u64].kind = |return_transport|::KIND_FOREIGN_CALL;
+    buffers.block.instructions[0u64].operand_start = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::def_operand(0u32, 0u32));
     buffers.block.instructions[0u64].operand_count = 1u64;
-    buffers.block.instructions[0u64].operands[0u64] = |test_support|::def_operand(0u32, 0u32);
-    |test_support|::configure_copy_i64(@mutable buffers.block.instructions[1u64], 101u32, 0u32, 1u32, true, 7u32);
-    |test_support|::configure_floating_control(@mutable buffers.block.instructions[2u64], 102u32, |return_transport|::KIND_RESTORE_FLOATING_CONTROL, 9u32);
-    |test_support|::configure_copy_i64(@mutable buffers.block.instructions[3u64], 103u32, 1u32, 2u32, true, 7u32);
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable buffers.block.instructions[1u64], 101u32, 0u32, 1u32, true, 7u32);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable buffers.block.instructions[2u64],
+        102u32,
+        |return_transport|::KIND_RESTORE_FLOATING_CONTROL,
+        9u32
+    );
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable buffers.block.instructions[3u64], 103u32, 1u32, 2u32, true, 7u32);
 
     mutable direct_record: |return_transport|::SelectedNormalizedForeignCall;
     direct_record.instruction = 100u32;
@@ -405,9 +456,9 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     buffers.block.instruction_count = 1u64;
     buffers.block.instructions[0u64].id = 200u32;
     buffers.block.instructions[0u64].kind = |return_transport|::KIND_FOREIGN_CALL;
+    buffers.block.instructions[0u64].operand_start = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::def_operand(0u32, 0u32));
+    let duplicate_operand_slot: u64 = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::def_operand(1u32, 1u32));
     buffers.block.instructions[0u64].operand_count = 2u64;
-    buffers.block.instructions[0u64].operands[0u64] = |test_support|::def_operand(0u32, 0u32);
-    buffers.block.instructions[0u64].operands[1u64] = |test_support|::def_operand(1u32, 1u32);
 
     mutable structural_record: |return_transport|::SelectedNormalizedForeignCall;
     structural_record.instruction = 200u32;
@@ -416,12 +467,12 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     structural_record.result_kind = |return_transport|::RESULT_KIND_STRUCTURAL;
     structural_record.structural_place = 13u32;
     structural_record.has_result_placement = true;
-    structural_record.result_placement.location_count = 2u64;
-    structural_record.result_placement.locations[0u64] = |return_transport|::ValueLocation {
+    buffers.placement_location_count = 2u64;
+    buffers.placement_locations[0u64] = |return_transport|::ValueLocation {
         kind: |return_transport|::LOCATION_REGISTER,
         value_byte_offset: 0u32
     };
-    structural_record.result_placement.locations[1u64] = |return_transport|::ValueLocation {
+    buffers.placement_locations[1u64] = |return_transport|::ValueLocation {
         kind: |return_transport|::LOCATION_REGISTER,
         value_byte_offset: 8u32
     };
@@ -431,8 +482,13 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
         && buffers.result_regs[0u64] == 0u32 && buffers.result_regs[1u64] == 1u32);
 
     // Negative twin: duplicate register across two structural locations fails closed.
-    buffers.block.instructions[0u64].operands[1u64].virtual_register = 0u32;
-    structural_record.result_placement.locations[1u64].value_byte_offset = 0u32;
+    match duplicate_operand_slot < 128u64 {
+        true -> {
+            buffers.pools.instruction_operands[duplicate_operand_slot].virtual_register = 0u32;
+        },
+        false -> {}
+    };
+    buffers.placement_locations[1u64].value_byte_offset = 0u32;
     |test_support|::require_true(!|return_transport|::transport_header_is_valid(test_resolve(buffers, @structural_record, 0u64)));
 
     // 4. Indirect scalar destination chain + post-call FrameAddress + Load64.
@@ -469,15 +525,20 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
 
     let result_slot: |return_transport|::FrameSlotRef = |test_support|::local_frame_slot(|return_transport|::LOCAL_SLOT_BOUNDARY_RESULT, 15u32, 0u32);
     buffers.block.instruction_count = 5u64;
-    |test_support|::configure_frame_address(@mutable buffers.block.instructions[0u64], 300u32, result_slot, 0u32, true, 15u32, 21u32);
-    |test_support|::configure_copy_i64(@mutable buffers.block.instructions[1u64], 301u32, 0u32, 1u32, false, 0u32);
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable buffers.block.instructions[0u64], 300u32, result_slot, 0u32, true, 15u32, 21u32);
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable buffers.block.instructions[1u64], 301u32, 0u32, 1u32, false, 0u32);
     buffers.block.instructions[2u64].id = 302u32;
     buffers.block.instructions[2u64].kind = |return_transport|::KIND_FOREIGN_CALL;
+    buffers.block.instructions[2u64].operand_start = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(0u32, 1u32));
     buffers.block.instructions[2u64].operand_count = 1u64;
-    buffers.block.instructions[2u64].operands[0u64] = |test_support|::use_operand(0u32, 1u32);
-    |test_support|::configure_frame_address(@mutable buffers.block.instructions[3u64], 303u32, result_slot, 2u32, true, 15u32, 21u32);
-    |test_support|::configure_load64(@mutable buffers.block.instructions[4u64], 304u32, 2u32, 3u32, true, 15u32, 21u32);
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable buffers.block.instructions[3u64], 303u32, result_slot, 2u32, true, 15u32, 21u32);
+    |test_support|::configure_load64(@mutable buffers.pools, @mutable buffers.block.instructions[4u64], 304u32, 2u32, 3u32, true, 15u32, 21u32);
 
+    buffers.placement_location_count = 1u64;
+    buffers.placement_locations[0u64] = |return_transport|::ValueLocation {
+        kind: |return_transport|::LOCATION_INDIRECT,
+        value_byte_offset: 0u32
+    };
     let indirect_record: |return_transport|::SelectedNormalizedForeignCall = |test_support|::make_indirect_i64_call_record(302u32, 15u32, 21u32, false);
     let indirect_header: |return_transport|::ReturnTransportHeader = test_resolve(buffers, @indirect_record, 2u64);
     |test_support|::require_true(|return_transport|::transport_header_is_valid(indirect_header) && indirect_header.call_position == 2u64 && indirect_header.normalization_position == 5u64
@@ -533,15 +594,21 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         |test_support|::vreg_origin(|return_transport|::ORIGIN_INSTRUCTION_RESULT, 404u32, 77u32, 0u32, 0u32, 0u32)
     );
 
-    let spill_rows: |return_transport|::SpillRows = |test_support|::default_word_spill_rows();
+    let spill_rows: |return_transport|::SpillRows = |test_support|::default_word_spill_rows(@mutable buffers.pools);
     let v0_spill_slot: |return_transport|::FrameSlotRef = |test_support|::local_frame_slot(|return_transport|::LOCAL_SLOT_SPILL, 0u32, 0u32);
 
     buffers.block.instruction_count = 6u64;
-    |test_support|::configure_floating_control(@mutable buffers.block.instructions[0u64], 400u32, |return_transport|::KIND_SAVE_FLOATING_CONTROL, 33u32);
-    |test_support|::configure_store64_spill(@mutable buffers.block.instructions[1u64], 401u32, 0u32, 1u32);
-    |test_support|::configure_load64_frame_spill(@mutable buffers.block.instructions[2u64], 402u32, 0u32, 2u32, 88u32);
-    |test_support|::configure_frame_address(@mutable buffers.block.instructions[3u64], 403u32, v0_spill_slot, 3u32, false, 0u32, 0u32);
-    |test_support|::configure_load64(@mutable buffers.block.instructions[4u64], 404u32, 3u32, 4u32, false, 0u32, 0u32);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable buffers.block.instructions[0u64],
+        400u32,
+        |return_transport|::KIND_SAVE_FLOATING_CONTROL,
+        33u32
+    );
+    |test_support|::configure_store64_spill(@mutable buffers.pools, @mutable buffers.block.instructions[1u64], 401u32, 0u32, 1u32);
+    |test_support|::configure_load64_frame_spill(@mutable buffers.pools, @mutable buffers.block.instructions[2u64], 402u32, 0u32, 2u32, 88u32);
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable buffers.block.instructions[3u64], 403u32, v0_spill_slot, 3u32, false, 0u32, 0u32);
+    |test_support|::configure_load64(@mutable buffers.pools, @mutable buffers.block.instructions[4u64], 404u32, 3u32, 4u32, false, 0u32, 0u32);
     buffers.block.instructions[5u64].id = 405u32;
     buffers.block.instructions[5u64].kind = |return_transport|::KIND_FOREIGN_CALL;
 
@@ -555,6 +622,9 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @buffers.func.local_storage_slots[0u64..1u64],
         @buffers.func.memory_access_instructions[0u64..0u64],
         @buffers.block.instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         5u64,
         @spill_rows
@@ -565,6 +635,9 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @buffers.func.local_storage_slots[0u64..1u64],
         @buffers.func.memory_access_instructions[0u64..0u64],
         @buffers.block.instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         2u64,
         @spill_rows,
         77u32,
@@ -575,6 +648,9 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @buffers.func.local_storage_slots[0u64..1u64],
         @buffers.func.memory_access_instructions[0u64..0u64],
         @buffers.block.instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         2u64,
         @spill_rows,
         78u32,
@@ -589,6 +665,9 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @buffers.func.local_storage_slots[0u64..1u64],
         @buffers.func.memory_access_instructions[0u64..1u64],
         @buffers.block.instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         2u64,
         @spill_rows,
         77u32,
@@ -599,6 +678,9 @@ public machine test_return_transport_save_position_private_transport_and_reloads
         @buffers.func.local_storage_slots[0u64..1u64],
         @buffers.func.memory_access_instructions[0u64..1u64],
         @buffers.block.instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         5u64,
         @spill_rows
@@ -720,35 +802,54 @@ public machine test_return_transport_unbounded_slices(
     virtual_registers[41u64].origin = |test_support|::vreg_origin(|return_transport|::ORIGIN_INSTRUCTION_RESULT, 1044u32, 555u32, 0u32, 0u32, 0u32);
     virtual_registers[42u64].origin = |test_support|::vreg_origin(|return_transport|::ORIGIN_INSTRUCTION_RESULT, 1045u32, 555u32, 0u32, 0u32, 0u32);
 
-    let spill_rows: |return_transport|::SpillRows = |test_support|::default_word_spill_rows();
+    reset_return_transport_buffers(buffers);
+    let spill_rows: |return_transport|::SpillRows = |test_support|::default_word_spill_rows(@mutable buffers.pools);
     let v34_spill_slot: |return_transport|::FrameSlotRef = |test_support|::local_frame_slot(|return_transport|::LOCAL_SLOT_SPILL, 0u32, 34u32);
     let op77_result_slot: |return_transport|::FrameSlotRef = |test_support|::local_frame_slot(|return_transport|::LOCAL_SLOT_BOUNDARY_RESULT, 77u32, 0u32);
 
     // Instructions at positions 35..45 (all > legacy cap 32).
-    |test_support|::configure_floating_control(@mutable instructions[35u64], 1035u32, |return_transport|::KIND_SAVE_FLOATING_CONTROL, 77u32);
-    |test_support|::configure_store64_spill(@mutable instructions[36u64], 1036u32, 34u32, 35u32);
-    |test_support|::configure_load64_frame_spill(@mutable instructions[37u64], 1037u32, 34u32, 36u32, 88u32);
-    |test_support|::configure_frame_address(@mutable instructions[38u64], 1038u32, v34_spill_slot, 37u32, false, 0u32, 0u32);
-    |test_support|::configure_load64(@mutable instructions[39u64], 1039u32, 37u32, 38u32, false, 0u32, 0u32);
-    |test_support|::configure_frame_address(@mutable instructions[40u64], 1040u32, op77_result_slot, 39u32, true, 77u32, 555u32);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable instructions[35u64],
+        1035u32,
+        |return_transport|::KIND_SAVE_FLOATING_CONTROL,
+        77u32
+    );
+    |test_support|::configure_store64_spill(@mutable buffers.pools, @mutable instructions[36u64], 1036u32, 34u32, 35u32);
+    |test_support|::configure_load64_frame_spill(@mutable buffers.pools, @mutable instructions[37u64], 1037u32, 34u32, 36u32, 88u32);
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable instructions[38u64], 1038u32, v34_spill_slot, 37u32, false, 0u32, 0u32);
+    |test_support|::configure_load64(@mutable buffers.pools, @mutable instructions[39u64], 1039u32, 37u32, 38u32, false, 0u32, 0u32);
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable instructions[40u64], 1040u32, op77_result_slot, 39u32, true, 77u32, 555u32);
     instructions[41u64].kind = |return_transport|::KIND_FOREIGN_CALL;
+    instructions[41u64].operand_start = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(0u32, 39u32));
     instructions[41u64].operand_count = 1u64;
-    instructions[41u64].operands[0u64] = |test_support|::use_operand(0u32, 39u32);
-    |test_support|::configure_floating_control(@mutable instructions[42u64], 1042u32, |return_transport|::KIND_RESTORE_FLOATING_CONTROL, 77u32);
-    |test_support|::configure_frame_address(@mutable instructions[43u64], 1043u32, op77_result_slot, 40u32, true, 77u32, 555u32);
-    |test_support|::configure_load64(@mutable instructions[44u64], 1044u32, 40u32, 41u32, true, 77u32, 555u32);
-    |test_support|::configure_copy_i64(@mutable instructions[45u64], 1045u32, 41u32, 42u32, true, 555u32);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable instructions[42u64],
+        1042u32,
+        |return_transport|::KIND_RESTORE_FLOATING_CONTROL,
+        77u32
+    );
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable instructions[43u64], 1043u32, op77_result_slot, 40u32, true, 77u32, 555u32);
+    |test_support|::configure_load64(@mutable buffers.pools, @mutable instructions[44u64], 1044u32, 40u32, 41u32, true, 77u32, 555u32);
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable instructions[45u64], 1045u32, 41u32, 42u32, true, 555u32);
 
+    let indirect_locations: [|return_transport|::ValueLocation; 1] = [|return_transport|::ValueLocation { kind: |return_transport|::LOCATION_INDIRECT, value_byte_offset: 0u32 }];
+    let call_operand_slice: [|return_transport|::RegisterOperand; 1] = [|test_support|::use_operand(0u32, 39u32)];
     let record: |return_transport|::SelectedNormalizedForeignCall = |test_support|::make_indirect_i64_call_record(1041u32, 77u32, 555u32, true);
     mutable terminator: |return_transport|::SelectedBlockTerminator;
     mutable output_registers: [u32; 4];
 
-    let outcome: |return_transport|::ReturnTransportHeader = resolve_unbounded(
+    let outcome: |return_transport|::ReturnTransportHeader = |foreign_calls|::fc_resolve_into_slice(
         @virtual_registers[..],
         @slots[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
+        @indirect_locations[..],
+        @call_operand_slice[..],
         @mutable output_registers[..]
     );
     |test_support|::require_true(|return_transport|::transport_header_is_valid(outcome) && outcome.call_position == 41u64 && |return_transport|::transport_header_has_restore(outcome)
@@ -759,6 +860,9 @@ public machine test_return_transport_unbounded_slices(
         @slots[..],
         @memory_ids[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         41u64,
         @spill_rows
@@ -769,6 +873,9 @@ public machine test_return_transport_unbounded_slices(
         @slots[..],
         @memory_ids[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         37u64,
         @spill_rows,
         88u32,
@@ -777,24 +884,32 @@ public machine test_return_transport_unbounded_slices(
 
     // Negative twin 1: wrong load width at index 44 fails resolve_into_slice closed.
     instructions[44u64].kind = |return_transport|::KIND_LOAD32;
-    |test_support|::require_true(!|return_transport|::transport_header_is_valid(resolve_unbounded(
+    |test_support|::require_true(!|return_transport|::transport_header_is_valid(|foreign_calls|::fc_resolve_into_slice(
         @virtual_registers[..],
         @slots[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
+        @indirect_locations[..],
+        @call_operand_slice[..],
         @mutable output_registers[..]
     )));
     instructions[44u64].kind = |return_transport|::KIND_LOAD64;
 
     // Negative twin 2: duplicate call instruction ID fails resolve_into_slice closed.
     instructions[47u64].id = 1041u32;
-    |test_support|::require_true(!|return_transport|::transport_header_is_valid(resolve_unbounded(
+    |test_support|::require_true(!|return_transport|::transport_header_is_valid(|foreign_calls|::fc_resolve_into_slice(
         @virtual_registers[..],
         @slots[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
+        @indirect_locations[..],
+        @call_operand_slice[..],
         @mutable output_registers[..]
     )));
     instructions[47u64].id = 1047u32;
@@ -806,6 +921,9 @@ public machine test_return_transport_unbounded_slices(
         @slots[..],
         @memory_ids[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         37u64,
         @spill_rows,
         88u32,
@@ -816,32 +934,13 @@ public machine test_return_transport_unbounded_slices(
         @slots[..],
         @memory_ids[..],
         @instructions[..],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         41u64,
         @spill_rows
     ).found);
-
-    machine resolve_unbounded(
-        vregs: @[|return_transport|::VirtualRegister],
-        local_slots: @[|return_transport|::LocalStorageSlot],
-        block_instructions: @[|return_transport|::SelectedInstruction],
-        block_terminator: @|return_transport|::SelectedBlockTerminator,
-        call_record: @|return_transport|::SelectedNormalizedForeignCall,
-        results: @mutable [u32]
-    ) -> |return_transport|::ReturnTransportHeader
-        requires block_instructions.length > 41u64
-    {
-        |foreign_calls|::fc_resolve_into_slice(
-            vregs,
-            local_slots,
-            block_instructions,
-            block_terminator,
-            call_record,
-            @call_record.result_placement.locations[0u64..1u64],
-            @block_instructions[41u64].operands[0u64..1u64],
-            results
-        )
-    }
 }
 
 public machine test_return_transport_resolve_into_slice_beyond_caps(
@@ -878,12 +977,25 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         |test_support|::vreg_origin(|return_transport|::ORIGIN_ABI_TRANSPORT, 2004u32, 0u32, 91u32, 72u32, 0u32)
     );
 
-    |test_support|::configure_floating_control(@mutable instructions[0u64], 2000u32, |return_transport|::KIND_SAVE_FLOATING_CONTROL, 50u32);
+    reset_return_transport_buffers(buffers);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable instructions[0u64],
+        2000u32,
+        |return_transport|::KIND_SAVE_FLOATING_CONTROL,
+        50u32
+    );
     instructions[1u64].id = 2001u32;
     instructions[1u64].kind = |return_transport|::KIND_FOREIGN_CALL;
-    |test_support|::configure_copy_i64(@mutable instructions[2u64], 2002u32, 0u32, 10u32, false, 0u32);
-    |test_support|::configure_floating_control(@mutable instructions[3u64], 2003u32, |return_transport|::KIND_RESTORE_FLOATING_CONTROL, 50u32);
-    |test_support|::configure_copy_i64(@mutable instructions[4u64], 2004u32, 9u32, 11u32, false, 0u32);
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable instructions[2u64], 2002u32, 0u32, 10u32, false, 0u32);
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable instructions[3u64],
+        2003u32,
+        |return_transport|::KIND_RESTORE_FLOATING_CONTROL,
+        50u32
+    );
+    |test_support|::configure_copy_i64(@mutable buffers.pools, @mutable instructions[4u64], 2004u32, 9u32, 11u32, false, 0u32);
     instructions[5u64].id = 2005u32;
     instructions[5u64].kind = |return_transport|::KIND_OTHER;
 
@@ -900,6 +1012,8 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @virtual_registers[..],
         @empty_slots[..],
         @instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
         @locations[..],
@@ -916,6 +1030,9 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @empty_slots[..],
         @empty_memory_ids[..],
         @instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         1u64,
         @spill_rows
@@ -927,6 +1044,8 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @virtual_registers[..],
         @empty_slots[..],
         @instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
         @locations[..],
@@ -935,13 +1054,21 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     )));
 
     // Negative twin 2: duplicate register produced by copy fails closed.
-    instructions[4u64].operands[1u64].virtual_register = 1u32;
+    let copy4_op_start: u64 = instructions[4u64].operand_start;
+    match copy4_op_start < 127u64 {
+        true -> {
+            buffers.pools.instruction_operands[copy4_op_start + 1u64].virtual_register = 1u32;
+        },
+        false -> {}
+    };
     virtual_registers[1u64].origin.instruction = 2004u32;
     virtual_registers[1u64].origin.byte_offset = 72u32;
     |test_support|::require_true(!|return_transport|::transport_header_is_valid(|foreign_calls|::fc_resolve_into_slice(
         @virtual_registers[..],
         @empty_slots[..],
         @instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.u32_pool[..],
         @terminator,
         @record,
         @locations[..],
@@ -957,6 +1084,9 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         @empty_slots[..],
         @empty_memory_ids[..],
         @instructions[0u64..6u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
         @record,
         1u64,
         @spill_rows
@@ -1093,4 +1223,303 @@ public machine test_admit_foreign_call_template_unbounded_slices(
         fixup_header,
         @callbacks_in[..]
     ));
+}
+
+public machine test_return_transport_unbounded_spans_beyond_legacy_inline_caps(
+    buffers: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    reset_return_transport_buffers(buffers);
+
+    // 1. Positive + negative twins for >4 provenance operations (6), >4 implicit uses (6), and >4 clobbers (6).
+    buffers.func.local_storage_slot_count = 2u64;
+    buffers.func.local_storage_slots[0u64] = |return_transport|::LocalStorageSlot {
+        local_kind: |return_transport|::LOCAL_SLOT_SPILL,
+        operation: 0u32,
+        register: 0u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    buffers.func.local_storage_slots[1u64] = |return_transport|::LocalStorageSlot {
+        local_kind: |return_transport|::LOCAL_SLOT_BOUNDARY_RESULT,
+        operation: 61u32,
+        register: 0u32,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+
+    buffers.func.virtual_register_count = 6u64;
+    buffers.func.virtual_registers[0u64] = |test_support|::make_vreg(
+        0u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_ENTRY_PARAMETER, 0u32, 77u32, 0u32, 0u32, 0u32)
+    );
+    buffers.func.virtual_registers[1u64] = |test_support|::make_vreg(
+        1u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_INSTRUCTION_RESULT, 602u32, 77u32, 0u32, 0u32, 0u32)
+    );
+    buffers.func.virtual_registers[2u64] = |test_support|::make_vreg(
+        2u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_SCALAR_ABI_ADDRESS, 603u32, 99u32, 0u32, 0u32, 0u32)
+    );
+    buffers.func.virtual_registers[3u64] = |test_support|::make_vreg(
+        3u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_SCALAR_ABI_ADDRESS, 606u32, 99u32, 0u32, 0u32, 0u32)
+    );
+    buffers.func.virtual_registers[4u64] = |test_support|::make_vreg(
+        4u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_INSTRUCTION_RESULT, 607u32, 99u32, 0u32, 0u32, 0u32)
+    );
+    buffers.func.virtual_registers[5u64] = |test_support|::make_vreg(
+        5u32,
+        3u32,
+        |test_support|::vreg_origin(|return_transport|::ORIGIN_NONE, 0u32, 0u32, 0u32, 0u32, 0u32)
+    );
+
+    // 6 implicit uses and 6 clobbers (> legacy cap 4) on both spill row and reload instruction.
+    let row_uses_start: u64 = |test_support|::push_u32(@mutable buffers.pools, 10u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 11u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 12u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 13u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 14u32);
+    let row_sixth_use_slot: u64 = |test_support|::push_u32(@mutable buffers.pools, 15u32);
+
+    let row_clobbers_start: u64 = |test_support|::push_u32(@mutable buffers.pools, 20u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 21u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 22u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 23u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 24u32);
+    let row_sixth_clobber_slot: u64 = |test_support|::push_u32(@mutable buffers.pools, 25u32);
+
+    let inst_uses_start: u64 = |test_support|::push_u32(@mutable buffers.pools, 10u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 11u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 12u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 13u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 14u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 15u32);
+
+    let inst_clobbers_start: u64 = |test_support|::push_u32(@mutable buffers.pools, 20u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 21u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 22u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 23u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 24u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 25u32);
+
+    mutable spill_rows: |return_transport|::SpillRows = |test_support|::default_word_spill_rows(@mutable buffers.pools);
+    spill_rows.word.implicit_use_start = row_uses_start;
+    spill_rows.word.implicit_use_count = 6u64;
+    spill_rows.word.clobber_start = row_clobbers_start;
+    spill_rows.word.clobber_count = 6u64;
+
+    let result_slot: |return_transport|::FrameSlotRef = |test_support|::local_frame_slot(|return_transport|::LOCAL_SLOT_BOUNDARY_RESULT, 61u32, 0u32);
+
+    // Block layout (8 instructions):
+    // 0: SaveFloatingControl(op 61)
+    // 1: Intervening op with 6 provenance operations (> legacy cap 4), matching op 61 at index 5
+    // 2: Load64Frame spill reload with 6 implicit uses & 6 clobbers (> legacy cap 4)
+    // 3: FrameAddress defining v2 (indirect result buffer pointer)
+    // 4: 10-operand KIND_OTHER (> legacy cap 8) whose 10th operand [9] defines v5 (disjoint from v2)
+    // 5: ForeignCall using v2
+    // 6: FrameAddress defining v3 (post-call indirect result pointer)
+    // 7: Load64 loading v4 from v3
+    buffers.block.instruction_count = 8u64;
+    |test_support|::configure_floating_control(
+        @mutable buffers.pools,
+        @mutable buffers.block.instructions[0u64],
+        600u32,
+        |return_transport|::KIND_SAVE_FLOATING_CONTROL,
+        61u32
+    );
+
+    let prov_ops_start: u64 = |test_support|::push_u32(@mutable buffers.pools, 100u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 101u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 102u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 103u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 104u32);
+    _ = |test_support|::push_u32(@mutable buffers.pools, 61u32);
+    buffers.block.instructions[1u64].id = 601u32;
+    buffers.block.instructions[1u64].kind = |return_transport|::KIND_OTHER;
+    buffers.block.instructions[1u64].provenance.operation_start = prov_ops_start;
+    buffers.block.instructions[1u64].provenance.operation_count = 6u64;
+
+    |test_support|::configure_load64_frame_spill(@mutable buffers.pools, @mutable buffers.block.instructions[2u64], 602u32, 0u32, 1u32, 88u32);
+    buffers.block.instructions[2u64].implicit_use_start = inst_uses_start;
+    buffers.block.instructions[2u64].implicit_use_count = 6u64;
+    buffers.block.instructions[2u64].clobber_start = inst_clobbers_start;
+    buffers.block.instructions[2u64].clobber_count = 6u64;
+
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable buffers.block.instructions[3u64], 603u32, result_slot, 2u32, true, 61u32, 99u32);
+
+    let wide_ops_start: u64 = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(0u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(1u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(2u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(3u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(4u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(5u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(6u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(7u32, 0u32));
+    _ = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(8u32, 0u32));
+    let tenth_operand_slot: u64 = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::def_operand(9u32, 5u32));
+    buffers.block.instructions[4u64].id = 604u32;
+    buffers.block.instructions[4u64].kind = |return_transport|::KIND_OTHER;
+    buffers.block.instructions[4u64].operand_start = wide_ops_start;
+    buffers.block.instructions[4u64].operand_count = 10u64;
+    buffers.block.instructions[4u64].provenance.operation_start = prov_ops_start;
+    buffers.block.instructions[4u64].provenance.operation_count = 6u64;
+
+    buffers.block.instructions[5u64].id = 605u32;
+    buffers.block.instructions[5u64].kind = |return_transport|::KIND_FOREIGN_CALL;
+    buffers.block.instructions[5u64].operand_start = |test_support|::push_instruction_operand(@mutable buffers.pools, |test_support|::use_operand(0u32, 2u32));
+    buffers.block.instructions[5u64].operand_count = 1u64;
+
+    |test_support|::configure_frame_address(@mutable buffers.pools, @mutable buffers.block.instructions[6u64], 606u32, result_slot, 3u32, true, 61u32, 99u32);
+    |test_support|::configure_load64(@mutable buffers.pools, @mutable buffers.block.instructions[7u64], 607u32, 3u32, 4u32, true, 61u32, 99u32);
+
+    buffers.placement_location_count = 1u64;
+    buffers.placement_locations[0u64] = |return_transport|::ValueLocation {
+        kind: |return_transport|::LOCATION_INDIRECT,
+        value_byte_offset: 0u32
+    };
+    let record: |return_transport|::SelectedNormalizedForeignCall = |test_support|::make_indirect_i64_call_record(605u32, 61u32, 99u32, false);
+
+    // Positive: 6-op provenance, 6 implicit uses/clobbers, and 10-operand non-clobbering instruction all succeed.
+    let saved_ok: |return_transport|::LookupU64 = |return_transport|::save_position_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        @record,
+        5u64,
+        @spill_rows
+    );
+    |test_support|::require_true(saved_ok.found && saved_ok.value == 0u64);
+    |test_support|::require_true(|return_transport|::reloads_argument_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        2u64,
+        @spill_rows,
+        77u32,
+        |return_transport|::SCALAR_TYPE_I64
+    ));
+    let resolved_ok: |return_transport|::ReturnTransportHeader = test_resolve(buffers, @record, 5u64);
+    |test_support|::require_true(|return_transport|::transport_header_is_valid(resolved_ok) && resolved_ok.call_position == 5u64 && resolved_ok.normalization_position == 8u64
+        && resolved_ok.result_register_count == 1u64 && buffers.result_regs[0u64] == 4u32);
+
+    // Negative twin 1: 10th operand [9] (> legacy cap 8) clobbering pointer v2 fails resolve_into_slice closed.
+    match tenth_operand_slot < 128u64 {
+        true -> {
+            buffers.pools.instruction_operands[tenth_operand_slot].virtual_register = 2u32;
+        },
+        false -> {}
+    };
+    |test_support|::require_true(!|return_transport|::transport_header_is_valid(test_resolve(buffers, @record, 5u64)));
+    match tenth_operand_slot < 128u64 {
+        true -> {
+            buffers.pools.instruction_operands[tenth_operand_slot].virtual_register = 5u32;
+        },
+        false -> {}
+    };
+
+    // Negative twin 2: mismatched 6th implicit use (> legacy cap 4) fails reloads_argument_slice closed.
+    match row_sixth_use_slot < 128u64 {
+        true -> {
+            buffers.pools.u32_pool[row_sixth_use_slot] = 999u32;
+        },
+        false -> {}
+    };
+    |test_support|::require_true(!|return_transport|::reloads_argument_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        2u64,
+        @spill_rows,
+        77u32,
+        |return_transport|::SCALAR_TYPE_I64
+    ));
+    match row_sixth_use_slot < 128u64 {
+        true -> {
+            buffers.pools.u32_pool[row_sixth_use_slot] = 15u32;
+        },
+        false -> {}
+    };
+
+    // Negative twin 3: mismatched 6th clobber (> legacy cap 4) fails reloads_argument_slice closed.
+    match row_sixth_clobber_slot < 128u64 {
+        true -> {
+            buffers.pools.u32_pool[row_sixth_clobber_slot] = 999u32;
+        },
+        false -> {}
+    };
+    |test_support|::require_true(!|return_transport|::reloads_argument_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        2u64,
+        @spill_rows,
+        77u32,
+        |return_transport|::SCALAR_TYPE_I64
+    ));
+    match row_sixth_clobber_slot < 128u64 {
+        true -> {
+            buffers.pools.u32_pool[row_sixth_clobber_slot] = 25u32;
+        },
+        false -> {}
+    };
+
+    // Negative twin 4: out-of-bounds provenance operation span fails save_position_slice closed.
+    buffers.block.instructions[1u64].provenance.operation_start = 125u64;
+    buffers.block.instructions[1u64].provenance.operation_count = 6u64;
+    |test_support|::require_true(!|return_transport|::save_position_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        @record,
+        5u64,
+        @spill_rows
+    ).found);
+    buffers.block.instructions[1u64].provenance.operation_start = prov_ops_start;
+
+    // Negative twin 5: out-of-bounds operand span on reload instruction fails reloads_argument_slice closed.
+    let saved_reload_op_start: u64 = buffers.block.instructions[2u64].operand_start;
+    buffers.block.instructions[2u64].operand_start = 128u64;
+    |test_support|::require_true(!|return_transport|::reloads_argument_slice(
+        @buffers.func.virtual_registers[0u64..6u64],
+        @buffers.func.local_storage_slots[0u64..2u64],
+        @buffers.func.memory_access_instructions[0u64..0u64],
+        @buffers.block.instructions[0u64..8u64],
+        @buffers.pools.instruction_operands[..],
+        @buffers.pools.constraint_operands[..],
+        @buffers.pools.u32_pool[..],
+        2u64,
+        @spill_rows,
+        77u32,
+        |return_transport|::SCALAR_TYPE_I64
+    ));
+    buffers.block.instructions[2u64].operand_start = saved_reload_op_start;
 }
