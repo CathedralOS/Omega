@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PrivateCallbackSlotSelection {
-    pub declaration_identity: Arc<str>, // Must be non-empty.
-    pub trait_identity: Arc<str>,       // Must be non-empty.
-    pub semantic_identity: Arc<str>,    // Must be non-empty.
-    pub layout_identity: Arc<str>,      // Must be non-empty.
-    pub requirement_identity: Arc<str>, // Must be non-empty.
+    pub declaration_identity: Arc<str>,      // Must be non-empty.
+    pub trait_identity: Arc<str>,            // Must be non-empty.
+    pub semantic_identity: Arc<str>,         // Must be non-empty.
+    pub layout_identity: Arc<str>,           // Must be non-empty.
+    pub requirement_identity: Arc<str>,      // Must be non-empty.
     pub application_report_fingerprint: u64, // FNV-1a digest of `application_encoding`.
     pub application_commitment: [u8; 32], // Must be non-zero and match `source_identity_commitments`.
     pub application_encoding: Arc<[u8]>,  // Non-empty Source-v4 preimage.

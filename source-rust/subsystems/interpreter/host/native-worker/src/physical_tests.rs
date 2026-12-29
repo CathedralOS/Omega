@@ -166,7 +166,7 @@ fn private_worker_and_host_share_pages_until_each_mapping_retires() {
         private.parent
     };
     #[cfg(windows)]
-    prepared.env("OMEGA_NATIVE_HOME_CHANNEL", &private.name);
+    prepared.env("OMEGA_NATIVE_HOME_CHANNEL", &*private.name);
     let mut child = BoundedProcessChild::spawn(prepared).unwrap();
     #[cfg(windows)]
     let mut channel = private.accept(child.id()).unwrap();
