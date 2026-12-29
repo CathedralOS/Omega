@@ -2222,7 +2222,9 @@ public machine test_indirect_closed_byte_view_alias_twins()
         }
     );
 
-    // Machine 0 (`window`, sym=1, spec=1): returns `first`
+    // Machine 0 (`window`, sym=1, spec=1): returns `first` (params `first`/`second` carry `Utf8`)
+    _ = |types|::set_byte_field_domain(@mutable program.types, 11u64, utf8_domain);
+    _ = |types|::set_byte_field_domain(@mutable program.types, 12u64, utf8_domain);
     let win_first_local: u32 = |lpir|::append_local(@mutable program, 12u32, shared_bytes, true, false);
     let win_second_local: u32 = |lpir|::append_local(@mutable program, 13u32, shared_bytes, true, false);
     let win_blk: u32 = |lpir|::append_block(@mutable program);
