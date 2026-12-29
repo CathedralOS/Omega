@@ -13526,6 +13526,168 @@ public machine test_qualified_ordering_oob_span_fails_closed()
     run_atomic_case(7u8);
 }
 
+machine run_atomic_fence_case(
+    case_id: u8
+)
+    crashes? Trap
+{
+    let source: @[u8] = "fence";
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    let atomic_module: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        0u32,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    |support|::require_ok(atomic_module > |resolved_syntax_side_table|::ROOT_SYMBOL);
+    |resolved_syntax_side_table|::module_intrinsic_file_set(@mutable resolved, (atomic_module -| 1u32) as u64, 5u8);
+    let fence_symbol: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        atomic_module,
+        "fence",
+        true,
+        0u32,
+        0u64,
+        1u64
+    );
+    |resolved_syntax_side_table|::installed_machine_header_set(@mutable resolved, (fence_symbol -| 1u32) as u64, true);
+    let fence_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, fence_symbol, 0u32, false);
+    |support|::require_ok(fence_spec != |prepared_syntax_side_table|::SPEC_NONE);
+
+    let runner_symbol: u32 = |support|::declare_machine(@mutable resolved, "run", 0u32, 0u64, 1u64);
+    let runner_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, runner_symbol, 0u32, false);
+    |support|::require_ok(runner_spec != |prepared_syntax_side_table|::SPEC_NONE);
+
+    let ordering_data: u32 = |support|::declare_data(@mutable resolved, "FenceOrdering", 0u32, 0u64, 1u64);
+    let other_data: u32 = |support|::declare_data(@mutable resolved, "OtherOrdering", 0u32, 0u64, 1u64);
+    let receive_variant: u32 = |support|::declare_variant(@mutable resolved, ordering_data, "Receive", 0u32, 0u64, 1u64);
+    let publish_variant: u32 = |support|::declare_variant(@mutable resolved, ordering_data, "Publish", 0u32, 0u64, 1u64);
+    let receive_publish_variant: u32 = |support|::declare_variant(@mutable resolved, ordering_data, "ReceivePublish", 0u32, 0u64, 1u64);
+    let bogus_variant: u32 = |support|::declare_variant(@mutable resolved, ordering_data, "NoOrdering", 0u32, 0u64, 1u64);
+    let foreign_variant: u32 = |support|::declare_variant(@mutable resolved, other_data, "Receive", 0u32, 0u64, 1u64);
+    let dynamic_local: u32 = |support|::declare_parameter(@mutable resolved, runner_symbol, "dynamic_ordering", 0u32, 0u64, 1u64);
+
+    let ordering_type: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_DATA, ordering_data, 0u32, 0u32);
+    let other_type: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_DATA, other_data, 0u32, 0u32);
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, ordering_type));
+    let runner_type: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 1u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, runner_symbol, runner_type);
+    |support|::set_symbol_type(@mutable typed, ordering_data, ordering_type);
+    |support|::set_symbol_type(@mutable typed, other_data, other_type);
+    |support|::set_symbol_type(@mutable typed, receive_variant, ordering_type);
+    |support|::set_symbol_type(@mutable typed, publish_variant, ordering_type);
+    |support|::set_symbol_type(@mutable typed, receive_publish_variant, ordering_type);
+    |support|::set_symbol_type(@mutable typed, bogus_variant, ordering_type);
+    |support|::set_symbol_type(@mutable typed, foreign_variant, other_type);
+    |support|::set_symbol_type(@mutable typed, dynamic_local, ordering_type);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (receive_variant -| 1u32) as u64, ordering_data);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (publish_variant -| 1u32) as u64, ordering_data);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (receive_publish_variant -| 1u32) as u64, ordering_data);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (bogus_variant -| 1u32) as u64, ordering_data);
+    |typed_syntax_side_table|::variant_owner_set(@mutable typed, (foreign_variant -| 1u32) as u64, other_data);
+    |machine_declarations|::param_items_set(@mutable parameters, 0u64, |machine_declarations|::StateParameterNode { .. });
+    parameters.used = 1u32;
+
+    |expression_values|::expr_path_members_set(@mutable tables.expressions, 0u64, |support|::make_source_identifier(0u32, 5u32));
+
+    let chosen_symbol: u32 = match case_id {
+        0u8 -> receive_variant,
+        1u8 -> publish_variant,
+        2u8 -> receive_publish_variant,
+        3u8 -> bogus_variant,
+        4u8 -> foreign_variant,
+        5u8 -> receive_variant,
+        6u8 -> receive_variant,
+        _ -> dynamic_local
+    };
+    let chosen_arg_type: u32 = match case_id == 4u8 {
+        true -> other_type,
+        false -> ordering_type
+    };
+    let chosen_result_type: u32 = match case_id == 5u8 {
+        true -> |typed_syntax_side_table|::TYPE_U64,
+        false -> |typed_syntax_side_table|::TYPE_UNIT
+    };
+    let chosen_arg_count: u64 = match case_id == 6u8 {
+        true -> 0u64,
+        false -> 1u64
+    };
+
+    |support|::set_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, |support|::make_span(0u64, 1u64), fence_symbol, runner_type);
+    |support|::set_name_expression(@mutable tables, @mutable resolved, @mutable typed, 1u64, |support|::make_span(0u64, 1u64), chosen_symbol, chosen_arg_type);
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 0u64, |support|::make_handle(1u64));
+    tables.expressions.handle_count = 1u32;
+    |support|::set_call_expression(@mutable tables, @mutable typed, 2u64, 0u64, 0u64, chosen_arg_count, chosen_result_type);
+    |prepared_syntax_side_table|::calls_set(
+        @mutable prepared,
+        2u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Machine { spec: fence_spec },
+            ..
+        }
+    );
+    tables.expressions.count = 3u64;
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(2u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let declaration: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        parameters: |support|::make_span(0u64, 1u64),
+        statements: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |support|::lower_spelled(source, @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, runner_symbol, @mutable program);
+    match case_id <= 2u8 {
+        true -> {
+            let expected_ordering: u32 = (case_id as u32) + 1u32;
+            |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.inst_count >= 2u32);
+            let fence_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, (program.inst_count as u64) -| 1u64);
+            |support|::require_ok(fence_inst.op == |lowered_program|::OP_ATOMIC_FENCE && fence_inst.type_id == |typed_syntax_side_table|::TYPE_UNIT
+                && fence_inst.arg_a == expected_ordering && fence_inst.arg_b == 0u32 && fence_inst.imm_u64 == 0u64 && |lowered_program|::valid_atomic_fence(fence_inst));
+        },
+        false -> |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE)
+    };
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+public trait AtomicFenceLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_atomic_fence_lowering_twins()
+    satisfies AtomicFenceLoweringTests::run
+    crashes? Trap
+{
+    // Positive twins: Receive (1), Publish (2), ReceivePublish (3).
+    run_atomic_fence_case(0u8);
+    run_atomic_fence_case(1u8);
+    run_atomic_fence_case(2u8);
+    // Negative twins: bogus variant, wrong parent data, non-unit result, wrong arity, dynamic local.
+    run_atomic_fence_case(3u8);
+    run_atomic_fence_case(4u8);
+    run_atomic_fence_case(5u8);
+    run_atomic_fence_case(6u8);
+    run_atomic_fence_case(7u8);
+}
+
 public trait MeasureAndReachTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
@@ -13972,7 +14134,7 @@ public machine test_static_const_literal_lowering()
     {
         let inst_id: u32 = |syntax_lowerer|::append_static_const_literal(typed, carrier, literal, target_block, program);
         |support|::require_ok(inst_id != 0u32);
-        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (inst_id - 1u32) as u64);
+        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (inst_id -| 1u32) as u64);
         |support|::require_ok(inst.op == expected_op && inst.type_id == carrier && inst.imm_u64 == expected_imm);
     }
 }
@@ -14569,7 +14731,7 @@ public machine test_build_prelude_return_zero_opcodes()
         |support|::require_ok(sym != |resolved_syntax_side_table|::SYMBOL_NONE);
         let sig_ty: u32 = |support|::intern_machine_type(typed, 0u32, 0u32, ret_ty);
         |support|::set_symbol_type(typed, sym, sig_ty);
-        |prepared_syntax_side_table|::sym_flags_set(prepared, (sym - 1u32) as u64, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS);
+        |prepared_syntax_side_table|::sym_flags_set(prepared, (sym -| 1u32) as u64, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS);
         let spec_id: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(prepared, sym, |resolved_syntax_side_table|::NO_ROOT_DECLARATION, false);
         |support|::require_ok(spec_id != |prepared_syntax_side_table|::SPEC_NONE);
         |support|::require_ok(|lowered_program|::append_inst(program, caller_block, |lowered_program|::OP_CALL, ret_ty, spec_id, 0u32, 0u64) != 0u32);
@@ -14586,9 +14748,9 @@ public machine test_build_prelude_return_zero_opcodes()
     {
         let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, spec_id);
         |support|::require_ok(machine_id != |lowered_program|::MACHINE_NONE);
-        let prelude_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, (machine_id - 1u32) as u64);
+        let prelude_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, (machine_id -| 1u32) as u64);
         |support|::require_ok(prelude_machine.entry_block != |lowered_program|::BLOCK_NONE);
-        let prelude_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, (prelude_machine.entry_block - 1u32) as u64);
+        let prelude_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, (prelude_machine.entry_block -| 1u32) as u64);
         |support|::require_ok(prelude_block.inst_count == 1u32);
         let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, prelude_block.inst_start as u64);
         |support|::require_ok(inst.op == expected_op && inst.type_id == ret_ty && inst.imm_u64 == 0u64);

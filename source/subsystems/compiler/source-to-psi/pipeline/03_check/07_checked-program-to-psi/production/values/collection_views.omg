@@ -621,6 +621,7 @@ machine inst_uses_target(
                 |lowered_program|::OP_ALIGN_OF -> false,
                 |lowered_program|::OP_CPU_SUPPORTS -> false,
                 |lowered_program|::OP_CPU_PAUSE -> false,
+                |lowered_program|::OP_ATOMIC_FENCE -> false,
                 |lowered_program|::OP_BLOCK_PARAM -> false,
                 |lowered_program|::OP_PARAM -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),
                 |lowered_program|::OP_LOAD_LOCAL -> local_matches_target(local_places, local_base, row.arg_a, target_origin, target_place),

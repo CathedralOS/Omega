@@ -754,6 +754,7 @@ machine classify_ssa_use_shape(
         |lowered_program|::OP_ALIGN_OF -> SsaUseShape::None,
         |lowered_program|::OP_CPU_SUPPORTS -> SsaUseShape::None,
         |lowered_program|::OP_CPU_PAUSE -> SsaUseShape::None,
+        |lowered_program|::OP_ATOMIC_FENCE -> SsaUseShape::None,
         |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL -> SsaUseShape::None,
         |lowered_program|::OP_STORE_LOCAL -> SsaUseShape::ArgB,
         |lowered_program|::OP_BIT_NOT -> SsaUseShape::ArgA,
@@ -6538,7 +6539,7 @@ machine deferred_call_arg_non_overlapping(
             operation_code == |lowered_program|::OP_INDEX_WRITE || operation_code == |lowered_program|::OP_BYTE_WORD_WRITE ->
                 row.arg_a == target_id || row.arg_b == target_id || row.imm_u64 == (target_id as u64),
             operation_code == |lowered_program|::OP_STORE_LOCAL -> row.arg_b == target_id,
-            operation_code == |lowered_program|::OP_PARAM || operation_code == |lowered_program|::OP_LOAD_LOCAL || operation_code == |lowered_program|::OP_CONST_INT || operation_code == |lowered_program|::OP_CONST_UINT || operation_code == |lowered_program|::OP_CONST_FLOAT || operation_code == |lowered_program|::OP_CONST_BOOL || operation_code == |lowered_program|::OP_CONST_INTEGER128 || operation_code == |lowered_program|::OP_SIZE_OF || operation_code == |lowered_program|::OP_ALIGN_OF || operation_code == |lowered_program|::OP_CPU_SUPPORTS || operation_code == |lowered_program|::OP_CPU_PAUSE ->
+            operation_code == |lowered_program|::OP_PARAM || operation_code == |lowered_program|::OP_LOAD_LOCAL || operation_code == |lowered_program|::OP_CONST_INT || operation_code == |lowered_program|::OP_CONST_UINT || operation_code == |lowered_program|::OP_CONST_FLOAT || operation_code == |lowered_program|::OP_CONST_BOOL || operation_code == |lowered_program|::OP_CONST_INTEGER128 || operation_code == |lowered_program|::OP_SIZE_OF || operation_code == |lowered_program|::OP_ALIGN_OF || operation_code == |lowered_program|::OP_CPU_SUPPORTS || operation_code == |lowered_program|::OP_CPU_PAUSE || operation_code == |lowered_program|::OP_ATOMIC_FENCE ->
                 false,
             _ -> row.arg_a == target_id || row.arg_b == target_id
         };

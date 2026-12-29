@@ -702,9 +702,9 @@ machine ref_param_path_unmodified(
             && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
             && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_REGISTER_ACCESS
             || candidate_instruction.op == |lowered_program|::OP_DESCRIPTOR_OP || candidate_instruction.op == |lowered_program|::OP_ATOMIC_OP
-            || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE || (candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL
-            && candidate_instruction.arg_a == param_local) || (candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
-            && !safe_borrow);
+            || candidate_instruction.op == |lowered_program|::OP_ATOMIC_FENCE || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE
+            || (candidate_instruction.op == |lowered_program|::OP_STORE_LOCAL && candidate_instruction.arg_a == param_local) || (candidate_instruction.op == |lowered_program|::OP_BORROW
+            && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
         let outcome: bool8 = match (mutating) {
             true -> false,
             false -> {
@@ -805,8 +805,9 @@ public machine mutable_copy_of_param_unmodified(
                     && !safe_local_write && !safe_field_write) || ((candidate_instruction.op == |lowered_program|::OP_CALL || candidate_instruction.op == |lowered_program|::OP_BOUNDARY_CALL)
                     && !safe_call) || candidate_instruction.op == |lowered_program|::OP_INDIRECT_CALL || candidate_instruction.op == |lowered_program|::OP_REGISTER_ACCESS
                     || candidate_instruction.op == |lowered_program|::OP_DESCRIPTOR_OP || candidate_instruction.op == |lowered_program|::OP_ATOMIC_OP
-                    || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE || (candidate_instruction.op == |lowered_program|::OP_BORROW
-                    && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
+                    || candidate_instruction.op == |lowered_program|::OP_ATOMIC_FENCE || candidate_instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE
+                    || (candidate_instruction.op == |lowered_program|::OP_BORROW && candidate_instruction.arg_b != |lowered_types|::REF_ACCESS_SHARED
+                    && !safe_borrow);
                 match mutating || cursor <= start {
                     true -> 0u32,
                     false -> scan_back(program, facts, start, cursor - 1u64, local_id, local_ty, protected_field)

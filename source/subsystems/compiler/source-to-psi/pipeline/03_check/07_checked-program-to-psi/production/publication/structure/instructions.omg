@@ -663,6 +663,11 @@ machine emit_one_inst(
             );
             apply_next_state(state, next);
         },
+        |lowered_ir|::OP_ATOMIC_FENCE -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_fence(original, current, workspace);
+            apply_next_state(state, next);
+        },
         |lowered_ir|::OP_ATOMIC_OP -> {
             workspace.value_places_dirty = true;
             let current: |block_state|::MachineBlockState = $state;

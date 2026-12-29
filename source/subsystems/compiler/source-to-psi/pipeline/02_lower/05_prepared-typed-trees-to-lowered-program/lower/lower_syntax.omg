@@ -3103,6 +3103,92 @@ machine emit_cpu_supports(
     outcome
 }
 
+machine emit_atomic_fence(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    arguments: |relocation|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lowered_program|::LoweredProgram,
+    block: u32,
+    result: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let arg_handle: |relocation|::PageHandle = argument_handle(tables, arguments, 0u32);
+    let argument_value: u32 = get_expr_val(val_map, arg_handle);
+    let variant_symbol: u32 = match argument_value > 0u32 && (argument_value as u64) <= (program.inst_count as u64) && (argument_value as u64) <= program.insts.length {
+        true -> {
+            let argument_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (argument_value - 1u32) as u64);
+            match argument_instruction.op == |lowered_program|::OP_CASE_INIT && argument_instruction.arg_b == 0u32 && argument_instruction.imm_u64 <= 4294967295u64 {
+                true -> argument_instruction.imm_u64 as u32,
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            }
+        },
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let variant_slot: u64 = (variant_symbol as u64) -| 1u64;
+    let parent_symbol: u32 = match variant_symbol > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_parent.length
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, variant_slot) == |resolved_syntax_side_table|::KIND_VARIANT {
+        true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, variant_slot),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
+    let parent_name_id: u32 = match parent_symbol > 0u32 && parent_slot < resolved.symbol_kind.length && parent_slot < resolved.symbol_name.length
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, parent_slot) == |resolved_syntax_side_table|::KIND_DATA {
+        true -> |resolved_syntax_side_table|::symbol_name_get(resolved, parent_slot),
+        false -> 0u32
+    };
+    let parent_name_slot: u64 = (parent_name_id as u64) -| 1u64;
+    let parent_is_fence_ordering: bool8 = match parent_name_id > 0u32 && parent_name_slot < (resolved.names.count as u64) && parent_name_slot < |resolved_syntax_side_table|::MAX_U32_AS_U64 {
+        false -> false,
+        true -> {
+            let parent_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, parent_name_slot) as u64;
+            let parent_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, parent_name_slot) as u64;
+            let parent_end: u64 = parent_start +| parent_length;
+            parent_start <= parent_end && parent_end <= resolved.names.bytes.length && bytes_eq_literal(
+                @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[parent_start..parent_end],
+                "FenceOrdering"
+            )
+        }
+    };
+    let name_id: u32 = match parent_is_fence_ordering && variant_slot < resolved.symbol_name.length {
+        true -> |resolved_syntax_side_table|::symbol_name_get(resolved, variant_slot),
+        false -> 0u32
+    };
+    let name_slot: u64 = (name_id as u64) -| 1u64;
+    let outcome: u32 = match {
+        arguments.count != 1u32 || result != |typed_syntax_side_table|::TYPE_UNIT || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |resolved_syntax_side_table|::MAX_U32_AS_U64 -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
+            |lowered_program|::VALUE_NONE
+        },
+        _ -> {
+            let name_start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, name_slot) as u64;
+            let name_length: u64 = |resolved_syntax_side_table|::name_lengths_get(@resolved.names, name_slot) as u64;
+            let name_end: u64 = name_start +| name_length;
+            let ordering: u32 = match name_start <= name_end && name_end <= resolved.names.bytes.length {
+                false -> 0u32,
+                true -> {
+                    let variant_bytes: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[name_start..name_end];
+                    match {
+                        bytes_eq_literal(variant_bytes, "Receive") -> |lowered_program|::FENCE_ORDERING_RECEIVE,
+                        bytes_eq_literal(variant_bytes, "Publish") -> |lowered_program|::FENCE_ORDERING_PUBLISH,
+                        bytes_eq_literal(variant_bytes, "ReceivePublish") -> |lowered_program|::FENCE_ORDERING_RECEIVE_PUBLISH,
+                        _ -> 0u32
+                    }
+                }
+            };
+            match ordering == 0u32 {
+                true -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
+                    |lowered_program|::VALUE_NONE
+                },
+                false -> |lowered_program|::append_inst(program, block, |lowered_program|::OP_ATOMIC_FENCE, result, ordering, 0u32, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
 machine emit_scalar_bit(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -6112,6 +6198,18 @@ machine finish_lower_expr(
                                                 program,
                                                 block_id,
                                                 installed.intrinsic.aux,
+                                                expression_type,
+                                                span_start,
+                                                span_end
+                                            ),
+                                        |prepared_syntax_side_table|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_ATOMIC_FENCE ->
+                                            emit_atomic_fence(
+                                                tables,
+                                                resolved,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
                                                 expression_type,
                                                 span_start,
                                                 span_end

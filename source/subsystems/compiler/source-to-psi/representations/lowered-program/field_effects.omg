@@ -96,8 +96,8 @@ machine operand_effect(
 ) -> |ir|::FieldEffect {
     let operation: u8 = row.op;
     let effect: |ir|::FieldEffect = match {
-        operation == |ir|::OP_NONE || operation > |ir|::OP_PACKED_OPERATION -> |ir|::FieldEffect::Invalid,
-        operation == |ir|::OP_PACKED_OPERATION -> |ir|::FieldEffect::None,
+        operation == |ir|::OP_NONE || operation > |ir|::OP_ATOMIC_FENCE -> |ir|::FieldEffect::Invalid,
+        operation == |ir|::OP_PACKED_OPERATION || operation == |ir|::OP_ATOMIC_FENCE -> |ir|::FieldEffect::None,
         operation == |ir|::OP_CALL && row.imm_u64 <= 4294967295u64 -> |ir|::FieldEffect::Signature { spec: row.arg_a, arity: row.imm_u64 as u32 },
         operation == |ir|::OP_BOUNDARY_CALL || operation == |ir|::OP_INDIRECT_CALL -> |ir|::FieldEffect::Direct { root: 0, field: 0 },
         operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_ARRAY_INIT || operation == |ir|::OP_CASE_INIT || operation == |ir|::OP_REGISTER_ACCESS || operation == |ir|::OP_DESCRIPTOR_OP ->
@@ -254,7 +254,7 @@ machine inspect(
                                 false -> row.arg_a
                             };
                             let barrier: bool8 = row.op == |ir|::OP_REGISTER_ACCESS || row.op == |ir|::OP_DESCRIPTOR_OP || row.op == |ir|::OP_BYTE_WORD_WRITE
-                                || (row.op == |ir|::OP_ATOMIC_OP && row.arg_a != |ir|::ATOMIC_OP_LOAD);
+                                || row.op == |ir|::OP_ATOMIC_FENCE || (row.op == |ir|::OP_ATOMIC_OP && row.arg_a != |ir|::ATOMIC_OP_LOAD);
                             let probes: u64 = match {
                                 barrier -> 1,
                                 row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || (row.op == |ir|::OP_BORROW && row.arg_b != |types|::REF_ACCESS_SHARED) || (row.op == |ir|::OP_CALL && at.argument > 0) ->

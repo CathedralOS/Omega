@@ -498,7 +498,7 @@ machine inspect(
                         },
                         row.op == |ir|::OP_REGISTER_ACCESS || row.op == |ir|::OP_DESCRIPTOR_OP ->
                             Step::Advance { fact: |ir|::BorrowEffect::Assembly, cursor: next },
-                        row.op == |ir|::OP_PACKED_OPERATION -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
+                        row.op == |ir|::OP_PACKED_OPERATION || row.op == |ir|::OP_ATOMIC_FENCE -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
                         row.op >= |ir|::OP_CONST_UINT && row.op <= |ir|::OP_DECOMPOSE -> Step::Advance { fact: |ir|::BorrowEffect::None, cursor: next },
                         _ -> Step::Invalid
                     }

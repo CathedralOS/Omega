@@ -1050,3 +1050,50 @@ public machine emit_atomic_op(
     };
     outcome
 }
+
+// Publishes `OP_ATOMIC_FENCE` (68) as Psi wire tag 119 (`AtomicFence`).
+public machine emit_atomic_fence(
+    instruction: |lowered_ir|::LoweredInst,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let fence_ordering_tag: u8 = match instruction.arg_a == |lowered_ir|::FENCE_ORDERING_RECEIVE {
+        true -> 1u8,
+        false ->
+            match instruction.arg_a == |lowered_ir|::FENCE_ORDERING_PUBLISH {
+                true -> 2u8,
+                false ->
+                    match instruction.arg_a == |lowered_ir|::FENCE_ORDERING_RECEIVE_PUBLISH {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    };
+    let operation_slot: u64 = workspace.input.op_count;
+    let struct_slot: u64 = workspace.input.struct_op_count;
+    let outcome: |block_state|::MachineBlockState = match {
+        !|lowered_ir|::valid_atomic_fence(instruction) || fence_ordering_tag == 0u8 -> invalid,
+        operation_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        _ -> {
+            workspace.input.struct_ops[struct_slot] = |canonical_publish|::PublishedStructOp {
+                op_tag: |extended_operation_encoding|::OP_ATOMIC_FENCE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                sub_tag: fence_ordering_tag,
+                ..
+            };
+            workspace.input.struct_op_count = struct_slot + 1u64;
+            workspace.input.ops[operation_slot] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: struct_slot,
+                ..
+            };
+            workspace.input.op_count = operation_slot + 1u64;
+            |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+        }
+    };
+    outcome
+}

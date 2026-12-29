@@ -87,6 +87,7 @@ machine build(
     _ = builder.tests.group::<|safety_tests|::WireOffsetAndGuardTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
     _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();
+    _ = builder.tests.group::<|observation_tests|::AtomicFenceAndOrderingTests::run>();
     _ = builder.tests.group::<|fact_dag_tests|::FactDagTests::run>();
     _ = builder.tests.group::<|proof_read_dep_tests|::ProofReadDepsTests::run>();
     _ = builder.tests.group::<|wiring_tests|::Stage06WiringTests::run>();

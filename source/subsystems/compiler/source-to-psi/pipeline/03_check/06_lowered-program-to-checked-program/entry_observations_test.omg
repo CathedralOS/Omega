@@ -650,3 +650,183 @@ public machine test_cpu_supports_and_scalar_bit_checking_twins()
     |checks|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
 }
+
+public trait AtomicFenceAndOrderingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_atomic_fence_and_atomic_ordering_checker_twins()
+    satisfies AtomicFenceAndOrderingTests::run
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    |lowered_program|::init_lowered_program(@mutable program);
+    let entry: u32 = |lowered_program|::append_block(@mutable program);
+    let fence_id: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        entry,
+        |lowered_program|::OP_ATOMIC_FENCE,
+        |types|::TYPE_UNIT,
+        |lowered_program|::FENCE_ORDERING_RECEIVE,
+        0u32,
+        0u64
+    );
+    expect(fence_id == 1u32);
+    |lowered_program|::set_block_terminator(@mutable program, entry, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, entry, 1u32))
+    );
+    program.machine_count = 1u32;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // Positive twins: all three valid fence orderings admit cleanly.
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(|checker|::is_admitted(@verdict));
+    mutable fence_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, 0u64);
+    fence_row.arg_a = |lowered_program|::FENCE_ORDERING_PUBLISH;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(|checker|::is_admitted(@verdict));
+    fence_row.arg_a = |lowered_program|::FENCE_ORDERING_RECEIVE_PUBLISH;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(|checker|::is_admitted(@verdict));
+
+    // Negative twins: out-of-range ordering, non-unit type, non-zero arg_b/imm_u64/selection fail closed.
+    fence_row.arg_a = 0u32;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    fence_row.arg_a = 4u32;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    fence_row.arg_a = |lowered_program|::FENCE_ORDERING_RECEIVE;
+    fence_row.arg_b = 1u32;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    fence_row.arg_b = 0u32;
+    fence_row.imm_u64 = 1u64;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+    fence_row.imm_u64 = 0u64;
+    fence_row.selection = 1u32;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    fence_row.selection = 0u32;
+    fence_row.type_id = |types|::TYPE_U64;
+    _ = |lowered_program|::set_insts_at(@mutable program, 0u64, fence_row);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Part B: OP_ATOMIC_OP ordering soundness (positive + fail-closed invalid_local twins).
+    |lowered_program|::init_lowered_program(@mutable program);
+    let cell_local: u32 = |lowered_program|::append_local(@mutable program, 10u32, |types|::TYPE_U64, true, false);
+    let second_block: u32 = |lowered_program|::append_block(@mutable program);
+    let cell_value: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |types|::TYPE_U64,
+        cell_local,
+        0u32,
+        0u64
+    );
+    let stored_value: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        1u64
+    );
+    let store_ordering: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U8,
+        0u32,
+        0u32,
+        2u64
+    );
+    let load_ordering: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U8,
+        0u32,
+        0u32,
+        1u64
+    );
+    let store_args: u32 = program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable program, cell_value));
+    expect(|lowered_program|::append_arg(@mutable program, stored_value));
+    expect(|lowered_program|::append_arg(@mutable program, store_ordering));
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_ATOMIC_OP,
+        |types|::TYPE_UNIT,
+        |lowered_program|::ATOMIC_OP_STORE,
+        store_args,
+        3u64
+    );
+    let load_args: u32 = program.arg_count;
+    expect(|lowered_program|::append_arg(@mutable program, cell_value));
+    expect(|lowered_program|::append_arg(@mutable program, load_ordering));
+    let loaded_value: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        second_block,
+        |lowered_program|::OP_ATOMIC_OP,
+        |types|::TYPE_U64,
+        |lowered_program|::ATOMIC_OP_LOAD,
+        load_args,
+        2u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, second_block, |lowered_program|::TERM_RETURN, loaded_value, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, second_block, 1u32))
+    );
+    program.machine_count = 1u32;
+
+    expect(store_ordering > 0u32 && load_ordering > 0u32);
+
+    // Positive twin: store(..., Publish=2) + load(Receive=1) admits cleanly.
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: store(..., Receive=1) (atomic_boolean_store/invalid_local) fails closed.
+    mutable store_ord_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, (store_ordering -| 1u32) as u64);
+    store_ord_inst.imm_u64 = 1u64;
+    _ = |lowered_program|::set_insts_at(@mutable program, (store_ordering -| 1u32) as u64, store_ord_inst);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 2: load(Publish=2) fails closed.
+    store_ord_inst.imm_u64 = 2u64;
+    _ = |lowered_program|::set_insts_at(@mutable program, (store_ordering -| 1u32) as u64, store_ord_inst);
+    mutable load_ord_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@program, (load_ordering -| 1u32) as u64);
+    load_ord_inst.imm_u64 = 2u64;
+    _ = |lowered_program|::set_insts_at(@mutable program, (load_ordering -| 1u32) as u64, load_ord_inst);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 3: out-of-range ordering code 5 fails closed.
+    load_ord_inst.imm_u64 = 5u64;
+    _ = |lowered_program|::set_insts_at(@mutable program, (load_ordering -| 1u32) as u64, load_ord_inst);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    expect(verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
