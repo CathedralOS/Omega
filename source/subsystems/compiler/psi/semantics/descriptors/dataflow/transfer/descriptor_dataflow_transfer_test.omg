@@ -8,11 +8,11 @@ public trait DescriptorDataflowTransferTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -34,10 +34,36 @@ machine span_at(
     |overlap_tracker|::LocationSpan { root: root, seg_start: start, seg_len: length }
 }
 
+machine keyed_update(
+    location: |overlap_tracker|::LocationSpan,
+    value_tag: u64
+) -> |overlap_tracker|::KeyedUpdateSpanRow {
+    |overlap_tracker|::KeyedUpdateSpanRow { location: location, value_tag: value_tag }
+}
+
+machine ready_with(
+    batch: |overlap_tracker|::UpdateBatch,
+    expected: u64
+) -> bool8 {
+    transition batch {
+        |overlap_tracker|::UpdateBatch::Ready { count as written } -> written == expected,
+        |overlap_tracker|::UpdateBatch::InvalidLocation -> false
+    }
+}
+
+machine is_invalid_batch(
+    batch: |overlap_tracker|::UpdateBatch
+) -> bool8 {
+    transition batch {
+        |overlap_tracker|::UpdateBatch::InvalidLocation -> true,
+        |overlap_tracker|::UpdateBatch::Ready -> false
+    }
+}
+
 machine check_write_span(
     entries: @mutable [|overlap_tracker|::WriteDestinationSpan],
     count: u64,
-    segs: @[u64],
+    segments: @[u64],
     location: |overlap_tracker|::LocationSpan,
     strong: bool8,
     parameter: u64,
@@ -47,7 +73,38 @@ machine check_write_span(
     ensures result <= entries.length
     crashes? Trap
 {
-    let outcome: |overlap_tracker|::InsertOutcome = |overlap_tracker|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter);
+    let outcome: |overlap_tracker|::InsertOutcome = |overlap_tracker|::overlap_tracker_check_and_insert_spans(
+        entries,
+        count,
+        segments,
+        location,
+        strong,
+        parameter
+    );
+    assert_true(outcome.status == expected);
+    assert_true(
+        match expected == |overlap_tracker|::InsertStatus::Accepted {
+            true -> count < entries.length && outcome.count == count + 1u64,
+            false -> outcome.count == count
+        }
+    );
+    outcome.count
+}
+
+machine check_transfer_write_span(
+    entries: @mutable [|overlap_tracker|::WriteDestinationSpan],
+    count: u64,
+    segments: @[u64],
+    location: |overlap_tracker|::LocationSpan,
+    strong: bool8,
+    parameter: u64,
+    expected: |overlap_tracker|::InsertStatus
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+    crashes? Trap
+{
+    let outcome: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(entries, count, segments, location, strong, parameter);
     assert_true(outcome.status == expected);
     assert_true(
         match expected == |overlap_tracker|::InsertStatus::Accepted {
@@ -62,17 +119,17 @@ public machine test_repeated_weak_alternatives_of_parameter_zero()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let segs: [u64; 1] = [1u64];
+    let segments: [u64; 1] = [1u64];
     mutable entries: [|overlap_tracker|::WriteDestinationSpan; 4];
     let accepted: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Accepted;
     let conflict: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Conflict;
     let target: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
-    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], target, false, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 1u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 1u64, conflict);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segments[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, true, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, false, 1u64, conflict);
     assert_true(count == 4u64);
 }
 
@@ -80,25 +137,25 @@ public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    // segs[0..3] = [3, 1, 2]; segs[3..5] = [3, 2]; segs[5..7] = [1, 1]
-    let segs: [u64; 7] = [3u64, 1u64, 2u64, 3u64, 2u64, 1u64, 1u64];
+    // segments[0..3] = [3, 1, 2]; segments[3..5] = [3, 2]; segments[5..7] = [1, 1]
+    let segments: [u64; 7] = [3u64, 1u64, 2u64, 3u64, 2u64, 1u64, 1u64];
     mutable entries: [|overlap_tracker|::WriteDestinationSpan; 5];
     let accepted: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Accepted;
     let conflict: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Conflict;
     let target: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 2u64);
-    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], target, true, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, false, 1u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], target, true, 0u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 0u64, 1u64), false, 0u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(1u64), true, 0u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 0u64, 3u64), false, 0u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(1u64, 3u64, 2u64), true, 0u64, accepted);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segments[..], target, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, false, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], target, true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_at(1u64, 0u64, 1u64), false, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(1u64), true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_at(1u64, 0u64, 3u64), false, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_at(1u64, 3u64, 2u64), true, 0u64, accepted);
 
     let shared: |overlap_tracker|::LocationSpan = span_at(2u64, 5u64, 2u64);
-    count = check_write_span(@mutable entries[..], count, @segs[..], shared, false, 1u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], shared, false, 2u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], shared, true, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], shared, false, 1u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], shared, false, 2u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], shared, true, 1u64, conflict);
     assert_true(count == 5u64);
 }
 
@@ -106,33 +163,33 @@ public machine test_overlap_tracker_beyond_eight_destinations()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    let segments: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
     mutable entries: [|overlap_tracker|::WriteDestinationSpan; 12];
     let accepted: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Accepted;
     let conflict: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Conflict;
     mutable missing: |overlap_tracker|::LocationSpan = span_whole(0u64);
-    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segs[..], missing, true, 0u64, |overlap_tracker|::InsertStatus::InvalidLocation);
+    mutable count: u64 = check_write_span(@mutable entries[..], 0u64, @segments[..], missing, true, 0u64, |overlap_tracker|::InsertStatus::InvalidLocation);
     missing = span_at(1u64, 8u64, 2u64);
-    count = check_write_span(@mutable entries[..], count, @segs[..], missing, true, 0u64, |overlap_tracker|::InsertStatus::InvalidLocation);
-    count = fill_siblings(@mutable entries[..], count, @segs[..]);
+    count = check_write_span(@mutable entries[..], count, @segments[..], missing, true, 0u64, |overlap_tracker|::InsertStatus::InvalidLocation);
+    count = fill_siblings(@mutable entries[..], count, @segments[..]);
     assert_true(count == 8u64);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(2u64), false, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(2u64), false, 0u64, conflict);
     let ninth: |overlap_tracker|::LocationSpan = span_at(2u64, 8u64, 1u64);
-    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, true, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(3u64), true, 1u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(1u64), true, 2u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_at(2u64, 0u64, 1u64), true, 0u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, false, 1u64, conflict);
-    count = check_write_span(@mutable entries[..], count, @segs[..], ninth, false, 0u64, accepted);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(4u64), true, 0u64, |overlap_tracker|::InsertStatus::Full);
-    count = check_write_span(@mutable entries[..], count, @segs[..], span_whole(3u64), true, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], ninth, true, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(3u64), true, 1u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(1u64), true, 2u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_at(2u64, 0u64, 1u64), true, 0u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], ninth, false, 1u64, conflict);
+    count = check_write_span(@mutable entries[..], count, @segments[..], ninth, false, 0u64, accepted);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(4u64), true, 0u64, |overlap_tracker|::InsertStatus::Full);
+    count = check_write_span(@mutable entries[..], count, @segments[..], span_whole(3u64), true, 1u64, conflict);
     assert_true(count == 12u64);
     assert_true(entries[0u64].location.root == 1u64 && entries[11u64].location.root == 3u64);
 
     machine fill_siblings(
         entries: @mutable [|overlap_tracker|::WriteDestinationSpan],
         count: u64,
-        segs: @[u64]
+        segments: @[u64]
     ) -> u64
         requires count <= entries.length
         ensures result <= entries.length
@@ -142,8 +199,8 @@ public machine test_overlap_tracker_beyond_eight_destinations()
         let outcome: u64 = match count < 8u64 && count < entries.length {
             false -> count,
             true -> {
-                _ = check_write_span(entries, count, segs, span_at(2u64, count, 1u64), true, 0u64, |overlap_tracker|::InsertStatus::Accepted);
-                fill_siblings(entries, count + 1u64, segs)
+                _ = check_write_span(entries, count, segments, span_at(2u64, count, 1u64), true, 0u64, |overlap_tracker|::InsertStatus::Accepted);
+                fill_siblings(entries, count + 1u64, segments)
             }
         };
         outcome
@@ -165,27 +222,13 @@ public machine test_exact_storage_and_parameter_init_policy()
     };
     assert_true(|transfer_policy|::can_keep_exact_storage(exact_clean));
 
-    let with_window: |transfer_policy|::ProjectionFlags = |transfer_policy|::ProjectionFlags {
-        exact: true,
-        upgraded_mutability: false,
-        is_native_enclosing_storage: false,
-        is_resident_extent_view: false,
-        indirect: false,
-        has_window: true,
-        has_captured_at: false
-    };
-    assert_true(!|transfer_policy|::can_keep_exact_storage(with_window));
+    mutable modified_flags: |transfer_policy|::ProjectionFlags = exact_clean;
+    modified_flags.has_window = true;
+    assert_true(!|transfer_policy|::can_keep_exact_storage(modified_flags));
 
-    let upgraded: |transfer_policy|::ProjectionFlags = |transfer_policy|::ProjectionFlags {
-        exact: true,
-        upgraded_mutability: true,
-        is_native_enclosing_storage: false,
-        is_resident_extent_view: false,
-        indirect: false,
-        has_window: false,
-        has_captured_at: false
-    };
-    assert_true(!|transfer_policy|::can_keep_exact_storage(upgraded));
+    modified_flags = exact_clean;
+    modified_flags.upgraded_mutability = true;
+    assert_true(!|transfer_policy|::can_keep_exact_storage(modified_flags));
 
     assert_true(!|transfer_policy|::is_initialized_parameter(false, false, false));
     assert_true(|transfer_policy|::is_initialized_parameter(true, false, true));
@@ -259,17 +302,21 @@ public machine test_in_place_compaction_and_last_write_wins()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    // segs[0..3] = [1, 2, 3]
-    let segs: [u64; 3] = [1u64, 2u64, 3u64];
-    let r1_f1: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
-    let r1_f1_f2: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 2u64);
-    let r1_f1_f2_f3: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 3u64);
-    let r1_f2: |overlap_tracker|::LocationSpan = span_at(1u64, 1u64, 1u64);
-    let location_span: |overlap_tracker|::LocationSpan = span_whole(2u64);
+    // segments[0..3] = [1, 2, 3]
+    let segments: [u64; 3] = [1u64, 2u64, 3u64];
+    let root_one_field_one: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let root_one_field_two: |overlap_tracker|::LocationSpan = span_at(1u64, 1u64, 1u64);
+    let root_two_whole: |overlap_tracker|::LocationSpan = span_whole(2u64);
 
     // Sorted targets: root1.f1 subsumes root1.f1.f2 and root1.f1.f2.f3; root1.f2 and root2 remain.
-    mutable targets: [|overlap_tracker|::LocationSpan; 5] = [r1_f1, r1_f1_f2, r1_f1_f2_f3, r1_f2, location_span];
-    let kept_length: u64 = |overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable targets[..], 5u64, @segs[..]);
+    mutable targets: [|overlap_tracker|::LocationSpan; 5] = [
+        root_one_field_one,
+        span_at(1u64, 0u64, 2u64),
+        span_at(1u64, 0u64, 3u64),
+        root_one_field_two,
+        root_two_whole
+    ];
+    let kept_length: u64 = |overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable targets[..], 5u64, @segments[..]);
     assert_true(kept_length == 3u64);
     assert_true(targets[0u64].root == 1u64 && targets[0u64].seg_start == 0u64 && targets[0u64].seg_len == 1u64);
     assert_true(targets[1u64].root == 1u64 && targets[1u64].seg_start == 1u64 && targets[1u64].seg_len == 1u64);
@@ -277,88 +324,63 @@ public machine test_in_place_compaction_and_last_write_wins()
 
     // Stably sorted updates: later duplicate value_tag overwrites earlier value_tag in place.
     mutable updates: [|overlap_tracker|::KeyedUpdateSpanRow; 5] = [
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 10u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 20u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 30u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: location_span, value_tag: 40u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: location_span, value_tag: 50u64 }
+        keyed_update(root_one_field_one, 10u64),
+        keyed_update(root_one_field_one, 20u64),
+        keyed_update(root_one_field_two, 30u64),
+        keyed_update(root_two_whole, 40u64),
+        keyed_update(root_two_whole, 50u64)
     ];
-    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]), 3u64));
-    assert_true(updates[0u64].value_tag == 20u64);
-    assert_true(updates[1u64].value_tag == 30u64);
-    assert_true(updates[2u64].value_tag == 50u64);
-}
-
-machine ready_with(
-    batch: |overlap_tracker|::UpdateBatch,
-    expected: u64
-) -> bool8 {
-    transition batch {
-        |overlap_tracker|::UpdateBatch::Ready { count as written } -> written == expected,
-        |overlap_tracker|::UpdateBatch::InvalidLocation -> false
-    }
+    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segments[..]), 3u64));
+    assert_true(updates[0u64].value_tag == 20u64 && updates[1u64].value_tag == 30u64 && updates[2u64].value_tag == 50u64);
 }
 
 public machine test_shuffled_updates_keep_last_write_per_path()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    // segs = [2, 1] -> [2, 1] is nested, [2] is segs[0..1], [1] is segs[1..2]
-    let segs: [u64; 2] = [2u64, 1u64];
+    // segments = [2, 1] -> [2, 1] is nested, [2] is segments[0..1], [1] is segments[1..2]
+    let segments: [u64; 2] = [2u64, 1u64];
     let nested: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 2u64);
-    let r1_f2: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
-    let r1_f1: |overlap_tracker|::LocationSpan = span_at(1u64, 1u64, 1u64);
+    let root_one_field_two: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let root_one_field_one: |overlap_tracker|::LocationSpan = span_at(1u64, 1u64, 1u64);
     mutable updates: [|overlap_tracker|::KeyedUpdateSpanRow; 9] = [
-        |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 10u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: nested, value_tag: 20u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 30u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(1u64), value_tag: 40u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 50u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f2, value_tag: 60u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: r1_f1, value_tag: 70u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: nested, value_tag: 80u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 90u64 }
+        keyed_update(span_whole(3u64), 10u64),
+        keyed_update(nested, 20u64),
+        keyed_update(root_one_field_two, 30u64),
+        keyed_update(span_whole(1u64), 40u64),
+        keyed_update(span_whole(3u64), 50u64),
+        keyed_update(root_one_field_two, 60u64),
+        keyed_update(root_one_field_one, 70u64),
+        keyed_update(nested, 80u64),
+        keyed_update(span_whole(3u64), 90u64)
     ];
-    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..0u64], @segs[..]), 0u64));
-    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]), 5u64));
-    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..5u64], @segs[..]), 5u64));
-    assert_true(updates[0u64].value_tag == 40u64);
-    assert_true(updates[1u64].value_tag == 70u64);
-    assert_true(updates[2u64].value_tag == 60u64);
-    assert_true(updates[3u64].value_tag == 80u64);
-    assert_true(updates[4u64].value_tag == 90u64);
+    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..0u64], @segments[..]), 0u64));
+    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segments[..]), 5u64));
+    assert_true(ready_with(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..5u64], @segments[..]), 5u64));
+    assert_true(updates[0u64].value_tag == 40u64 && updates[1u64].value_tag == 70u64 && updates[2u64].value_tag == 60u64);
+    assert_true(updates[3u64].value_tag == 80u64 && updates[4u64].value_tag == 90u64);
 }
 
 public machine test_invalid_update_locations()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let segs: [u64; 1] = [1u64];
-    mutable updates: [|overlap_tracker|::KeyedUpdateSpanRow; 1] = [|overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(0u64), value_tag: 0u64 }];
-    assert_true(
-        match |overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]) {
-            |overlap_tracker|::UpdateBatch::InvalidLocation -> true,
-            _ -> false
-        }
-    );
+    let segments: [u64; 1] = [1u64];
+    mutable updates: [|overlap_tracker|::KeyedUpdateSpanRow; 1] = [keyed_update(span_whole(0u64), 0u64)];
+    assert_true(is_invalid_batch(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segments[..])));
     updates[0u64].location = span_at(1u64, 0u64, 2u64);
-    assert_true(
-        match |overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]) {
-            |overlap_tracker|::UpdateBatch::InvalidLocation -> true,
-            _ -> false
-        }
-    );
+    assert_true(is_invalid_batch(|overlap_tracker|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segments[..])));
 }
 
 public machine test_changed_assignments_keep_missing_slots_and_order()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    // segs[0..9] = [1..=9]; nested [1, 2] is segs[0..2]; field(k) (k=1..=9) is segs[k-1..k].
-    let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
-    let nested: |overlap_tracker|::KeyedUpdateSpanRow = |overlap_tracker|::KeyedUpdateSpanRow { location: span_at(1u64, 0u64, 2u64), value_tag: 0u64 };
-    let missing: |overlap_tracker|::KeyedUpdateSpanRow = |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(2u64), value_tag: 0u64 };
-    let last: |overlap_tracker|::KeyedUpdateSpanRow = |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(3u64), value_tag: 1u64 };
+    // segments[0..9] = [1..=9]; nested [1, 2] is segments[0..2]; field(k) (k=1..=9) is segments[k-1..k].
+    let segments: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    let nested: |overlap_tracker|::KeyedUpdateSpanRow = keyed_update(span_at(1u64, 0u64, 2u64), 0u64);
+    let missing: |overlap_tracker|::KeyedUpdateSpanRow = keyed_update(span_whole(2u64), 0u64);
+    let last: |overlap_tracker|::KeyedUpdateSpanRow = keyed_update(span_whole(3u64), 1u64);
     let slots: [|overlap_tracker|::KeyedUpdateSpanRow; 10] = [
         field(1u64, 0u64),
         nested,
@@ -385,19 +407,19 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
         last
     ];
     mutable assigned: [|overlap_tracker|::KeyedUpdateSpanRow; 11] = original;
-    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..0u64], @segs[..]), 0u64));
-    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..0u64], @mutable assigned[..], @segs[..]), 11u64));
-    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..8u64], @segs[..]), 3u64));
+    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..0u64], @segments[..]), 0u64));
+    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..0u64], @mutable assigned[..], @segments[..]), 11u64));
+    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..8u64], @segments[..]), 3u64));
     assert_true(assigned[0u64].location.seg_start == 1u64 && assigned[1u64].value_tag == 50u64 && assigned[2u64].location.seg_start == 6u64);
 
     assigned = original;
-    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..]), 4u64));
+    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segments[..]), 4u64));
     assert_true(assigned[0u64].location.seg_start == 1u64 && assigned[0u64].value_tag == 0u64);
     assert_true(assigned[1u64].location.seg_start == 4u64 && assigned[1u64].value_tag == 50u64);
     assert_true(assigned[2u64].location.seg_start == 6u64 && assigned[2u64].value_tag == 0u64);
     assert_true(assigned[3u64].location.root == 2u64 && assigned[3u64].value_tag == 0u64);
     mutable unchanged: [|overlap_tracker|::KeyedUpdateSpanRow; 10] = slots;
-    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable unchanged[..], @segs[..]), 0u64));
+    assert_true(ready_with(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable unchanged[..], @segments[..]), 0u64));
 
     machine field(
         identity: u64,
@@ -405,10 +427,7 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
     ) -> |overlap_tracker|::KeyedUpdateSpanRow
         requires identity >= 1u64
     {
-        |overlap_tracker|::KeyedUpdateSpanRow {
-            location: span_at(1u64, identity - 1u64, 1u64),
-            value_tag: value
-        }
+        keyed_update(span_at(1u64, identity - 1u64, 1u64), value)
     }
 }
 
@@ -416,61 +435,52 @@ public machine test_invalid_assignment_runs()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let segs: [u64; 1] = [1u64];
-    let first: |overlap_tracker|::KeyedUpdateSpanRow = |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(1u64), value_tag: 1u64 };
-    let last: |overlap_tracker|::KeyedUpdateSpanRow = |overlap_tracker|::KeyedUpdateSpanRow { location: span_whole(2u64), value_tag: 2u64 };
+    let segments: [u64; 1] = [1u64];
+    let first: |overlap_tracker|::KeyedUpdateSpanRow = keyed_update(span_whole(1u64), 1u64);
+    let last: |overlap_tracker|::KeyedUpdateSpanRow = keyed_update(span_whole(2u64), 2u64);
     let slots: [|overlap_tracker|::KeyedUpdateSpanRow; 1] = [first];
     mutable assigned: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [last, first];
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..])));
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segments[..])));
     assigned[0u64] = first;
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segs[..])));
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..], @segments[..])));
     assigned[0u64].location.root = 0u64;
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segs[..])));
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segments[..])));
     assigned[0u64] = last;
     assigned[0u64].location = span_at(2u64, 0u64, 2u64);
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segs[..])));
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable assigned[..1u64], @segments[..])));
 
     // Unsorted slots must fail closed without mutating assigned.
-    let bad_slots: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [last, first];
+    let invalid_slots: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [last, first];
     mutable preserved: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [first, last];
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@bad_slots[..], @mutable preserved[..], @segs[..])));
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@invalid_slots[..], @mutable preserved[..], @segments[..])));
     assert_true(preserved[0u64].value_tag == 1u64 && preserved[1u64].value_tag == 2u64);
 
     // Late invalid entry in assigned must fail closed without mutating prefix.
-    mutable late_bad: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [first, last];
-    late_bad[1u64].location.root = 0u64;
-    assert_true(invalid(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable late_bad[..], @segs[..])));
-    assert_true(late_bad[0u64].value_tag == 1u64 && late_bad[1u64].location.root == 0u64);
+    mutable late_invalid: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [first, last];
+    late_invalid[1u64].location.root = 0u64;
+    assert_true(is_invalid_batch(|overlap_tracker|::retain_changed_assignments_spans(@slots[..], @mutable late_invalid[..], @segments[..])));
+    assert_true(late_invalid[0u64].value_tag == 1u64 && late_invalid[1u64].location.root == 0u64);
 
     // Unsorted existing tracker entries must fail closed with InvalidLocation.
     mutable unsorted_entries: [|overlap_tracker|::WriteDestinationSpan; 3];
     unsorted_entries[0u64] = |overlap_tracker|::WriteDestinationSpan { location: span_whole(2u64), strong: true, parameter: 0u64 };
     unsorted_entries[1u64] = |overlap_tracker|::WriteDestinationSpan { location: span_whole(1u64), strong: true, parameter: 0u64 };
-    let out_unsorted: |overlap_tracker|::InsertOutcome = |overlap_tracker|::overlap_tracker_check_and_insert_spans(
+    let unsorted_outcome: |overlap_tracker|::InsertOutcome = |overlap_tracker|::overlap_tracker_check_and_insert_spans(
         @mutable unsorted_entries[..],
         2u64,
-        @segs[..],
+        @segments[..],
         span_whole(1u64),
         true,
         0u64
     );
-    assert_true(out_unsorted.status == |overlap_tracker|::InsertStatus::InvalidLocation && out_unsorted.count == 2u64);
+    assert_true(unsorted_outcome.status == |overlap_tracker|::InsertStatus::InvalidLocation && unsorted_outcome.count == 2u64);
 
     // Unsorted or invalid locations in compact_sorted_locations_spans_in_place must fail closed to 0 without mutating.
-    mutable unsorted_locs: [|overlap_tracker|::LocationSpan; 2] = [span_whole(2u64), span_whole(1u64)];
-    assert_true(|overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable unsorted_locs[..], 2u64, @segs[..]) == 0u64);
-    assert_true(unsorted_locs[0u64].root == 2u64 && unsorted_locs[1u64].root == 1u64);
+    mutable unsorted_locations: [|overlap_tracker|::LocationSpan; 2] = [span_whole(2u64), span_whole(1u64)];
+    assert_true(|overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable unsorted_locations[..], 2u64, @segments[..]) == 0u64);
+    assert_true(unsorted_locations[0u64].root == 2u64 && unsorted_locations[1u64].root == 1u64);
     mutable invalid_single: [|overlap_tracker|::LocationSpan; 1] = [span_whole(0u64)];
-    assert_true(|overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable invalid_single[..], 1u64, @segs[..]) == 0u64);
-
-    machine invalid(
-        batch: |overlap_tracker|::UpdateBatch
-    ) -> bool8 {
-        transition batch {
-            |overlap_tracker|::UpdateBatch::InvalidLocation -> true,
-            _ -> false
-        }
-    }
+    assert_true(|overlap_tracker|::compact_sorted_locations_spans_in_place(@mutable invalid_single[..], 1u64, @segments[..]) == 0u64);
 }
 
 public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
@@ -478,19 +488,19 @@ public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
     crashes? Trap
 {
     // overlap_tracker.omg through facade
-    let segs: [u64; 1] = [3u64];
-    let location_span: |overlap_tracker|::LocationSpan = span_whole(1u64);
-    let location_span_2: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
-    let location_span_3: |overlap_tracker|::LocationSpan = span_whole(2u64);
-    assert_true(|transfer|::loc_contains_slices(1u64, @segs[0u64..0u64], 1u64, @segs[..]));
-    assert_true(!|transfer|::loc_contains_slices(1u64, @segs[..], 1u64, @segs[0u64..0u64]));
-    assert_true(|transfer|::loc_equal_slices(1u64, @segs[0u64..0u64], 1u64, @segs[0u64..0u64]));
-    assert_true(!|transfer|::loc_equal_slices(1u64, @segs[0u64..0u64], 2u64, @segs[0u64..0u64]));
+    let segments: [u64; 1] = [3u64];
+    let root_one_whole: |overlap_tracker|::LocationSpan = span_whole(1u64);
+    let root_one_nested: |overlap_tracker|::LocationSpan = span_at(1u64, 0u64, 1u64);
+    let root_two_whole: |overlap_tracker|::LocationSpan = span_whole(2u64);
+    assert_true(|transfer|::loc_contains_slices(1u64, @segments[0u64..0u64], 1u64, @segments[..]));
+    assert_true(!|transfer|::loc_contains_slices(1u64, @segments[..], 1u64, @segments[0u64..0u64]));
+    assert_true(|transfer|::loc_equal_slices(1u64, @segments[0u64..0u64], 1u64, @segments[0u64..0u64]));
+    assert_true(!|transfer|::loc_equal_slices(1u64, @segments[0u64..0u64], 2u64, @segments[0u64..0u64]));
 
-    mutable locs: [|overlap_tracker|::LocationSpan; 2] = [location_span, location_span_2];
-    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable locs[..], 2u64, @segs[..]) == 1u64);
-    mutable bad_locs: [|overlap_tracker|::LocationSpan; 2] = [location_span_3, location_span];
-    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable bad_locs[..], 2u64, @segs[..]) == 0u64);
+    mutable locations: [|overlap_tracker|::LocationSpan; 2] = [root_one_whole, root_one_nested];
+    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable locations[..], 2u64, @segments[..]) == 1u64);
+    mutable unsorted_locations: [|overlap_tracker|::LocationSpan; 2] = [root_two_whole, root_one_whole];
+    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable unsorted_locations[..], 2u64, @segments[..]) == 0u64);
 
     // transfer_policy.omg through facade
     assert_true(|transfer|::is_initialized_parameter(true, false, true));
@@ -504,116 +514,80 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
     crashes? Trap
 {
     // Flat segment arena for deep 10-segment paths (> Location4 cap of 4):
-    // segs[0..10]  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]  (deep path p10; prefix p8 = segs[0..8])
-    // segs[10..20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]  (sibling p10_sib diverging at segment 9 > 4!)
-    mutable segs: [u64; 20];
-    init_segs_20(@mutable segs[..], 0u64);
-    segs[19u64] = 99u64;
+    // segments[0..10]  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]  (deep path depth_ten; prefix depth_eight = segments[0..8])
+    // segments[10..20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]  (sibling path diverging at segment 9 > 4!)
+    mutable segments: [u64; 20];
+    init_segments_20(@mutable segments[..], 0u64);
+    segments[19u64] = 99u64;
 
-    let location_span: |overlap_tracker|::LocationSpan = |overlap_tracker|::LocationSpan { root: 10u64, seg_start: 0u64, seg_len: 8u64 };
-    let location_span_2: |overlap_tracker|::LocationSpan = |overlap_tracker|::LocationSpan { root: 10u64, seg_start: 0u64, seg_len: 10u64 };
-    let p10_sib: |overlap_tracker|::LocationSpan = |overlap_tracker|::LocationSpan { root: 10u64, seg_start: 10u64, seg_len: 10u64 };
-    let p_oob: |overlap_tracker|::LocationSpan = |overlap_tracker|::LocationSpan { root: 10u64, seg_start: 18u64, seg_len: 5u64 };
+    let depth_eight: |overlap_tracker|::LocationSpan = span_at(10u64, 0u64, 8u64);
+    let depth_ten: |overlap_tracker|::LocationSpan = span_at(10u64, 0u64, 10u64);
+    let sibling_ten: |overlap_tracker|::LocationSpan = span_at(10u64, 10u64, 10u64);
+    let out_of_bounds_span: |overlap_tracker|::LocationSpan = span_at(10u64, 18u64, 5u64);
 
-    assert_true(|transfer|::loc_contains_slices(10u64, @segs[0u64..8u64], 10u64, @segs[0u64..10u64]));
-    assert_true(!|transfer|::loc_contains_slices(10u64, @segs[0u64..10u64], 10u64, @segs[10u64..20u64]));
-    assert_true(|transfer|::loc_equal_slices(10u64, @segs[0u64..8u64], 10u64, @segs[10u64..18u64]));
+    assert_true(|transfer|::loc_contains_slices(10u64, @segments[0u64..8u64], 10u64, @segments[0u64..10u64]));
+    assert_true(!|transfer|::loc_contains_slices(10u64, @segments[0u64..10u64], 10u64, @segments[10u64..20u64]));
+    assert_true(|transfer|::loc_equal_slices(10u64, @segments[0u64..8u64], 10u64, @segments[10u64..18u64]));
 
     // 1. overlap_tracker_check_and_insert_spans past 4-segment cap:
-    mutable dests: [|overlap_tracker|::WriteDestinationSpan; 4];
-    let overlap_tracker_check_and_insert_spans_result: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(
-        @mutable dests[..],
-        0u64,
-        @segs[..],
-        location_span_2,
-        true,
-        1u64
-    );
-    assert_true(overlap_tracker_check_and_insert_spans_result.status == |overlap_tracker|::InsertStatus::Accepted && overlap_tracker_check_and_insert_spans_result.count == 1u64);
+    mutable destinations: [|overlap_tracker|::WriteDestinationSpan; 4];
+    let accepted: |overlap_tracker|::InsertStatus = |overlap_tracker|::InsertStatus::Accepted;
+    mutable count: u64 = check_transfer_write_span(@mutable destinations[..], 0u64, @segments[..], depth_ten, true, 1u64, accepted);
     // Sibling diverging at depth 9 is disjoint -> Accepted!
-    let insert_outcome: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(
-        @mutable dests[..],
-        1u64,
-        @segs[..],
-        p10_sib,
-        true,
-        2u64
-    );
-    assert_true(insert_outcome.status == |overlap_tracker|::InsertStatus::Accepted && insert_outcome.count == 2u64);
-    // Ancestor p8 overlaps strong p10 -> Conflict!
-    let insert_outcome_2: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(
-        @mutable dests[..],
-        2u64,
-        @segs[..],
-        location_span,
-        false,
-        1u64
-    );
-    assert_true(insert_outcome_2.status == |overlap_tracker|::InsertStatus::Conflict && insert_outcome_2.count == 2u64);
-    // Selected alternative (weak same-param exact match on p10) -> Accepted!
-    let insert_outcome_3: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(
-        @mutable dests[..],
-        2u64,
-        @segs[..],
-        location_span_2,
-        false,
-        1u64
-    );
-    assert_true(insert_outcome_3.status == |overlap_tracker|::InsertStatus::Accepted && insert_outcome_3.count == 3u64);
+    count = check_transfer_write_span(@mutable destinations[..], count, @segments[..], sibling_ten, true, 2u64, accepted);
+    // Ancestor depth_eight overlaps strong depth_ten -> Conflict!
+    count = check_transfer_write_span(@mutable destinations[..], count, @segments[..], depth_eight, false, 1u64, |overlap_tracker|::InsertStatus::Conflict);
+    // Selected alternative (weak same-parameter exact match on depth_ten) -> Accepted!
+    count = check_transfer_write_span(@mutable destinations[..], count, @segments[..], depth_ten, false, 1u64, accepted);
     // Negative twin: out-of-bounds span fails closed (`InvalidLocation`).
-    let r_oob: |overlap_tracker|::InsertOutcome = |transfer|::overlap_tracker_check_and_insert_spans(@mutable dests[..], 3u64, @segs[..], p_oob, true, 1u64);
-    assert_true(r_oob.status == |overlap_tracker|::InsertStatus::InvalidLocation && r_oob.count == 3u64);
+    count = check_transfer_write_span(
+        @mutable destinations[..],
+        count,
+        @segments[..],
+        out_of_bounds_span,
+        true,
+        1u64,
+        |overlap_tracker|::InsertStatus::InvalidLocation
+    );
+    assert_true(count == 3u64);
 
     // 2. compact_sorted_locations_spans_in_place past 4-segment cap:
-    // [p8, p10 (subsumed by p8!), p10_sib (subsumed by p8!), root 20 p10] -> compacts to 2!
-    let p10_r20: |overlap_tracker|::LocationSpan = |overlap_tracker|::LocationSpan { root: 20u64, seg_start: 0u64, seg_len: 10u64 };
-    mutable locs: [|overlap_tracker|::LocationSpan; 4] = [location_span, location_span_2, p10_sib, p10_r20];
-    let kept: u64 = |transfer|::compact_sorted_locations_spans_in_place(@mutable locs[..], 4u64, @segs[..]);
-    assert_true(kept == 2u64 && locs[0u64].root == 10u64 && locs[0u64].seg_len == 8u64 && locs[1u64].root == 20u64);
+    // [depth_eight, depth_ten (subsumed), sibling_ten (subsumed), root 20 depth_ten] -> compacts to 2!
+    mutable locations: [|overlap_tracker|::LocationSpan; 4] = [
+        depth_eight,
+        depth_ten,
+        sibling_ten,
+        span_at(20u64, 0u64, 10u64)
+    ];
+    let kept: u64 = |transfer|::compact_sorted_locations_spans_in_place(@mutable locations[..], 4u64, @segments[..]);
+    assert_true(kept == 2u64 && locations[0u64].root == 10u64 && locations[0u64].seg_len == 8u64 && locations[1u64].root == 20u64);
     // Negative twin: out-of-bounds span fails closed to 0.
-    mutable bad_locs: [|overlap_tracker|::LocationSpan; 2] = [location_span, p_oob];
-    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable bad_locs[..], 2u64, @segs[..]) == 0u64);
+    mutable invalid_locations: [|overlap_tracker|::LocationSpan; 2] = [depth_eight, out_of_bounds_span];
+    assert_true(|transfer|::compact_sorted_locations_spans_in_place(@mutable invalid_locations[..], 2u64, @segments[..]) == 0u64);
 
     // 3. sort_and_dedup_last_wins_spans + retain_changed_assignments_spans past 4-segment cap:
     mutable updates: [|overlap_tracker|::KeyedUpdateSpanRow; 4] = [
-        |overlap_tracker|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 100u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: location_span_2, value_tag: 200u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 300u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: location_span, value_tag: 400u64 }
+        keyed_update(sibling_ten, 100u64),
+        keyed_update(depth_ten, 200u64),
+        keyed_update(sibling_ten, 300u64),
+        keyed_update(depth_eight, 400u64)
     ];
-    let sorted_batch: |overlap_tracker|::UpdateBatch = |transfer|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segs[..]);
-    assert_true(
-        match sorted_batch {
-            |overlap_tracker|::UpdateBatch::Ready { count } -> count == 3u64,
-            _ -> false
-        }
-    );
+    assert_true(ready_with(|transfer|::sort_and_dedup_last_wins_spans(@mutable updates[..], @segments[..]), 3u64));
     assert_true(updates[0u64].value_tag == 400u64 && updates[1u64].value_tag == 200u64 && updates[2u64].value_tag == 300u64);
 
     let slots: [|overlap_tracker|::KeyedUpdateSpanRow; 2] = [
-        |overlap_tracker|::KeyedUpdateSpanRow { location: location_span, value_tag: 400u64 },
-        |overlap_tracker|::KeyedUpdateSpanRow { location: p10_sib, value_tag: 999u64 }
+        keyed_update(depth_eight, 400u64),
+        keyed_update(sibling_ten, 999u64)
     ];
-    let changed: |overlap_tracker|::UpdateBatch = |transfer|::retain_changed_assignments_spans(@slots[..], @mutable updates[0u64..3u64], @segs[..]);
-    assert_true(
-        match changed {
-            |overlap_tracker|::UpdateBatch::Ready { count } -> count == 2u64,
-            _ -> false
-        }
-    );
-    // p8 unchanged (dropped); p10 (new) and p10_sib (300 != 999) retained!
+    assert_true(ready_with(|transfer|::retain_changed_assignments_spans(@slots[..], @mutable updates[0u64..3u64], @segments[..]), 2u64));
+    // depth_eight unchanged (dropped); depth_ten (new) and sibling_ten (300 != 999) retained!
     assert_true(updates[0u64].value_tag == 200u64 && updates[1u64].value_tag == 300u64);
 
     // Negative twin: out-of-bounds span in sort_and_dedup_last_wins_spans fails closed (`InvalidLocation`).
-    mutable bad_upd: [|overlap_tracker|::KeyedUpdateSpanRow; 1] = [|overlap_tracker|::KeyedUpdateSpanRow { location: p_oob, value_tag: 1u64 }];
-    assert_true(
-        match |transfer|::sort_and_dedup_last_wins_spans(@mutable bad_upd[..], @segs[..]) {
-            |overlap_tracker|::UpdateBatch::InvalidLocation -> true,
-            _ -> false
-        }
-    );
+    mutable invalid_updates: [|overlap_tracker|::KeyedUpdateSpanRow; 1] = [keyed_update(out_of_bounds_span, 1u64)];
+    assert_true(is_invalid_batch(|transfer|::sort_and_dedup_last_wins_spans(@mutable invalid_updates[..], @segments[..])));
 
-    machine init_segs_20(
+    machine init_segments_20(
         buffer: @mutable [u64],
         index: u64
     )
@@ -623,12 +597,12 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
         match index == 20u64 {
             true -> {},
             false -> {
-                let rel: u64 = match index < 10u64 {
+                let relative_index: u64 = match index < 10u64 {
                     true -> index,
                     false -> index - 10u64
                 };
-                buffer[index] = rel + 1u64;
-                init_segs_20(buffer, index + 1u64)
+                buffer[index] = relative_index + 1u64;
+                init_segments_20(buffer, index + 1u64)
             }
         };
     }

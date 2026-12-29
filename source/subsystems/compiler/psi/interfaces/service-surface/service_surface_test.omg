@@ -4,7 +4,7 @@ use {wire}/hashes/digest_encoder.omg;
 use identities.omg;
 use service_surface.omg;
 use commitment.omg;
-use closed_service.omg as closed;
+use closed_service.omg;
 
 public data ServiceSurfaceTestBufs {
     starts: [u64; 128];
@@ -30,22 +30,15 @@ public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -67,11 +60,132 @@ machine digest_eq(
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> loop_eq(left, right, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         };
         outcome
+    }
+}
+
+machine intern_identity(
+    buffers: @mutable ServiceSurfaceTestBufs,
+    cursors: @mutable |identities|::ProviderIdentityCursors,
+    name: @[u8]
+) -> |identities|::ProviderIdentityId
+    requires cursors.count <= 128u64 && cursors.pool_len <= 8192u64
+    ensures cursors.count <= 128u64 && cursors.pool_len <= 8192u64
+{
+    |identities|::provider_slices_intern(@mutable buffers.starts[..], @mutable buffers.lens[..], @mutable buffers.pool[..], cursors, name)
+}
+
+machine text_span(
+    start: u64,
+    length: u64
+) -> |commitment|::TextSpan {
+    |commitment|::TextSpan { start: start, len: length }
+}
+
+machine membership_segment(
+    kind: u8,
+    name_start: u64,
+    name_length: u64,
+    fixed_index: u64
+) -> |service_surface|::ServiceMembershipSegment {
+    |service_surface|::ServiceMembershipSegment {
+        kind: kind,
+        name_start: name_start,
+        name_len: name_length,
+        fixed_index: fixed_index
+    }
+}
+
+machine membership_view(
+    subject: |service_surface|::ServiceMembershipSubject,
+    segment_start: u64,
+    segment_length: u64,
+    domain_start: u64,
+    domain_length: u64
+) -> |service_surface|::ServiceDomainMembershipView {
+    |service_surface|::ServiceDomainMembershipView {
+        subject: subject,
+        seg_start: segment_start,
+        seg_len: segment_length,
+        domain_start: domain_start,
+        domain_len: domain_length
+    }
+}
+
+machine receiver_application(
+    trait_id: |identities|::ProviderIdentityId,
+    argument_start: u64,
+    argument_length: u64,
+    requirement_start: u64,
+    requirement_length: u64
+) -> |service_surface|::ServiceReceiverApplicationView {
+    |service_surface|::ServiceReceiverApplicationView {
+        application: trait_id,
+        trait_name: trait_id,
+        has_trait_package: true,
+        trait_package_digest_lo: 11u64,
+        trait_package_digest_hi: 22u64,
+        argument_start: argument_start,
+        argument_len: argument_length,
+        lifetime_start: 0u64,
+        lifetime_len: 0u64,
+        requirement_start: requirement_start,
+        requirement_len: requirement_length
+    }
+}
+
+machine validate_receivers(
+    buffers: @ServiceSurfaceTestBufs,
+    cursors: |identities|::ProviderIdentityCursors,
+    root_trait_id: |identities|::ProviderIdentityId,
+    method_requirements: @[|identities|::ProviderIdentityId],
+    applications: @[|service_surface|::ServiceReceiverApplicationView],
+    identity_pool: @[|identities|::ProviderIdentityId]
+) -> u8
+    requires cursors.count <= 128u64 && cursors.pool_len <= 8192u64
+{
+    |service_surface|::validate_receiver_applications(
+        @buffers.starts[..],
+        @buffers.lens[..],
+        @buffers.pool[..],
+        cursors,
+        root_trait_id,
+        true,
+        11u64,
+        22u64,
+        method_requirements,
+        applications,
+        identity_pool
+    )
+}
+
+machine console_method(
+    name_start: u64,
+    name_length: u64,
+    requirement_start: u64,
+    requirement_length: u64,
+    first_parameter: u64,
+    parameter_count: u64,
+    first_reach: u64,
+    may_block: bool8,
+    signature: |commitment|::DeclaredTypeSignatureResult
+) -> |closed_service|::Method {
+    |closed_service|::Method {
+        name: text_span(name_start, name_length),
+        requirement: text_span(requirement_start, requirement_length),
+        first_parameter: first_parameter,
+        parameter_count: parameter_count,
+        result: text_span(461u64, 3u64),
+        first_reach: first_reach,
+        reach_count: 1u64,
+        may_block: may_block,
+        terminates_guarantee: true,
+        signature: signature,
+        ..
     }
 }
 
@@ -84,30 +198,12 @@ public machine test_provider_identity_table(
     mutable cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
     let read_name: [u8; 8] = "Fs::Read";
     let write_name: [u8; 9] = "Fs::Write";
-    let read_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        @read_name[..]
-    );
-    let write_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        @write_name[..]
-    );
-    let read_dup: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        @read_name[..]
-    );
+    let read_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, @read_name[..]);
+    let write_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, @write_name[..]);
+    let read_duplicate: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, @read_name[..]);
     require_true(|identities|::provider_id_is_valid(read_id) && read_id.raw == 1u32);
     require_true(|identities|::provider_id_is_valid(write_id) && write_id.raw == 2u32);
-    require_true(read_dup.raw == read_id.raw);
+    require_true(read_duplicate.raw == read_id.raw);
     require_true(|identities|::provider_slices_find(@buffers.starts[..], @buffers.lens[..], cursors.count, @buffers.pool[..], cursors.pool_len, @write_name[..]).raw == 2u32);
     let write_span: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(
         @buffers.starts[..],
@@ -136,71 +232,21 @@ public machine test_service_wire_order_and_membership_validation(
     // Wire order: Field("z") < Case("a") < FixedIndex(2) < FixedIndex(10).
     let names: [u8; 7] = "zarootz";
     let segments: [|service_surface|::ServiceMembershipSegment; 4] = [
-        |service_surface|::ServiceMembershipSegment {
-            kind: |service_surface|::SERVICE_SEG_FIELD,
-            name_start: 0u64,
-            name_len: 1u64,
-            fixed_index: 0u64
-        },
-        |service_surface|::ServiceMembershipSegment {
-            kind: |service_surface|::SERVICE_SEG_CASE,
-            name_start: 1u64,
-            name_len: 1u64,
-            fixed_index: 0u64
-        },
-        |service_surface|::ServiceMembershipSegment {
-            kind: |service_surface|::SERVICE_SEG_FIXED_INDEX,
-            name_start: 0u64,
-            name_len: 0u64,
-            fixed_index: 2u64
-        },
-        |service_surface|::ServiceMembershipSegment {
-            kind: |service_surface|::SERVICE_SEG_FIXED_INDEX,
-            name_start: 0u64,
-            name_len: 0u64,
-            fixed_index: 10u64
-        }
+        membership_segment(|service_surface|::SERVICE_SEG_FIELD, 0u64, 1u64, 0u64),
+        membership_segment(|service_surface|::SERVICE_SEG_CASE, 1u64, 1u64, 0u64),
+        membership_segment(|service_surface|::SERVICE_SEG_FIXED_INDEX, 0u64, 0u64, 2u64),
+        membership_segment(|service_surface|::SERVICE_SEG_FIXED_INDEX, 0u64, 0u64, 10u64)
     ];
     let result_subject: |service_surface|::ServiceMembershipSubject = |service_surface|::ServiceMembershipSubject {
         kind: |service_surface|::SUBJ_NORMAL_RESULT,
         index: 0u32
     };
     let ordered: [|service_surface|::ServiceDomainMembershipView; 5] = [
-        |service_surface|::ServiceDomainMembershipView {
-            subject: result_subject,
-            seg_start: 0u64,
-            seg_len: 0u64,
-            domain_start: 2u64,
-            domain_len: 4u64
-        },
-        |service_surface|::ServiceDomainMembershipView {
-            subject: result_subject,
-            seg_start: 0u64,
-            seg_len: 1u64,
-            domain_start: 1u64,
-            domain_len: 1u64
-        },
-        |service_surface|::ServiceDomainMembershipView {
-            subject: result_subject,
-            seg_start: 1u64,
-            seg_len: 1u64,
-            domain_start: 1u64,
-            domain_len: 1u64
-        },
-        |service_surface|::ServiceDomainMembershipView {
-            subject: result_subject,
-            seg_start: 2u64,
-            seg_len: 1u64,
-            domain_start: 1u64,
-            domain_len: 1u64
-        },
-        |service_surface|::ServiceDomainMembershipView {
-            subject: result_subject,
-            seg_start: 3u64,
-            seg_len: 1u64,
-            domain_start: 1u64,
-            domain_len: 1u64
-        }
+        membership_view(result_subject, 0u64, 0u64, 2u64, 4u64),
+        membership_view(result_subject, 0u64, 1u64, 1u64, 1u64),
+        membership_view(result_subject, 1u64, 1u64, 1u64, 1u64),
+        membership_view(result_subject, 2u64, 1u64, 1u64, 1u64),
+        membership_view(result_subject, 3u64, 1u64, 1u64, 1u64)
     ];
     require_true(|service_surface|::validate_domain_membership_entries(@ordered[..], @segments[..], @names[..], 1u64, true) == |service_surface|::VALIDATE_OK);
     // Rejects when has_result == false.
@@ -217,7 +263,6 @@ public machine test_service_wire_order_and_membership_validation(
     let no_separator: [u8; 4] = "main";
     require_true(!|service_surface|::split_nominated_entry_requirement(@no_separator[..]).ok);
 
-    // Silence unused bufs.
     buffers.starts[0] = 0u64;
 }
 
@@ -230,15 +275,9 @@ public machine test_declared_type_signature_framing(
     // Parameter framing separates ("a","bc") from ("ab","c") and ("a","b") from ("b","a").
     let pool: [u8; 3] = "abc";
     let result_d: [u8; 1] = "d";
-    let parameters_a_bc: [|commitment|::TextSpan; 2] = [
-        |commitment|::TextSpan { start: 0u64, len: 1u64 },
-        |commitment|::TextSpan { start: 1u64, len: 2u64 }
-    ];
-    let parameters_ab_c: [|commitment|::TextSpan; 2] = [
-        |commitment|::TextSpan { start: 0u64, len: 2u64 },
-        |commitment|::TextSpan { start: 2u64, len: 1u64 }
-    ];
-    let parameters_empty: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { start: 0u64, len: 0u64 }];
+    let parameters_a_bc: [|commitment|::TextSpan; 2] = [text_span(0u64, 1u64), text_span(1u64, 2u64)];
+    let parameters_ab_c: [|commitment|::TextSpan; 2] = [text_span(0u64, 2u64), text_span(2u64, 1u64)];
+    let parameters_empty: [|commitment|::TextSpan; 1] = [text_span(0u64, 0u64)];
     let empty_result: [u8; 0] = [];
 
     let digest_a_bc: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
@@ -267,52 +306,16 @@ public machine test_validate_receiver_applications(
     crashes? Trap
 {
     mutable cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
-    let trait_root_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "Service::Io"
-    );
-    let trait_base_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "Service::Base"
-    );
-    let requirement_alpha_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "Service::Io::alpha"
-    );
-    let requirement_beta_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "Service::Io::beta"
-    );
-    let requirement_foreign_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "Service::Other::gamma"
-    );
-    let argument_u64_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
-        @mutable buffers.starts[..],
-        @mutable buffers.lens[..],
-        @mutable buffers.pool[..],
-        @mutable cursors,
-        "u64"
-    );
+    let trait_root_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "Service::Io");
+    let trait_base_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "Service::Base");
+    let requirement_alpha_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "Service::Io::alpha");
+    let requirement_beta_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "Service::Io::beta");
+    let requirement_foreign_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "Service::Other::gamma");
+    let argument_u64_id: |identities|::ProviderIdentityId = intern_identity(buffers, @mutable cursors, "u64");
 
-    let method_reqs: [|identities|::ProviderIdentityId; 2] = [requirement_alpha_id, requirement_beta_id];
-    // Pool layout: [0..2] = ordered reqs, [2..4] = reversed reqs, [4..5] = foreign req, [5..6] = arg u64.
-    let id_pool: [|identities|::ProviderIdentityId; 6] = [
+    let method_requirements: [|identities|::ProviderIdentityId; 2] = [requirement_alpha_id, requirement_beta_id];
+    // Pool layout: [0..2] = ordered requirements, [2..4] = reversed requirements, [4..5] = foreign requirement, [5..6] = argument u64.
+    let identity_pool: [|identities|::ProviderIdentityId; 6] = [
         requirement_alpha_id,
         requirement_beta_id,
         requirement_beta_id,
@@ -321,153 +324,34 @@ public machine test_validate_receiver_applications(
         argument_u64_id
     ];
 
-    let root_app: |service_surface|::ServiceReceiverApplicationView = |service_surface|::ServiceReceiverApplicationView {
-        application: trait_root_id,
-        trait_name: trait_root_id,
-        has_trait_package: true,
-        trait_package_digest_lo: 11u64,
-        trait_package_digest_hi: 22u64,
-        argument_start: 5u64,
-        argument_len: 1u64,
-        lifetime_start: 0u64,
-        lifetime_len: 0u64,
-        requirement_start: 0u64,
-        requirement_len: 2u64
-    };
-    let inherited_app: |service_surface|::ServiceReceiverApplicationView = |service_surface|::ServiceReceiverApplicationView {
-        application: trait_base_id,
-        trait_name: trait_base_id,
-        has_trait_package: true,
-        trait_package_digest_lo: 11u64,
-        trait_package_digest_hi: 22u64,
-        argument_start: 0u64,
-        argument_len: 0u64,
-        lifetime_start: 0u64,
-        lifetime_len: 0u64,
-        requirement_start: 0u64,
-        requirement_len: 1u64
-    };
+    let root_application: |service_surface|::ServiceReceiverApplicationView = receiver_application(trait_root_id, 5u64, 1u64, 0u64, 2u64);
+    let inherited_application: |service_surface|::ServiceReceiverApplicationView = receiver_application(trait_base_id, 0u64, 0u64, 0u64, 1u64);
 
     // Valid roster passes.
-    let valid_apps: [|service_surface|::ServiceReceiverApplicationView; 2] = [root_app, inherited_app];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @valid_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_OK);
+    let valid_applications: [|service_surface|::ServiceReceiverApplicationView; 2] = [root_application, inherited_application];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @valid_applications[..], @identity_pool[..]) == |service_surface|::RECEIVER_OK);
 
     // Wrong root trait owner fails.
-    let wrong_owner_apps: [|service_surface|::ServiceReceiverApplicationView; 1] = [inherited_app];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @wrong_owner_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_ERR_ROOT_OWNER);
+    let wrong_owner_applications: [|service_surface|::ServiceReceiverApplicationView; 1] = [inherited_application];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @wrong_owner_applications[..], @identity_pool[..]) == |service_surface|::RECEIVER_ERR_ROOT_OWNER);
 
     // Unordered requirements fail.
-    let unordered_root: |service_surface|::ServiceReceiverApplicationView = |service_surface|::ServiceReceiverApplicationView {
-        application: trait_root_id,
-        trait_name: trait_root_id,
-        has_trait_package: true,
-        trait_package_digest_lo: 11u64,
-        trait_package_digest_hi: 22u64,
-        argument_start: 0u64,
-        argument_len: 0u64,
-        lifetime_start: 0u64,
-        lifetime_len: 0u64,
-        requirement_start: 2u64,
-        requirement_len: 2u64
-    };
-    let unordered_apps: [|service_surface|::ServiceReceiverApplicationView; 1] = [unordered_root];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @unordered_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_ERR_UNORDERED_REQUIREMENTS);
+    let unordered_applications: [|service_surface|::ServiceReceiverApplicationView; 1] = [receiver_application(trait_root_id, 0u64, 0u64, 2u64, 2u64)];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @unordered_applications[..], @identity_pool[..]) == |service_surface|::RECEIVER_ERR_UNORDERED_REQUIREMENTS);
 
     // Foreign requirement in child application fails.
-    let foreign_child: |service_surface|::ServiceReceiverApplicationView = |service_surface|::ServiceReceiverApplicationView {
-        application: trait_base_id,
-        trait_name: trait_base_id,
-        has_trait_package: true,
-        trait_package_digest_lo: 11u64,
-        trait_package_digest_hi: 22u64,
-        argument_start: 0u64,
-        argument_len: 0u64,
-        lifetime_start: 0u64,
-        lifetime_len: 0u64,
-        requirement_start: 4u64,
-        requirement_len: 1u64
-    };
-    let foreign_apps: [|service_surface|::ServiceReceiverApplicationView; 2] = [root_app, foreign_child];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @foreign_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_ERR_FOREIGN_REQUIREMENT);
+    let foreign_applications: [|service_surface|::ServiceReceiverApplicationView; 2] = [
+        root_application,
+        receiver_application(trait_base_id, 0u64, 0u64, 4u64, 1u64)
+    ];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @foreign_applications[..], @identity_pool[..]) == |service_surface|::RECEIVER_ERR_FOREIGN_REQUIREMENT);
 
     // Duplicate receiver application fails (both adjacent and non-adjacent).
-    let duplicate_apps: [|service_surface|::ServiceReceiverApplicationView; 2] = [root_app, root_app];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @duplicate_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_ERR_DUPLICATE_APPLICATION);
+    let duplicate_applications: [|service_surface|::ServiceReceiverApplicationView; 2] = [root_application, root_application];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @duplicate_applications[..], @identity_pool[..]) == |service_surface|::RECEIVER_ERR_DUPLICATE_APPLICATION);
 
-    let non_adjacent_dup_apps: [|service_surface|::ServiceReceiverApplicationView; 3] = [root_app, inherited_app, root_app];
-    require_true(|service_surface|::validate_receiver_applications(
-        @buffers.starts[..],
-        @buffers.lens[..],
-        @buffers.pool[..],
-        cursors,
-        trait_root_id,
-        true,
-        11u64,
-        22u64,
-        @method_reqs[..],
-        @non_adjacent_dup_apps[..],
-        @id_pool[..]
-    ) == |service_surface|::RECEIVER_ERR_DUPLICATE_APPLICATION);
+    let non_adjacent_duplicates: [|service_surface|::ServiceReceiverApplicationView; 3] = [root_application, inherited_application, root_application];
+    require_true(validate_receivers(buffers, cursors, trait_root_id, @method_requirements[..], @non_adjacent_duplicates[..], @identity_pool[..]) == |service_surface|::RECEIVER_ERR_DUPLICATE_APPLICATION);
 }
 
 public machine test_wired_service_surface_entrypoints(
@@ -476,8 +360,8 @@ public machine test_wired_service_surface_entrypoints(
     satisfies ServiceSurfaceTests::run
     crashes? Trap
 {
-    let inv: |identities|::ProviderIdentityId = |identities|::provider_id_invalid();
-    require_true(!|identities|::provider_id_is_valid(inv));
+    let invalid_id: |identities|::ProviderIdentityId = |identities|::provider_id_invalid();
+    require_true(!|identities|::provider_id_is_valid(invalid_id));
     let pool: [u8; 6] = [97u8, 98u8, 99u8, 97u8, 98u8, 100u8];
     require_true(|service_surface|::cmp_bytes(@pool[..], 0u64, 3u64, 0u64, 3u64) == 0i8);
     require_true(|service_surface|::cmp_bytes(@pool[..], 0u64, 3u64, 3u64, 3u64) < 0i8);
@@ -486,27 +370,27 @@ public machine test_wired_service_surface_entrypoints(
 
 machine intern_distinct_loop(
     starts: @mutable [u64],
-    lens: @mutable [u64],
+    lengths: @mutable [u64],
     pool: @mutable [u8],
     cursors: @mutable |identities|::ProviderIdentityCursors,
     index: u64,
     count: u64
 )
-    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= count && count <= 200u64
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    requires cursors.count <= starts.length && cursors.count <= lengths.length && cursors.pool_len <= pool.length && index <= count && count <= 200u64
+    ensures cursors.count <= starts.length && cursors.count <= lengths.length && cursors.pool_len <= pool.length
     terminates by count - index
     crashes? Trap
 {
     match index < count {
         false -> {},
         true -> {
-            let hi: u8 = ((index / 100u64) + 48u64) as u8;
-            let mid: u8 = (((index / 10u64) % 10u64) + 48u64) as u8;
-            let lo: u8 = ((index % 10u64) + 48u64) as u8;
-            let name: [u8; 5] = [80u8, 58u8, hi, mid, lo];
-            let assigned: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(starts, lens, pool, cursors, @name[..]);
+            let hundreds: u8 = ((index / 100u64) + 48u64) as u8;
+            let tens: u8 = (((index / 10u64) % 10u64) + 48u64) as u8;
+            let ones: u8 = ((index % 10u64) + 48u64) as u8;
+            let name: [u8; 5] = [80u8, 58u8, hundreds, tens, ones];
+            let assigned: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(starts, lengths, pool, cursors, @name[..]);
             require_true(|identities|::provider_id_is_valid(assigned) && assigned.raw == ((index + 1u64) as u32));
-            intern_distinct_loop(starts, lens, pool, cursors, index + 1u64, count)
+            intern_distinct_loop(starts, lengths, pool, cursors, index + 1u64, count)
         }
     };
 }
@@ -519,10 +403,10 @@ public machine test_provider_identity_slices_unbounded(
 {
     // Intern 140 distinct 5-byte provider names (exceeding legacy 128-identity cap).
     mutable starts: [u64; 140];
-    mutable lens: [u64; 140];
+    mutable lengths: [u64; 140];
     mutable pool: [u8; 700];
     mutable cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
-    intern_distinct_loop(@mutable starts[..], @mutable lens[..], @mutable pool[..], @mutable cursors, 0u64, 140u64);
+    intern_distinct_loop(@mutable starts[..], @mutable lengths[..], @mutable pool[..], @mutable cursors, 0u64, 140u64);
     require_true(cursors.count == 140u64 && cursors.pool_len == 700u64);
 
     // Lookup and deduplication past the old 128-entry cap (index 128 -> "P:128", raw id 129; index 139 -> "P:139", raw id 140).
@@ -530,52 +414,58 @@ public machine test_provider_identity_slices_unbounded(
     let name_139: [u8; 5] = "P:139";
     let found_128: |identities|::ProviderIdentityId = |identities|::provider_slices_find(
         @starts[..],
-        @lens[..],
+        @lengths[..],
         cursors.count,
         @pool[..],
         cursors.pool_len,
         @name_128[..]
     );
     require_true(found_128.raw == 129u32);
-    let dup_139: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
+    let duplicate_139: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
         @mutable starts[..],
-        @mutable lens[..],
+        @mutable lengths[..],
         @mutable pool[..],
         @mutable cursors,
         @name_139[..]
     );
-    require_true(dup_139.raw == 140u32 && cursors.count == 140u64 && cursors.pool_len == 700u64);
+    require_true(duplicate_139.raw == 140u32 && cursors.count == 140u64 && cursors.pool_len == 700u64);
 
-    let span_128: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(@starts[..], @lens[..], cursors.count, cursors.pool_len, found_128);
+    let span_128: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(@starts[..], @lengths[..], cursors.count, cursors.pool_len, found_128);
     require_true(span_128.start == 640u64 && span_128.len == 5u64);
-    let span_139: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(@starts[..], @lens[..], cursors.count, cursors.pool_len, dup_139);
+    let span_139: |identities|::ProviderIdentitySpan = |identities|::provider_slices_span(
+        @starts[..],
+        @lengths[..],
+        cursors.count,
+        cursors.pool_len,
+        duplicate_139
+    );
     require_true(span_139.start == 695u64 && span_139.len == 5u64);
 
     // Negative twin 1: 141st distinct name into a full 140-slot table fails closed without mutating cursors.
     let overflow_name: [u8; 5] = "P:140";
-    let ovf_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
+    let overflow_id: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
         @mutable starts[..],
-        @mutable lens[..],
+        @mutable lengths[..],
         @mutable pool[..],
         @mutable cursors,
         @overflow_name[..]
     );
-    require_true(!|identities|::provider_id_is_valid(ovf_id) && cursors.count == 140u64 && cursors.pool_len == 700u64);
+    require_true(!|identities|::provider_id_is_valid(overflow_id) && cursors.count == 140u64 && cursors.pool_len == 700u64);
 
     // Negative twin 2: pool exhaustion with free index slots still fails closed.
     mutable tiny_starts: [u64; 4];
-    mutable tiny_lens: [u64; 4];
+    mutable tiny_lengths: [u64; 4];
     mutable tiny_pool: [u8; 4];
     mutable tiny_cursors: |identities|::ProviderIdentityCursors = |identities|::provider_cursors_init();
     let too_long: [u8; 5] = "P:999";
-    let pool_ovf: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
+    let pool_overflow: |identities|::ProviderIdentityId = |identities|::provider_slices_intern(
         @mutable tiny_starts[..],
-        @mutable tiny_lens[..],
+        @mutable tiny_lengths[..],
         @mutable tiny_pool[..],
         @mutable tiny_cursors,
         @too_long[..]
     );
-    require_true(!|identities|::provider_id_is_valid(pool_ovf) && tiny_cursors.count == 0u64 && tiny_cursors.pool_len == 0u64);
+    require_true(!|identities|::provider_id_is_valid(pool_overflow) && tiny_cursors.count == 0u64 && tiny_cursors.pool_len == 0u64);
 
     buffers.starts[0] = 0u64;
 }
@@ -584,164 +474,139 @@ public machine test_provider_identity_slices_unbounded(
 // key and source spellings are fixed inputs, independent of the local SDK.
 // The receiver and the type trailer must agree even in a different order.
 public machine test_closed_service_matches_the_native_console_declaration(
-    bufs: @mutable ServiceSurfaceTestBufs
+    buffers: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
     crashes? Trap
 {
     let pool: @[u8] = "package:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::write_slicepackage:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::readpackage:4d57a7397e41a5b25cf120f34b404ed2cf6cfb7b2a7d9c3168c309af7c873772::console/console_io.omg::LinuxX86ConsoleIo::read_slicei32@mutable i32u64@mutable [u8]@[u8]|process|::StandardInput|process|::StandardOutputi64";
-    let owner: |commitment|::TextSpan = |commitment|::TextSpan { start: 0, len: 115 };
-    let receiver: |closed|::Receiver = |closed|::Receiver { owner: owner, application: owner, .. };
+    let owner: |commitment|::TextSpan = text_span(0u64, 115u64);
+    let receiver: |closed_service|::Receiver = |closed_service|::Receiver { owner: owner, application: owner, .. };
     let parameters: [|commitment|::TextSpan; 7] = [
-        |commitment|::TextSpan { start: 376, len: 3 },
-        |commitment|::TextSpan { start: 379, len: 12 },
-        |commitment|::TextSpan { start: 391, len: 3 },
-        |commitment|::TextSpan { start: 376, len: 3 },
-        |commitment|::TextSpan { start: 394, len: 13 },
-        |commitment|::TextSpan { start: 376, len: 3 },
-        |commitment|::TextSpan { start: 407, len: 5 }
+        text_span(376u64, 3u64),
+        text_span(379u64, 12u64),
+        text_span(391u64, 3u64),
+        text_span(376u64, 3u64),
+        text_span(394u64, 13u64),
+        text_span(376u64, 3u64),
+        text_span(407u64, 5u64)
     ];
-    let paths: [|commitment|::TextSpan; 2] = [
-        |commitment|::TextSpan { start: 412, len: 24 },
-        |commitment|::TextSpan { start: 436, len: 25 }
-    ];
-    mutable methods: [|closed|::Method; 4] = [
-        |closed|::Method {
-            name: |commitment|::TextSpan { start: 117, len: 11 },
-            requirement: |commitment|::TextSpan { start: 0, len: 128 },
-            first_parameter: 5,
-            parameter_count: 2,
-            result: |commitment|::TextSpan { start: 461, len: 3 },
-            first_reach: 1,
-            reach_count: 1,
-            may_block: false,
-            terminates_guarantee: true,
-            signature: |commitment|::declared_type_signature(@mutable bufs.dde, @parameters[5..7], pool, "i64"),
-            ..
-        },
-        |closed|::Method {
-            name: |commitment|::TextSpan { start: 245, len: 4 },
-            requirement: |commitment|::TextSpan { start: 128, len: 121 },
-            first_parameter: 0,
-            parameter_count: 3,
-            result: |commitment|::TextSpan { start: 461, len: 3 },
-            first_reach: 0,
-            reach_count: 1,
-            may_block: true,
-            terminates_guarantee: true,
-            signature: |commitment|::declared_type_signature(@mutable bufs.dde, @parameters[0..3], pool, "i64"),
-            ..
-        },
-        |closed|::Method {
-            name: |commitment|::TextSpan { start: 117, len: 5 },
-            requirement: |commitment|::TextSpan { start: 0, len: 122 },
-            first_parameter: 0,
-            parameter_count: 3,
-            result: |commitment|::TextSpan { start: 461, len: 3 },
-            first_reach: 1,
-            reach_count: 1,
-            may_block: false,
-            terminates_guarantee: true,
-            signature: |commitment|::declared_type_signature(@mutable bufs.dde, @parameters[0..3], pool, "i64"),
-            ..
-        },
-        |closed|::Method {
-            name: |commitment|::TextSpan { start: 366, len: 10 },
-            requirement: |commitment|::TextSpan { start: 249, len: 127 },
-            first_parameter: 3,
-            parameter_count: 2,
-            result: |commitment|::TextSpan { start: 461, len: 3 },
-            first_reach: 0,
-            reach_count: 1,
-            may_block: true,
-            terminates_guarantee: true,
-            signature: |commitment|::declared_type_signature(@mutable bufs.dde, @parameters[3..5], pool, "i64"),
-            ..
-        }
+    let paths: [|commitment|::TextSpan; 2] = [text_span(412u64, 24u64), text_span(436u64, 25u64)];
+    let signature_five_seven: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+        @mutable buffers.dde,
+        @parameters[5..7],
+        pool,
+        "i64"
+    );
+    let signature_zero_three: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+        @mutable buffers.dde,
+        @parameters[0..3],
+        pool,
+        "i64"
+    );
+    let signature_three_five: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+        @mutable buffers.dde,
+        @parameters[3..5],
+        pool,
+        "i64"
+    );
+    mutable methods: [|closed_service|::Method; 4] = [
+        console_method(117u64, 11u64, 0u64, 128u64, 5u64, 2u64, 1u64, false, signature_five_seven),
+        console_method(245u64, 4u64, 128u64, 121u64, 0u64, 3u64, 0u64, true, signature_zero_three),
+        console_method(117u64, 5u64, 0u64, 122u64, 0u64, 3u64, 1u64, false, signature_zero_three),
+        console_method(366u64, 10u64, 249u64, 127u64, 3u64, 2u64, 0u64, true, signature_three_five)
     ];
     let expected: [u8; 32] = [
         135u8, 0u8, 234u8, 50u8, 17u8, 13u8, 87u8, 141u8, 10u8, 14u8, 94u8, 127u8, 27u8, 16u8, 226u8, 195u8, 68u8, 0u8, 125u8, 103u8, 243u8, 254u8, 187u8,
         139u8, 253u8, 27u8, 121u8, 44u8, 43u8, 37u8, 161u8, 3u8
     ];
-    let actual: |commitment|::DeclaredTypeSignatureResult = |closed|::declaration_commitment(
+    let actual: |commitment|::DeclaredTypeSignatureResult = |closed_service|::declaration_commitment(
         receiver,
         @mutable methods[..],
         @parameters[..],
         @paths[..],
         pool,
-        @mutable bufs.dde
+        @mutable buffers.dde
     );
     require_true(actual.ok && digest_eq(actual.digest, expected));
     methods[1].may_block = false;
-    let changed: |commitment|::DeclaredTypeSignatureResult = |closed|::declaration_commitment(
+    let changed: |commitment|::DeclaredTypeSignatureResult = |closed_service|::declaration_commitment(
         receiver,
         @mutable methods[..],
         @parameters[..],
         @paths[..],
         pool,
-        @mutable bufs.dde
+        @mutable buffers.dde
     );
     require_true(changed.ok && !digest_eq(changed.digest, expected));
-    require_true(!|closed|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..1], pool, @mutable bufs.dde).ok);
+    require_true(!|closed_service|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..1], pool, @mutable buffers.dde).ok);
     methods[1] = methods[0];
-    require_true(!|closed|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..], pool, @mutable bufs.dde).ok);
+    require_true(!|closed_service|::declaration_commitment(receiver, @mutable methods[..], @parameters[..], @paths[..], pool, @mutable buffers.dde).ok);
 }
 
 public machine test_service_reach_is_a_set_after_positional_parameters(
-    bufs: @mutable ServiceSurfaceTestBufs
+    buffers: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
     crashes? Trap
 {
-    let a: |commitment|::TextSpan = |commitment|::TextSpan { start: 0, len: 1 };
-    let b: |commitment|::TextSpan = |commitment|::TextSpan { start: 1, len: 1 };
-    let c: |commitment|::TextSpan = |commitment|::TextSpan { start: 2, len: 1 };
-    let duplicate: |commitment|::TextSpan = |commitment|::TextSpan { start: 3, len: 1 };
-    mutable spans: [|commitment|::TextSpan; 6] = [b, c, a, b, duplicate, c];
-    let count: u64 = |closed|::canonical_reach("ABCA", @mutable spans[..], 1);
+    let first_span: |commitment|::TextSpan = text_span(0u64, 1u64);
+    let second_span: |commitment|::TextSpan = text_span(1u64, 1u64);
+    let third_span: |commitment|::TextSpan = text_span(2u64, 1u64);
+    let duplicate_span: |commitment|::TextSpan = text_span(3u64, 1u64);
+    mutable spans: [|commitment|::TextSpan; 6] = [
+        second_span,
+        third_span,
+        first_span,
+        second_span,
+        duplicate_span,
+        third_span
+    ];
+    let count: u64 = |closed_service|::canonical_reach("ABCA", @mutable spans[..], 1);
     require_true(count == 4 && spans[0].start == 1 && spans[1].start == 0 && spans[2].start == 1 && spans[3].start == 2);
-    require_true(|closed|::canonical_reach("", @mutable spans[..], 6) == 6);
-    require_true(|closed|::canonical_reach("", @mutable spans[..], 5) > 6);
+    require_true(|closed_service|::canonical_reach("", @mutable spans[..], 6) == 6);
+    require_true(|closed_service|::canonical_reach("", @mutable spans[..], 5) > 6);
+    let _buffers_used: u64 = buffers.starts.length;
 }
 
 public machine test_closed_declaration_with_package_commits_package_identity(
-    bufs: @mutable ServiceSurfaceTestBufs
+    buffers: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
     crashes? Trap
 {
     let pool: @[u8] = "trait-application(declaration=x,arguments(),lifetimes())pthread_createnamed-callable(path(x),parameters(),result-dispatch())i32";
-    let owner: |commitment|::TextSpan = |commitment|::TextSpan { start: 0u64, len: 56u64 };
-    let method_name: |commitment|::TextSpan = |commitment|::TextSpan { start: 56u64, len: 14u64 };
-    let req: |commitment|::TextSpan = |commitment|::TextSpan { start: 70u64, len: 54u64 };
-    let res: |commitment|::TextSpan = |commitment|::TextSpan { start: 124u64, len: 3u64 };
+    let owner: |commitment|::TextSpan = text_span(0u64, 56u64);
+    let method_name: |commitment|::TextSpan = text_span(56u64, 14u64);
+    let requirement_span: |commitment|::TextSpan = text_span(70u64, 54u64);
+    let result_span: |commitment|::TextSpan = text_span(124u64, 3u64);
     let empty_spans: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { .. }];
-    let sig: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(@mutable bufs.dde, @empty_spans[..0], pool, "i32");
-    require_true(sig.ok);
-    mutable row_a: [|service_surface|::NativeMethod; 1] = [|closed|::Method { name: method_name, requirement: req, result: res, signature: sig,.. }];
-    mutable row_b: [|service_surface|::NativeMethod; 1] = [row_a[0]];
-    mutable row_c: [|service_surface|::NativeMethod; 1] = [row_a[0]];
-    mutable zero_pkg: [u8; 32];
-    mutable real_pkg: [u8; 32];
-    real_pkg[0] = 42u8;
-    let plain: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration(owner, @mutable row_a[..], @empty_spans[..0], pool);
-    let no_pkg: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
+    let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(@mutable buffers.dde, @empty_spans[..0], pool, "i32");
+    require_true(signature.ok);
+    mutable row_plain: [|service_surface|::NativeMethod; 1] = [|closed_service|::Method { name: method_name, requirement: requirement_span, result: result_span, signature: signature,.. }];
+    mutable row_without_package: [|service_surface|::NativeMethod; 1] = [row_plain[0]];
+    mutable row_with_package: [|service_surface|::NativeMethod; 1] = [row_plain[0]];
+    mutable zero_package: [u8; 32];
+    mutable real_package: [u8; 32];
+    real_package[0] = 42u8;
+    let plain: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration(owner, @mutable row_plain[..], @empty_spans[..0], pool);
+    let without_package: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
         owner,
         false,
-        zero_pkg,
-        @mutable row_b[..],
+        zero_package,
+        @mutable row_without_package[..],
         @empty_spans[..0],
         pool
     );
-    let with_pkg: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
+    let with_package: |commitment|::DeclaredTypeSignatureResult = |service_surface|::closed_declaration_with_package(
         owner,
         true,
-        real_pkg,
-        @mutable row_c[..],
+        real_package,
+        @mutable row_with_package[..],
         @empty_spans[..0],
         pool
     );
-    require_true(plain.ok && no_pkg.ok && with_pkg.ok);
-    require_true(digest_eq(plain.digest, no_pkg.digest));
-    require_true(!digest_eq(plain.digest, with_pkg.digest));
+    require_true(plain.ok && without_package.ok && with_package.ok);
+    require_true(digest_eq(plain.digest, without_package.digest));
+    require_true(!digest_eq(plain.digest, with_package.digest));
 }

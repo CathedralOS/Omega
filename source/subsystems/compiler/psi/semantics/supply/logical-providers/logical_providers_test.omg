@@ -1,31 +1,31 @@
 use logical_providers.omg;
-use conservation.omg as cons;
-use {psi_interfaces_provider_contracts}/providers.omg as contracts;
-use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
+use conservation.omg;
+use {psi_interfaces_provider_contracts}/providers.omg;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 
 public trait PsiSemanticsLogicalProvidersTests {
     machine run()
         crashes? Trap;
 }
 
-machine law(
-    input: u64,
-    output: u64
-) -> |forwarding|::ContentLaw {
-    |forwarding|::ContentLaw {
+machine content_law(
+    input_place: u64,
+    output_place: u64
+) -> |content_forwarding|::ContentLaw {
+    |content_forwarding|::ContentLaw {
         algebra: 12,
-        left: |forwarding|::ContentLawSide {
+        left: |content_forwarding|::ContentLawSide {
             is_projection: true,
             projection: 2,
-            root_place: input,
+            root_place: input_place,
             version: 0,
             path_tag: 3,
             ..
         },
-        right: |forwarding|::ContentLawSide {
+        right: |content_forwarding|::ContentLawSide {
             is_projection: true,
             projection: 2,
-            root_place: output,
+            root_place: output_place,
             version: 1,
             path_tag: 5,
             ..
@@ -34,11 +34,11 @@ machine law(
 }
 
 machine expect(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -46,61 +46,165 @@ machine expect(
     }
 }
 
+machine candidate_row(
+    provider: u32,
+    owner: u32,
+    requirement: u32,
+    source_callable: u32,
+    source_package: u32,
+    boundary_id: u32,
+    belongs_to_schema: bool8
+) -> |logical_providers|::CandidateRow {
+    |logical_providers|::CandidateRow {
+        provider: provider,
+        owner: owner,
+        requirement: requirement,
+        source_callable: source_callable,
+        source_package: source_package,
+        boundary_id: boundary_id,
+        belongs_to_schema: belongs_to_schema
+    }
+}
+
+machine slice_range(
+    begin: u64,
+    end: u64
+) -> |logical_providers|::SliceRange
+    ensures result.begin == begin && result.end == end
+{
+    |logical_providers|::SliceRange { begin: begin, end: end }
+}
+
+machine select_checked_realization(
+    rows: @[|logical_providers|::CandidateRow],
+    selected: |logical_providers|::SliceRange,
+    require_same_package: bool8,
+    expected_package: u32,
+    is_template: bool8,
+    is_demanded: bool8,
+    is_lifetime_family: bool8
+) -> |logical_providers|::MethodSelectionResult
+    requires selected.begin <= selected.end
+    requires selected.end <= rows.length
+{
+    |logical_providers|::select_method_realization(
+        rows,
+        selected,
+        false,
+        0u32,
+        |logical_providers|::NO_PACKAGE,
+        require_same_package,
+        expected_package,
+        is_template,
+        is_demanded,
+        false,
+        is_lifetime_family
+    )
+}
+
+machine select_external_realization(
+    rows: @[|logical_providers|::CandidateRow],
+    selected: |logical_providers|::SliceRange,
+    external_callable: u32,
+    external_package: u32,
+    require_same_package: bool8,
+    expected_package: u32
+) -> |logical_providers|::MethodSelectionResult
+    requires selected.begin <= selected.end
+    requires selected.end <= rows.length
+{
+    |logical_providers|::select_method_realization(
+        rows,
+        selected,
+        true,
+        external_callable,
+        external_package,
+        require_same_package,
+        expected_package,
+        false,
+        true,
+        false,
+        false
+    )
+}
+
+machine parameter_slot(
+    place_id: u32,
+    type_id: u32,
+    position: u32
+) -> |conservation|::ParamSlot {
+    |conservation|::ParamSlot {
+        place_id: place_id,
+        type_id: type_id,
+        position: position,
+        owned: true
+    }
+}
+
+machine parameter_refinement(
+    boundary_index: u32,
+    candidate_index: u32
+) -> |providers|::ProviderParameterRefinement {
+    |providers|::ProviderParameterRefinement {
+        boundary_index: boundary_index,
+        candidate_index: candidate_index
+    }
+}
+
+machine formal_mapping(
+    formal_place: u32,
+    actual_place: u32
+) -> |conservation|::FormalMapping {
+    |conservation|::FormalMapping { formal_place: formal_place, actual_place: actual_place }
+}
+
+machine build_formal_places_for_type(
+    boundary_parameters: @[|conservation|::ParamSlot],
+    actual_parameters: @[|conservation|::ParamSlot],
+    refinements: @[|providers|::ProviderParameterRefinement],
+    parameter_count: u64,
+    boundary_result_place: u32,
+    actual_result_place: u32,
+    result_type: u32,
+    mappings: @mutable [|conservation|::FormalMapping]
+) -> |conservation|::FormalMapResult
+    requires parameter_count <= boundary_parameters.length
+    requires parameter_count <= actual_parameters.length
+    requires parameter_count <= refinements.length
+{
+    |conservation|::build_formal_places(
+        boundary_parameters,
+        actual_parameters,
+        refinements,
+        parameter_count,
+        boundary_result_place,
+        result_type,
+        actual_result_place,
+        result_type,
+        mappings
+    )
+}
+
 public machine chosen_candidates_partition_and_demand_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
     // Sorted by (provider, owner, requirement, source_callable).
-    mutable rows: [|logical_providers|::CandidateRow; 4];
-    rows[0u64] = |logical_providers|::CandidateRow {
-        provider: 1u32,
-        owner: 10u32,
-        requirement: 100u32,
-        source_callable: 500u32,
-        source_package: 7u32,
-        boundary_id: 1u32,
-        belongs_to_schema: true
-    };
-    rows[1u64] = |logical_providers|::CandidateRow {
-        provider: 2u32,
-        owner: 20u32,
-        requirement: 100u32,
-        source_callable: 600u32,
-        source_package: 8u32,
-        boundary_id: 2u32,
-        belongs_to_schema: true
-    };
-    rows[2u64] = |logical_providers|::CandidateRow {
-        provider: 2u32,
-        owner: 20u32,
-        requirement: 101u32,
-        source_callable: 601u32,
-        source_package: 8u32,
-        boundary_id: 3u32,
-        belongs_to_schema: true
-    };
-    rows[3u64] = |logical_providers|::CandidateRow {
-        provider: 3u32,
-        owner: 30u32,
-        requirement: 100u32,
-        source_callable: 700u32,
-        source_package: 9u32,
-        boundary_id: 4u32,
-        belongs_to_schema: true
-    };
+    let rows: [|logical_providers|::CandidateRow; 4] = [
+        candidate_row(1u32, 10u32, 100u32, 500u32, 7u32, 1u32, true),
+        candidate_row(2u32, 20u32, 100u32, 600u32, 8u32, 2u32, true),
+        candidate_row(2u32, 20u32, 101u32, 601u32, 8u32, 3u32, true),
+        candidate_row(3u32, 30u32, 100u32, 700u32, 9u32, 4u32, true)
+    ];
 
     let chosen: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@rows[..], 2u32, 20u32);
     expect(chosen.begin == 1u64 && chosen.end == 3u64);
 
-    let slice_range: |logical_providers|::SliceRange = |logical_providers|::requirement_candidates_range(@rows[..], chosen, 101u32);
-    expect(slice_range.begin == 2u64 && slice_range.end == 3u64);
+    let requirement_range: |logical_providers|::SliceRange = |logical_providers|::requirement_candidates_range(@rows[..], chosen, 101u32);
+    expect(requirement_range.begin == 2u64 && requirement_range.end == 3u64);
 
-    mutable schema_methods: [u32; 2];
-    schema_methods[0u64] = 100u32;
-    schema_methods[1u64] = 101u32;
-
-    mutable reached: [|logical_providers|::ReachedBoundary; 1];
-    reached[0u64] = |logical_providers|::ReachedBoundary { boundary_id: 3u32, requirement_id: 999u32 };
+    let schema_methods: [u32; 2] = [100u32, 101u32];
+    mutable reached: [|logical_providers|::ReachedBoundary; 1] = [|logical_providers|::ReachedBoundary { boundary_id: 3u32, requirement_id: 999u32 }];
 
     // Demanded through chosen candidate matching boundary_id 3 -> requirement 101.
     expect(|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
@@ -109,7 +213,7 @@ public machine chosen_candidates_partition_and_demand_test()
     expect(!|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[0u64..0u64]));
 
     // Unrelated boundary is not demanded.
-    reached[0u64] = |logical_providers|::ReachedBoundary { boundary_id: 99u32, requirement_id: 999u32 };
+    reached[0u64].boundary_id = 99u32;
     expect(!|logical_providers|::schema_is_demanded(@schema_methods[..], @rows[..], chosen, @reached[..]));
 }
 
@@ -117,250 +221,103 @@ public machine method_realization_selection_and_errors_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    mutable rows: [|logical_providers|::CandidateRow; 2];
-    rows[0u64] = |logical_providers|::CandidateRow {
-        provider: 1u32,
-        owner: 10u32,
-        requirement: 100u32,
-        source_callable: 500u32,
-        source_package: 7u32,
-        boundary_id: 1u32,
-        belongs_to_schema: true
-    };
-    rows[1u64] = |logical_providers|::CandidateRow {
-        provider: 1u32,
-        owner: 10u32,
-        requirement: 100u32,
-        source_callable: 501u32,
-        source_package: 7u32,
-        boundary_id: 2u32,
-        belongs_to_schema: true
-    };
+    let rows: [|logical_providers|::CandidateRow; 2] = [
+        candidate_row(1u32, 10u32, 100u32, 500u32, 7u32, 1u32, true),
+        candidate_row(1u32, 10u32, 100u32, 501u32, 7u32, 2u32, true)
+    ];
 
-    let single: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 1u64 };
-    let both: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 2u64 };
-    let empty: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 0u64 };
+    let single: |logical_providers|::SliceRange = slice_range(0u64, 1u64);
+    let both: |logical_providers|::SliceRange = slice_range(0u64, 2u64);
+    let empty: |logical_providers|::SliceRange = slice_range(0u64, 0u64);
+    let no_package: u32 = |logical_providers|::NO_PACKAGE;
 
     // Unique checked realization succeeds.
-    let ok: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        single,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        true,
-        7u32,
-        false,
-        true,
-        false,
-        false
-    );
-    expect(ok.status == |logical_providers|::SEL_OK_CHECKED && ok.chosen_callable == 500u32);
+    let checked_outcome: |logical_providers|::MethodSelectionResult = select_checked_realization(@rows[..], single, true, 7u32, false, true, false);
+    expect(checked_outcome.status == |logical_providers|::SEL_OK_CHECKED && checked_outcome.chosen_callable == 500u32);
 
     // Cross-package adapter closure refused.
-    let xpkg: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        single,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        true,
-        99u32,
-        false,
-        true,
-        false,
-        false
-    );
-    expect(xpkg.status == |logical_providers|::SEL_ERR_CROSS_PACKAGE);
+    expect(select_checked_realization(@rows[..], single, true, 99u32, false, true, false).status == |logical_providers|::SEL_ERR_CROSS_PACKAGE);
 
     // Lifetime family refused.
-    let lf: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        single,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        true,
-        false,
-        true
-    );
-    expect(lf.status == |logical_providers|::SEL_ERR_LIFETIME_FAMILY);
+    expect(select_checked_realization(@rows[..], single, false, no_package, false, true, true).status == |logical_providers|::SEL_ERR_LIFETIME_FAMILY);
 
     // Competing exact realizations refused.
-    let comp: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        both,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        true,
-        false,
-        false
-    );
-    expect(comp.status == |logical_providers|::SEL_ERR_COMPETING_REALIZATIONS);
+    expect(select_checked_realization(@rows[..], both, false, no_package, false, true, false).status == |logical_providers|::SEL_ERR_COMPETING_REALIZATIONS);
 
     // External + checked conflict refused; external alone succeeds.
-    let conf: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        single,
-        true,
-        900u32,
-        7u32,
-        false,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        true,
-        false,
-        false
-    );
-    expect(conf.status == |logical_providers|::SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED);
+    expect(select_external_realization(@rows[..], single, 900u32, 7u32, false, no_package).status == |logical_providers|::SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED);
 
-    let ext: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        empty,
-        true,
-        900u32,
-        7u32,
-        true,
-        7u32,
-        false,
-        true,
-        false,
-        false
-    );
-    expect(ext.status == |logical_providers|::SEL_OK_EXTERNAL && ext.chosen_callable == 900u32);
+    let external_outcome: |logical_providers|::MethodSelectionResult = select_external_realization(@rows[..], empty, 900u32, 7u32, true, 7u32);
+    expect(external_outcome.status == |logical_providers|::SEL_OK_EXTERNAL && external_outcome.chosen_callable == 900u32);
 
     // Unreached generic template skipped; reached template without row refused.
-    let skip: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        empty,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        |logical_providers|::NO_PACKAGE,
-        true,
-        false,
-        false,
-        false
-    );
-    expect(skip.status == |logical_providers|::SEL_OK_SKIPPED_TEMPLATE);
-
-    let miss: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
-        @rows[..],
-        empty,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
-        false,
-        |logical_providers|::NO_PACKAGE,
-        true,
-        true,
-        false,
-        false
-    );
-    expect(miss.status == |logical_providers|::SEL_ERR_MISSING_ROW);
+    expect(select_checked_realization(@rows[..], empty, false, no_package, true, false, false).status == |logical_providers|::SEL_OK_SKIPPED_TEMPLATE);
+    expect(select_checked_realization(@rows[..], empty, false, no_package, true, true, false).status == |logical_providers|::SEL_ERR_MISSING_ROW);
 }
 
 public machine conservation_formal_places_and_guarantees_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    mutable b_params: [|cons|::ParamSlot; 2];
-    b_params[0u64] = |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32, owned: true };
-    b_params[1u64] = |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32, owned: true };
-
-    mutable a_params: [|cons|::ParamSlot; 2];
-    a_params[0u64] = |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32, owned: true };
-    a_params[1u64] = |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32, owned: true };
-
-    mutable refs: [|contracts|::ProviderParameterRefinement; 2];
-    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 };
-    refs[1u64] = |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 1u32 };
-
-    mutable mappings: [|cons|::FormalMapping; 4];
-    mappings[0u64] = |cons|::FormalMapping { formal_place: 0u32, actual_place: 0u32 };
-    mappings[1u64] = mappings[0u64];
-    mappings[2u64] = mappings[0u64];
-    mappings[3u64] = mappings[0u64];
+    let boundary_parameters: [|conservation|::ParamSlot; 2] = [
+        parameter_slot(20u32, 1u32, 0u32),
+        parameter_slot(10u32, 2u32, 1u32)
+    ];
+    let actual_parameters: [|conservation|::ParamSlot; 2] = [
+        parameter_slot(200u32, 1u32, 0u32),
+        parameter_slot(100u32, 2u32, 1u32)
+    ];
+    mutable refinements: [|providers|::ProviderParameterRefinement; 2] = [
+        parameter_refinement(0u32, 0u32),
+        parameter_refinement(1u32, 1u32)
+    ];
+    mutable mappings: [|conservation|::FormalMapping; 4] = zero_value::<[|conservation|::FormalMapping; 4]>();
 
     // Formal places sorted: 10 -> 100, 20 -> 200, 30 (result) -> 300.
-    let outcome: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
+    let outcome: |conservation|::FormalMapResult = build_formal_places_for_type(
+        @boundary_parameters[..],
+        @actual_parameters[..],
+        @refinements[..],
         2u64,
         30u32,
-        5u32,
         300u32,
         5u32,
         @mutable mappings[..]
     );
-    expect(outcome.status == |cons|::CONS_OK && outcome.count == 3u64);
+    expect(outcome.status == |conservation|::CONS_OK && outcome.count == 3u64);
     expect(mappings[0u64].formal_place == 10u32 && mappings[0u64].actual_place == 100u32);
     expect(mappings[2u64].formal_place == 30u32 && mappings[2u64].actual_place == 300u32);
 
-    mutable guarantees: [|forwarding|::ContentLaw; 1];
-    guarantees[0u64] = law(20, 30);
-
-    mutable ensures: [|forwarding|::ContentLaw; 1];
-    ensures [0u64] = law(200, 300);
+    let guarantees: [|content_forwarding|::ContentLaw; 1] = [content_law(20, 30)];
+    mutable ensures_laws: [|content_forwarding|::ContentLaw; 1] = [content_law(200, 300)];
 
     // Substituted guarantee (20, 30) -> (200, 300) matches ensure clause.
-    expect(|cons|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures [..]) == |cons|::CONS_OK);
+    expect(|conservation|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_OK);
 
     // Equal places do not establish a different algebra, projection or version.
-    ensures [0].algebra = 13;
-    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
-    ensures [0] = law(200, 300);
-    ensures [0].left.path_tag = 5;
-    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
-    ensures [0] = law(200, 300);
-    ensures [0].right.version = 0;
-    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
-    ensures [0] = law(200, 300);
+    ensures_laws[0].algebra = 13;
+    expect(|conservation|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_MISSING_ENSURE);
+    ensures_laws[0] = content_law(200, 300);
+    ensures_laws[0].left.path_tag = 5;
+    expect(|conservation|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_MISSING_ENSURE);
+    ensures_laws[0] = content_law(200, 300);
+    ensures_laws[0].right.version = 0;
+    expect(|conservation|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_MISSING_ENSURE);
+    ensures_laws[0] = content_law(200, 300);
     // Empty guarantees fast-path returns CONS_NO_GUARANTEES.
-    expect(|cons|::match_declared_guarantees(@guarantees[..0], @mappings[..3], @ensures [..]) == |cons|::CONS_NO_GUARANTEES);
+    expect(|conservation|::match_declared_guarantees(@guarantees[..0], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_NO_GUARANTEES);
 
     // Missing ensure clause rejected.
-    ensures [0u64] = law(100, 300);
-    expect(|cons|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
+    ensures_laws[0u64] = content_law(100, 300);
+    expect(|conservation|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures_laws[..]) == |conservation|::CONS_MISSING_ENSURE);
 
     // Permuted refinement rejected.
-    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 0u32 };
-    let perm: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
-        2u64,
-        30u32,
-        5u32,
-        300u32,
-        5u32,
-        @mutable mappings[..]
-    );
-    expect(perm.status == |cons|::CONS_PARAM_PERMUTED);
+    refinements[0u64] = parameter_refinement(1u32, 0u32);
+    expect(build_formal_places_for_type(@boundary_parameters[..], @actual_parameters[..], @refinements[..], 2u64, 30u32, 300u32, 5u32, @mutable mappings[..]).status == |conservation|::CONS_PARAM_PERMUTED);
 
-    // Duplicate formal place (result repeats param 10) rejected.
-    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 };
-    let formal_map_result: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
-        2u64,
-        10u32,
-        5u32,
-        300u32,
-        5u32,
-        @mutable mappings[..]
-    );
-    expect(formal_map_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE);
+    // Duplicate formal place (result repeats parameter 10) rejected.
+    refinements[0u64] = parameter_refinement(0u32, 0u32);
+    expect(build_formal_places_for_type(@boundary_parameters[..], @actual_parameters[..], @refinements[..], 2u64, 10u32, 300u32, 5u32, @mutable mappings[..]).status == |conservation|::CONS_DUPLICATE_FORMAL_PLACE);
 }
 
 public machine sealed_external_prefilter_and_competing_tail_scan_test()
@@ -389,46 +346,17 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
 
     // Leading non-schema row is ignored; single matching tail row succeeds without false competition.
     let rows: [|logical_providers|::CandidateRow; 3] = [
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 400u32,
-            source_package: 7u32,
-            boundary_id: 1u32,
-            belongs_to_schema: false
-        },
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 500u32,
-            source_package: 7u32,
-            boundary_id: 2u32,
-            belongs_to_schema: true
-        },
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 500u32,
-            source_package: 7u32,
-            boundary_id: 3u32,
-            belongs_to_schema: true
-        }
+        candidate_row(1u32, 10u32, 100u32, 400u32, 7u32, 1u32, false),
+        candidate_row(1u32, 10u32, 100u32, 500u32, 7u32, 2u32, true),
+        candidate_row(1u32, 10u32, 100u32, 500u32, 7u32, 3u32, true)
     ];
-    let all: |logical_providers|::SliceRange = |logical_providers|::SliceRange { begin: 0u64, end: 3u64 };
-    let outcome: |logical_providers|::MethodSelectionResult = |logical_providers|::select_method_realization(
+    let outcome: |logical_providers|::MethodSelectionResult = select_checked_realization(
         @rows[..],
-        all,
-        false,
-        0u32,
-        |logical_providers|::NO_PACKAGE,
+        slice_range(0u64, 3u64),
         false,
         |logical_providers|::NO_PACKAGE,
         false,
         true,
-        false,
         false
     );
     expect(outcome.status == |logical_providers|::SEL_OK_CHECKED && outcome.chosen_callable == 500u32);
@@ -439,165 +367,117 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
     crashes? Trap
 {
     // Unsorted candidate rows fail closed on chosen_candidates_range and requirement_candidates_range.
-    let unsorted_prov: [|logical_providers|::CandidateRow; 2] = [
-        |logical_providers|::CandidateRow {
-            provider: 2u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 500u32,
-            source_package: 7u32,
-            boundary_id: 1u32,
-            belongs_to_schema: true
-        },
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 501u32,
-            source_package: 7u32,
-            boundary_id: 2u32,
-            belongs_to_schema: true
-        }
+    let unsorted_providers: [|logical_providers|::CandidateRow; 2] = [
+        candidate_row(2u32, 10u32, 100u32, 500u32, 7u32, 1u32, true),
+        candidate_row(1u32, 10u32, 100u32, 501u32, 7u32, 2u32, true)
     ];
-    let bad_chosen: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@unsorted_prov[..], 2u32, 10u32);
-    expect(bad_chosen.begin == 0u64 && bad_chosen.end == 0u64);
+    let invalid_chosen: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@unsorted_providers[..], 2u32, 10u32);
+    expect(invalid_chosen.begin == 0u64 && invalid_chosen.end == 0u64);
 
     let unsorted_requirements: [|logical_providers|::CandidateRow; 2] = [
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 200u32,
-            source_callable: 500u32,
-            source_package: 7u32,
-            boundary_id: 1u32,
-            belongs_to_schema: true
-        },
-        |logical_providers|::CandidateRow {
-            provider: 1u32,
-            owner: 10u32,
-            requirement: 100u32,
-            source_callable: 501u32,
-            source_package: 7u32,
-            boundary_id: 2u32,
-            belongs_to_schema: true
-        }
+        candidate_row(1u32, 10u32, 200u32, 500u32, 7u32, 1u32, true),
+        candidate_row(1u32, 10u32, 100u32, 501u32, 7u32, 2u32, true)
     ];
     let invalid_requirement_range: |logical_providers|::SliceRange = |logical_providers|::requirement_candidates_range(
         @unsorted_requirements[..],
-        |logical_providers|::SliceRange { begin: 0u64, end: 2u64 },
+        slice_range(0u64, 2u64),
         200u32
     );
     expect(invalid_requirement_range.begin == 0u64 && invalid_requirement_range.end == 0u64);
 
-    // Atomic build_formal_places: duplicate formal place leaves caller's out slice untouched.
-    let b_params: [|cons|::ParamSlot; 2] = [
-        |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32, owned: true },
-        |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32, owned: true }
+    // Atomic build_formal_places: duplicate formal place leaves caller's output slice untouched.
+    let boundary_parameters: [|conservation|::ParamSlot; 2] = [
+        parameter_slot(20u32, 1u32, 0u32),
+        parameter_slot(10u32, 2u32, 1u32)
     ];
-    let a_params: [|cons|::ParamSlot; 2] = [
-        |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32, owned: true },
-        |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32, owned: true }
+    let actual_parameters: [|conservation|::ParamSlot; 2] = [
+        parameter_slot(200u32, 1u32, 0u32),
+        parameter_slot(100u32, 2u32, 1u32)
     ];
-    let refs: [|contracts|::ProviderParameterRefinement; 2] = [
-        |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 },
-        |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 1u32 }
+    let refinements: [|providers|::ProviderParameterRefinement; 2] = [
+        parameter_refinement(0u32, 0u32),
+        parameter_refinement(1u32, 1u32)
     ];
-    let sentinel: |cons|::FormalMapping = |cons|::FormalMapping { formal_place: 777u32, actual_place: 888u32 };
-    mutable output: [|cons|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
-    let duplicate_result: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
+    let sentinel: |conservation|::FormalMapping = formal_mapping(777u32, 888u32);
+    mutable output_mappings: [|conservation|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
+    let duplicate_result: |conservation|::FormalMapResult = build_formal_places_for_type(
+        @boundary_parameters[..],
+        @actual_parameters[..],
+        @refinements[..],
         2u64,
         10u32,
-        5u32,
         300u32,
         5u32,
-        @mutable output[..]
+        @mutable output_mappings[..]
     );
-    expect(duplicate_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
-    expect(output[0u64].formal_place == 777u32 && output[1u64].formal_place == 777u32 && output[2u64].formal_place == 777u32);
+    expect(duplicate_result.status == |conservation|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
+    expect(output_mappings[0u64].formal_place == 777u32 && output_mappings[1u64].formal_place == 777u32 && output_mappings[2u64].formal_place == 777u32);
 
     // Unsorted mappings fail closed in match_declared_guarantees.
-    let unsorted_maps: [|cons|::FormalMapping; 2] = [
-        |cons|::FormalMapping { formal_place: 30u32, actual_place: 300u32 },
-        |cons|::FormalMapping { formal_place: 20u32, actual_place: 200u32 }
-    ];
-    let group: [|forwarding|::ContentLaw; 1] = [law(20, 30)];
-    let entry: [|forwarding|::ContentLaw; 1] = [law(200, 300)];
-    expect(|cons|::match_declared_guarantees(@group[..1], @unsorted_maps[..2], @entry[..]) == |cons|::CONS_MISSING_ENSURE);
+    let unsorted_mappings: [|conservation|::FormalMapping; 2] = [formal_mapping(30u32, 300u32), formal_mapping(20u32, 200u32)];
+    let guarantees: [|content_forwarding|::ContentLaw; 1] = [content_law(20, 30)];
+    let ensures_laws: [|content_forwarding|::ContentLaw; 1] = [content_law(200, 300)];
+    expect(|conservation|::match_declared_guarantees(@guarantees[..1], @unsorted_mappings[..2], @ensures_laws[..]) == |conservation|::CONS_MISSING_ENSURE);
 }
 
 public machine test_empty_provider_catalogs()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    let empty_clauses: [|forwarding|::ContentLaw; 0] = [];
-    let empty_maps: [|cons|::FormalMapping; 0] = [];
-    expect(|cons|::match_declared_guarantees(@empty_clauses[..], @empty_maps[..], @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
+    let empty_clauses: [|content_forwarding|::ContentLaw; 0] = [];
+    let empty_mappings: [|conservation|::FormalMapping; 0] = [];
+    expect(|conservation|::match_declared_guarantees(@empty_clauses[..], @empty_mappings[..], @empty_clauses[..]) == |conservation|::CONS_NO_GUARANTEES);
 
     let empty_rows: [|logical_providers|::CandidateRow; 0] = [];
-    let rng: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
-    expect(rng.begin == 0u64 && rng.end == 0u64);
+    let empty_range: |logical_providers|::SliceRange = |logical_providers|::chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
+    expect(empty_range.begin == 0u64 && empty_range.end == 0u64);
 
     let empty_supplies: [|logical_providers|::ExternalSupplyEntry; 0] = [];
     expect(!|logical_providers|::has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
 }
 
-machine fill_conservation_params(
-    b_params: @mutable [|cons|::ParamSlot],
-    a_params: @mutable [|cons|::ParamSlot],
-    refs: @mutable [|contracts|::ProviderParameterRefinement],
+machine fill_conservation_parameters(
+    boundary_parameters: @mutable [|conservation|::ParamSlot],
+    actual_parameters: @mutable [|conservation|::ParamSlot],
+    refinements: @mutable [|providers|::ProviderParameterRefinement],
     index: u64,
     count: u64,
     reverse: bool8
 )
     requires count <= 128u64 && index <= count
-    requires count <= b_params.length && count <= a_params.length && count <= refs.length
+    requires count <= boundary_parameters.length && count <= actual_parameters.length && count <= refinements.length
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            let p_idx: u64 = match reverse {
+            let position_index: u64 = match reverse {
                 true -> count - 1u64 - index,
                 false -> index
             };
-            let place: u32 = (p_idx + 10u64) as u32;
-            let actual: u32 = (p_idx + 1000u64) as u32;
-            b_params[index] = |cons|::ParamSlot {
-                place_id: place,
-                type_id: 7u32,
-                position: index as u32,
-                owned: true
-            };
-            a_params[index] = |cons|::ParamSlot {
-                place_id: actual,
-                type_id: 7u32,
-                position: index as u32,
-                owned: true
-            };
-            refs[index] = |contracts|::ProviderParameterRefinement { boundary_index: index as u32, candidate_index: index as u32 };
-            fill_conservation_params(b_params, a_params, refs, index + 1u64, count, reverse)
+            boundary_parameters[index] = parameter_slot((position_index + 10u64) as u32, 7u32, index as u32);
+            actual_parameters[index] = parameter_slot((position_index + 1000u64) as u32, 7u32, index as u32);
+            refinements[index] = parameter_refinement(index as u32, index as u32);
+            fill_conservation_parameters(boundary_parameters, actual_parameters, refinements, index + 1u64, count, reverse)
         }
     };
 }
 
 machine verify_sorted_formal_mappings(
-    maps: @[|cons|::FormalMapping],
+    mappings: @[|conservation|::FormalMapping],
     index: u64,
     count: u64
 )
-    requires count <= 128u64 && index <= count && count <= maps.length
+    requires count <= 128u64 && index <= count && count <= mappings.length
     crashes? Trap
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            expect(maps[index].formal_place == ((index + 10u64) as u32));
-            expect(maps[index].actual_place == ((index + 1000u64) as u32));
-            verify_sorted_formal_mappings(maps, index + 1u64, count)
+            expect(mappings[index].formal_place == ((index + 10u64) as u32));
+            expect(mappings[index].actual_place == ((index + 1000u64) as u32));
+            verify_sorted_formal_mappings(mappings, index + 1u64, count)
         }
     };
 }
@@ -606,105 +486,112 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    mutable b_params: [|cons|::ParamSlot; 64];
-    mutable a_params: [|cons|::ParamSlot; 64];
-    mutable refs: [|contracts|::ProviderParameterRefinement; 64];
-    mutable out: [|cons|::FormalMapping; 65];
+    mutable boundary_parameters: [|conservation|::ParamSlot; 64];
+    mutable actual_parameters: [|conservation|::ParamSlot; 64];
+    mutable refinements: [|providers|::ProviderParameterRefinement; 64];
+    mutable output_mappings: [|conservation|::FormalMapping; 65];
 
-    // 1. Reverse-ordered 64 params + result place 74u32 -> 65 sorted mappings via O(N log N) heapsort.
-    fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, true);
-    let reversed_parameters_result: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
+    // 1. Reverse-ordered 64 parameters + result place 74u32 -> 65 sorted mappings via O(N log N) heapsort.
+    fill_conservation_parameters(@mutable boundary_parameters[..], @mutable actual_parameters[..], @mutable refinements[..], 0u64, 64u64, true);
+    let reversed_result: |conservation|::FormalMapResult = build_formal_places_for_type(
+        @boundary_parameters[..],
+        @actual_parameters[..],
+        @refinements[..],
         64u64,
         74u32,
-        9u32,
         1064u32,
         9u32,
-        @mutable out[..]
+        @mutable output_mappings[..]
     );
-    expect(reversed_parameters_result.status == |cons|::CONS_OK && reversed_parameters_result.count == 65u64);
-    verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
+    expect(reversed_result.status == |conservation|::CONS_OK && reversed_result.count == 65u64);
+    verify_sorted_formal_mappings(@output_mappings[..], 0u64, 65u64);
 
-    // 2. Strictly-ascending 64 params + result place 74u32 -> O(N) dup fast path + O(N) sorted fast path.
-    fill_conservation_params(@mutable b_params[..], @mutable a_params[..], @mutable refs[..], 0u64, 64u64, false);
-    let asc_result: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
+    // 2. Strictly-ascending 64 parameters + result place 74u32 -> O(N) duplicate fast path + O(N) sorted fast path.
+    fill_conservation_parameters(@mutable boundary_parameters[..], @mutable actual_parameters[..], @mutable refinements[..], 0u64, 64u64, false);
+    let ascending_result: |conservation|::FormalMapResult = build_formal_places_for_type(
+        @boundary_parameters[..],
+        @actual_parameters[..],
+        @refinements[..],
         64u64,
         74u32,
-        9u32,
         1064u32,
         9u32,
-        @mutable out[..]
+        @mutable output_mappings[..]
     );
-    expect(asc_result.status == |cons|::CONS_OK && asc_result.count == 65u64);
-    verify_sorted_formal_mappings(@out[..], 0u64, 65u64);
+    expect(ascending_result.status == |conservation|::CONS_OK && ascending_result.count == 65u64);
+    verify_sorted_formal_mappings(@output_mappings[..], 0u64, 65u64);
 
-    // 3. Strictly-ascending params with result colliding at place 42u32 -> rejected via O(log N) binary search, atomic.
-    let duplicate_result: |cons|::FormalMapResult = |cons|::build_formal_places(
-        @b_params[..],
-        @a_params[..],
-        @refs[..],
+    // 3. Strictly-ascending parameters with result colliding at place 42u32 -> rejected via O(log N) binary search, atomic.
+    let duplicate_result: |conservation|::FormalMapResult = build_formal_places_for_type(
+        @boundary_parameters[..],
+        @actual_parameters[..],
+        @refinements[..],
         64u64,
         42u32,
-        9u32,
         9999u32,
         9u32,
-        @mutable out[..]
+        @mutable output_mappings[..]
     );
-    expect(duplicate_result.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
+    expect(duplicate_result.status == |conservation|::CONS_DUPLICATE_FORMAL_PLACE && duplicate_result.count == 0u64);
+}
+
+machine verify_promise(
+    required: |conservation|::ContentContract,
+    body: |conservation|::ContentBody,
+    refinement: |providers|::ProviderRefinement,
+    parameters: @[|conservation|::ParamSlot],
+    positions: @[|providers|::ProviderParameterRefinement],
+    laws: @[|content_forwarding|::ContentLaw],
+    claims: @[|content_forwarding|::EntryClaimRow],
+    operations: @[|content_forwarding|::ForwardingOp],
+    returns: @[|content_forwarding|::ForwardingBlockTerm],
+    mappings: @mutable [|conservation|::FormalMapping]
+) -> u8 {
+    |conservation|::verify(required, body, refinement, parameters, positions, laws, claims, operations, returns, mappings)
 }
 
 public machine test_provider_promises_and_actual_returns()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
 {
-    let required: |cons|::ContentContract = |cons|::ContentContract {
-        parameters: |cons|::Range { start: 0, end: 1 },
-        laws: |cons|::Range { start: 0, end: 1 },
+    let required: |conservation|::ContentContract = |conservation|::ContentContract {
+        parameters: |conservation|::Range { start: 0, end: 1 },
+        laws: |conservation|::Range { start: 0, end: 1 },
         has_structural_result: true,
         result_place: 30u32,
         result_type: 16u32
     };
-    mutable body: |cons|::ContentBody = |cons|::ContentBody {
-        contract: |cons|::ContentContract {
-            parameters: |cons|::Range { start: 1, end: 2 },
-            laws: |cons|::Range { start: 1, end: 2 },
+    mutable body: |conservation|::ContentBody = |conservation|::ContentBody {
+        contract: |conservation|::ContentContract {
+            parameters: |conservation|::Range { start: 1, end: 2 },
+            laws: |conservation|::Range { start: 1, end: 2 },
             has_structural_result: true,
             result_place: 300u32,
             result_type: 16u32
         },
-        claims: |cons|::Range { start: 0, end: 1 },
-        operations: |cons|::Range { start: 0, end: 1 },
-        returns: |cons|::Range { start: 0, end: 2 }
+        claims: |conservation|::Range { start: 0, end: 1 },
+        operations: |conservation|::Range { start: 0, end: 1 },
+        returns: |conservation|::Range { start: 0, end: 2 }
     };
-    let refinement: |contracts|::ProviderRefinement = |contracts|::ProviderRefinement { positional_params_len: 1, .. };
-    mutable parameters: [|cons|::ParamSlot; 2] = [
-        |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true },
-        |cons|::ParamSlot {
-            place_id: 200u32,
-            type_id: 15u32,
-            position: 0u32,
-            owned: true
-        }
+    let refinement: |providers|::ProviderRefinement = |providers|::ProviderRefinement { positional_params_len: 1, .. };
+    mutable parameters: [|conservation|::ParamSlot; 2] = [
+        parameter_slot(20u32, 15u32, 0u32),
+        parameter_slot(200u32, 15u32, 0u32)
     ];
-    mutable positions: [|contracts|::ProviderParameterRefinement; 1];
-    mutable laws: [|forwarding|::ContentLaw; 2] = [law(20, 30), law(200, 300)];
-    let claims: [|forwarding|::EntryClaimRow; 1] = [|forwarding|::EntryClaimRow { claim: 9, input_place: 200, path_tag: 3, projection: 2, algebra: 12, owned_entry_matches: true }];
-    mutable operations: [|forwarding|::ForwardingOp; 1];
-    mutable returns: [|forwarding|::ForwardingBlockTerm; 2];
-    returns[0] = |forwarding|::ForwardingBlockTerm {
+    mutable positions: [|providers|::ProviderParameterRefinement; 1];
+    mutable laws: [|content_forwarding|::ContentLaw; 2] = [content_law(20, 30), content_law(200, 300)];
+    let claims: [|content_forwarding|::EntryClaimRow; 1] = [|content_forwarding|::EntryClaimRow { claim: 9, input_place: 200, path_tag: 3, projection: 2, algebra: 12, owned_entry_matches: true }];
+    mutable operations: [|content_forwarding|::ForwardingOp; 1];
+    let ok_return: |content_forwarding|::ForwardingBlockTerm = |content_forwarding|::ForwardingBlockTerm {
         kind: 1,
         has_unique_returned_claim_at_path: true,
         returned_single_root_claim: 9,
         ..
     };
-    returns[1] = returns[0];
-    mutable mappings: [|cons|::FormalMapping; 2];
-    expect(|cons|::verify(
+    mutable returns: [|content_forwarding|::ForwardingBlockTerm; 2] = [ok_return, ok_return];
+    mutable mappings: [|conservation|::FormalMapping; 2];
+
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -715,9 +602,10 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_OK);
+    ) == |conservation|::CONS_OK);
+
     returns[1].returned_single_root_claim = 10;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -728,10 +616,11 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_UNPROVED_RETURN);
-    returns[1] = returns[0];
+    ) == |conservation|::CONS_UNPROVED_RETURN);
+    returns[1] = ok_return;
+
     parameters[1].owned = false;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -742,10 +631,11 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_UNPROVED_RETURN);
+    ) == |conservation|::CONS_UNPROVED_RETURN);
     parameters[1].owned = true;
+
     operations[0].kind = 7;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -756,10 +646,11 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_UNPROVED_RETURN);
+    ) == |conservation|::CONS_UNPROVED_RETURN);
     operations[0].kind = 0;
+
     laws[1].right.path_tag = 4;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -770,10 +661,11 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_MISSING_ENSURE);
+    ) == |conservation|::CONS_MISSING_ENSURE);
     laws[1].right.path_tag = 5;
+
     positions[0].candidate_index = 1u32;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -784,10 +676,11 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_PARAM_PERMUTED);
+    ) == |conservation|::CONS_PARAM_PERMUTED);
     positions[0].candidate_index = 0u32;
+
     body.returns.end = 3;
-    expect(|cons|::verify(
+    expect(verify_promise(
         required,
         body,
         refinement,
@@ -798,5 +691,5 @@ public machine test_provider_promises_and_actual_returns()
         @operations[..],
         @returns[..],
         @mutable mappings[..]
-    ) == |cons|::CONS_INVALID_RANGE);
+    ) == |conservation|::CONS_INVALID_RANGE);
 }

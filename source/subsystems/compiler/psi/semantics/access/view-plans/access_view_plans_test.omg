@@ -6,42 +6,53 @@ public trait AccessViewPlansTests {
 }
 
 machine scalar_leaf(
-    result: |access_view_plans|::FieldLeafResult,
-    expected: u32,
+    leaf_result: |access_view_plans|::FieldLeafResult,
+    expected_tag: u32,
     expected_accessor: u64
 ) -> bool8 {
-    let outcome: bool8 = match result {
+    let outcome: bool8 = match leaf_result {
         |access_view_plans|::FieldLeafResult::Leaf { value, accessor } ->
             match value {
-                |access_view_plans|::FieldType::Scalar { tag } -> tag == expected && accessor == expected_accessor,
-                _ -> false
+                |access_view_plans|::FieldType::Scalar { tag } -> tag == expected_tag && accessor == expected_accessor,
+                |access_view_plans|::FieldType::Structural -> false
             },
-        _ -> false
+        |access_view_plans|::FieldLeafResult::AccessorMissing -> false,
+        |access_view_plans|::FieldLeafResult::SchemaMismatch -> false
+    };
+    outcome
+}
+
+machine structural_leaf(
+    leaf_result: |access_view_plans|::FieldLeafResult,
+    expected_id: u64,
+    expected_accessor: u64
+) -> bool8 {
+    let outcome: bool8 = match leaf_result {
+        |access_view_plans|::FieldLeafResult::Leaf { value, accessor } ->
+            match value {
+                |access_view_plans|::FieldType::Structural { id } -> id == expected_id && accessor == expected_accessor,
+                |access_view_plans|::FieldType::Scalar -> false
+            },
+        |access_view_plans|::FieldLeafResult::AccessorMissing -> false,
+        |access_view_plans|::FieldLeafResult::SchemaMismatch -> false
     };
     outcome
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
-machine plain_decl(
+machine plain_declaration(
     shape: u32
 ) -> |access_view_plans|::TypeDecl {
     |access_view_plans|::TypeDecl {
@@ -59,161 +70,217 @@ machine plain_decl(
     }
 }
 
+machine scalar_declaration(
+    scalar_tag: u32,
+    multiplicity: u32
+) -> |access_view_plans|::TypeDecl {
+    |access_view_plans|::TypeDecl {
+        shape: |access_view_plans|::SHAPE_PRIMITIVE_SCALAR,
+        storage: |access_view_plans|::STORAGE_PLAIN,
+        is_copyable: true,
+        multiplicity: multiplicity,
+        scalar_tag: scalar_tag,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+machine fixed_array_declaration(
+    array_element: u64,
+    array_length: u64,
+    is_copyable: bool8
+) -> |access_view_plans|::TypeDecl {
+    |access_view_plans|::TypeDecl {
+        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
+        storage: |access_view_plans|::STORAGE_PLAIN,
+        is_copyable: is_copyable,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: true,
+        array_len: array_length,
+        array_element: array_element,
+        fields_empty: true,
+        child_start: 0u64,
+        child_len: 0u64
+    }
+}
+
+machine record_declaration(
+    storage: u32,
+    is_copyable: bool8,
+    multiplicity: u32,
+    child_start: u64,
+    child_length: u64
+) -> |access_view_plans|::TypeDecl {
+    |access_view_plans|::TypeDecl {
+        shape: |access_view_plans|::SHAPE_RECORD,
+        storage: storage,
+        is_copyable: is_copyable,
+        multiplicity: multiplicity,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: child_length == 0u64,
+        child_start: child_start,
+        child_len: child_length
+    }
+}
+
+machine target_sum_declaration(
+    is_copyable: bool8,
+    child_start: u64,
+    child_length: u64
+) -> |access_view_plans|::TypeDecl {
+    |access_view_plans|::TypeDecl {
+        shape: |access_view_plans|::SHAPE_TARGET_SUM,
+        storage: |access_view_plans|::STORAGE_PLAIN,
+        is_copyable: is_copyable,
+        multiplicity: 0u32,
+        scalar_tag: 0u32,
+        has_literal_len: false,
+        array_len: 0u64,
+        array_element: 0u64,
+        fields_empty: false,
+        child_start: child_start,
+        child_len: child_length
+    }
+}
+
+machine scalar_boundary_signature(
+    is_write: bool8,
+    scalar_tag: u32
+) -> |access_view_plans|::BoundarySigDesc {
+    |access_view_plans|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: match is_write {
+            true -> 2u32,
+            false -> 1u32
+        },
+        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
+        param1_kind: match is_write {
+            true -> |access_view_plans|::BPARAM_SCALAR,
+            false -> 0u32
+        },
+        scalar_param_count: match is_write {
+            true -> 1u32,
+            false -> 0u32
+        },
+        scalar_param0_tag: match is_write {
+            true -> scalar_tag,
+            false -> 0u32
+        },
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: match is_write {
+            true -> |access_view_plans|::BRES_UNIT,
+            false -> |access_view_plans|::BRES_SCALAR
+        },
+        result_scalar_tag: match is_write {
+            true -> 0u32,
+            false -> scalar_tag
+        },
+        result_struct_type: 0u64,
+        result_struct_mult: 0u32,
+        result_quals_empty: true
+    }
+}
+
+machine structural_result_signature(
+    result_type: u64,
+    result_multiplicity: u32
+) -> |access_view_plans|::BoundarySigDesc {
+    |access_view_plans|::BoundarySigDesc {
+        is_callable_role: true,
+        is_normal_return: true,
+        param_count: 1u32,
+        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
+        param1_kind: 0u32,
+        scalar_param_count: 0u32,
+        scalar_param0_tag: 0u32,
+        structural_param_count: 1u32,
+        struct_param1_type: 0u64,
+        struct_param1_access: 0u32,
+        struct_param1_mult: 0u32,
+        result_kind: |access_view_plans|::BRES_STRUCTURAL,
+        result_scalar_tag: 0u32,
+        result_struct_type: result_type,
+        result_struct_mult: result_multiplicity,
+        result_quals_empty: true
+    }
+}
+
 public machine test_lifecycle_and_field_leaf()
     satisfies AccessViewPlansTests::run
     crashes? Trap
 {
-    let lifecycle_plan_key: |access_view_plans|::LifecyclePlanKey = |access_view_plans|::LifecyclePlanKey {
+    let baseline_lifecycle: |access_view_plans|::LifecyclePlanKey = |access_view_plans|::LifecyclePlanKey {
         schema: 1u64,
         schema_identity: 10u64,
         policy_identity: 20u64,
         policy_plan_machine_identity: 30u64,
         placement_fingerprint: 40u64
     };
-    let lifecycle_plan_key_2: |access_view_plans|::LifecyclePlanKey = |access_view_plans|::LifecyclePlanKey {
-        schema: 1u64,
-        schema_identity: 10u64,
-        policy_identity: 20u64,
-        policy_plan_machine_identity: 30u64,
-        placement_fingerprint: 41u64
-    };
-    require_true(|access_view_plans|::access_view_matches_lifecycle(lifecycle_plan_key, lifecycle_plan_key));
-    require_true(!|access_view_plans|::access_view_matches_lifecycle(lifecycle_plan_key, lifecycle_plan_key_2));
+    mutable modified_lifecycle: |access_view_plans|::LifecyclePlanKey = baseline_lifecycle;
+    modified_lifecycle.placement_fingerprint = 41u64;
+    require_true(|access_view_plans|::access_view_matches_lifecycle(baseline_lifecycle, baseline_lifecycle));
+    require_true(!|access_view_plans|::access_view_matches_lifecycle(baseline_lifecycle, modified_lifecycle));
 
     // Catalog (1-based):
     // 1: PrimitiveScalar(tag=7)
-    // 2: FixedArray { elem: 1, len: 4 } (source)
+    // 2: FixedArray { element: 1, length: 4 } (source)
     // 3: Record(Accessor, fields_empty=true) (accessor leaf)
-    // 4: FixedArray { elem: 3, len: 4 } (accessor wrapper)
-    // 5: FixedArray { elem: 3, len: 8 } (mismatched length)
-    // 6: FixedArray { elem: 6, len: 4 } (self-cycle)
-    let mut_t1: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_PRIMITIVE_SCALAR,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 7u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 4u64,
-        array_element: 1u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_2: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_ACCESSOR,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_3: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 4u64,
-        array_element: 3u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_4: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 8u64,
-        array_element: 3u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_5: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 4u64,
-        array_element: 6u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
+    // 4: FixedArray { element: 3, length: 4 } (accessor wrapper)
+    // 5: FixedArray { element: 3, length: 8 } (mismatched length)
+    // 6: FixedArray { element: 6, length: 4 } (self-cycle)
     let types: [|access_view_plans|::TypeDecl; 6] = [
-        mut_t1,
-        type_declaration,
-        type_declaration_2,
-        type_declaration_3,
-        type_declaration_4,
-        type_declaration_5
+        scalar_declaration(7u32, 0u32),
+        fixed_array_declaration(1u64, 4u64, true),
+        record_declaration(|access_view_plans|::STORAGE_ACCESSOR, false, 0u32, 0u64, 0u64),
+        fixed_array_declaration(3u64, 4u64, false),
+        fixed_array_declaration(3u64, 8u64, false),
+        fixed_array_declaration(6u64, 4u64, false)
     ];
 
     mutable visited: [bool8; 6];
-    let r_ok: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
+    let resolved_leaf: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
         @types[..],
         |access_view_plans|::FieldType::Structural { id: 2u64 },
         4u64,
         @mutable visited[..]
     );
-    require_true(scalar_leaf(r_ok, 7, 3));
+    require_true(scalar_leaf(resolved_leaf, 7u32, 3u64));
 
-    let record: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
+    let record_leaf: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
         @types[..],
-        |access_view_plans|::FieldType::Structural { id: 3 },
-        3,
+        |access_view_plans|::FieldType::Structural { id: 3u64 },
+        3u64,
         @mutable visited[..]
     );
-    require_true(
-        match record {
-            |access_view_plans|::FieldLeafResult::Leaf { value, accessor } ->
-                match value {
-                    |access_view_plans|::FieldType::Structural { id } -> id == 3 && accessor == 3,
-                    _ -> false
-                },
-            _ -> false
-        }
-    );
-    let r_mismatch: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
+    require_true(structural_leaf(record_leaf, 3u64, 3u64));
+
+    let mismatch_leaf: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
         @types[..],
         |access_view_plans|::FieldType::Structural { id: 2u64 },
         5u64,
         @mutable visited[..]
     );
-    require_true(r_mismatch in |access_view_plans|::FieldLeafResult::SchemaMismatch);
+    require_true(mismatch_leaf in |access_view_plans|::FieldLeafResult::SchemaMismatch);
 
-    let r_cycle: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
+    let cyclic_leaf: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
         @types[..],
         |access_view_plans|::FieldType::Structural { id: 6u64 },
         6u64,
         @mutable visited[..]
     );
-    require_true(r_cycle in |access_view_plans|::FieldLeafResult::AccessorMissing);
+    require_true(cyclic_leaf in |access_view_plans|::FieldLeafResult::AccessorMissing);
 
     require_true(|access_view_plans|::check_accessor_chain(@types[..], 4u64, |access_view_plans|::AccessorQuery::Projection));
     require_true(|access_view_plans|::check_accessor_chain(@types[..], 3u64, |access_view_plans|::AccessorQuery::Projection));
@@ -229,125 +296,27 @@ public machine test_signatures_order_and_carrier_reach()
     crashes? Trap
 {
     // Types:
-    // 1: copyable plain record (mult=0)
-    // 2: non-copyable affine record (mult=1)
+    // 1: copyable plain record (multiplicity=0)
+    // 2: non-copyable affine record (multiplicity=1)
     // 3: AccessView record
     // 4: plain record wrapping [3] (child 0)
     // 5: zero-length array of 3 -> does NOT contain carrier
     // 6: non-zero array of 3 -> DOES contain carrier
-    let type_declaration: |access_view_plans|::TypeDecl = plain_decl(|access_view_plans|::SHAPE_RECORD);
-    let type_declaration_2: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 1u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_3: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_ACCESS_VIEW,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_4: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 0u64,
-        child_len: 1u64
-    };
-    let type_declaration_5: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 0u64,
-        array_element: 3u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let type_declaration_6: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_FIXED_ARRAY,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: true,
-        array_len: 2u64,
-        array_element: 3u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
+    let plain_record: |access_view_plans|::TypeDecl = plain_declaration(|access_view_plans|::SHAPE_RECORD);
+    let wrapper_record: |access_view_plans|::TypeDecl = record_declaration(|access_view_plans|::STORAGE_PLAIN, false, 0u32, 0u64, 1u64);
     let types: [|access_view_plans|::TypeDecl; 6] = [
-        type_declaration,
-        type_declaration_2,
-        type_declaration_3,
-        type_declaration_4,
-        type_declaration_5,
-        type_declaration_6
+        plain_record,
+        record_declaration(|access_view_plans|::STORAGE_PLAIN, false, 1u32, 0u64, 0u64),
+        record_declaration(|access_view_plans|::STORAGE_ACCESS_VIEW, false, 0u32, 0u64, 0u64),
+        wrapper_record,
+        fixed_array_declaration(3u64, 0u64, true),
+        fixed_array_declaration(3u64, 2u64, false)
     ];
     let children: [u64; 1] = [3u64];
 
     // Scalar Read vs Write signatures.
-    let scalar_read: |access_view_plans|::BoundarySigDesc = |access_view_plans|::BoundarySigDesc {
-        is_callable_role: true,
-        is_normal_return: true,
-        param_count: 1u32,
-        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
-        param1_kind: 0u32,
-        scalar_param_count: 0u32,
-        scalar_param0_tag: 0u32,
-        structural_param_count: 1u32,
-        struct_param1_type: 0u64,
-        struct_param1_access: 0u32,
-        struct_param1_mult: 0u32,
-        result_kind: |access_view_plans|::BRES_SCALAR,
-        result_scalar_tag: 5u32,
-        result_struct_type: 0u64,
-        result_struct_mult: 0u32,
-        result_quals_empty: true
-    };
-    let scalar_write: |access_view_plans|::BoundarySigDesc = |access_view_plans|::BoundarySigDesc {
-        is_callable_role: true,
-        is_normal_return: true,
-        param_count: 2u32,
-        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
-        param1_kind: |access_view_plans|::BPARAM_SCALAR,
-        scalar_param_count: 1u32,
-        scalar_param0_tag: 5u32,
-        structural_param_count: 1u32,
-        struct_param1_type: 0u64,
-        struct_param1_access: 0u32,
-        struct_param1_mult: 0u32,
-        result_kind: |access_view_plans|::BRES_UNIT,
-        result_scalar_tag: 0u32,
-        result_struct_type: 0u64,
-        result_struct_mult: 0u32,
-        result_quals_empty: true
-    };
+    let scalar_read: |access_view_plans|::BoundarySigDesc = scalar_boundary_signature(false, 5u32);
+    let scalar_write: |access_view_plans|::BoundarySigDesc = scalar_boundary_signature(true, 5u32);
     require_true(|access_view_plans|::accessor_signature_matches(
         @types[..],
         scalar_read,
@@ -368,57 +337,23 @@ public machine test_signatures_order_and_carrier_reach()
     ));
 
     // Structural Read requires copyable; Take allows non-copyable.
-    let struct_read1: |access_view_plans|::BoundarySigDesc = |access_view_plans|::BoundarySigDesc {
-        is_callable_role: true,
-        is_normal_return: true,
-        param_count: 1u32,
-        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
-        param1_kind: 0u32,
-        scalar_param_count: 0u32,
-        scalar_param0_tag: 0u32,
-        structural_param_count: 1u32,
-        struct_param1_type: 0u64,
-        struct_param1_access: 0u32,
-        struct_param1_mult: 0u32,
-        result_kind: |access_view_plans|::BRES_STRUCTURAL,
-        result_scalar_tag: 0u32,
-        result_struct_type: 1u64,
-        result_struct_mult: 0u32,
-        result_quals_empty: true
-    };
-    let struct_take2: |access_view_plans|::BoundarySigDesc = |access_view_plans|::BoundarySigDesc {
-        is_callable_role: true,
-        is_normal_return: true,
-        param_count: 1u32,
-        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
-        param1_kind: 0u32,
-        scalar_param_count: 0u32,
-        scalar_param0_tag: 0u32,
-        structural_param_count: 1u32,
-        struct_param1_type: 0u64,
-        struct_param1_access: 0u32,
-        struct_param1_mult: 0u32,
-        result_kind: |access_view_plans|::BRES_STRUCTURAL,
-        result_scalar_tag: 0u32,
-        result_struct_type: 2u64,
-        result_struct_mult: 1u32,
-        result_quals_empty: true
-    };
+    let structural_read: |access_view_plans|::BoundarySigDesc = structural_result_signature(1u64, 0u32);
+    let structural_take: |access_view_plans|::BoundarySigDesc = structural_result_signature(2u64, 1u32);
     require_true(|access_view_plans|::accessor_signature_matches(
         @types[..],
-        struct_read1,
+        structural_read,
         |access_view_plans|::ACCESSOR_READ,
         |access_view_plans|::FieldType::Structural { id: 1u64 }
     ));
     require_true(!|access_view_plans|::accessor_signature_matches(
         @types[..],
-        struct_take2,
+        structural_take,
         |access_view_plans|::ACCESSOR_READ,
         |access_view_plans|::FieldType::Structural { id: 2u64 }
     ));
     require_true(|access_view_plans|::accessor_signature_matches(
         @types[..],
-        struct_take2,
+        structural_take,
         |access_view_plans|::ACCESSOR_TAKE,
         |access_view_plans|::FieldType::Structural { id: 2u64 }
     ));
@@ -429,10 +364,7 @@ public machine test_signatures_order_and_carrier_reach()
         |access_view_plans|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 },
         |access_view_plans|::AccessViewInputKey { machine: 2u64, runtime_position: 0u32 }
     ];
-    let duplicate: [|access_view_plans|::AccessViewInputKey; 2] = [
-        |access_view_plans|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 },
-        |access_view_plans|::AccessViewInputKey { machine: 1u64, runtime_position: 2u32 }
-    ];
+    let duplicate: [|access_view_plans|::AccessViewInputKey; 2] = [ordered[1u64], ordered[1u64]];
     require_true(|access_view_plans|::validate_input_order(@ordered[..]));
     require_true(!|access_view_plans|::validate_input_order(@duplicate[..]));
 
@@ -448,56 +380,40 @@ public machine test_signatures_order_and_carrier_reach()
     // Missing ID conservatively returns true.
     require_true(|access_view_plans|::contains_access_carrier(@types[..], @children[..], @carriers[..], 9u64, @mutable stack[..], @mutable visited[..]));
 
-    // Invalid type IDs in accessor chains must return false even when cur == leaf.
+    // Invalid type IDs in accessor chains must return false even when current == leaf.
     require_true(!|access_view_plans|::check_accessor_chain(@types[..], 0u64, |access_view_plans|::AccessorQuery::Contains { leaf: 0u64 }));
     require_true(!|access_view_plans|::check_accessor_chain(@types[..], 9u64, |access_view_plans|::AccessorQuery::Contains { leaf: 9u64 }));
 
     // Unknown accessor kind must be rejected by accessor_signature_matches.
     require_true(!|access_view_plans|::accessor_signature_matches(@types[..], scalar_read, 99u32, |access_view_plans|::FieldType::Scalar { tag: 5u32 }));
-    require_true(!|access_view_plans|::accessor_signature_matches(@types[..], struct_take2, 99u32, |access_view_plans|::FieldType::Structural { id: 2u64 }));
+    require_true(!|access_view_plans|::accessor_signature_matches(@types[..], structural_take, 99u32, |access_view_plans|::FieldType::Structural { id: 2u64 }));
 
-    // OOB child span in contains_access_carrier must fail closed (return true).
-    let oob_rec: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 0u64,
-        child_len: 5u64
-    };
-    let oob_types: [|access_view_plans|::TypeDecl; 1] = [oob_rec];
-    require_true(|access_view_plans|::contains_access_carrier(@oob_types[..], @children[..], @carriers[..], 1u64, @mutable stack[..], @mutable visited[..]));
+    // Out-of-bounds child span in contains_access_carrier must fail closed (return true).
+    let out_of_bounds_types: [|access_view_plans|::TypeDecl; 1] = [record_declaration(|access_view_plans|::STORAGE_PLAIN, true, 0u32, 0u64, 5u64)];
+    require_true(|access_view_plans|::contains_access_carrier(
+        @out_of_bounds_types[..],
+        @children[..],
+        @carriers[..],
+        1u64,
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
 
     // A self edge must leave room for the following child. Treat IDs outside
     // the supplied declaration slice as missing even with larger scratch.
-    let cycle: [u64; 2] = [1, 2];
-    mutable graph: [|access_view_plans|::TypeDecl; 2] = [type_declaration_4, type_declaration];
-    graph[0].child_len = 2;
-    require_true(!|access_view_plans|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
-    require_true(|access_view_plans|::contains_access_carrier(@graph[..1], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
-    graph[1].storage = |access_view_plans|::STORAGE_ACCESSOR;
-    require_true(|access_view_plans|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1, @mutable stack[..1], @mutable visited[..]));
+    let cycle: [u64; 2] = [1u64, 2u64];
+    mutable graph: [|access_view_plans|::TypeDecl; 2] = [wrapper_record, plain_record];
+    graph[0u64].child_len = 2u64;
+    require_true(!|access_view_plans|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1u64, @mutable stack[..1u64], @mutable visited[..]));
+    require_true(|access_view_plans|::contains_access_carrier(@graph[..1u64], @cycle[..], @carriers[..], 1u64, @mutable stack[..1u64], @mutable visited[..]));
+    graph[1u64].storage = |access_view_plans|::STORAGE_ACCESSOR;
+    require_true(|access_view_plans|::contains_access_carrier(@graph[..], @cycle[..], @carriers[..], 1u64, @mutable stack[..1u64], @mutable visited[..]));
 
     // Repeated edges to one plain child consume one pending slot.
-    let wide_rec: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 0u64,
-        child_len: 65u64
-    };
-    let wide_types: [|access_view_plans|::TypeDecl; 2] = [type_declaration, wide_rec];
+    let wide_types: [|access_view_plans|::TypeDecl; 2] = [
+        plain_record,
+        record_declaration(|access_view_plans|::STORAGE_PLAIN, true, 0u32, 0u64, 65u64)
+    ];
     mutable wide_children: [u64; 65];
     fill_wide_children(@mutable wide_children[..], 0u64);
     require_true(!|access_view_plans|::contains_access_carrier(
@@ -505,16 +421,16 @@ public machine test_signatures_order_and_carrier_reach()
         @wide_children[..],
         @carriers[..],
         2u64,
-        @mutable stack[..1],
+        @mutable stack[..1u64],
         @mutable visited[..]
     ));
-    carriers[0] = true;
+    carriers[0u64] = true;
     require_true(|access_view_plans|::contains_access_carrier(
         @wide_types[..],
         @wide_children[..],
         @carriers[..],
         2u64,
-        @mutable stack[..1],
+        @mutable stack[..1u64],
         @mutable visited[..]
     ));
 
@@ -530,7 +446,7 @@ public machine test_signatures_order_and_carrier_reach()
                 array[index] = 1u64;
                 fill_wide_children(array, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
@@ -546,22 +462,10 @@ machine fill_unbounded_type_catalog80(
     match index < 80u64 {
         true -> {
             plan_carriers[index] = false;
-            types[index] = |access_view_plans|::TypeDecl {
-                shape: |access_view_plans|::SHAPE_PRIMITIVE_SCALAR,
-                storage: |access_view_plans|::STORAGE_PLAIN,
-                is_copyable: true,
-                multiplicity: 1u32,
-                scalar_tag: 7u32,
-                has_literal_len: false,
-                array_len: 0u64,
-                array_element: 0u64,
-                fields_empty: true,
-                child_start: 0u64,
-                child_len: 0u64
-            };
+            types[index] = scalar_declaration(7u32, 1u32);
             fill_unbounded_type_catalog80(types, plan_carriers, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -577,7 +481,7 @@ machine fill_sequential_children70(
             children[index] = index + 1u64;
             fill_sequential_children70(children, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -590,29 +494,15 @@ public machine test_unbounded_access_view_plans_past_64_types()
     mutable plan_carriers80: [bool8; 80];
     fill_unbounded_type_catalog80(@mutable types80[..], @mutable plan_carriers80[..], 0u64);
 
-    // Type 75 (index 74): FixedArray<len=4> -> Type 76 (index 75): FixedArray<len=3> -> Type 77 (scalar tag 11).
-    types80[74u64].shape = |access_view_plans|::SHAPE_FIXED_ARRAY;
-    types80[74u64].has_literal_len = true;
-    types80[74u64].array_len = 4u64;
-    types80[74u64].array_element = 76u64;
-    types80[75u64].shape = |access_view_plans|::SHAPE_FIXED_ARRAY;
-    types80[75u64].has_literal_len = true;
-    types80[75u64].array_len = 3u64;
-    types80[75u64].array_element = 77u64;
+    // Type 75 (index 74): FixedArray<length=4> -> Type 76 (index 75): FixedArray<length=3> -> Type 77 (scalar tag 11).
+    types80[74u64] = fixed_array_declaration(76u64, 4u64, true);
+    types80[75u64] = fixed_array_declaration(77u64, 3u64, true);
     types80[76u64].scalar_tag = 11u32;
 
     // Matching accessor projection chain past ID 64: Type 78 -> Type 79 -> Type 80 (empty accessor record).
-    types80[77u64].shape = |access_view_plans|::SHAPE_FIXED_ARRAY;
-    types80[77u64].has_literal_len = true;
-    types80[77u64].array_len = 4u64;
-    types80[77u64].array_element = 79u64;
-    types80[78u64].shape = |access_view_plans|::SHAPE_FIXED_ARRAY;
-    types80[78u64].has_literal_len = true;
-    types80[78u64].array_len = 3u64;
-    types80[78u64].array_element = 80u64;
-    types80[79u64].shape = |access_view_plans|::SHAPE_RECORD;
-    types80[79u64].storage = |access_view_plans|::STORAGE_ACCESSOR;
-    types80[79u64].fields_empty = true;
+    types80[77u64] = fixed_array_declaration(79u64, 4u64, true);
+    types80[78u64] = fixed_array_declaration(80u64, 3u64, true);
+    types80[79u64] = record_declaration(|access_view_plans|::STORAGE_ACCESSOR, true, 1u32, 0u64, 0u64);
 
     mutable visited80: [bool8; 80];
     let leaf: |access_view_plans|::FieldLeafResult = |access_view_plans|::access_field_leaf(
@@ -621,37 +511,18 @@ public machine test_unbounded_access_view_plans_past_64_types()
         78u64,
         @mutable visited80[..]
     );
-    require_true(scalar_leaf(leaf, 11, 80));
+    require_true(scalar_leaf(leaf, 11u32, 80u64));
     require_true(|access_view_plans|::check_accessor_chain(@types80[..], 78u64, |access_view_plans|::AccessorQuery::Contains { leaf: 80u64 }));
     require_true(!|access_view_plans|::check_accessor_chain(@types80[..], 78u64, |access_view_plans|::AccessorQuery::Contains { leaf: 77u64 }));
     require_true(|access_view_plans|::check_accessor_chain(@types80[..], 78u64, |access_view_plans|::AccessorQuery::Projection));
     require_true(!|access_view_plans|::check_accessor_chain(@types80[..], 75u64, |access_view_plans|::AccessorQuery::Projection));
 
     // accessor_signature_matches on structural type 74 (index 73).
-    types80[73u64].shape = |access_view_plans|::SHAPE_RECORD;
-    types80[73u64].is_copyable = true;
-    types80[73u64].multiplicity = 2u32;
-    let boundary_signature_descriptor: |access_view_plans|::BoundarySigDesc = |access_view_plans|::BoundarySigDesc {
-        is_callable_role: true,
-        is_normal_return: true,
-        param_count: 1u32,
-        param0_kind: |access_view_plans|::BPARAM_STRUCTURAL,
-        param1_kind: 0u32,
-        scalar_param_count: 0u32,
-        scalar_param0_tag: 0u32,
-        structural_param_count: 1u32,
-        struct_param1_type: 0u64,
-        struct_param1_access: 0u32,
-        struct_param1_mult: 0u32,
-        result_kind: |access_view_plans|::BRES_STRUCTURAL,
-        result_scalar_tag: 0u32,
-        result_struct_type: 74u64,
-        result_struct_mult: 2u32,
-        result_quals_empty: true
-    };
+    types80[73u64] = record_declaration(|access_view_plans|::STORAGE_PLAIN, true, 2u32, 0u64, 0u64);
+    let boundary_signature: |access_view_plans|::BoundarySigDesc = structural_result_signature(74u64, 2u32);
     require_true(|access_view_plans|::accessor_signature_matches(
         @types80[..],
-        boundary_signature_descriptor,
+        boundary_signature,
         |access_view_plans|::ACCESSOR_READ,
         |access_view_plans|::FieldType::Structural { id: 74u64 }
     ));
@@ -659,11 +530,7 @@ public machine test_unbounded_access_view_plans_past_64_types()
     // contains_access_carrier on a wide plain record (type 72, index 71) with 70 distinct plain children (IDs 1..70).
     mutable children70: [u64; 70];
     fill_sequential_children70(@mutable children70[..], 0u64);
-    types80[71u64].shape = |access_view_plans|::SHAPE_RECORD;
-    types80[71u64].storage = |access_view_plans|::STORAGE_PLAIN;
-    types80[71u64].fields_empty = false;
-    types80[71u64].child_start = 0u64;
-    types80[71u64].child_len = 70u64;
+    types80[71u64] = record_declaration(|access_view_plans|::STORAGE_PLAIN, true, 1u32, 0u64, 70u64);
 
     mutable stack80: [u64; 80];
     require_true(!|access_view_plans|::contains_access_carrier(
@@ -720,67 +587,13 @@ public machine test_target_sum_access_carrier_reach()
     // 4: TargetSum referencing [1, 2] (contains access carrier)
     // 5: TargetSum with out-of-bounds child span (must fail closed)
     // 6: unknown shape beyond SHAPE_TARGET_SUM (must fail closed)
-    let plain_scalar: |access_view_plans|::TypeDecl = plain_decl(|access_view_plans|::SHAPE_PRIMITIVE_SCALAR);
-    let access_view: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_RECORD,
-        storage: |access_view_plans|::STORAGE_ACCESS_VIEW,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: true,
-        child_start: 0u64,
-        child_len: 0u64
-    };
-    let plain_target_sum: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_TARGET_SUM,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 0u64,
-        child_len: 1u64
-    };
-    let carrier_target_sum: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_TARGET_SUM,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: false,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 0u64,
-        child_len: 2u64
-    };
-    let malformed_target_sum: |access_view_plans|::TypeDecl = |access_view_plans|::TypeDecl {
-        shape: |access_view_plans|::SHAPE_TARGET_SUM,
-        storage: |access_view_plans|::STORAGE_PLAIN,
-        is_copyable: true,
-        multiplicity: 0u32,
-        scalar_tag: 0u32,
-        has_literal_len: false,
-        array_len: 0u64,
-        array_element: 0u64,
-        fields_empty: false,
-        child_start: 1u64,
-        child_len: 4u64
-    };
-    let unknown_shape: |access_view_plans|::TypeDecl = plain_decl(|access_view_plans|::SHAPE_TARGET_SUM + 1u32);
     let types: [|access_view_plans|::TypeDecl; 6] = [
-        plain_scalar,
-        access_view,
-        plain_target_sum,
-        carrier_target_sum,
-        malformed_target_sum,
-        unknown_shape
+        plain_declaration(|access_view_plans|::SHAPE_PRIMITIVE_SCALAR),
+        record_declaration(|access_view_plans|::STORAGE_ACCESS_VIEW, false, 0u32, 0u64, 0u64),
+        target_sum_declaration(true, 0u64, 1u64),
+        target_sum_declaration(false, 0u64, 2u64),
+        target_sum_declaration(true, 1u64, 4u64),
+        plain_declaration(|access_view_plans|::SHAPE_TARGET_SUM + 1u32)
     ];
     let children: [u64; 2] = [1u64, 2u64];
     mutable carriers: [bool8; 6];
