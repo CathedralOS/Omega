@@ -34,7 +34,7 @@ public machine custody_tag(
 public machine valid_target(
     target: @[u8]
 ) -> bool8 {
-    target.length != 0 && target.length <= |wire|::MAX_SERVICE_IDENTITY_BYTES && |observation|::valid_utf8(target)
+    target.length != 0 && target.length <= |wire|::SERVICE_IDENTITY_BYTE_LIMIT && |observation|::valid_utf8(target)
 }
 
 machine unique(

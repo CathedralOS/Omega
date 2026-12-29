@@ -2162,7 +2162,7 @@ machine verify_scalar_program_bodies_large(
     mutable local_blocks: [|scalar_body|::ScalarBlock; STACK_LARGE_BODY_BLOCKS];
     mutable local_bparams: [|scalar_body|::ScalarValue; STACK_LARGE_BODY_BPARAMS];
     mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
-    mutable local_recs: [|inputs|::Input; |inputs|::MAX_INPUTS];
+    mutable local_recs: [|inputs|::Input; 1024];
     mutable local_proofs: [[u64; 4]; STACK_LARGE_BODY_COLD];
     mutable local_rts: [|scalar_body|::RuntimeIndex; STACK_LARGE_BODY_COLD];
     mutable local_rrs: [|inputs|::RecordResult; STACK_LARGE_BODY_COLD];

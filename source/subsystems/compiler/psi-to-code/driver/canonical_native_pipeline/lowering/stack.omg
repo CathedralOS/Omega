@@ -1023,7 +1023,7 @@ machine alloc_stack_block_bufs_tail(
 ) -> StackBlockBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StackBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|inputs|::Input>(|inputs|::MAX_INPUTS) {
+    let outcome: StackBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|inputs|::Input>(1024u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|scalar|::ScalarBlock>(move br_buffer);
             |dynamic_buffer|::release::<|scalar|::ScalarValue>(move bp_buffer);

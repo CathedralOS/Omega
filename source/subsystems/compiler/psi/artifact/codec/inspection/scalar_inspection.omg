@@ -286,7 +286,7 @@ machine read_owned_medium(
     mutable block_rows: [|scalar|::ScalarBlock; 2048];
     mutable block_params: [|scalar|::ScalarValue; |scalar|::MAX_BLOCK_PARAMS];
     mutable block_literals: [u8; |scalar|::MAX_BYTE_LITERAL_POOL];
-    mutable record_rows: [|inputs|::Input; |inputs|::MAX_INPUTS];
+    mutable record_rows: [|inputs|::Input; 1024];
     mutable proof_rows: [[u64; 4]; 1024];
     mutable rt_rows: [|scalar|::RuntimeIndex; 1024];
     mutable rr_rows: [|inputs|::RecordResult; 1024];
@@ -363,7 +363,7 @@ machine read_owned_large(
     mutable block_rows: [|scalar|::ScalarBlock; STACK_LARGE_BLOCKS];
     mutable block_params: [|scalar|::ScalarValue; STACK_LARGE_BLOCK_PARAMS];
     mutable block_literals: [u8; |scalar|::MAX_BYTE_LITERAL_POOL];
-    mutable record_rows: [|inputs|::Input; |inputs|::MAX_INPUTS];
+    mutable record_rows: [|inputs|::Input; STACK_LARGE_COLD_ROWS];
     mutable proof_rows: [[u64; 4]; STACK_LARGE_COLD_ROWS];
     mutable rt_rows: [|scalar|::RuntimeIndex; STACK_LARGE_COLD_ROWS];
     mutable rr_rows: [|inputs|::RecordResult; STACK_LARGE_COLD_ROWS];
@@ -3414,7 +3414,7 @@ machine close_scalar_small_links(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
+    mutable loans: [|inputs|::Loan; 1024];
     mutable heads: [u64; 2048];
     mutable folded_by: [u64; 512];
     mutable formals: [|callbacks|::Formal; 512];
@@ -3522,7 +3522,7 @@ machine close_scalar_large_links(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
+    mutable loans: [|inputs|::Loan; STACK_LARGE_COLD_ROWS];
     mutable heads: [u64; STACK_LARGE_BLOCKS];
     mutable folded_by: [u64; STACK_LARGE_MACHINES];
     mutable formals: [|callbacks|::Formal; STACK_LARGE_MACHINES];

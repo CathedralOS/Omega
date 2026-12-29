@@ -16,7 +16,7 @@
 use {wire}/codec_bytes.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
 
-public const MAX_SERVICE_IDENTITY_BYTES: u64 = 1048576u64;
+public const SERVICE_IDENTITY_BYTE_LIMIT: u64 = 1048576u64;
 
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
@@ -1042,7 +1042,7 @@ public machine write_wire_bytes(
     offset: u64,
     text: @[u8]
 ) -> WireCursor {
-    let outcome: WireCursor = match text.length > MAX_SERVICE_IDENTITY_BYTES {
+    let outcome: WireCursor = match text.length > SERVICE_IDENTITY_BYTE_LIMIT {
         true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
         false -> {
             let length_u32: u32 = text.length as u32;
@@ -1160,7 +1160,7 @@ public machine read_text(
     let size: u64 = length.value as u64;
     let outcome: DecodedText = match {
         length.code != OK -> DecodedText { code: length.code, offset: offset, .. },
-        size > MAX_SERVICE_IDENTITY_BYTES -> DecodedText { code: ERR_STRING_TOO_LONG, offset: offset, .. },
+        size > SERVICE_IDENTITY_BYTE_LIMIT -> DecodedText { code: ERR_STRING_TOO_LONG, offset: offset, .. },
         start > input.length || size > input.length - start || start > 18446744073709551615u64 - size ->
             DecodedText { code: ERR_UNEXPECTED_END, offset: offset, .. },
         !|observation|::valid_utf8(@input[start..start + size]) -> DecodedText { code: ERR_INVALID_UTF8, offset: offset, .. },

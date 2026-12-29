@@ -470,3 +470,100 @@ public machine test_unbounded_type_identity_grammar_slices()
         };
     }
 }
+
+// Positive + negative twins: `validate_source_type_description_with_frames` and
+// `source_type_carrier_with_frames` accept depth > 128 with caller-owned frame
+// slices and fail closed with `ERR_RESOURCE_LIMIT` when frames are undersized.
+public machine test_type_identity_grammar_unbounded_frames_twins()
+    satisfies TypeIdentityGrammarTests::run
+    crashes? Trap
+{
+    // Build depth-140 nested `ref(ref(...named(name(u64))...))` (140 * 4 + 16 + 140 = 716 bytes).
+    mutable nested: [u8; 800];
+    let after_prefix: u64 = push_ref_prefix(@mutable nested[..], 0u64, 140u64);
+    let after_leaf: u64 = copy_lit(@mutable nested[..], after_prefix, "named(name(u64))");
+    let total_len: u64 = push_closes(@mutable nested[..], after_leaf, 140u64);
+    require_true(total_len == 716u64 && total_len <= nested.length);
+
+    mutable frames: [|type_identity_grammar|::Frame; 160];
+    let parsed: |type_identity_grammar|::ParseResult = |type_identity_grammar|::validate_source_type_description_with_frames(
+        @nested[..total_len],
+        @mutable frames[..]
+    );
+    require_true(parsed.status == |type_identity_grammar|::ERR_OK && parsed.position == total_len);
+
+    let carrier: |type_identity_grammar|::SpanResult = |type_identity_grammar|::source_type_carrier_with_frames(@nested[..total_len], @mutable frames[..]);
+    require_true(carrier.status == |type_identity_grammar|::ERR_OK && carrier.start == 0u64 && carrier.end == total_len);
+
+    // Negative twin 1: undersized frame slice (128 < 141 needed) fails closed with ERR_RESOURCE_LIMIT.
+    let short_res: |type_identity_grammar|::ParseResult = |type_identity_grammar|::validate_source_type_description_with_frames(
+        @nested[..total_len],
+        @mutable frames[..128u64]
+    );
+    require_true(short_res.status == |type_identity_grammar|::ERR_RESOURCE_LIMIT);
+
+    // Negative twin 2: inline 128-frame wrapper fails closed on depth 140.
+    let inline_res: |type_identity_grammar|::ParseResult = |type_identity_grammar|::validate_source_type_description(@nested[..total_len]);
+    require_true(inline_res.status == |type_identity_grammar|::ERR_RESOURCE_LIMIT);
+
+    machine copy_lit(
+        dst: @mutable [u8],
+        pos: u64,
+        src: @[u8]
+    ) -> u64 {
+        walk(dst, pos, src, 0u64)
+
+        machine walk(
+            dst: @mutable [u8],
+            pos: u64,
+            src: @[u8],
+            index: u64
+        ) -> u64
+            requires index <= src.length
+            terminates by src.length - index
+        {
+            let outcome: u64 = match {
+                index >= src.length || pos >= dst.length -> pos,
+                _ -> {
+                    dst[pos] = src[index];
+                    walk(dst, pos + 1u64, src, index + 1u64)
+                }
+            };
+            outcome
+        }
+    }
+
+    machine push_ref_prefix(
+        dst: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
+            true -> pos,
+            false -> {
+                let next_pos: u64 = copy_lit(dst, pos, "ref(");
+                push_ref_prefix(dst, next_pos, remaining - 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine push_closes(
+        dst: @mutable [u8],
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            remaining == 0u64 || pos >= dst.length -> pos,
+            _ -> {
+                dst[pos] = 41u8;
+                push_closes(dst, pos + 1u64, remaining - 1u64)
+            }
+        };
+        outcome
+    }
+}

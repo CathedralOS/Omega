@@ -5299,7 +5299,7 @@ public machine runtime_type(
             let carrier: u32 = type_data_a(pool, instance);
             let domain: u32 = type_data_b(pool, instance);
             let width: u32 = type_data_b(pool, carrier);
-            match type_kind(pool, carrier) == TY_KIND_INT && width > 0 && width <= (|integers|::MAX_INTEGER_BITS as u32) && type_data_a(pool, carrier) <= 1
+            match type_kind(pool, carrier) == TY_KIND_INT && width > 0 && width <= (|integers|::INTEGER_WIDTH_BITS_LIMIT as u32) && type_data_a(pool, carrier) <= 1
                     && domain != 0 {
                 true -> RuntimeType { carrier: carrier, domain: domain },
                 false -> RuntimeType { carrier: TYPE_NONE, domain: 0 }
@@ -5415,7 +5415,7 @@ public machine primitive_geometry(
         false -> type_data_b(pool, carrier) as u64
     };
     let outcome: PrimitiveGeometry = match {
-        (kind == TY_KIND_INT || (kind == TY_KIND_BOOL && !wrapped)) && bits > 0 && bits <= (|integers|::MAX_INTEGER_BITS as u64) -> {
+        (kind == TY_KIND_INT || (kind == TY_KIND_BOOL && !wrapped)) && bits > 0 && bits <= (|integers|::INTEGER_WIDTH_BITS_LIMIT as u64) -> {
             let layout: |integers|::OptionalGeometry = match field {
                 true -> |integers|::field_integer_geometry(bits as u16),
                 false -> |integers|::standalone_integer_geometry(bits as u16)

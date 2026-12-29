@@ -42,7 +42,7 @@ public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
     satisfies ScalarStorageTests::run
     crashes? Trap
 {
-    mutable links: [|inputs|::Loan; |inputs|::MAX_INPUTS];
+    mutable links: [|inputs|::Loan; 1024];
     mutable records: |inputs|::Table;
     mutable records_rows: [|inputs|::Input; 128];
     let shared: |inputs|::Input = |inputs|::Input {
@@ -78,7 +78,7 @@ public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
         left,
         2
     ));
-    |support|::require_true(|inputs|::resolve_loans(@links[..], @mutable records, @mutable records_rows[..], |inputs|::MAX_INPUTS));
+    |support|::require_true(|inputs|::resolve_loans(@links[..], @mutable records, @mutable records_rows[..], links.length));
     |support|::require_true(!records_rows[0].observes_address && records_rows[1].observes_address && records_rows[3].observes_address);
     |support|::require_true(!records_rows[4].observes_address && records_rows[5].observes_address);
     |support|::require_true(!records_rows[6].observes_address && records_rows[7].observes_address);

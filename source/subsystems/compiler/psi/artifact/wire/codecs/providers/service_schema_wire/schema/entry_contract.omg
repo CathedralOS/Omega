@@ -30,7 +30,7 @@ public machine encode(
     let start: u64 = contract.target.start;
     let size: u64 = contract.target.len;
     let outcome: |wire|::WireCursor = match {
-        size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
+        size > |wire|::SERVICE_IDENTITY_BYTE_LIMIT -> |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
         start > text.length || size > text.length - start -> |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
         !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_UTF8, offset: offset },
         contract.entry == 0 -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
@@ -55,7 +55,7 @@ public machine decode(
     let size: u64 = length.value as u64;
     let outcome: Decoded = match {
         length.code != |wire|::OK -> Decoded { code: length.code, offset: offset, .. },
-        size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> Decoded { code: |wire|::ERR_STRING_TOO_LONG, offset: offset, .. },
+        size > |wire|::SERVICE_IDENTITY_BYTE_LIMIT -> Decoded { code: |wire|::ERR_STRING_TOO_LONG, offset: offset, .. },
         start > 18446744073709551615u64 - size || start > input.length || size > input.length - start ->
             Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
         !|observation|::valid_utf8(@input[start..start + size]) -> Decoded { code: |wire|::ERR_INVALID_UTF8, offset: offset, .. },

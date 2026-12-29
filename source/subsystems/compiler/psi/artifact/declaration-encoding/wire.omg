@@ -8,7 +8,7 @@ use {wire}/codec_bytes.omg;
 use error.omg as err;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
-public const MAX_CONTENT_IDENTITY_BYTES: u64 = 1048576u64;
+public const CONTENT_IDENTITY_BYTE_LIMIT: u64 = 1048576u64;
 public const U32_MAX_U64: u64 = 4294967295u64;
 
 public const ROLE_CLOSED_PUBLICATION: u8 = 0u8;
@@ -283,7 +283,7 @@ public machine write_string(
     buffer: @mutable [u8],
     text: @[u8]
 ) -> u8 {
-    let outcome: u8 = match text.length > MAX_CONTENT_IDENTITY_BYTES {
+    let outcome: u8 = match text.length > CONTENT_IDENTITY_BYTE_LIMIT {
         true -> |err|::CODEC_ERR_STRING_TOO_LONG,
         false ->
             match !is_valid_utf8_slice(text) {
@@ -706,7 +706,7 @@ public machine read_string_span(
         true -> ReadSpanResult { status: raw.status, start: 0u64, len: 0u64 },
         false -> {
             let byte_length: u64 = raw.value as u64;
-            match byte_length > MAX_CONTENT_IDENTITY_BYTES {
+            match byte_length > CONTENT_IDENTITY_BYTE_LIMIT {
                 true -> ReadSpanResult {
                         status: |err|::CODEC_ERR_STRING_TOO_LONG,
                         start: 0u64,

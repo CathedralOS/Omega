@@ -1352,8 +1352,7 @@ machine validate_machine_contract_clauses(
     let ef: u64 = spec.first_contract_ensure as u64;
     let ec: u64 = spec.contract_ensure_count as u64;
     let bounds_ok: bool8 = input.contract_require_count <= input.contract_requires.length && input.contract_ensure_count <= input.contract_ensures.length
-        && rf <= input.contract_require_count && rc <= input.contract_require_count - rf && rc <= |evidence|::MAX_MACHINE_CONTRACT_PROPS && ef <= input.contract_ensure_count
-        && ec <= input.contract_ensure_count - ef && ec <= |evidence|::MAX_MACHINE_CONTRACT_PROPS;
+        && rf <= input.contract_require_count && rc <= input.contract_require_count - rf && ef <= input.contract_ensure_count && ec <= input.contract_ensure_count - ef;
     bounds_ok && machine_index < input.machines.length && (rc == 0u64 || validate_requires_slice(input, spec, @mutable scratch.contract_env_a[..], rc, 0u64))
         && (ec == 0u64 || validate_ensures_slice(input, scratch, machine_index, spec, ec, 0u64))
 }
