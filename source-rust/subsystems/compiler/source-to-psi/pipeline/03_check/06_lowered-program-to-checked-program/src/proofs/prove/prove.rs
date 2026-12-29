@@ -490,12 +490,11 @@ fn compared_literals(
         | Proposition::LessThan(left, right)
         | Proposition::Equal(left, right) => {
             for (value, other) in [(left, right), (right, left)] {
-                if value == subject {
-                    if let Some((_, literal)) = other.integer_value() {
-                        if !found.contains(&literal) {
-                            found.push(literal);
-                        }
-                    }
+                if value == subject
+                    && let Some((_, literal)) = other.integer_value()
+                    && !found.contains(&literal)
+                {
+                    found.push(literal);
                 }
             }
         }
@@ -2243,7 +2242,7 @@ impl<'a> Prover<'a> {
                 (0, Direction::Lower, Ordering::Greater),
                 (1, Direction::Upper, Ordering::Less),
             ] {
-                if !equal && side.index() != direction.index() {
+                if !equal && side != direction {
                     continue;
                 }
                 let Some(mut candidate) = self.projected_endpoint(other, integer, direction) else {
@@ -2276,21 +2275,17 @@ impl<'a> Prover<'a> {
         let mut candidates = [Vec::new(), Vec::new()];
         for ordinal in 0..self.bound_facts().disjunction_count(value) {
             let index = self.bound_facts().disjunction_at(value, ordinal);
-            let Proposition::Disjunction(arms) = self.facts[index].proposition() else {
+            let predicate = self.facts[index].retained_predicate();
+            let Proposition::Disjunction(arms) = predicate.as_ref() else {
                 continue;
             };
-            let count = arms.len();
             let mut hull: Option<[Option<IntegerValue>; 2]> = None;
-            for arm_index in 0..count {
-                let Proposition::Disjunction(arms) = self.facts[index].proposition() else {
-                    unreachable!()
-                };
-                let arm = &arms[arm_index];
+            for arm in arms {
                 if self.is_trivially_contradicted_arm(arm) {
                     continue;
                 }
                 let mut limits = [None, None];
-                self.project_arm(&arm.clone(), subject, integer, &mut limits);
+                self.project_arm(arm, subject, integer, &mut limits);
                 if let Some(previous) = hull {
                     for (side, wider) in [(0, Ordering::Less), (1, Ordering::Greater)] {
                         limits[side] = limits[side].zip(previous[side]).map(|(next, old)| {
@@ -2560,7 +2555,8 @@ impl<'a> Prover<'a> {
         }
         let mut compared = Vec::new();
 
-        for &fact_index in self.bound_facts().all_disjunctions() {
+        for ordinal in 0..self.bound_facts().disjunction_count(value) {
+            let fact_index = self.bound_facts().disjunction_at(value, ordinal);
             compared_literals(
                 self.facts[fact_index].proposition(),
                 &subject,

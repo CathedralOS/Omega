@@ -841,9 +841,7 @@ pub(crate) fn check<'a>(
         if !sequential_items.is_empty() {
             if allow_defer_verify
                 && let Some(verified) = machine.verified_goals
-                && !verified
-                    .proofs()
-                    .is_some_and(|ledger| ledger.records_output())
+                && !verified.records_output()
                 && crate::prove::dominator_trail::eligible(machine.graph, activity.mode())
             {
                 let mut arrivals = Vec::new();
@@ -883,8 +881,18 @@ pub(crate) fn check<'a>(
                         let (item, formed) = &sequential_items[position];
                         let goal = formed.as_ref().expect("selected formed arrival");
                         verified.insert(goal.clone(), hit.assumptions, hit.axioms);
-                        // Revalidate dependencies against the next wave if any invariant weakens.
-                        slot_used_rows[item.slot] = None;
+                        // A later wave may reuse this verdict only while all cited
+                        // knowledge rows remain available and unchanged.
+                        slot_used_rows[item.slot] = verified
+                            .lookup_direct_with_rows(
+                                &shared,
+                                machine.graph,
+                                tables,
+                                item.point,
+                                goal,
+                                false,
+                            )
+                            .map(|(rows, _)| rows.into_boxed_slice());
                         record_outcome(
                             item.slot,
                             item.index,

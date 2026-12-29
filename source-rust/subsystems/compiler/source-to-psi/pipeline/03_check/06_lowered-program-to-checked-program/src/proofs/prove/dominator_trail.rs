@@ -780,7 +780,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         depth: u8,
     ) -> Option<()> {
         self.emit(goal.clone(), Rule::DisjunctionIntroduction { index })?;
-        self.goal(arm, depth + 1)
+        self.query_conjunction(arm, None, depth + 1)
     }
     fn query_conjunction(
         &mut self,
@@ -806,18 +806,6 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         }
         if let (Proposition::Disjunction(arms), Some(index)) = (goal, hint) {
             return self.query_disjunct_hint(goal, index, arms.get(index)?, depth);
-        }
-        self.goal(goal, depth)
-    }
-    fn goal(&mut self, goal: &Proposition, depth: u8) -> Option<()> {
-        if depth > 12 {
-            return None;
-        }
-        if let Some(source) = self.exact(goal) {
-            return self.cite(source);
-        }
-        if matches!(goal, Proposition::Conjunction(_)) {
-            return self.query_conjunction(goal, None, depth);
         }
         if matches!(goal, Proposition::Truth) {
             return self.primitive(goal, PrimitiveJudgment::Truth);
@@ -967,7 +955,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 return None;
             }
             self.emit(goal.clone(), Rule::ImplicationElimination)?;
-            self.goal(&fixed, depth + 1)?;
+            self.query_conjunction(&fixed, None, depth + 1)?;
             self.emit(
                 Proposition::Implication {
                     premise: Box::new(fixed),

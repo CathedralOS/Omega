@@ -23,6 +23,18 @@ pub(crate) struct IncrementalBranchState<'a, 'f> {
     pub(crate) arrival_defined_undo: &'a mut Vec<ValueId>,
 }
 
+impl AsRef<Proposition> for FactProp<'_> {
+    fn as_ref(&self) -> &Proposition {
+        FactProp::as_ref(self)
+    }
+}
+impl<'source> Fact<'source> {
+    // Hold the borrowed or shared predicate while endpoint queries mutate the
+    // prover's scratch tables. Cloning an entire disjunction here is expensive.
+    pub(crate) fn retained_predicate(&self) -> impl AsRef<Proposition> + use<'source> {
+        self.proposition.clone()
+    }
+}
 impl<'source> Known<'source> {
     /// Cite the first definition of each value or application the predicate
     /// actually uses, following definitions transitively. Including every earlier derived
@@ -1268,9 +1280,8 @@ impl<'source> Known<'source> {
                 if fact.axiom.is_some() {
                     continue;
                 }
-                fact.proposition().any_value_id(|value| {
+                fact.proposition().visit_value_ids(|value| {
                     tail_users.push((value, users.base_len + offset));
-                    false
                 });
             }
             tail_users.sort_unstable();

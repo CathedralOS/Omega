@@ -198,7 +198,10 @@ impl VerifiedGoalTable {
             .sum()
     }
 
-    pub(crate) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
+    pub(crate) fn records_output(&self) -> bool {
+        self.proofs().is_some_and(|ledger| ledger.records_output())
+    }
+    pub(super) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
         self.proofs.as_ref()
     }
 
@@ -1283,11 +1286,6 @@ impl VerifiedArrivalEvidence {
     }
 }
 
-/// A small arrival often depends only on the edge guard and operation
-/// equations. Large predicates on earlier joins may share a single value
-/// with it, pulling whole disjunctions into the connected component.
-/// Try the same goal on a subsequence of the available assumptions first.
-/// Keep the full hypotheses untouched until there is a proof to check.
 #[allow(clippy::too_many_arguments)]
 fn search_hinted_arrival(
     context: &PropositionContext,
@@ -1368,6 +1366,11 @@ fn search_hinted_arrival(
     search(goal)
 }
 
+/// A small arrival often depends only on the edge guard and operation
+/// equations. Large predicates on earlier joins may share a single value
+/// with it, pulling whole disjunctions into the connected component.
+/// Try the same goal on a subsequence of the available assumptions first.
+/// Keep the full hypotheses untouched until there is a proof to check.
 fn compact_arrival_assumptions<'a, Axiom>(
     goal: &Proposition,
     hypotheses: &Hypotheses<&'a Proposition, Axiom>,

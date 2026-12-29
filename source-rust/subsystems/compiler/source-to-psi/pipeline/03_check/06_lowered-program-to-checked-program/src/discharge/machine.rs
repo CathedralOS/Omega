@@ -50,8 +50,7 @@ struct DeferredObligation {
     mode: EvidenceMode,
 }
 
-/// Construct the same row locations as SharedKnowledgeIndex from its dense
-/// knowledge identities. Cleanup rows never participate in this traversal.
+/// Select outstanding obligations for the indexed dominator walk.
 #[allow(clippy::too_many_arguments)]
 fn dispatch_trail(
     trail: &mut prove::dominator_trail::DominatorTrailState,

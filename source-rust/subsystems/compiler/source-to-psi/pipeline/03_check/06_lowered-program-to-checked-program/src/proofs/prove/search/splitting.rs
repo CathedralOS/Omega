@@ -1641,6 +1641,36 @@ impl<'a> Prover<'a> {
             std::slice::from_ref(arm)
         };
         for (index, part) in parts.iter().enumerate() {
+            if self.exact_facts.has_negation(&self.facts, part) {
+                let opposite = Proposition::Implication {
+                    premise: Box::new(part.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                };
+                if let Some(negative) = self.exact_fact(&opposite) {
+                    let mut premise = node(
+                        arm.clone(),
+                        ProofRule::Assumption {
+                            index: self.assumptions.len(),
+                        },
+                    );
+                    if matches!(arm, Proposition::Conjunction(_)) {
+                        premise = node(
+                            part.clone(),
+                            ProofRule::ConjunctionElimination {
+                                conjunction: Arc::new(premise),
+                                conjunct: index,
+                            },
+                        );
+                    }
+                    return Some(node(
+                        Proposition::Falsehood,
+                        ProofRule::ImplicationElimination {
+                            implication: self.facts[negative].proof_arc(&self.facts),
+                            premise: Arc::new(premise),
+                        },
+                    ));
+                }
+            }
             let direct = self.is_trivially_contradicted_arm(part)
                 || if let Proposition::LessThan(left, right)
                 | Proposition::LessOrEqual(left, right) = part
@@ -1651,6 +1681,7 @@ impl<'a> Prover<'a> {
                     } else {
                         Proposition::LessThan(right.clone(), left.clone())
                     };
+                    let exact = self.exact_fact(&opposite).is_some();
                     let endpoint = |term: &ScalarTerm, direction| {
                         if let ScalarTerm::Value { id, .. } = term {
                             self.recorded_literal(*id, direction)
@@ -1658,7 +1689,7 @@ impl<'a> Prover<'a> {
                             term.integer_value().map(|pair| pair.1)
                         }
                     };
-                    self.exact_fact(&opposite).is_some()
+                    exact
                         || left.scalar_type().as_integer().is_some_and(|integer| {
                             let Some((low, high)) = endpoint(left, Direction::Lower)
                                 .zip(endpoint(right, Direction::Upper))
@@ -1699,28 +1730,26 @@ impl<'a> Prover<'a> {
         let mut surviving = 0usize;
         let mut refuted = Vec::with_capacity(parts_len);
         let mut unit = true;
-        for arm_index in 0..parts_len {
+        let predicate = self.facts[index].retained_predicate();
+        let Proposition::Disjunction(parts) = predicate.as_ref() else {
+            self.refuting = was_refuting;
+            return (false, refuted);
+        };
+        for arm in parts {
             if self.steps_exhausted {
                 unit = false;
                 break;
             }
-            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
-                unit = false;
-                break;
-            };
-            let arm_ref = &parts[arm_index];
             // Each returned `Falsehood` proof is reused directly as a
             // `DisjunctionElimination` branch in `prove_alternatives_with_refutations`,
             // so it must bump `scoped_depth` to match the kernel's branch assumption slot.
-            if can_refute_assumption(arm_ref) {
-                let arm = arm_ref.clone();
-                if let Some(absurd) = self
-                    .direct_arm_refutation(&arm)
-                    .or_else(|| self.refute_branch_assumption(&arm, &Proposition::Falsehood))
-                {
-                    refuted.push(Some(absurd));
-                    continue;
-                }
+            if can_refute_assumption(arm)
+                && let Some(absurd) = self
+                    .direct_arm_refutation(arm)
+                    .or_else(|| self.refute_branch_assumption(arm, &Proposition::Falsehood))
+            {
+                refuted.push(Some(absurd));
+                continue;
             }
             refuted.push(None);
             surviving += 1;
