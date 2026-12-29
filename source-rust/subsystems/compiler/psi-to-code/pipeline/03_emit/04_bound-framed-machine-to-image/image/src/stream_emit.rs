@@ -90,10 +90,20 @@ pub struct Fixup {
 const _: () = assert!(std::mem::size_of::<Fixup>() == 12);
 const _: () = assert!(std::mem::align_of::<Fixup>() == 4);
 
+#[derive(Debug)]
+enum OutputBacking {
+    #[cfg(unix)]
+    Mapped(crate::mapped::MappedImage),
+    Ram {
+        bytes: Vec<u8>,
+        planned_len: usize,
+    },
+}
+
 /// Single-pass pre-sized byte stream paired with a flat 12-byte [`Fixup`] array.
 #[derive(Debug)]
 pub struct OutputBuffer {
-    mapping: crate::mapped::MappedImage,
+    backing: OutputBacking,
     written: usize,
     fixups: Vec<Fixup>,
     targets: Vec<u64>,
@@ -104,19 +114,65 @@ impl OutputBuffer {
         Self::with_capacity(byte_capacity, 0)
     }
 
-    pub fn with_capacity(byte_capacity: usize, fixup_capacity: usize) -> Result<Self, Diagnostic> {
+    /// Allocates an anonymous RAM-backed buffer pre-sized to `byte_capacity` so
+    /// container emission, relocation patching, and parallel region hashing
+    /// avoid filesystem mmap section-lock contention.
+    pub fn with_ram_capacity(
+        byte_capacity: usize,
+        fixup_capacity: usize,
+    ) -> Result<Self, Diagnostic> {
+        if byte_capacity == 0 || byte_capacity > isize::MAX as usize {
+            return Err(crate::layout_error("invalid image length"));
+        }
         Ok(Self {
-            mapping: crate::mapped::MappedImage::new(byte_capacity)?,
+            backing: OutputBacking::Ram {
+                bytes: Vec::with_capacity(byte_capacity),
+                planned_len: byte_capacity,
+            },
             written: 0,
             fixups: Vec::with_capacity(fixup_capacity),
             targets: Vec::with_capacity(fixup_capacity),
         })
     }
 
+    pub fn with_capacity(byte_capacity: usize, fixup_capacity: usize) -> Result<Self, Diagnostic> {
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                backing: OutputBacking::Mapped(crate::mapped::MappedImage::new(byte_capacity)?),
+                written: 0,
+                fixups: Vec::with_capacity(fixup_capacity),
+                targets: Vec::with_capacity(fixup_capacity),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Self::with_ram_capacity(byte_capacity, fixup_capacity)
+        }
+    }
+
     pub fn with_zeroed(byte_len: usize) -> Result<Self, Diagnostic> {
-        let mut output = Self::with_exact_capacity(byte_len)?;
-        output.written = byte_len;
-        Ok(output)
+        #[cfg(unix)]
+        {
+            let mut output = Self::with_exact_capacity(byte_len)?;
+            output.written = byte_len;
+            Ok(output)
+        }
+        #[cfg(not(unix))]
+        {
+            if byte_len == 0 || byte_len > isize::MAX as usize {
+                return Err(crate::layout_error("invalid image length"));
+            }
+            Ok(Self {
+                backing: OutputBacking::Ram {
+                    bytes: vec![0u8; byte_len],
+                    planned_len: byte_len,
+                },
+                written: byte_len,
+                fixups: Vec::new(),
+                targets: Vec::new(),
+            })
+        }
     }
 
     #[inline]
@@ -131,17 +187,29 @@ impl OutputBuffer {
 
     #[inline]
     pub fn capacity(&self) -> usize {
-        self.mapping.bytes().len()
+        match &self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(mapping) => mapping.bytes().len(),
+            OutputBacking::Ram { planned_len, .. } => *planned_len,
+        }
     }
 
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        &self.mapping.bytes()[..self.written]
+        match &self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(mapping) => &mapping.bytes()[..self.written],
+            OutputBacking::Ram { bytes, .. } => bytes.as_slice(),
+        }
     }
 
     #[inline]
     pub fn as_mut_bytes(&mut self) -> &mut [u8] {
-        &mut self.mapping.bytes_mut()[..self.written]
+        match &mut self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(mapping) => &mut mapping.bytes_mut()[..self.written],
+            OutputBacking::Ram { bytes, .. } => bytes.as_mut_slice(),
+        }
     }
 
     #[inline]
@@ -180,12 +248,20 @@ impl OutputBuffer {
             .written
             .checked_add(source.len())
             .expect("image extent overflow");
-        self.mapping.bytes_mut()[self.written..end].copy_from_slice(source);
+        match &mut self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(mapping) => {
+                mapping.bytes_mut()[self.written..end].copy_from_slice(source);
+            }
+            OutputBacking::Ram { bytes, planned_len } => {
+                assert!(end <= *planned_len, "image extent overflow");
+                bytes.extend_from_slice(source);
+            }
+        }
         self.written = end;
     }
 
-    // Every file is new and zero-filled. Padding advances the cursor without
-    // faulting in pages or writing bytes that will never be patched.
+    // Mapped files are zero-filled by the OS; RAM buffers zero-fill the gap in place.
     #[inline]
     pub fn write_zeros(&mut self, count: usize) {
         self.pad_to(
@@ -198,6 +274,13 @@ impl OutputBuffer {
     #[inline]
     pub fn pad_to(&mut self, target_offset: usize) {
         assert!((self.written..=self.capacity()).contains(&target_offset));
+        match &mut self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(_) => {}
+            OutputBacking::Ram { bytes, .. } => {
+                bytes.resize(target_offset, 0);
+            }
+        }
         self.written = target_offset;
     }
 
@@ -348,7 +431,11 @@ impl OutputBuffer {
                 "image writer did not fill the planned file extent",
             ));
         }
-        Ok(ImageBytes::mapped(self.mapping))
+        match self.backing {
+            #[cfg(unix)]
+            OutputBacking::Mapped(mapping) => Ok(ImageBytes::mapped(mapping)),
+            OutputBacking::Ram { bytes, .. } => Ok(ImageBytes::ram(bytes)),
+        }
     }
 }
 

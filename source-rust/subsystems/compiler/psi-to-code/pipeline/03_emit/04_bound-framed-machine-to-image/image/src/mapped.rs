@@ -1,19 +1,27 @@
-//! One new, private file per image. A writer owns the only writable view.
-//! Readers share that view until publication consumes the last reference,
-//! unmaps it and atomically installs the file. Failed attempts unlink it.
+//! Private staging-file creation and installation for emitted native images.
+//!
+//! Unix emitters map a private staging file directly (`MappedImage`) and
+//! install it by atomic rename. Anonymous RAM-backed images (all PE emissions
+//! and all Windows emissions) avoid NTFS section-lock contention during
+//! parallel BLAKE3 hashing and write once sequentially into a private staging
+//! file before atomic rename. Failed attempts unlink the temporary file.
+#[cfg(unix)]
 use diagnostics::{Diagnostic, NativeRefusalKind};
+#[cfg(unix)]
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
 thread_local! {
     static DIRECTORY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// The synchronous image writer runs on the calling thread. Retained builds
 /// without a publication directory own a temporary image until they drop it.
+#[cfg(unix)]
 pub fn in_image_directory<Result>(directory: &Path, emit: impl FnOnce() -> Result) -> Result {
     struct Restore(Option<PathBuf>);
     impl Drop for Restore {
@@ -25,6 +33,15 @@ pub fn in_image_directory<Result>(directory: &Path, emit: impl FnOnce() -> Resul
     emit()
 }
 
+/// Windows images emit in anonymous RAM and create their private staging file
+/// directly in the destination's parent directory during `ImageBytes::install`.
+#[cfg(not(unix))]
+pub fn in_image_directory<Result>(directory: &Path, emit: impl FnOnce() -> Result) -> Result {
+    let _ = directory;
+    emit()
+}
+
+#[cfg(unix)]
 fn failure(error: impl std::fmt::Display) -> Diagnostic {
     Diagnostic::error(format!("cannot map native image: {error}"))
         .with_refusal_kind(NativeRefusalKind::ImageRelocationOrLayoutFailed)
@@ -41,10 +58,10 @@ impl Drop for Temporary {
     }
 }
 
-fn create(directory: &Path) -> io::Result<(File, Temporary)> {
+fn create(directory: &Path, read_access: bool) -> io::Result<(File, Temporary)> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(true);
+    options.read(read_access).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -71,14 +88,49 @@ fn create(directory: &Path) -> io::Result<(File, Temporary)> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+/// Write a complete RAM-backed image sequentially into a private staging file
+/// in `destination`'s parent directory, close the handle, and atomically rename
+/// it over `destination`.
+pub(crate) fn install_ram_bytes(
+    bytes: &[u8],
+    destination: &Path,
+    executable: bool,
+) -> io::Result<()> {
+    if destination
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return Err(io::Error::other("installation destination is a directory"));
+    }
+    let staging_directory = match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        Some(_) | None => Path::new("."),
+    };
+    let (mut file, mut temporary) = create(staging_directory, false)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(windows)]
+    let _ = executable;
+    drop(file);
+    std::fs::rename(&temporary.0, destination)?;
+    temporary.0.clear();
+    Ok(())
+}
+
+#[cfg(unix)]
 #[derive(Debug)]
 pub(crate) struct MappedImage {
-    // Declaration order releases the view and file before deletion on Windows.
+    // Declaration order releases the view and file before deletion.
     view: platform::View,
     file: File,
     temporary: Temporary,
 }
 
+#[cfg(unix)]
 impl MappedImage {
     pub(crate) fn new(length: usize) -> Result<Self, Diagnostic> {
         if length == 0 || length > isize::MAX as usize {
@@ -87,7 +139,7 @@ impl MappedImage {
         let directory = DIRECTORY
             .with_borrow(|path| path.clone())
             .unwrap_or_else(std::env::temp_dir);
-        let (file, temporary) = create(&directory).map_err(failure)?;
+        let (file, temporary) = create(&directory, true).map_err(failure)?;
         // Arm cleanup before any operation that can fail.
         let view = match platform::View::map(&file, length) {
             Ok(view) => view,
@@ -112,14 +164,11 @@ impl MappedImage {
     }
 
     pub(crate) fn install(self, destination: &Path, executable: bool) -> io::Result<()> {
-        #[cfg(unix)]
         if executable {
             use std::os::unix::fs::PermissionsExt;
             self.file
                 .set_permissions(std::fs::Permissions::from_mode(0o755))?;
         }
-        #[cfg(windows)]
-        let _ = executable;
         #[cfg(target_os = "macos")]
         {
             self.view.flush()?;
@@ -136,11 +185,10 @@ impl MappedImage {
     }
 }
 
+#[cfg(unix)]
 #[allow(unsafe_code)]
 mod platform {
     use super::*;
-    #[cfg(windows)]
-    use std::ffi::c_void;
     use std::ptr::NonNull;
 
     #[derive(Debug)]
@@ -176,65 +224,6 @@ mod platform {
         }
     }
 
-    #[cfg(windows)]
-    mod system {
-        use super::*;
-        use std::os::windows::io::AsRawHandle;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn CreateFileMappingW(
-                file: *mut c_void,
-                attributes: *mut c_void,
-                protection: u32,
-                high: u32,
-                low: u32,
-                name: *const u16,
-            ) -> *mut c_void;
-            fn MapViewOfFile(
-                mapping: *mut c_void,
-                access: u32,
-                high: u32,
-                low: u32,
-                length: usize,
-            ) -> *mut c_void;
-            fn CloseHandle(handle: *mut c_void) -> i32;
-            fn UnmapViewOfFile(address: *const c_void) -> i32;
-        }
-        pub(super) fn map(file: &File, length: usize) -> io::Result<NonNull<u8>> {
-            const PAGE_READWRITE: u32 = 4;
-            const FILE_MAP_WRITE: u32 = 2;
-            // SAFETY: file is a live read/write handle of the requested length.
-            // A mapped view retains the section after its handle is closed.
-            unsafe {
-                let section = CreateFileMappingW(
-                    file.as_raw_handle(),
-                    std::ptr::null_mut(),
-                    PAGE_READWRITE,
-                    0,
-                    0,
-                    std::ptr::null(),
-                );
-                if section.is_null() {
-                    return Err(io::Error::last_os_error());
-                }
-                let result =
-                    NonNull::new(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, length).cast())
-                        .ok_or_else(io::Error::last_os_error);
-                CloseHandle(section);
-                result
-            }
-        }
-        impl Drop for View {
-            fn drop(&mut self) {
-                // SAFETY: unique owner, original view base, exactly one unmap.
-                unsafe {
-                    UnmapViewOfFile(self.start.as_ptr().cast());
-                }
-            }
-        }
-    }
-
-    #[cfg(unix)]
     mod system {
         use super::*;
         use std::os::fd::AsRawFd;
@@ -420,6 +409,38 @@ mod tests {
                 .unwrap();
             assert!(bytes.install(&directory, true).is_err());
         });
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn ram_backed_output_buffer_installs_atomically_and_verifies_commitment() {
+        let directory = directory();
+        let path = directory.join("ram-program.exe");
+        std::fs::write(&path, b"prior").unwrap();
+        let total_size = 200_000usize;
+        let mut output = OutputBuffer::with_ram_capacity(total_size, 0).unwrap();
+        let start = output.as_bytes().as_ptr();
+        output.write_bytes(b"MZ-header");
+        output.pad_to(4096);
+        let payload: Vec<u8> = (0..(total_size - 4096))
+            .map(|index| ((index.wrapping_mul(131) ^ (index >> 7)) & 0xff) as u8)
+            .collect();
+        output.write_bytes(&payload);
+        let bytes = output.into_image_bytes().unwrap();
+        assert_eq!(start, bytes.as_ptr());
+        assert!(bytes.clone().install(&path, true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"prior");
+
+        let commitment = bytes.install(&path, true).unwrap();
+        commitment.verify(&path).unwrap();
+
+        let installed = std::fs::read(&path).unwrap();
+        assert_eq!(installed.len(), total_size);
+        assert_eq!(&installed[..9], b"MZ-header");
+        assert!(installed[9..4096].iter().all(|&byte| byte == 0));
+        assert_eq!(&installed[4096..], payload.as_slice());
+
+        std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }
 }

@@ -360,60 +360,65 @@ pub fn verify_native_body_with_index_with<Executor: ParallelExecutor>(
         verified_certificates: 0,
     };
 
-    let verify_one =
-        |function_index: usize, report: &mut VerificationReport| -> Result<(), NativePccError> {
-            let function = view.function(function_index)?;
-            let machine_id =
-                MachineId::new(function.machine_id).ok_or(NativePccError::UnknownMachineInPsi {
+    let verify_one = |function_index: usize,
+                      scratch: &mut PccVerifyScratch,
+                      report: &mut VerificationReport|
+     -> Result<(), NativePccError> {
+        let function = view.function(function_index)?;
+        let machine_id =
+            MachineId::new(function.machine_id).ok_or(NativePccError::UnknownMachineInPsi {
+                machine_id: function.machine_id,
+            })?;
+        let psi_summary =
+            psi_index
+                .machine(machine_id)
+                .ok_or(NativePccError::UnknownMachineInPsi {
                     machine_id: function.machine_id,
                 })?;
-            let psi_summary =
-                psi_index
-                    .machine(machine_id)
-                    .ok_or(NativePccError::UnknownMachineInPsi {
-                        machine_id: function.machine_id,
-                    })?;
 
-            let start = function.section_offset as usize;
-            let end = start + function.code_byte_count as usize;
-            let code_bytes = &text_bytes[start..end];
+        let start = function.section_offset as usize;
+        let end = start + function.code_byte_count as usize;
+        let code_bytes = &text_bytes[start..end];
 
-            match header.architecture {
-                WitnessArchitecture::X86_64 => {
-                    verify_x86_64_function(
-                        &view,
-                        &function,
-                        header.abi,
-                        code_bytes,
-                        machine_id,
-                        psi_summary,
-                        psi_index,
-                        report,
-                    )?;
-                }
-                WitnessArchitecture::Aarch64 => {
-                    verify_aarch64_function(
-                        &view,
-                        &function,
-                        header.abi,
-                        code_bytes,
-                        machine_id,
-                        psi_summary,
-                        psi_index,
-                        report,
-                    )?;
-                }
+        match header.architecture {
+            WitnessArchitecture::X86_64 => {
+                verify_x86_64_function(
+                    &view,
+                    &function,
+                    header.abi,
+                    code_bytes,
+                    machine_id,
+                    psi_summary,
+                    psi_index,
+                    scratch,
+                    report,
+                )?;
             }
-            report.verified_functions += 1;
-            Ok(())
-        };
+            WitnessArchitecture::Aarch64 => {
+                verify_aarch64_function(
+                    &view,
+                    &function,
+                    header.abi,
+                    code_bytes,
+                    machine_id,
+                    psi_summary,
+                    psi_index,
+                    scratch,
+                    report,
+                )?;
+            }
+        }
+        report.verified_functions += 1;
+        Ok(())
+    };
 
     let function_count = view.function_count();
     let effective_workers = executor.workers().clamp(1, function_count.max(1));
     if effective_workers <= 1 || function_count < 16 {
+        let mut scratch = PccVerifyScratch::default();
         let mut report = empty_report();
         for function_index in 0..function_count {
-            verify_one(function_index, &mut report)?;
+            verify_one(function_index, &mut scratch, &mut report)?;
         }
         return Ok(report);
     }
@@ -456,9 +461,10 @@ pub fn verify_native_body_with_index_with<Executor: ParallelExecutor>(
     }
 
     executor.for_each_indexed(&mut jobs, |_, (bucket, out)| {
+        let mut scratch = PccVerifyScratch::default();
         let mut local = empty_report();
         for &function_index in bucket.iter() {
-            if let Err(error) = verify_one(function_index, &mut local) {
+            if let Err(error) = verify_one(function_index, &mut scratch, &mut local) {
                 *out = Err((function_index, error));
                 return;
             }
@@ -632,6 +638,27 @@ struct DecodedX86Record {
     span_index: usize,
 }
 
+#[derive(Default)]
+struct ObligationScratch {
+    backed_local_obligations: Vec<u32>,
+    backed_trap_ops: Vec<u32>,
+}
+
+/// Per-worker reusable scratch buffers recycled across functions via `.clear()`
+/// to eliminate per-function heap allocations during native PCC verification.
+#[derive(Default)]
+struct PccVerifyScratch {
+    homes: Vec<HomeEntry>,
+    op_spans: Vec<native_pcc_witness::OpSpan>,
+    decoded_insns: Vec<DecodedX86Record>,
+    decoded_aarch64_insns: Vec<DecodedAarch64Record>,
+    emitted_psi_ops: Vec<u32>,
+    protected_temp_save_spans: Vec<(u32, u32)>,
+    verified_cpu_probe_spans: Vec<usize>,
+    unreachable_data_ranges: Vec<(u32, u32)>,
+    obligations: ObligationScratch,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn verify_x86_64_function(
     view: &WitnessView<'_>,
@@ -641,6 +668,7 @@ fn verify_x86_64_function(
     machine_key: MachineId,
     psi_summary: &PsiMachineSummary,
     psi_index: &PsiVerificationIndex,
+    scratch: &mut PccVerifyScratch,
     report: &mut VerificationReport,
 ) -> Result<(), NativePccError> {
     let machine_id = function.machine_id;
@@ -676,7 +704,9 @@ fn verify_x86_64_function(
     }
 
     // 1. Validate HomeMap entries up front against checked `.psi` values and bounds.
-    let mut homes = Vec::with_capacity(function.home_count as usize);
+    let homes = &mut scratch.homes;
+    homes.clear();
+    homes.reserve(function.home_count as usize);
     for local_home_index in 0..(function.home_count as usize) {
         let entry = view.function_home(function, local_home_index)?;
         validate_home_entry(
@@ -691,8 +721,12 @@ fn verify_x86_64_function(
     report.verified_homes += homes.len() as u64;
 
     // 2. Single-pass linear decode over all OpSpans: exact coverage [0..code_len], zero stray bytes.
-    let mut op_spans = Vec::with_capacity(function.op_span_count as usize);
-    let mut decoded_insns = Vec::with_capacity((code_len as usize / 3).max(8));
+    let op_spans = &mut scratch.op_spans;
+    op_spans.clear();
+    op_spans.reserve(function.op_span_count as usize);
+    let decoded_insns = &mut scratch.decoded_insns;
+    decoded_insns.clear();
+    decoded_insns.reserve((code_len as usize / 3).max(8));
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
     let mut observed_verbatim_nops = 0u32;
@@ -917,7 +951,7 @@ fn verify_x86_64_function(
     let mut prologue_probe_touches = 0u32;
     let mut prologue_has_probe_loop_backedge = false;
 
-    for record in &decoded_insns {
+    for record in decoded_insns.iter() {
         if record.offset >= function.prologue_len {
             break;
         }
@@ -1016,7 +1050,9 @@ fn verify_x86_64_function(
     }
 
     // Track per-epilogue restore state and body register/stack/branch invariants.
-    let mut emitted_psi_ops: Vec<u32> = Vec::with_capacity(psi_summary.operations.len());
+    let emitted_psi_ops = &mut scratch.emitted_psi_ops;
+    emitted_psi_ops.clear();
+    emitted_psi_ops.reserve(psi_summary.operations.len());
     let mut current_epilogue_span: Option<usize> = None;
     let mut epilogue_sp_delta = 0i64;
     let mut epilogue_restored_gpr = 0u16;
@@ -1046,7 +1082,8 @@ fn verify_x86_64_function(
     let mut current_body_span: Option<usize> = None;
     let mut body_span_sp_delta = 0i64;
     let mut body_span_temp_save = BodySpanTempCalleeSave::default();
-    let mut protected_temp_save_spans: Vec<(u32, u32)> = Vec::new();
+    let protected_temp_save_spans = &mut scratch.protected_temp_save_spans;
+    protected_temp_save_spans.clear();
 
     for record_index in 0..decoded_insns.len() {
         let record = &decoded_insns[record_index];
@@ -1504,7 +1541,7 @@ fn verify_x86_64_function(
     // Forbid any external or backward branch from jumping into the interior of a
     // self-contained register-preserving OpSpan (which would bypass its entry save).
     if !protected_temp_save_spans.is_empty() {
-        for record in &decoded_insns {
+        for record in decoded_insns.iter() {
             if matches!(
                 record.insn.kind,
                 X86InsnKind::JumpRel | X86InsnKind::CondJumpRel
@@ -1519,7 +1556,7 @@ fn verify_x86_64_function(
                 let target = i64::from(record.offset) + i64::from(record.insn.len) + i64::from(rel);
                 if target >= 0 && target < i64::from(code_len) {
                     let target_u32 = target as u32;
-                    for &(span_start, span_end) in &protected_temp_save_spans {
+                    for &(span_start, span_end) in protected_temp_save_spans.iter() {
                         if target_u32 > span_start && target_u32 < span_end {
                             let internal_forward = record.offset >= span_start
                                 && record.offset < span_end
@@ -1652,7 +1689,7 @@ fn verify_x86_64_function(
             (read_gpr, written_gpr, read_vec, written_vec)
         };
 
-        for home in &homes {
+        for home in homes.iter() {
             let (required_gpr, required_vec) = match home.home_kind {
                 HomeKind::Gpr => (gpr_bit(home.reg_or_slot as u8), 0u32),
                 HomeKind::Vector => (0u16, vec_bit(home.reg_or_slot as u8)),
@@ -1754,7 +1791,7 @@ fn verify_x86_64_function(
         machine_key,
         psi_summary,
         psi_index,
-        &emitted_psi_ops,
+        emitted_psi_ops,
         |trap_offset| {
             let Ok(position) =
                 decoded_insns.binary_search_by_key(&trap_offset, |entry| entry.offset)
@@ -1771,6 +1808,7 @@ fn verify_x86_64_function(
                 .iter()
                 .any(|entry| entry.insn.kind == X86InsnKind::CondJumpRel)
         },
+        &mut scratch.obligations,
         report,
     )?;
 
@@ -2151,6 +2189,7 @@ fn verify_aarch64_function(
     machine_key: MachineId,
     psi_summary: &PsiMachineSummary,
     psi_index: &PsiVerificationIndex,
+    scratch: &mut PccVerifyScratch,
     report: &mut VerificationReport,
 ) -> Result<(), NativePccError> {
     let machine_id = function.machine_id;
@@ -2183,7 +2222,9 @@ fn verify_aarch64_function(
         });
     }
 
-    let mut homes = Vec::with_capacity(function.home_count as usize);
+    let homes = &mut scratch.homes;
+    homes.clear();
+    homes.reserve(function.home_count as usize);
     for local_home_index in 0..(function.home_count as usize) {
         let entry = view.function_home(function, local_home_index)?;
         validate_home_entry(
@@ -2197,10 +2238,16 @@ fn verify_aarch64_function(
     }
     report.verified_homes += homes.len() as u64;
 
-    let mut op_spans = Vec::with_capacity(function.op_span_count as usize);
-    let mut decoded_insns = Vec::with_capacity((code_len / 4) as usize);
-    let mut verified_cpu_probe_spans: Vec<usize> = Vec::new();
-    let mut unreachable_data_ranges: Vec<(u32, u32)> = Vec::new();
+    let op_spans = &mut scratch.op_spans;
+    op_spans.clear();
+    op_spans.reserve(function.op_span_count as usize);
+    let decoded_insns = &mut scratch.decoded_aarch64_insns;
+    decoded_insns.clear();
+    decoded_insns.reserve((code_len / 4) as usize);
+    let verified_cpu_probe_spans = &mut scratch.verified_cpu_probe_spans;
+    verified_cpu_probe_spans.clear();
+    let unreachable_data_ranges = &mut scratch.unreachable_data_ranges;
+    unreachable_data_ranges.clear();
     let mut cursor = 0u32;
     let mut observed_epilogues = 0u16;
     let mut observed_verbatim_nops = 0u32;
@@ -2267,7 +2314,7 @@ fn verify_aarch64_function(
             span,
             &code_bytes[span.code_offset as usize..span_end as usize],
             span_index,
-            &mut decoded_insns,
+            decoded_insns,
         ) {
             verified_cpu_probe_spans.push(span_index);
             unreachable_data_ranges.push((data_start, span_end));
@@ -2399,7 +2446,9 @@ fn verify_aarch64_function(
     let mut prologue_saved_gpr = 0u32;
     let mut prologue_saved_vec = 0u32;
     let mut prologue_probe_touches = 0u32;
-    let mut emitted_psi_ops: Vec<u32> = Vec::with_capacity(psi_summary.operations.len());
+    let emitted_psi_ops = &mut scratch.emitted_psi_ops;
+    emitted_psi_ops.clear();
+    emitted_psi_ops.reserve(psi_summary.operations.len());
     let mut current_epi_span: Option<usize> = None;
     let mut epi_sp_delta = 0i64;
     let mut epi_restored_gpr = 0u32;
@@ -2407,7 +2456,7 @@ fn verify_aarch64_function(
     let mut current_body_span: Option<usize> = None;
     let mut body_span_sp_delta = 0i64;
 
-    for record in &decoded_insns {
+    for record in decoded_insns.iter() {
         let span = op_spans[record.span_index];
         let insn = record.insn;
         if let Some(prev_body_span) = current_body_span
@@ -2634,7 +2683,7 @@ fn verify_aarch64_function(
         machine_key,
         psi_summary,
         psi_index,
-        &emitted_psi_ops,
+        emitted_psi_ops,
         |trap_offset| {
             if !trap_offset.is_multiple_of(4) {
                 return Err("AArch64 trap offset is not 4-byte aligned");
@@ -2654,6 +2703,7 @@ fn verify_aarch64_function(
                 .iter()
                 .any(|entry| entry.insn.kind == Aarch64InsnKind::CondBranchRel)
         },
+        &mut scratch.obligations,
         report,
     )?;
 
@@ -2712,12 +2762,15 @@ fn verify_function_obligations(
     emitted_psi_ops: &[u32],
     check_trap_at: impl Fn(u32) -> Result<(), &'static str>,
     has_cond_branch: impl Fn() -> bool,
+    scratch: &mut ObligationScratch,
     report: &mut VerificationReport,
 ) -> Result<(), NativePccError> {
     let machine_id = function.machine_id;
-    let mut backed_local_obligations: Vec<u32> =
-        Vec::with_capacity(function.obligation_count as usize);
-    let mut backed_trap_ops: Vec<u32> = Vec::new();
+    let backed_local_obligations = &mut scratch.backed_local_obligations;
+    backed_local_obligations.clear();
+    backed_local_obligations.reserve(function.obligation_count as usize);
+    let backed_trap_ops = &mut scratch.backed_trap_ops;
+    backed_trap_ops.clear();
 
     for local_index in 0..(function.obligation_count as usize) {
         let entry: ObligationEntry = view.function_obligation(function, local_index)?;
