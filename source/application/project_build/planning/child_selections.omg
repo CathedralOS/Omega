@@ -19,6 +19,8 @@ use {compiler_source_to_psi}/driver/source_batch/support/provider_members.omg as
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -1996,6 +1998,2903 @@ public const BIND_ERR_PROVIDER_APPLICATION: u8 = 7u8;
 
 // Bind all retained child package provider selections and native bindings whose
 // declaring files were loaded into `pages` during Product lowering.
+const PROVIDER_FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+const PROVIDER_FNV1A_PRIME: u64 = 1099511628211u64;
+const PARAM_ROLE_MISSING: u8 = 255u8;
+
+machine provider_hash_mix_u32(
+    hash: u64,
+    value: u32
+) -> u64 {
+    let xored: u64 = hash ^ (value as u64);
+    xored *% PROVIDER_FNV1A_PRIME
+}
+
+machine provider_spec_hash(
+    template_symbol: u32,
+    type_arguments: @[u32],
+    structures: @[u32],
+    has_const: @[bool8],
+    const_values: @[u64]
+) -> u64 {
+    let argument_limit: u64 = type_arguments.length;
+    let first_hash_state: u64 = provider_hash_mix_u32(PROVIDER_FNV1A_OFFSET_BASIS, template_symbol);
+    let second_hash_state: u64 = provider_hash_mix_u32(first_hash_state, 1u32);
+    let third_hash_state: u64 = provider_hash_mix_u32(second_hash_state, 0u32);
+    let fourth_hash_state: u64 = provider_hash_mix_u32(third_hash_state, (argument_limit & 4294967295u64) as u32);
+    transition argument_limit == 0u64 {
+        true -> fourth_hash_state,
+        false -> hash_operands(fourth_hash_state, type_arguments, structures, has_const, const_values, argument_limit, 0u64)
+    }
+
+    machine hash_operands(
+        hash: u64,
+        type_arguments: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_values: @[u64],
+        argument_limit: u64,
+        argument_index: u64
+    ) -> u64
+        requires argument_index <= argument_limit && argument_limit <= type_arguments.length
+        terminates by argument_limit - argument_index
+    {
+        let outcome: u64 = match argument_index < argument_limit {
+            false -> hash,
+            true -> {
+                let is_const: bool8 = argument_index < has_const.length && argument_index < const_values.length && has_const[argument_index];
+                let primary_arena: u32 = match {
+                    is_const -> (const_values[argument_index] & 4294967295u64) as u32,
+                    type_arguments[argument_index] == 0u32 && argument_index < structures.length -> structures[argument_index],
+                    _ -> type_arguments[argument_index]
+                };
+                let tagged: u64 = provider_hash_mix_u32(hash, 1u32);
+                let next_hash: u64 = provider_hash_mix_u32(tagged, primary_arena);
+                hash_operands(next_hash, type_arguments, structures, has_const, const_values, argument_limit, argument_index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+machine owner_type_param_count(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> u32 {
+    let slot: u64 = (owner as u64) -| 1u64;
+    let outcome: u32 = match owner != 0u32 && slot < resolved.type_parameters.length {
+        true -> |symbols|::type_parameters_get(resolved, slot).count,
+        false -> 0u32
+    };
+    outcome
+}
+
+machine formal_param_offset(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    param_symbol: u32
+) -> u64 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let param_slot: u64 = (param_symbol as u64) -| 1u64;
+    let outcome: u64 = match {
+        owner == 0u32 || param_symbol == 0u32 || owner_slot >= resolved.type_parameters.length || param_slot >= resolved.symbol_parent.length || param_slot >= resolved.symbol_kind.length || param_slot >= resolved.symbol_decl_index.length ->
+            ROOT_TYPE_ARG_SENTINEL,
+        |symbols|::symbol_parent_get(resolved, param_slot) != owner || |symbols|::symbol_kind_get(resolved, param_slot) != |symbols|::KIND_GENERIC_PARAM ->
+            ROOT_TYPE_ARG_SENTINEL,
+        _ -> {
+            let formals: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner_slot);
+            let first: u64 = formals.start.arena_index as u64;
+            let decl_slot: u64 = |symbols|::symbol_decl_index_get(resolved, param_slot) as u64;
+            match {
+                formals.count == 0u32 -> ROOT_TYPE_ARG_SENTINEL,
+                first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (formals.count as u64) -> decl_slot - (first - 1u64),
+                first == 0u64 && decl_slot < (formals.count as u64) -> decl_slot,
+                _ -> ROOT_TYPE_ARG_SENTINEL
+            }
+        }
+    };
+    outcome
+}
+
+machine formal_param_role(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    target_offset: u64
+) -> u8 {
+    let owner_slot: u64 = (owner as u64) -| 1u64;
+    let outcome: u8 = match owner == 0u32 || owner_slot >= resolved.type_parameters.length {
+        true -> PARAM_ROLE_MISSING,
+        false -> {
+            let formals: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(resolved, owner_slot);
+            match target_offset >= (formals.count as u64) {
+                true -> PARAM_ROLE_MISSING,
+                false -> scan_children(resolved, owner, target_offset, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count)
+            }
+        }
+    };
+    outcome
+
+    machine scan_children(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        target_offset: u64,
+        child: u32,
+        remaining: u32
+    ) -> u8
+        terminates by remaining
+    {
+        let child_slot: u64 = (child as u64) -| 1u64;
+        let outcome: u8 = match {
+            child == 0u32 || remaining == 0u32 || child > resolved.symbol_count || child_slot >= resolved.symbol_kind.length -> PARAM_ROLE_MISSING,
+            |symbols|::symbol_kind_get(resolved, child_slot) == |symbols|::KIND_GENERIC_PARAM && formal_param_offset(resolved, owner, child) == target_offset ->
+                match child_slot < resolved.parameter_role.length {
+                    true -> |symbols|::parameter_role_get(resolved, child_slot),
+                    false -> PARAM_ROLE_MISSING
+                },
+            _ -> scan_children(resolved, owner, target_offset, |symbols|::next_sibling_symbol(resolved, child), remaining - 1u32)
+        };
+        outcome
+    }
+}
+
+machine captured_arg_matches_role(
+    role: u8,
+    argument: TypeArg
+) -> bool8 {
+    transition {
+        role == |symbols|::PARAMETER_VALUE -> argument.is_const_u64,
+        role == |symbols|::PARAMETER_TYPE -> !argument.is_const_u64,
+        _ -> false
+    }
+}
+
+machine check_formal_roles(
+    retained: @Retained,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    first_arg: u64,
+    arg_count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= arg_count
+    terminates by arg_count - offset
+{
+    let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+    let outcome: bool8 = match {
+        offset == arg_count -> true,
+        first_arg +| offset >= args_slice.length -> false,
+        _ -> {
+            let role: u8 = formal_param_role(resolved, owner, offset);
+            match captured_arg_matches_role(role, args_slice[first_arg +| offset]) {
+                false -> false,
+                true -> check_formal_roles(retained, resolved, owner, first_arg, arg_count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine push_u64_range_slice(
+    stack: @mutable [u64],
+    top: u64,
+    base: u64,
+    count: u64,
+    index: u64
+) -> u64
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: u64 = match {
+        index == count -> top,
+        top >= stack.length -> stack.length +| 1u64,
+        _ -> {
+            stack[top] = base +| index;
+            push_u64_range_slice(stack, top + 1u64, base, count, index + 1u64)
+        }
+    };
+    outcome
+}
+
+machine validate_captured_arg_list(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    issuer: |provenance|::PackageKeyIdentity,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    first_arg: u64,
+    arg_count: u64
+) -> bool8 {
+    let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+    let outcome: bool8 = match {
+        arg_count == 0u64 -> true,
+        first_arg > args_slice.length || arg_count > args_slice.length - first_arg -> false,
+        _ -> {
+            mutable stack: [u64; 64];
+            let top: u64 = push_u64_range_slice(@mutable stack[..], 0u64, first_arg, arg_count, 0u64);
+            match top > stack.length {
+                true -> false,
+                false ->
+                    drain_validate(
+                        retained,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        limit,
+                        issuer,
+                        resolved,
+                        typed,
+                        @mutable stack[..],
+                        top,
+                        128u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine drain_validate(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        stack: @mutable [u64],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > stack.length -> false,
+            _ -> {
+                let slot: u64 = stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                match slot >= args_slice.length {
+                    true -> false,
+                    false -> {
+                        let argument: TypeArg = args_slice[slot];
+                        match {
+                            argument.is_const_u64 ->
+                                drain_validate(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    issuer,
+                                    resolved,
+                                    typed,
+                                    stack,
+                                    popped,
+                                    remaining - 1u64
+                                ),
+                            argument.is_primitive ->
+                                match primitive_type_id(span_bytes(retained, argument.member)) != |types|::TYPE_NONE {
+                                    false -> false,
+                                    true ->
+                                        drain_validate(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                },
+                            argument.is_array ->
+                                match argument.arg_count == 1u32 && (argument.first_arg as u64) < args_slice.length && !args_slice[argument.first_arg as u64].is_const_u64
+                                        && popped < stack.length {
+                                    false -> false,
+                                    true -> {
+                                        stack[popped] = argument.first_arg as u64;
+                                        drain_validate(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            stack,
+                                            popped + 1u64,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                },
+                            _ -> {
+                                let argument_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, argument.file);
+                                match argument_page >= limit {
+                                    true -> false,
+                                    false -> {
+                                        let symbol: u32 = lookup_type_symbol(
+                                            pages,
+                                            additional_bindings,
+                                            limit,
+                                            argument_page,
+                                            resolved,
+                                            span_bytes(retained, argument.member)
+                                        );
+                                        let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                                        match symbol == 0u32 || symbol_slot >= resolved.symbol_kind.length {
+                                            true -> false,
+                                            false -> {
+                                                let kind: u8 = |symbols|::symbol_kind_get(resolved, symbol_slot);
+                                                let expected_arity: u32 = owner_type_param_count(resolved, symbol);
+                                                let child_first: u64 = argument.first_arg as u64;
+                                                let child_count: u64 = argument.arg_count as u64;
+                                                match {
+                                                    argument.arg_count != expected_arity -> false,
+                                                    argument.arg_count == 0u32 ->
+                                                        match kind == |symbols|::KIND_DATA || (symbol_slot < typed.sym_types.length && |types|::sym_types_get(
+                                                                typed,
+                                                                symbol_slot
+                                                            ) != |types|::TYPE_NONE) {
+                                                            false -> false,
+                                                            true ->
+                                                                drain_validate(
+                                                                    retained,
+                                                                    pages,
+                                                                    package_buffers,
+                                                                    additional_bindings,
+                                                                    product_pool,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    stack,
+                                                                    popped,
+                                                                    remaining - 1u64
+                                                                )
+                                                        },
+                                                    child_first > args_slice.length || child_count > args_slice.length - child_first -> false,
+                                                    !check_formal_roles(retained, resolved, symbol, child_first, child_count, 0u64) -> false,
+                                                    _ -> {
+                                                        let next_top: u64 = push_u64_range_slice(stack, popped, child_first, child_count, 0u64);
+                                                        match next_top > stack.length {
+                                                            true -> false,
+                                                            false ->
+                                                                drain_validate(
+                                                                    retained,
+                                                                    pages,
+                                                                    package_buffers,
+                                                                    additional_bindings,
+                                                                    product_pool,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    stack,
+                                                                    next_top,
+                                                                    remaining - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine intern_generic_instance_from_slice(
+    pool: @mutable |types|::TypePool,
+    owner: u32,
+    arg_types: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = pool.args_count as u64;
+    let count: u64 = arg_types.length;
+    let outcome: u32 = match {
+        owner == 0u32 || count == 0u64 || start > 4294967295u64 || count > 4294967295u64 - start -> |types|::TYPE_NONE,
+        !|types|::ensure_type_args(pool, start + count) -> |types|::TYPE_NONE,
+        _ -> {
+            copy_args(pool, start, arg_types, 0u64);
+            pool.args_count = (start + count) as u32;
+            let interned: u32 = |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, start as u32, count as u32);
+            match interned == |types|::TYPE_NONE {
+                true -> {
+                    pool.args_count = start as u32;
+                    |types|::TYPE_NONE
+                },
+                false -> interned
+            }
+        }
+    };
+    outcome
+
+    machine copy_args(
+        pool: @mutable |types|::TypePool,
+        start: u64,
+        arg_types: @[u32],
+        index: u64
+    )
+        requires index <= arg_types.length
+        terminates by arg_types.length - index
+    {
+        match index < arg_types.length {
+            false -> {},
+            true -> {
+                |types|::pool_args_set(pool, start +| index, arg_types[index]);
+                copy_args(pool, start, arg_types, index + 1u64)
+            }
+        };
+    }
+}
+
+machine materialize_captured_arg_list(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    issuer: |provenance|::PackageKeyIdentity,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    first_arg: u64,
+    arg_count: u64,
+    out_structures: @mutable [u32],
+    out_has_const: @mutable [bool8],
+    out_const_vals: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_args: u64 = retained.type_args.length;
+    let outcome: bool8 = match {
+        arg_count == 0u64 -> true,
+        first_arg > total_args || arg_count > total_args - first_arg -> false,
+        arg_count > out_structures.length || arg_count > out_has_const.length || arg_count > out_const_vals.length -> false,
+        _ ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(total_args) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_cache } ->
+                    match |dynamic_buffer|::allocate::<u64>(arg_count) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move owned_cache);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_slots } ->
+                            match |dynamic_buffer|::allocate::<u8>(arg_count) {
+                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move owned_slots);
+                                    |dynamic_buffer|::release::<u32>(move owned_cache);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_phases } -> {
+                                    mutable cache: |dynamic_buffer|::DynamicBuffer<u32> = move owned_cache;
+                                    mutable slots: |dynamic_buffer|::DynamicBuffer<u64> = move owned_slots;
+                                    mutable phases: |dynamic_buffer|::DynamicBuffer<u8> = move owned_phases;
+                                    let seeded: bool8 = seed_roots(@mutable slots, @mutable phases, first_arg, arg_count, 0u64);
+                                    let ok: bool8 = match seeded {
+                                        false -> false,
+                                        true -> {
+                                            let materialized: bool8 = drain_materialize(
+                                                retained,
+                                                pages,
+                                                package_buffers,
+                                                additional_bindings,
+                                                product_pool,
+                                                limit,
+                                                issuer,
+                                                resolved,
+                                                typed,
+                                                @mutable cache,
+                                                @mutable slots,
+                                                @mutable phases,
+                                                (total_args *| 2u64) +| 2u64
+                                            );
+                                            match materialized {
+                                                false -> false,
+                                                true ->
+                                                    fill_outputs(retained, @cache, first_arg, arg_count, out_structures, out_has_const, out_const_vals, 0u64)
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u8>(move phases);
+                                    |dynamic_buffer|::release::<u64>(move slots);
+                                    |dynamic_buffer|::release::<u32>(move cache);
+                                    ok
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine seed_roots(
+        slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        phases: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        base: u64,
+        count: u64,
+        index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
+            index == count -> true,
+            !|dynamic_buffer|::push_in_place::<u64>(slots, base +| index) -> false,
+            !|dynamic_buffer|::push_in_place::<u8>(phases, 0u8) -> false,
+            _ -> seed_roots(slots, phases, base, count, index + 1u64)
+        };
+        outcome
+    }
+
+    machine read_cache(
+        cache: @|dynamic_buffer|::DynamicBuffer<u32>,
+        slot: u64
+    ) -> u32 {
+        let view: @[u32] = |dynamic_buffer|::as_slice::<u32>(cache);
+        transition slot < view.length {
+            true -> view[slot],
+            false -> |types|::TYPE_NONE
+        }
+    }
+
+    machine write_cache(
+        cache: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slot: u64,
+        value: u32
+    ) -> bool8 {
+        let view: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(cache);
+        let outcome: bool8 = match slot < view.length {
+            true -> {
+                view[slot] = value;
+                true
+            },
+            false -> false
+        };
+        outcome
+    }
+
+    machine pop_slot(
+        slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> u64 {
+        let last: u64 = slots.length -| 1u64;
+        let view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@($slots));
+        let value: u64 = match last < view.length {
+            true -> view[last],
+            false -> ROOT_TYPE_ARG_SENTINEL
+        };
+        slots.length = last;
+        value
+    }
+
+    machine pop_phase(
+        phases: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> u8 {
+        let last: u64 = phases.length -| 1u64;
+        let view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@($phases));
+        let value: u8 = match last < view.length {
+            true -> view[last],
+            false -> 255u8
+        };
+        phases.length = last;
+        value
+    }
+
+    machine drain_materialize(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        cache: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        slots: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        phases: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            slots.length == 0u64 -> phases.length == 0u64,
+            remaining == 0u64 || slots.length != phases.length -> false,
+            _ -> {
+                let slot: u64 = pop_slot(slots);
+                let phase: u8 = pop_phase(phases);
+                match slot >= args_slice.length {
+                    true -> false,
+                    false -> {
+                        let cached: u32 = read_cache(@($cache), slot);
+                        match cached != |types|::TYPE_NONE {
+                            true ->
+                                drain_materialize(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    issuer,
+                                    resolved,
+                                    typed,
+                                    cache,
+                                    slots,
+                                    phases,
+                                    remaining - 1u64
+                                ),
+                            false -> {
+                                let argument: TypeArg = args_slice[slot];
+                                match {
+                                    argument.is_const_u64 -> {
+                                        let const_ty: u32 = |types|::intern_u64_argument(@mutable typed.pool, argument.const_u64_value);
+                                        match const_ty != |types|::TYPE_NONE && write_cache(cache, slot, const_ty) {
+                                            false -> false,
+                                            true ->
+                                                drain_materialize(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    issuer,
+                                                    resolved,
+                                                    typed,
+                                                    cache,
+                                                    slots,
+                                                    phases,
+                                                    remaining - 1u64
+                                                )
+                                        }
+                                    },
+                                    argument.is_primitive -> {
+                                        let prim_ty: u32 = primitive_type_id(span_bytes(retained, argument.member));
+                                        match prim_ty != |types|::TYPE_NONE && write_cache(cache, slot, prim_ty) {
+                                            false -> false,
+                                            true ->
+                                                drain_materialize(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    issuer,
+                                                    resolved,
+                                                    typed,
+                                                    cache,
+                                                    slots,
+                                                    phases,
+                                                    remaining - 1u64
+                                                )
+                                        }
+                                    },
+                                    argument.is_array -> {
+                                        let elem_slot: u64 = argument.first_arg as u64;
+                                        match {
+                                            argument.arg_count != 1u32 || elem_slot >= args_slice.length || args_slice[elem_slot].is_const_u64 -> false,
+                                            phase == 0u8 ->
+                                                match |dynamic_buffer|::push_in_place::<u64>(slots, slot) && |dynamic_buffer|::push_in_place::<u8>(phases, 1u8)
+                                                        && |dynamic_buffer|::push_in_place::<u64>(slots, elem_slot) && |dynamic_buffer|::push_in_place::<u8>(
+                                                        phases,
+                                                        0u8
+                                                    ) {
+                                                    false -> false,
+                                                    true ->
+                                                        drain_materialize(
+                                                            retained,
+                                                            pages,
+                                                            package_buffers,
+                                                            additional_bindings,
+                                                            product_pool,
+                                                            limit,
+                                                            issuer,
+                                                            resolved,
+                                                            typed,
+                                                            cache,
+                                                            slots,
+                                                            phases,
+                                                            remaining - 1u64
+                                                        )
+                                                },
+                                            _ -> {
+                                                let elem_ty: u32 = read_cache(@($cache), elem_slot);
+                                                let arr_ty: u32 = match elem_ty == |types|::TYPE_NONE {
+                                                    true -> |types|::TYPE_NONE,
+                                                    false ->
+                                                        |types|::intern_array(
+                                                            @mutable typed.pool,
+                                                            elem_ty,
+                                                            |types|::FixedArrayLength::Literal { value: argument.const_u64_value }
+                                                        )
+                                                };
+                                                match arr_ty != |types|::TYPE_NONE && write_cache(cache, slot, arr_ty) {
+                                                    false -> false,
+                                                    true ->
+                                                        drain_materialize(
+                                                            retained,
+                                                            pages,
+                                                            package_buffers,
+                                                            additional_bindings,
+                                                            product_pool,
+                                                            limit,
+                                                            issuer,
+                                                            resolved,
+                                                            typed,
+                                                            cache,
+                                                            slots,
+                                                            phases,
+                                                            remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let argument_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, argument.file);
+                                        match argument_page >= limit {
+                                            true -> false,
+                                            false -> {
+                                                let symbol: u32 = lookup_type_symbol(
+                                                    pages,
+                                                    additional_bindings,
+                                                    limit,
+                                                    argument_page,
+                                                    resolved,
+                                                    span_bytes(retained, argument.member)
+                                                );
+                                                let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                                                match symbol == 0u32 || symbol_slot >= resolved.symbol_kind.length {
+                                                    true -> false,
+                                                    false -> {
+                                                        let kind: u8 = |symbols|::symbol_kind_get(resolved, symbol_slot);
+                                                        let expected_arity: u32 = owner_type_param_count(resolved, symbol);
+                                                        let child_first: u64 = argument.first_arg as u64;
+                                                        let child_count: u64 = argument.arg_count as u64;
+                                                        match {
+                                                            argument.arg_count != expected_arity -> false,
+                                                            argument.arg_count == 0u32 -> {
+                                                                let leaf_ty: u32 = match kind == |symbols|::KIND_DATA {
+                                                                    true -> |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, symbol, 0u32, 0u32),
+                                                                    false ->
+                                                                        match symbol_slot < typed.sym_types.length {
+                                                                            true -> |types|::sym_types_get(@($typed), symbol_slot),
+                                                                            false -> |types|::TYPE_NONE
+                                                                        }
+                                                                };
+                                                                match leaf_ty != |types|::TYPE_NONE && write_cache(cache, slot, leaf_ty) {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        drain_materialize(
+                                                                            retained,
+                                                                            pages,
+                                                                            package_buffers,
+                                                                            additional_bindings,
+                                                                            product_pool,
+                                                                            limit,
+                                                                            issuer,
+                                                                            resolved,
+                                                                            typed,
+                                                                            cache,
+                                                                            slots,
+                                                                            phases,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                }
+                                                            },
+                                                            child_first > args_slice.length || child_count > args_slice.length - child_first -> false,
+                                                            !check_formal_roles(retained, resolved, symbol, child_first, child_count, 0u64) -> false,
+                                                            phase == 0u8 ->
+                                                                match |dynamic_buffer|::push_in_place::<u64>(slots, slot) && |dynamic_buffer|::push_in_place::<u8>(
+                                                                        phases,
+                                                                        1u8
+                                                                    ) && seed_roots(slots, phases, child_first, child_count, 0u64) {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        drain_materialize(
+                                                                            retained,
+                                                                            pages,
+                                                                            package_buffers,
+                                                                            additional_bindings,
+                                                                            product_pool,
+                                                                            limit,
+                                                                            issuer,
+                                                                            resolved,
+                                                                            typed,
+                                                                            cache,
+                                                                            slots,
+                                                                            phases,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                },
+                                                            _ -> {
+                                                                let inst_ty: u32 = intern_cached_children(
+                                                                    @mutable typed.pool,
+                                                                    @($cache),
+                                                                    symbol,
+                                                                    child_first,
+                                                                    child_count
+                                                                );
+                                                                match inst_ty != |types|::TYPE_NONE && write_cache(cache, slot, inst_ty) {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        drain_materialize(
+                                                                            retained,
+                                                                            pages,
+                                                                            package_buffers,
+                                                                            additional_bindings,
+                                                                            product_pool,
+                                                                            limit,
+                                                                            issuer,
+                                                                            resolved,
+                                                                            typed,
+                                                                            cache,
+                                                                            slots,
+                                                                            phases,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine intern_cached_children(
+        pool: @mutable |types|::TypePool,
+        cache: @|dynamic_buffer|::DynamicBuffer<u32>,
+        owner: u32,
+        child_first: u64,
+        child_count: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let view: @[u32] = |dynamic_buffer|::as_slice::<u32>(cache);
+        let outcome: u32 = match {
+            child_count == 0u64 || child_first > view.length || child_count > view.length - child_first -> |types|::TYPE_NONE,
+            !all_nonzero(@view[child_first..child_first + child_count], 0u64) -> |types|::TYPE_NONE,
+            _ -> intern_generic_instance_from_slice(pool, owner, @view[child_first..child_first + child_count])
+        };
+        outcome
+
+        machine all_nonzero(
+            values: @[u32],
+            index: u64
+        ) -> bool8
+            requires index <= values.length
+            terminates by values.length - index
+        {
+            transition {
+                index == values.length -> true,
+                values[index] == |types|::TYPE_NONE -> false,
+                _ -> all_nonzero(values, index + 1u64)
+            }
+        }
+    }
+
+    machine fill_outputs(
+        retained: @Retained,
+        cache: @|dynamic_buffer|::DynamicBuffer<u32>,
+        first_arg: u64,
+        arg_count: u64,
+        out_structures: @mutable [u32],
+        out_has_const: @mutable [bool8],
+        out_const_vals: @mutable [u64],
+        index: u64
+    ) -> bool8
+        requires index <= arg_count
+        terminates by arg_count - index
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            index == arg_count -> true,
+            first_arg +| index >= args_slice.length || index >= out_structures.length || index >= out_has_const.length || index >= out_const_vals.length ->
+                false,
+            _ -> {
+                let slot: u64 = first_arg +| index;
+                let ty: u32 = read_cache(cache, slot);
+                match ty == |types|::TYPE_NONE {
+                    true -> false,
+                    false -> {
+                        let arg: TypeArg = args_slice[slot];
+                        out_structures[index] = ty;
+                        out_has_const[index] = arg.is_const_u64;
+                        out_const_vals[index] = match arg.is_const_u64 {
+                            true -> arg.const_u64_value,
+                            false -> 0u64
+                        };
+                        fill_outputs(retained, cache, first_arg, arg_count, out_structures, out_has_const, out_const_vals, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine captured_args_structurally_equal(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    issuer: |provenance|::PackageKeyIdentity,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    left_root: u64,
+    right_root: u64
+) -> bool8 {
+    let total_args: u64 = retained.type_args.length;
+    let outcome: bool8 = match left_root >= total_args || right_root >= total_args {
+        true -> false,
+        false -> {
+            mutable left_stack: [u64; 64];
+            mutable right_stack: [u64; 64];
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            drain_equal(
+                retained,
+                pages,
+                package_buffers,
+                additional_bindings,
+                product_pool,
+                limit,
+                issuer,
+                resolved,
+                @mutable left_stack[..],
+                @mutable right_stack[..],
+                1u64,
+                128u64
+            )
+        }
+    };
+    outcome
+
+    machine push_pair_range(
+        left_stack: @mutable [u64],
+        right_stack: @mutable [u64],
+        top: u64,
+        left_base: u64,
+        right_base: u64,
+        count: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match {
+            index == count -> top,
+            top >= left_stack.length || top >= right_stack.length -> left_stack.length +| 1u64,
+            _ -> {
+                left_stack[top] = left_base +| index;
+                right_stack[top] = right_base +| index;
+                push_pair_range(left_stack, right_stack, top + 1u64, left_base, right_base, count, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine drain_equal(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        left_stack: @mutable [u64],
+        right_stack: @mutable [u64],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > left_stack.length || top > right_stack.length -> false,
+            _ -> {
+                let left_slot: u64 = left_stack[top - 1u64];
+                let right_slot: u64 = right_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                match left_slot >= args_slice.length || right_slot >= args_slice.length {
+                    true -> false,
+                    false -> {
+                        let left_arg: TypeArg = args_slice[left_slot];
+                        let right_arg: TypeArg = args_slice[right_slot];
+                        match {
+                            left_arg.is_const_u64 != right_arg.is_const_u64 || left_arg.is_array != right_arg.is_array || left_arg.is_primitive != right_arg.is_primitive ->
+                                false,
+                            left_arg.is_const_u64 ->
+                                match left_arg.const_u64_value == right_arg.const_u64_value {
+                                    false -> false,
+                                    true ->
+                                        drain_equal(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            left_stack,
+                                            right_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                },
+                            left_arg.is_primitive ->
+                                match primitive_type_id(span_bytes(retained, left_arg.member)) == primitive_type_id(span_bytes(retained, right_arg.member)) {
+                                    false -> false,
+                                    true ->
+                                        drain_equal(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            left_stack,
+                                            right_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                },
+                            left_arg.is_array ->
+                                match left_arg.const_u64_value == right_arg.const_u64_value && left_arg.arg_count == 1u32 && right_arg.arg_count == 1u32
+                                        && popped < left_stack.length && popped < right_stack.length {
+                                    false -> false,
+                                    true -> {
+                                        left_stack[popped] = left_arg.first_arg as u64;
+                                        right_stack[popped] = right_arg.first_arg as u64;
+                                        drain_equal(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            left_stack,
+                                            right_stack,
+                                            popped + 1u64,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                },
+                            _ -> {
+                                let left_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, left_arg.file);
+                                let right_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, right_arg.file);
+                                match left_page >= limit || right_page >= limit || left_arg.arg_count != right_arg.arg_count {
+                                    true -> false,
+                                    false -> {
+                                        let left_sym: u32 = lookup_type_symbol(
+                                            pages,
+                                            additional_bindings,
+                                            limit,
+                                            left_page,
+                                            resolved,
+                                            span_bytes(retained, left_arg.member)
+                                        );
+                                        let right_sym: u32 = lookup_type_symbol(
+                                            pages,
+                                            additional_bindings,
+                                            limit,
+                                            right_page,
+                                            resolved,
+                                            span_bytes(retained, right_arg.member)
+                                        );
+                                        match left_sym != 0u32 && left_sym == right_sym {
+                                            false -> false,
+                                            true -> {
+                                                let next_top: u64 = push_pair_range(
+                                                    left_stack,
+                                                    right_stack,
+                                                    popped,
+                                                    left_arg.first_arg as u64,
+                                                    right_arg.first_arg as u64,
+                                                    left_arg.arg_count as u64,
+                                                    0u64
+                                                );
+                                                match next_top > left_stack.length {
+                                                    true -> false,
+                                                    false ->
+                                                        drain_equal(
+                                                            retained,
+                                                            pages,
+                                                            package_buffers,
+                                                            additional_bindings,
+                                                            product_pool,
+                                                            limit,
+                                                            issuer,
+                                                            resolved,
+                                                            left_stack,
+                                                            right_stack,
+                                                            next_top,
+                                                            remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Verify that when `typed.sym_types[provider - 1]` records the conformance's
+// declared trait application (e.g. `Reading<Tag>` on `FirstReading<T, const Tag: u64>`),
+// substituting `provider`'s generic parameters with `row.provider`'s captured arguments
+// produces `subject` applied to `row.subject`'s captured arguments.
+machine conformance_target_matches_subject(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    row: ChildProvider,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    subject: u32,
+    provider: u32
+) -> bool8 {
+    let provider_slot: u64 = (provider as u64) -| 1u64;
+    let declared_target: u32 = match provider_slot < typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, provider_slot),
+        false -> |types|::TYPE_NONE
+    };
+    let outcome: bool8 = match {
+        declared_target == |types|::TYPE_NONE -> true,
+        row.subject.arguments.length == 0 ->
+            |types|::type_kind(@typed.pool, declared_target) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, declared_target) == subject,
+        |types|::type_kind(@typed.pool, declared_target) != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+        |types|::type_data_a(@typed.pool, declared_target) != subject || |types|::type_data_c(@typed.pool, declared_target) != row.subject.arg_count -> false,
+        _ -> {
+            mutable decl_stack: [u32; 64];
+            mutable cap_stack: [u64; 64];
+            let top: u64 = push_pool_and_cap_pairs(
+                @typed.pool,
+                @mutable decl_stack[..],
+                @mutable cap_stack[..],
+                0u64,
+                |types|::type_data_b(@typed.pool, declared_target) as u64,
+                row.subject.first_arg as u64,
+                row.subject.arg_count as u64,
+                0u64
+            );
+            match top > decl_stack.length {
+                true -> false,
+                false ->
+                    drain_subst_match(
+                        retained,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        limit,
+                        row,
+                        resolved,
+                        typed,
+                        provider,
+                        @mutable decl_stack[..],
+                        @mutable cap_stack[..],
+                        top,
+                        128u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine push_pool_and_cap_pairs(
+        pool: @|types|::TypePool,
+        decl_stack: @mutable [u32],
+        cap_stack: @mutable [u64],
+        top: u64,
+        pool_base: u64,
+        cap_base: u64,
+        count: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match {
+            index == count -> top,
+            top >= decl_stack.length || top >= cap_stack.length -> decl_stack.length +| 1u64,
+            pool_base +| index >= (pool.args_count as u64) || pool_base +| index >= pool.args.length -> decl_stack.length +| 1u64,
+            _ -> {
+                decl_stack[top] = |types|::pool_args_get(pool, pool_base +| index);
+                cap_stack[top] = cap_base +| index;
+                push_pool_and_cap_pairs(pool, decl_stack, cap_stack, top + 1u64, pool_base, cap_base, count, index + 1u64)
+            }
+        };
+        outcome
+    }
+
+    machine drain_subst_match(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        provider: u32,
+        decl_stack: @mutable [u32],
+        cap_stack: @mutable [u64],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > decl_stack.length || top > cap_stack.length -> false,
+            _ -> {
+                let decl_ty: u32 = decl_stack[top - 1u64];
+                let cap_slot: u64 = cap_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                match decl_ty == |types|::TYPE_NONE || cap_slot >= args_slice.length {
+                    true -> false,
+                    false -> {
+                        let decl_kind: u8 = |types|::type_kind(@typed.pool, decl_ty);
+                        match decl_kind == |types|::TY_KIND_GENERIC_PARAM {
+                            true -> {
+                                let param_sym: u32 = |types|::type_data_a(@typed.pool, decl_ty);
+                                let offset: u64 = formal_param_offset(resolved, provider, param_sym);
+                                let prov_slot: u64 = (row.provider.first_arg as u64) +| offset;
+                                match offset < (row.provider.arg_count as u64) && prov_slot < args_slice.length && captured_args_structurally_equal(
+                                        retained,
+                                        pages,
+                                        package_buffers,
+                                        additional_bindings,
+                                        product_pool,
+                                        limit,
+                                        row.package_key,
+                                        resolved,
+                                        prov_slot,
+                                        cap_slot
+                                    ) {
+                                    false -> false,
+                                    true ->
+                                        drain_subst_match(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            row,
+                                            resolved,
+                                            typed,
+                                            provider,
+                                            decl_stack,
+                                            cap_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                }
+                            },
+                            false -> {
+                                let argument: TypeArg = args_slice[cap_slot];
+                                match {
+                                    argument.is_const_u64 -> {
+                                        let ok_const: bool8 = match |types|::argument_extent(@typed.pool, decl_ty) {
+                                            |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                            _ -> false
+                                        };
+                                        match ok_const {
+                                            false -> false,
+                                            true ->
+                                                drain_subst_match(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    row,
+                                                    resolved,
+                                                    typed,
+                                                    provider,
+                                                    decl_stack,
+                                                    cap_stack,
+                                                    popped,
+                                                    remaining - 1u64
+                                                )
+                                        }
+                                    },
+                                    argument.is_primitive ->
+                                        match primitive_type_id(span_bytes(retained, argument.member)) == decl_ty {
+                                            false -> false,
+                                            true ->
+                                                drain_subst_match(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    row,
+                                                    resolved,
+                                                    typed,
+                                                    provider,
+                                                    decl_stack,
+                                                    cap_stack,
+                                                    popped,
+                                                    remaining - 1u64
+                                                )
+                                        },
+                                    argument.is_array -> {
+                                        let len_ok: bool8 = match |types|::array_length(@typed.pool, decl_ty) {
+                                            |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                            _ -> false
+                                        };
+                                        match decl_kind == |types|::TY_KIND_ARRAY && argument.arg_count == 1u32 && len_ok && popped < decl_stack.length
+                                                && popped < cap_stack.length {
+                                            false -> false,
+                                            true -> {
+                                                decl_stack[popped] = |types|::type_data_a(@typed.pool, decl_ty);
+                                                cap_stack[popped] = argument.first_arg as u64;
+                                                drain_subst_match(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    row,
+                                                    resolved,
+                                                    typed,
+                                                    provider,
+                                                    decl_stack,
+                                                    cap_stack,
+                                                    popped + 1u64,
+                                                    remaining - 1u64
+                                                )
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let arg_page: u64 = operand_page(
+                                            pages,
+                                            package_buffers,
+                                            @product_pool[..],
+                                            limit,
+                                            retained,
+                                            row.package_key,
+                                            argument.file
+                                        );
+                                        match arg_page >= limit {
+                                            true -> false,
+                                            false -> {
+                                                let sym: u32 = lookup_type_symbol(
+                                                    pages,
+                                                    additional_bindings,
+                                                    limit,
+                                                    arg_page,
+                                                    resolved,
+                                                    span_bytes(retained, argument.member)
+                                                );
+                                                let sym_slot: u64 = (sym as u64) -| 1u64;
+                                                match sym == 0u32 || sym_slot >= resolved.symbol_kind.length {
+                                                    true -> false,
+                                                    false ->
+                                                        match argument.arg_count == 0u32 {
+                                                            true -> {
+                                                                let leaf_ok: bool8 = match |symbols|::symbol_kind_get(resolved, sym_slot) == |symbols|::KIND_DATA {
+                                                                    true ->
+                                                                        decl_kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, decl_ty) == sym,
+                                                                    false ->
+                                                                        sym_slot < typed.sym_types.length && |types|::sym_types_get(typed, sym_slot) == decl_ty
+                                                                };
+                                                                match leaf_ok {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        drain_subst_match(
+                                                                            retained,
+                                                                            pages,
+                                                                            package_buffers,
+                                                                            additional_bindings,
+                                                                            product_pool,
+                                                                            limit,
+                                                                            row,
+                                                                            resolved,
+                                                                            typed,
+                                                                            provider,
+                                                                            decl_stack,
+                                                                            cap_stack,
+                                                                            popped,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match decl_kind == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
+                                                                        @typed.pool,
+                                                                        decl_ty
+                                                                    ) == sym && |types|::type_data_c(@typed.pool, decl_ty) == argument.arg_count {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let next_top: u64 = push_pool_and_cap_pairs(
+                                                                            @typed.pool,
+                                                                            decl_stack,
+                                                                            cap_stack,
+                                                                            popped,
+                                                                            |types|::type_data_b(@typed.pool, decl_ty) as u64,
+                                                                            argument.first_arg as u64,
+                                                                            argument.arg_count as u64,
+                                                                            0u64
+                                                                        );
+                                                                        match next_top > decl_stack.length {
+                                                                            true -> false,
+                                                                            false ->
+                                                                                drain_subst_match(
+                                                                                    retained,
+                                                                                    pages,
+                                                                                    package_buffers,
+                                                                                    additional_bindings,
+                                                                                    product_pool,
+                                                                                    limit,
+                                                                                    row,
+                                                                                    resolved,
+                                                                                    typed,
+                                                                                    provider,
+                                                                                    decl_stack,
+                                                                                    cap_stack,
+                                                                                    next_top,
+                                                                                    remaining - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_matching_receiver_in_pool(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    row: ChildProvider,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    subject: u32
+) -> u32 {
+    let pool_count: u64 = typed.pool.count as u64;
+    scan_pool(retained, pages, package_buffers, additional_bindings, product_pool, limit, row, resolved, typed, subject, pool_count, 1u64, pool_count)
+
+    machine scan_pool(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        subject: u32,
+        pool_count: u64,
+        type_id: u64,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            remaining == 0u64 || type_id > pool_count || type_id > 4294967295u64 -> |types|::TYPE_NONE,
+            _ -> {
+                let candidate: u32 = type_id as u32;
+                let matched: bool8 = |types|::type_kind(@typed.pool, candidate) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
+                    @typed.pool,
+                    candidate
+                ) == subject && |types|::type_data_c(@typed.pool, candidate) == row.subject.arg_count && matches_captured_args(
+                    retained,
+                    pages,
+                    package_buffers,
+                    additional_bindings,
+                    product_pool,
+                    limit,
+                    row.package_key,
+                    resolved,
+                    typed,
+                    row.subject.first_arg as u64,
+                    |types|::type_data_b(@typed.pool, candidate) as u64,
+                    row.subject.arg_count as u64,
+                    128u64
+                );
+                match matched {
+                    true -> candidate,
+                    false ->
+                        scan_pool(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            row,
+                            resolved,
+                            typed,
+                            subject,
+                            pool_count,
+                            type_id + 1u64,
+                            remaining - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Materialize captured arguments for parameterized child provider conformances
+// into `typed.pool` and register each conformance member specialization in
+// `prepared.specs` before Stage 05 lowering runs.
+public machine prepare_provider_specs(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
+    let outcome: u8 = match {
+        provider_rows.length == 0u64 -> BIND_OK,
+        pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> BIND_ERR_PRECONDITION,
+        !|symbols|::is_ok(resolved) || !|types|::is_ok(@($typed)) || !|prepared_table|::is_ok(@($prepared)) -> BIND_ERR_PRECONDITION,
+        _ -> prepare_rows(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, 0u64)
+    };
+    outcome
+
+    machine prepare_rows(
+        retained: @Retained,
+        provider_rows: @[ChildProvider],
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        row_index: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires row_index <= provider_rows.length
+        terminates by provider_rows.length - row_index
+    {
+        let outcome: u8 = match {
+            row_index == provider_rows.length -> BIND_OK,
+            _ -> {
+                let limit: u64 = total_pages(pages);
+                let row: ChildProvider = provider_rows[row_index];
+                let subject_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.subject.file);
+                let provider_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, row.package_key, row.provider.file);
+                match subject_page >= limit || provider_page >= limit {
+                    true ->
+                        prepare_rows(
+                            retained,
+                            provider_rows,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            resolved,
+                            typed,
+                            prepared,
+                            row_index + 1u64
+                        ),
+                    false -> {
+                        let subject: u32 = lookup_root_symbol(
+                            pages,
+                            additional_bindings,
+                            limit,
+                            subject_page,
+                            resolved,
+                            span_bytes(retained, row.subject.member),
+                            |symbols|::KIND_TRAIT
+                        );
+                        let provider: u32 = lookup_root_symbol(
+                            pages,
+                            additional_bindings,
+                            limit,
+                            provider_page,
+                            resolved,
+                            span_bytes(retained, row.provider.member),
+                            |symbols|::KIND_CONFORMANCE
+                        );
+                        let provider_arity: u32 = owner_type_param_count(resolved, provider);
+                        let subject_arity: u32 = owner_type_param_count(resolved, subject);
+                        match {
+                            subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
+                            provider == 0u32 -> BIND_ERR_PROVIDER_CONFORMANCE,
+                            row.provider.arguments.length == 0 ->
+                                match provider_arity != 0u32 {
+                                    true -> BIND_ERR_PROVIDER_APPLICATION,
+                                    false ->
+                                        prepare_rows(
+                                            retained,
+                                            provider_rows,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            row_index + 1u64
+                                        )
+                                },
+                            row.provider.arg_count == 0u32 || row.provider.arg_count != provider_arity -> BIND_ERR_PROVIDER_APPLICATION,
+                            !check_formal_roles(retained, resolved, provider, row.provider.first_arg as u64, row.provider.arg_count as u64, 0u64) ->
+                                BIND_ERR_PROVIDER_APPLICATION,
+                            row.subject.arguments.length == 0 && subject_arity != 0u32 -> BIND_ERR_PROVIDER_APPLICATION,
+                            row.subject.arguments.length != 0 && (row.subject.arg_count == 0u32 || row.subject.arg_count != subject_arity || !check_formal_roles(retained, resolved, subject, row.subject.first_arg as u64, row.subject.arg_count as u64, 0u64)) ->
+                                BIND_ERR_PROVIDER_APPLICATION,
+                            !conformance_target_matches_subject(retained, pages, package_buffers, additional_bindings, product_pool, limit, row, resolved, @($typed), subject, provider) ->
+                                BIND_ERR_PROVIDER_APPLICATION,
+                            _ -> {
+                                let row_status: u8 = prepare_one_provider_row(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    subject,
+                                    provider
+                                );
+                                match row_status == BIND_OK {
+                                    false -> row_status,
+                                    true ->
+                                        prepare_rows(
+                                            retained,
+                                            provider_rows,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            row_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prepare_one_provider_row(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        subject: u32,
+        provider: u32
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let provider_count: u64 = row.provider.arg_count as u64;
+        let subject_ready: bool8 = match row.subject.arguments.length == 0 {
+            true -> true,
+            false -> intern_subject_receiver(retained, pages, package_buffers, additional_bindings, product_pool, limit, row, resolved, typed, subject)
+        };
+        let outcome: u8 = match !subject_ready {
+            true -> BIND_ERR_PROVIDER_APPLICATION,
+            false ->
+                match |dynamic_buffer|::allocate_zeroed::<u32>(provider_count) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> BIND_ERR_PRECONDITION,
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_type_args } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(provider_count) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                BIND_ERR_PRECONDITION
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_structures } ->
+                                match |dynamic_buffer|::allocate_zeroed::<bool8>(provider_count) {
+                                    |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move owned_structures);
+                                        |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                        BIND_ERR_PRECONDITION
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_has_const } ->
+                                        match |dynamic_buffer|::allocate_zeroed::<u64>(provider_count) {
+                                            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                |dynamic_buffer|::release::<bool8>(move owned_has_const);
+                                                |dynamic_buffer|::release::<u32>(move owned_structures);
+                                                |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                                BIND_ERR_PRECONDITION
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_const_vals } -> {
+                                                mutable type_args: |dynamic_buffer|::DynamicBuffer<u32> = move owned_type_args;
+                                                mutable structures: |dynamic_buffer|::DynamicBuffer<u32> = move owned_structures;
+                                                mutable has_const: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_has_const;
+                                                mutable const_vals: |dynamic_buffer|::DynamicBuffer<u64> = move owned_const_vals;
+                                                let materialized: bool8 = materialize_captured_arg_list(
+                                                    retained,
+                                                    pages,
+                                                    package_buffers,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    limit,
+                                                    row.package_key,
+                                                    resolved,
+                                                    typed,
+                                                    row.provider.first_arg as u64,
+                                                    provider_count,
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable structures),
+                                                    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable has_const),
+                                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable const_vals)
+                                                );
+                                                let status: u8 = match materialized {
+                                                    false -> BIND_ERR_PROVIDER_APPLICATION,
+                                                    true ->
+                                                        register_provider_member_specs(
+                                                            resolved,
+                                                            prepared,
+                                                            provider,
+                                                            |symbols|::first_child_symbol(resolved, provider),
+                                                            resolved.symbol_count,
+                                                            |dynamic_buffer|::as_slice::<u32>(@type_args),
+                                                            |dynamic_buffer|::as_slice::<u32>(@structures),
+                                                            |dynamic_buffer|::as_slice::<bool8>(@has_const),
+                                                            |dynamic_buffer|::as_slice::<u64>(@const_vals)
+                                                        )
+                                                };
+                                                |dynamic_buffer|::release::<u64>(move const_vals);
+                                                |dynamic_buffer|::release::<bool8>(move has_const);
+                                                |dynamic_buffer|::release::<u32>(move structures);
+                                                |dynamic_buffer|::release::<u32>(move type_args);
+                                                status
+                                            }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine intern_subject_receiver(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        subject: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let subject_count: u64 = row.subject.arg_count as u64;
+        let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(subject_count) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_structures } ->
+                match |dynamic_buffer|::allocate_zeroed::<bool8>(subject_count) {
+                    |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                        |dynamic_buffer|::release::<u32>(move owned_structures);
+                        false
+                    },
+                    |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_has_const } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u64>(subject_count) {
+                            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                |dynamic_buffer|::release::<bool8>(move owned_has_const);
+                                |dynamic_buffer|::release::<u32>(move owned_structures);
+                                false
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_const_vals } -> {
+                                mutable structures: |dynamic_buffer|::DynamicBuffer<u32> = move owned_structures;
+                                mutable has_const: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_has_const;
+                                mutable const_vals: |dynamic_buffer|::DynamicBuffer<u64> = move owned_const_vals;
+                                let ok_args: bool8 = materialize_captured_arg_list(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row.package_key,
+                                    resolved,
+                                    typed,
+                                    row.subject.first_arg as u64,
+                                    subject_count,
+                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable structures),
+                                    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable has_const),
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable const_vals)
+                                );
+                                let receiver: u32 = match ok_args {
+                                    false -> |types|::TYPE_NONE,
+                                    true -> intern_generic_instance_from_slice(@mutable typed.pool, subject, |dynamic_buffer|::as_slice::<u32>(@structures))
+                                };
+                                |dynamic_buffer|::release::<u64>(move const_vals);
+                                |dynamic_buffer|::release::<bool8>(move has_const);
+                                |dynamic_buffer|::release::<u32>(move structures);
+                                receiver != |types|::TYPE_NONE
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine register_provider_member_specs(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        provider: u32,
+        member: u32,
+        remaining: u32,
+        type_args: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_vals: @[u64]
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let slot: u64 = (member as u64) -| 1u64;
+        let outcome: u8 = match {
+            member == 0u32 -> BIND_OK,
+            remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_decl_index.length ->
+                BIND_ERR_PROVIDER_APPLICATION,
+            |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE ->
+                register_provider_member_specs(
+                    resolved,
+                    prepared,
+                    provider,
+                    |symbols|::next_sibling_symbol(resolved, member),
+                    remaining - 1u32,
+                    type_args,
+                    structures,
+                    has_const,
+                    const_vals
+                ),
+            _ -> {
+                let decl_index: u32 = |symbols|::symbol_decl_index_get(resolved, slot);
+                let key_hash: u64 = provider_spec_hash(member, type_args, structures, has_const, const_vals);
+                let spec_id: u32 = |prepared_table|::register_specialization(
+                    prepared,
+                    |prepared_table|::MachineTemplate { symbol: member, provider: provider },
+                    decl_index,
+                    false,
+                    key_hash,
+                    type_args,
+                    structures,
+                    has_const,
+                    const_vals
+                );
+                match spec_id == |prepared_table|::SPEC_NONE {
+                    true -> BIND_ERR_PROVIDER_APPLICATION,
+                    false ->
+                        register_provider_member_specs(
+                            resolved,
+                            prepared,
+                            provider,
+                            |symbols|::next_sibling_symbol(resolved, member),
+                            remaining - 1u32,
+                            type_args,
+                            structures,
+                            has_const,
+                            const_vals
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_matching_provider_spec(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    row: ChildProvider,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    member_symbol: u32,
+    provider: u32
+) -> u32 {
+    let spec_limit: u64 = prepared.specs.count as u64;
+    scan_specs(
+        retained,
+        pages,
+        package_buffers,
+        additional_bindings,
+        product_pool,
+        limit,
+        row,
+        resolved,
+        typed,
+        prepared,
+        member_symbol,
+        provider,
+        spec_limit,
+        0u64
+    )
+
+    machine spec_args_match(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        specs: @|prepared_table|::SpecializationTable,
+        captured_base: u64,
+        spec_arg_base: u64,
+        arg_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count
+        terminates by arg_count - offset
+    {
+        let args_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+        let outcome: bool8 = match {
+            offset == arg_count -> true,
+            captured_base +| offset >= args_slice.length -> false,
+            _ -> {
+                let captured_slot: u64 = captured_base +| offset;
+                let spec_arg_index: u64 = spec_arg_base +| offset;
+                let captured: TypeArg = args_slice[captured_slot];
+                let matched_one: bool8 = match captured.is_const_u64 {
+                    true -> {
+                        let cv: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(specs, spec_arg_index);
+                        cv.kind == |prepared_table|::CONST_UINT && cv.u64_val == captured.const_u64_value
+                    },
+                    false -> {
+                        let actual_ty: u32 = |prepared_table|::argument_type(specs, spec_arg_index, |types|::sym_types_slice(typed));
+                        actual_ty != |types|::TYPE_NONE && matches_single_captured_type(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            issuer,
+                            resolved,
+                            typed,
+                            captured_slot,
+                            actual_ty
+                        )
+                    }
+                };
+                match matched_one {
+                    false -> false,
+                    true ->
+                        spec_args_match(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            issuer,
+                            resolved,
+                            typed,
+                            specs,
+                            captured_base,
+                            spec_arg_base,
+                            arg_count,
+                            offset + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_specs(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        member_symbol: u32,
+        provider: u32,
+        spec_limit: u64,
+        slot: u64
+    ) -> u32
+        requires slot <= spec_limit
+        terminates by spec_limit - slot
+    {
+        let outcome: u32 = match {
+            slot == spec_limit || slot >= |prepared_table|::MAX_SPECS -> |prepared_table|::SPEC_NONE,
+            |prepared_table|::spec_template_sym_get(@prepared.specs, slot) == member_symbol && |prepared_table|::spec_provider_get(@prepared.specs, slot) == provider && |prepared_table|::spec_arg_count_get(@prepared.specs, slot) == row.provider.arg_count && spec_args_match(retained, pages, package_buffers, additional_bindings, product_pool, limit, row.package_key, resolved, typed, @prepared.specs, row.provider.first_arg as u64, |prepared_table|::spec_arg_start_get(@prepared.specs, slot) as u64, row.provider.arg_count as u64, 0u64) ->
+                (slot + 1u64) as u32,
+            _ ->
+                scan_specs(
+                    retained,
+                    pages,
+                    package_buffers,
+                    additional_bindings,
+                    product_pool,
+                    limit,
+                    row,
+                    resolved,
+                    typed,
+                    prepared,
+                    member_symbol,
+                    provider,
+                    spec_limit,
+                    slot + 1u64
+                )
+        };
+        outcome
+    }
+}
+
+machine matches_single_captured_type(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    issuer: |provenance|::PackageKeyIdentity,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    captured_slot: u64,
+    actual_type: u32
+) -> bool8 {
+    mutable cap_stack: [u64; 64];
+    mutable act_stack: [u32; 64];
+    cap_stack[0u64] = captured_slot;
+    act_stack[0u64] = actual_type;
+    drain_captured_single(
+        retained,
+        pages,
+        package_buffers,
+        additional_bindings,
+        product_pool,
+        limit,
+        issuer,
+        resolved,
+        typed,
+        @mutable cap_stack[..],
+        @mutable act_stack[..],
+        1u64,
+        128u64
+    )
+
+    machine drain_captured_single(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        issuer: |provenance|::PackageKeyIdentity,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        capacity_stack: @mutable [u64],
+        act_stack: @mutable [u32],
+        top: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            remaining == 0u64 || top > capacity_stack.length || top > act_stack.length -> false,
+            _ -> {
+                let argument_slot: u64 = capacity_stack[top - 1u64];
+                let actual_ty: u32 = act_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                let type_arguments_slice: @[TypeArg] = |dynamic_buffer|::as_slice::<TypeArg>(@retained.type_args);
+                match argument_slot >= type_arguments_slice.length || actual_ty == |types|::TYPE_NONE {
+                    true -> false,
+                    false -> {
+                        let argument: TypeArg = type_arguments_slice[argument_slot];
+                        match {
+                            argument.is_const_u64 -> {
+                                let matched_const: bool8 = match |types|::argument_extent(@typed.pool, actual_ty) {
+                                    |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                    _ -> false
+                                };
+                                match matched_const {
+                                    false -> false,
+                                    true ->
+                                        drain_captured_single(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            capacity_stack,
+                                            act_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                }
+                            },
+                            argument.is_array -> {
+                                let len_ok: bool8 = match |types|::array_length(@typed.pool, actual_ty) {
+                                    |types|::FixedArrayLength::Literal { value } -> value == argument.const_u64_value,
+                                    _ -> false
+                                };
+                                match |types|::type_kind(@typed.pool, actual_ty) == |types|::TY_KIND_ARRAY && argument.arg_count == 1u32 && len_ok
+                                        && popped < capacity_stack.length && popped < act_stack.length {
+                                    false -> false,
+                                    true -> {
+                                        capacity_stack[popped] = argument.first_arg as u64;
+                                        act_stack[popped] = |types|::type_data_a(@typed.pool, actual_ty);
+                                        drain_captured_single(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            capacity_stack,
+                                            act_stack,
+                                            popped + 1u64,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            argument.is_primitive ->
+                                match primitive_type_id(span_bytes(retained, argument.member)) == actual_ty {
+                                    false -> false,
+                                    true ->
+                                        drain_captured_single(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            issuer,
+                                            resolved,
+                                            typed,
+                                            capacity_stack,
+                                            act_stack,
+                                            popped,
+                                            remaining - 1u64
+                                        )
+                                },
+                            _ -> {
+                                let argument_page: u64 = operand_page(pages, package_buffers, @product_pool[..], limit, retained, issuer, argument.file);
+                                match argument_page >= limit {
+                                    true -> false,
+                                    false -> {
+                                        let symbol: u32 = lookup_type_symbol(
+                                            pages,
+                                            additional_bindings,
+                                            limit,
+                                            argument_page,
+                                            resolved,
+                                            span_bytes(retained, argument.member)
+                                        );
+                                        let symbol_slot: u64 = (symbol as u64) -| 1u64;
+                                        match symbol == 0u32 || symbol_slot >= resolved.symbol_kind.length {
+                                            true -> false,
+                                            false -> {
+                                                let kind: u8 = |types|::type_kind(@typed.pool, actual_ty);
+                                                match argument.arg_count == 0u32 {
+                                                    true -> {
+                                                        let leaf_ok: bool8 = match |symbols|::symbol_kind_get(resolved, symbol_slot) == |symbols|::KIND_DATA {
+                                                            true -> kind == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, actual_ty) == symbol,
+                                                            false ->
+                                                                symbol_slot < typed.sym_types.length && |types|::sym_types_get(typed, symbol_slot) == actual_ty
+                                                        };
+                                                        match leaf_ok {
+                                                            false -> false,
+                                                            true ->
+                                                                drain_captured_single(
+                                                                    retained,
+                                                                    pages,
+                                                                    package_buffers,
+                                                                    additional_bindings,
+                                                                    product_pool,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    capacity_stack,
+                                                                    act_stack,
+                                                                    popped,
+                                                                    remaining - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match kind == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, actual_ty) == symbol
+                                                                && |types|::type_data_c(@typed.pool, actual_ty) == argument.arg_count {
+                                                            false -> false,
+                                                            true -> {
+                                                                let next_top: u64 = push_captured_pairs(
+                                                                    @typed.pool,
+                                                                    capacity_stack,
+                                                                    act_stack,
+                                                                    popped,
+                                                                    argument.first_arg as u64,
+                                                                    |types|::type_data_b(@typed.pool, actual_ty) as u64,
+                                                                    argument.arg_count as u64
+                                                                );
+                                                                drain_captured_single(
+                                                                    retained,
+                                                                    pages,
+                                                                    package_buffers,
+                                                                    additional_bindings,
+                                                                    product_pool,
+                                                                    limit,
+                                                                    issuer,
+                                                                    resolved,
+                                                                    typed,
+                                                                    capacity_stack,
+                                                                    act_stack,
+                                                                    next_top,
+                                                                    remaining - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data OptionalPrepared<'prep> [copy] {
+    case None;
+    case Present(prepared: @'prep |prepared_table|::PreparedSyntaxSideTable);
+}
+
+machine bind_parameterized_provider_members<'prep>(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    limit: u64,
+    row: ChildProvider,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    optional_prepared: OptionalPrepared<'prep>,
+    program: @mutable |ir|::LoweredProgram,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8 {
+    let owner: u64 = (subject as u64) -| 1u64;
+    let slot: u64 = (provider as u64) -| 1u64;
+    let receiver_ok: bool8 = match receiver == 0u32 {
+        true -> true,
+        false -> |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, receiver) == subject
+    };
+    let edge_count: u64 = resolved.trait_parent_count;
+    let edges: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+    let outcome: u8 = match {
+        subject <= |symbols|::ROOT_SYMBOL || subject > resolved.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> |members|::MEMBER_BIND_ERR_OWNER,
+        provider <= |symbols|::ROOT_SYMBOL || provider > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |members|::MEMBER_BIND_ERR_OWNER,
+        !|symbols|::symbol_is_boundary_trait_get(resolved, owner) || |symbols|::symbol_kind_get(resolved, owner) != |symbols|::KIND_TRAIT || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_CONFORMANCE ->
+            |members|::MEMBER_BIND_ERR_OWNER,
+        !receiver_ok || edge_count > edges.length -> |members|::MEMBER_BIND_ERR_OWNER,
+        _ -> {
+            let start: u64 = program.boundary_provider_selection_count;
+            mutable queue: [u32; 256];
+            queue[0u64] = subject;
+            mutable seen_any: bool8 = false;
+            let status: u8 = drain_hierarchy(
+                retained,
+                pages,
+                package_buffers,
+                additional_bindings,
+                product_pool,
+                limit,
+                row,
+                resolved,
+                typed,
+                optional_prepared,
+                program,
+                edges,
+                edge_count,
+                subject,
+                receiver,
+                provider,
+                @mutable queue[..],
+                0u64,
+                1u64,
+                @mutable seen_any
+            );
+            match {
+                status != |members|::MEMBER_BIND_OK -> {
+                    program.boundary_provider_selection_count = start;
+                    status
+                },
+                !seen_any -> {
+                    program.boundary_provider_selection_count = start;
+                    |members|::MEMBER_BIND_ERR_EMPTY
+                },
+                _ -> |members|::MEMBER_BIND_OK
+            }
+        }
+    };
+    outcome
+
+    machine queue_contains(
+        queue: @[u32],
+        tail: u64,
+        target: u32,
+        index: u64
+    ) -> bool8
+        requires index <= tail
+        terminates by tail - index
+    {
+        transition {
+            index >= tail || index >= queue.length -> false,
+            queue[index] == target -> true,
+            _ -> queue_contains(queue, tail, target, index + 1u64)
+        }
+    }
+
+    machine enqueue_parents(
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        let fail_tail: u64 = queue.length +| 1u64;
+        let outcome: u64 = match {
+            edge_index >= edge_count || edge_index >= rows.length -> tail,
+            tail > queue.length -> fail_tail,
+            rows[edge_index].child != current_trait -> enqueue_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+            _ -> {
+                let parent_sym: u32 = rows[edge_index].parent;
+                match {
+                    parent_sym == 0u32 || queue_contains(@($queue), tail, parent_sym, 0u64) ->
+                        enqueue_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+                    tail >= queue.length -> fail_tail,
+                    _ -> {
+                        queue[tail] = parent_sym;
+                        enqueue_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine existing_selection(
+        rows: @[|ir|::BoundaryProviderSelection],
+        member: u32,
+        receiver: u32,
+        index: u64
+    ) -> u32
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition {
+            index == rows.length -> 0u32,
+            rows[index].requirement_member == member && rows[index].receiver == receiver -> rows[index].provider_machine,
+            _ -> existing_selection(rows, member, receiver, index + 1u64)
+        }
+    }
+
+    machine find_unique_machine(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        provider: u32,
+        index: u64,
+        found: u32
+    ) -> u32
+        requires index <= program.machines.length
+        terminates by program.machines.length - index
+    {
+        let outcome: u32 = match {
+            index == (program.machine_count as u64) -> found,
+            index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0u32,
+            _ -> {
+                let symbol: u32 = |ir|::machines_at(program, index).sym_id;
+                let sym_slot: u64 = (symbol as u64) -| 1u64;
+                match {
+                    symbol == 0u32 || symbol > resolved.symbol_count || sym_slot >= resolved.symbol_parent.length -> 0u32,
+                    |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, sym_slot) != provider ->
+                        find_unique_machine(resolved, program, member, provider, index + 1u64, found),
+                    found != 0u32 -> 0u32,
+                    _ -> find_unique_machine(resolved, program, member, provider, index + 1u64, (index + 1u64) as u32)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_spec_machine(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        provider: u32,
+        index: u64,
+        found: u32
+    ) -> u32
+        requires index <= program.machines.length
+        terminates by program.machines.length - index
+    {
+        let outcome: u32 = match {
+            index == (program.machine_count as u64) -> found,
+            index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0u32,
+            _ -> {
+                let lowered_machine: |ir|::LoweredMachine = |ir|::machines_at(program, index);
+                let symbol: u32 = lowered_machine.sym_id;
+                let sym_slot: u64 = (symbol as u64) -| 1u64;
+                match {
+                    symbol == 0u32 || symbol > resolved.symbol_count || sym_slot >= resolved.symbol_parent.length -> 0u32,
+                    |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, sym_slot) != provider ->
+                        find_spec_machine(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            row,
+                            resolved,
+                            typed,
+                            prepared,
+                            program,
+                            member,
+                            provider,
+                            index + 1u64,
+                            found
+                        ),
+                    _ -> {
+                        let expected_spec: u32 = find_matching_provider_spec(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            row,
+                            resolved,
+                            typed,
+                            prepared,
+                            symbol,
+                            provider
+                        );
+                        match expected_spec == |prepared_table|::SPEC_NONE || lowered_machine.spec_id != expected_spec {
+                            true ->
+                                find_spec_machine(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    member,
+                                    provider,
+                                    index + 1u64,
+                                    found
+                                ),
+                            false ->
+                                match found != 0u32 {
+                                    true -> 0u32,
+                                    false ->
+                                        find_spec_machine(
+                                            retained,
+                                            pages,
+                                            package_buffers,
+                                            additional_bindings,
+                                            product_pool,
+                                            limit,
+                                            row,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            program,
+                                            member,
+                                            provider,
+                                            index + 1u64,
+                                            (index + 1u64) as u32
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_one_member<'prep_m>(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        optional_prepared: OptionalPrepared<'prep_m>,
+        program: @mutable |ir|::LoweredProgram,
+        member: u32,
+        receiver: u32,
+        provider: u32
+    ) -> u8 {
+        let signature: u32 = |types|::boundary_signature(typed, member);
+        let machine_id: u32 = match optional_prepared {
+            OptionalPrepared::None -> find_unique_machine(resolved, @($program), member, provider, 0u64, 0u32),
+            OptionalPrepared::Present { prepared } ->
+                find_spec_machine(
+                    retained,
+                    pages,
+                    package_buffers,
+                    additional_bindings,
+                    product_pool,
+                    limit,
+                    row,
+                    resolved,
+                    typed,
+                    prepared,
+                    @($program),
+                    member,
+                    provider,
+                    0u64,
+                    0u32
+                )
+        };
+        let count: u64 = program.boundary_provider_selection_count;
+        let outcome: u8 = match {
+            signature == |types|::TYPE_NONE -> |members|::MEMBER_BIND_ERR_SIGNATURE,
+            machine_id == 0u32 -> |members|::MEMBER_BIND_ERR_IMPLEMENTATION,
+            count > program.boundary_provider_selections.length -> |members|::MEMBER_BIND_ERR_RECORD,
+            _ -> {
+                let bps: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(@($program));
+                let previous: u32 = existing_selection(@bps[..count], member, receiver, 0u64);
+                match previous == 0u32 {
+                    false ->
+                        match previous == machine_id {
+                            true -> |members|::MEMBER_BIND_OK,
+                            false -> |members|::MEMBER_BIND_ERR_RECORD
+                        },
+                    true -> {
+                        |ir|::record_applied_boundary_provider_selection(program, member, receiver, machine_id);
+                        match |ir|::is_ok(@($program)) && program.boundary_provider_selection_count > count {
+                            true -> |members|::MEMBER_BIND_OK,
+                            false -> |members|::MEMBER_BIND_ERR_RECORD
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_requirements<'prep_r>(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        optional_prepared: OptionalPrepared<'prep_r>,
+        program: @mutable |ir|::LoweredProgram,
+        subject: u32,
+        current_trait: u32,
+        receiver: u32,
+        provider: u32,
+        member: u32,
+        seen: @mutable bool8,
+        remaining: u32
+    ) -> u8
+        terminates by remaining
+    {
+        let member_slot: u64 = (member as u64) -| 1u64;
+        let outcome: u8 = match {
+            member == 0u32 -> |members|::MEMBER_BIND_OK,
+            remaining == 0u32 || member > resolved.symbol_count || member_slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, member_slot) != current_trait ->
+                |members|::MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let required: bool8 = |symbols|::symbol_kind_get(resolved, member_slot) == |symbols|::KIND_STATE;
+                let declared_owner: u32 = match required && member_slot < typed.boundary_owner.length {
+                    true -> |types|::boundary_owner_get(typed, member_slot),
+                    false -> 0u32
+                };
+                match {
+                    required && declared_owner != current_trait && declared_owner != subject -> |members|::MEMBER_BIND_ERR_BOUNDARY_OWNER,
+                    required -> {
+                        let bound: u8 = bind_one_member(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            row,
+                            resolved,
+                            typed,
+                            optional_prepared,
+                            program,
+                            member,
+                            receiver,
+                            provider
+                        );
+                        match bound == |members|::MEMBER_BIND_OK {
+                            false -> bound,
+                            true -> {
+                                $seen = true;
+                                bind_requirements(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row,
+                                    resolved,
+                                    typed,
+                                    optional_prepared,
+                                    program,
+                                    subject,
+                                    current_trait,
+                                    receiver,
+                                    provider,
+                                    |symbols|::next_sibling_symbol(resolved, member),
+                                    seen,
+                                    remaining - 1u32
+                                )
+                            }
+                        }
+                    },
+                    _ ->
+                        bind_requirements(
+                            retained,
+                            pages,
+                            package_buffers,
+                            additional_bindings,
+                            product_pool,
+                            limit,
+                            row,
+                            resolved,
+                            typed,
+                            optional_prepared,
+                            program,
+                            subject,
+                            current_trait,
+                            receiver,
+                            provider,
+                            |symbols|::next_sibling_symbol(resolved, member),
+                            seen,
+                            remaining - 1u32
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_hierarchy<'prep_d>(
+        retained: @Retained,
+        pages: |sources|::ProductView,
+        package_buffers: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        limit: u64,
+        row: ChildProvider,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        optional_prepared: OptionalPrepared<'prep_d>,
+        program: @mutable |ir|::LoweredProgram,
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        subject: u32,
+        receiver: u32,
+        provider: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        seen: @mutable bool8
+    ) -> u8
+        requires head <= queue.length
+        terminates by queue.length - head
+    {
+        let outcome: u8 = match {
+            head >= tail -> |members|::MEMBER_BIND_OK,
+            head >= queue.length || tail > queue.length -> |members|::MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let current_trait: u32 = queue[head];
+                let first: u32 = |symbols|::first_child_symbol(resolved, current_trait);
+                let direct_status: u8 = bind_requirements(
+                    retained,
+                    pages,
+                    package_buffers,
+                    additional_bindings,
+                    product_pool,
+                    limit,
+                    row,
+                    resolved,
+                    typed,
+                    optional_prepared,
+                    program,
+                    subject,
+                    current_trait,
+                    receiver,
+                    provider,
+                    first,
+                    seen,
+                    resolved.symbol_count
+                );
+                match direct_status != |members|::MEMBER_BIND_OK {
+                    true -> direct_status,
+                    false -> {
+                        let next_tail: u64 = enqueue_parents(rows, edge_count, current_trait, 0u64, queue, tail);
+                        match next_tail > queue.length {
+                            true -> |members|::MEMBER_BIND_ERR_OWNER,
+                            false ->
+                                drain_hierarchy(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row,
+                                    resolved,
+                                    typed,
+                                    optional_prepared,
+                                    program,
+                                    rows,
+                                    edge_count,
+                                    subject,
+                                    receiver,
+                                    provider,
+                                    queue,
+                                    head + 1u64,
+                                    next_tail,
+                                    seen
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine bind_status(
     retained: @Retained,
     pages: |sources|::ProductView,
@@ -2006,14 +4905,78 @@ public machine bind_status(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> u8 {
+    bind_status_inner(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, OptionalPrepared::None, program)
+}
+
+public machine bind_status_with_prepared(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> u8 {
+    bind_status_inner(
+        retained,
+        pages,
+        packages_bufs,
+        additional_bindings,
+        product_pool,
+        resolved,
+        typed,
+        OptionalPrepared::Present { prepared: prepared },
+        program
+    )
+}
+
+public machine bind_with_prepared(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    bind_status_with_prepared(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, prepared, program) == BIND_OK
+}
+
+machine bind_status_inner<'prep>(
+    retained: @Retained,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    optional_prepared: OptionalPrepared<'prep>,
+    program: @mutable |ir|::LoweredProgram
+) -> u8 {
     let provider_rows: @[ChildProvider] = |dynamic_buffer|::as_slice::<ChildProvider>(@retained.providers);
     let native_rows: @[ChildNative] = |dynamic_buffer|::as_slice::<ChildNative>(@retained.natives);
     let outcome: u8 = match {
         provider_rows.length == 0u64 && native_rows.length == 0u64 -> BIND_OK,
         pages.workspace.retained == 0u64 || pages.workspace.retained > pages.files.length -> BIND_ERR_PRECONDITION,
-        !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
+        !|ir|::is_ok(@($program)) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
         _ -> {
-            let prov: u8 = bind_providers(retained, provider_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program, 0u64);
+            let prov: u8 = bind_providers(
+                retained,
+                provider_rows,
+                pages,
+                packages_bufs,
+                additional_bindings,
+                product_pool,
+                resolved,
+                typed,
+                optional_prepared,
+                program,
+                0u64
+            );
             match prov == BIND_OK {
                 false -> prov,
                 true -> bind_natives(retained, native_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, program, 0u64)
@@ -2036,7 +4999,7 @@ public machine bind(
     bind_status(retained, pages, packages_bufs, additional_bindings, product_pool, resolved, typed, program) == BIND_OK
 }
 
-machine bind_providers(
+machine bind_providers<'prep>(
     retained: @Retained,
     provider_rows: @[ChildProvider],
     pages: |sources|::ProductView,
@@ -2045,6 +5008,7 @@ machine bind_providers(
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    optional_prepared: OptionalPrepared<'prep>,
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
 ) -> u8
@@ -2069,6 +5033,7 @@ machine bind_providers(
                         product_pool,
                         resolved,
                         typed,
+                        optional_prepared,
                         program,
                         row_index + 1u64
                     ),
@@ -2091,10 +5056,129 @@ machine bind_providers(
                         span_bytes(retained, row.provider.member),
                         |symbols|::KIND_CONFORMANCE
                     );
+                    let provider_arity: u32 = owner_type_param_count(resolved, provider);
+                    let subject_arity: u32 = owner_type_param_count(resolved, subject);
                     match {
                         subject == 0u32 -> BIND_ERR_PROVIDER_SUBJECT,
                         provider == 0u32 -> BIND_ERR_PROVIDER_CONFORMANCE,
-                        row.provider.arguments.length != 0 -> BIND_ERR_PROVIDER_APPLICATION,
+                        row.provider.arguments.length == 0 && provider_arity != 0u32 -> BIND_ERR_PROVIDER_APPLICATION,
+                        row.provider.arguments.length != 0 -> {
+                            let provider_valid: bool8 = row.provider.arg_count != 0u32 && row.provider.arg_count == provider_arity && check_formal_roles(
+                                retained,
+                                resolved,
+                                provider,
+                                row.provider.first_arg as u64,
+                                row.provider.arg_count as u64,
+                                0u64
+                            ) && validate_captured_arg_list(
+                                retained,
+                                pages,
+                                package_buffers,
+                                additional_bindings,
+                                product_pool,
+                                limit,
+                                row.package_key,
+                                resolved,
+                                typed,
+                                row.provider.first_arg as u64,
+                                row.provider.arg_count as u64
+                            );
+                            let subject_valid: bool8 = match row.subject.arguments.length == 0 {
+                                true -> subject_arity == 0u32,
+                                false ->
+                                    row.subject.arg_count != 0u32 && row.subject.arg_count == subject_arity && check_formal_roles(
+                                        retained,
+                                        resolved,
+                                        subject,
+                                        row.subject.first_arg as u64,
+                                        row.subject.arg_count as u64,
+                                        0u64
+                                    ) && validate_captured_arg_list(
+                                        retained,
+                                        pages,
+                                        package_buffers,
+                                        additional_bindings,
+                                        product_pool,
+                                        limit,
+                                        row.package_key,
+                                        resolved,
+                                        typed,
+                                        row.subject.first_arg as u64,
+                                        row.subject.arg_count as u64
+                                    )
+                            };
+                            match !provider_valid || !subject_valid || !conformance_target_matches_subject(
+                                    retained,
+                                    pages,
+                                    package_buffers,
+                                    additional_bindings,
+                                    product_pool,
+                                    limit,
+                                    row,
+                                    resolved,
+                                    typed,
+                                    subject,
+                                    provider
+                                ) {
+                                true -> BIND_ERR_PROVIDER_APPLICATION,
+                                false -> {
+                                    let receiver: u32 = match row.subject.arguments.length == 0 {
+                                        true -> 0u32,
+                                        false ->
+                                            find_matching_receiver_in_pool(
+                                                retained,
+                                                pages,
+                                                package_buffers,
+                                                additional_bindings,
+                                                product_pool,
+                                                limit,
+                                                row,
+                                                resolved,
+                                                typed,
+                                                subject
+                                            )
+                                    };
+                                    match row.subject.arguments.length != 0 && receiver == |types|::TYPE_NONE {
+                                        true -> BIND_ERR_PROVIDER_APPLICATION,
+                                        false -> {
+                                            let member_res: u8 = bind_parameterized_provider_members(
+                                                retained,
+                                                pages,
+                                                package_buffers,
+                                                additional_bindings,
+                                                product_pool,
+                                                limit,
+                                                row,
+                                                resolved,
+                                                typed,
+                                                optional_prepared,
+                                                program,
+                                                subject,
+                                                receiver,
+                                                provider
+                                            );
+                                            match member_res == |members|::MEMBER_BIND_OK {
+                                                true ->
+                                                    bind_providers(
+                                                        retained,
+                                                        provider_rows,
+                                                        pages,
+                                                        package_buffers,
+                                                        additional_bindings,
+                                                        product_pool,
+                                                        resolved,
+                                                        typed,
+                                                        optional_prepared,
+                                                        program,
+                                                        row_index + 1u64
+                                                    ),
+                                                false -> 10u8 +| member_res
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         row.subject.arguments.length != 0 -> {
                             let provider_slot: u64 = (provider as u64) -| 1u64;
                             match row.subject.arg_count == 0u32 || provider_slot >= typed.sym_types.length {
@@ -2134,6 +5218,7 @@ machine bind_providers(
                                                         product_pool,
                                                         resolved,
                                                         typed,
+                                                        optional_prepared,
                                                         program,
                                                         row_index + 1u64
                                                     ),
@@ -2157,6 +5242,7 @@ machine bind_providers(
                                         product_pool,
                                         resolved,
                                         typed,
+                                        optional_prepared,
                                         program,
                                         row_index + 1u64
                                     ),
