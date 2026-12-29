@@ -46,13 +46,42 @@ machine OmegaScalarCompiler::demand_vm_companions(@mutable self, source: @[u8], 
     transition kind {
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> enqueue_name(unit, "update_slice")
         OmegaVmCallKind::Blake3HashBatch -> enqueue_name(unit, "hash_slice")
-        _ -> {}
+        OmegaVmCallKind::None -> {}
+        OmegaVmCallKind::PagesAllocateZeroed -> {}
+        OmegaVmCallKind::PagesAllocateBytes -> {}
+        OmegaVmCallKind::PagesAllocateEmptyZeroed -> {}
+        OmegaVmCallKind::PagesAdviseNoHugePages -> {}
+        OmegaVmCallKind::PagesBorrowFirst -> {}
+        OmegaVmCallKind::PagesAsSlice -> {}
+        OmegaVmCallKind::PagesAsMutSlice -> {}
+        OmegaVmCallKind::PagesReleasePlain -> {}
+        OmegaVmCallKind::DynamicBufferZeroSubrange -> {}
+        OmegaVmCallKind::VmTryAllocate -> {}
+        OmegaVmCallKind::VmDeallocate -> {}
+        OmegaVmCallKind::CpuSupportsFalse -> {}
+        OmegaVmCallKind::UnreachableTrap -> {}
+        OmegaVmCallKind::Blake3CompressSliceInPlace -> {}
+        OmegaVmCallKind::Blake3PushOneBlock -> {}
+        OmegaVmCallKind::SlabForgetZeroed -> {}
+        OmegaVmCallKind::SlabSplitZeroedExtent -> {}
+        OmegaVmCallKind::SlabMergeExtents -> {}
+        OmegaVmCallKind::SlabEmptyAtAddress -> {}
+        OmegaVmCallKind::SlabRetireEmpty -> {}
+        OmegaVmCallKind::SlabAsSlice -> {}
+        OmegaVmCallKind::SlabAsMutSlice -> {}
+        OmegaVmCallKind::SlabAdoptZeroed -> {}
+        OmegaVmCallKind::SlabRetirePlain -> {}
+        OmegaVmCallKind::SlabSplit -> {}
+        OmegaVmCallKind::SlabAllocZeroedSlab -> {}
+        OmegaVmCallKind::SlabDeallocateExtent -> {}
+        OmegaVmCallKind::SlabAllocHetero8 -> {}
+        OmegaVmCallKind::SlabReleaseHetero8 -> {}
     }
     machine enqueue_name(unit: i32, target_name: @[u8]) {
         let target: i32 = self.resolve_unit_machine_by_name(source, unit, target_name);
         transition target >= 0 {
             true -> self.demand_machine(target)
-            _ -> {}
+            false -> {}
         }
     }
 }
