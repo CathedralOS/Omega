@@ -363,6 +363,10 @@ pub enum FunctionTextLayoutError {
     Frame(FunctionFragmentFrameApplicationError),
     Placement(RelocationFreeTextSectionPlacementError),
     Object(RelocationFreeObjectContainerError),
+    InvalidX86Instruction {
+        machine: semantic_vocabulary::MachineId,
+        offset: u64,
+    },
     PccWitness(native_pcc_witness::WitnessCodecError),
 }
 
@@ -393,6 +397,11 @@ impl std::fmt::Display for FunctionTextLayoutError {
                     "native artifact fragment object placement failed: {error}"
                 )
             }
+            Self::InvalidX86Instruction { machine, offset } => write!(
+                formatter,
+                "cannot capture native PCC traps in machine {} at byte {offset}: invalid x86-64 instruction",
+                machine.get()
+            ),
             Self::PccWitness(error) => {
                 write!(
                     formatter,

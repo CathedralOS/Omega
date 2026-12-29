@@ -16,6 +16,7 @@ compact-loop-entry = []
 test-support = []
 
 [dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 worker-budget = { path = "../../../../../foundation/worker-budget" }
 optimization-core = { path = "../../../../representations/optimization-records" }
 diagnostics = { path = "../../../../../../../foundation/diagnostics" }

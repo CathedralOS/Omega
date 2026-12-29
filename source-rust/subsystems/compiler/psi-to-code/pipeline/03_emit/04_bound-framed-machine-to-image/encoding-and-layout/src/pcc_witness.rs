@@ -259,7 +259,7 @@ pub(crate) fn capture_function_witness(
     is_checked_assembly: bool,
     architecture: Architecture,
     peephole_rewritten: &[bool],
-) -> StreamedFunctionWitness {
+) -> Result<StreamedFunctionWitness, crate::FunctionTextLayoutError> {
     let mut scratch = PccWitnessScratch::default();
     capture_function_witness_impl(
         selected,
@@ -291,7 +291,7 @@ pub(crate) fn capture_function_witness_with_scratch(
     architecture: Architecture,
     peephole_rewritten: &[bool],
     scratch: &mut PccWitnessScratch,
-) -> StreamedFunctionWitness {
+) -> Result<StreamedFunctionWitness, crate::FunctionTextLayoutError> {
     capture_function_witness_impl(
         selected,
         contracts,
@@ -322,7 +322,7 @@ fn capture_function_witness_impl(
     architecture: Architecture,
     peephole_rewritten: &[bool],
     scratch: &mut PccWitnessScratch,
-) -> StreamedFunctionWitness {
+) -> Result<StreamedFunctionWitness, crate::FunctionTextLayoutError> {
     let resolve_view = |view: RegisterViewId| match view_lut {
         Some(lut) => lut.lookup(architecture, physical, view),
         None => physical_view_to_home(architecture, physical, view),
@@ -788,7 +788,13 @@ fn capture_function_witness_impl(
                 first_obl,
                 psi_op_id,
                 &mut obligations,
-            );
+            )
+            .map_err(|position| {
+                crate::FunctionTextLayoutError::InvalidX86Instruction {
+                    machine: fragment.machine,
+                    offset: span.offset + position as u64,
+                }
+            })?;
 
             for obligation in &span.provenance.obligations {
                 if let Ok(obl_u32) = u32::try_from(obligation.get()) {
@@ -1004,7 +1010,7 @@ fn capture_function_witness_impl(
     }
     obligations.dedup();
 
-    StreamedFunctionWitness {
+    Ok(StreamedFunctionWitness {
         machine: fragment.machine,
         code_byte_count,
         prologue_len,
@@ -1018,20 +1024,34 @@ fn capture_function_witness_impl(
         op_spans: Arc::from(op_spans),
         homes: Arc::from(homes),
         obligations: Arc::from(obligations),
-    }
+    })
 }
 
-/// Whether the bytes immediately preceding an x86-64 `ud2` at `trap_position`
-/// inside one span form a `jcc` that skips exactly that 2-byte trap.
-fn x86_trap_is_branch_guarded(bytes: &[u8], trap_position: usize) -> bool {
-    let short_guard = trap_position >= 2
-        && (0x70..=0x7f).contains(&bytes[trap_position - 2])
-        && bytes[trap_position - 1] == 0x02;
-    let near_guard = trap_position >= 6
-        && bytes[trap_position - 6] == 0x0f
-        && (0x80..=0x8f).contains(&bytes[trap_position - 5])
-        && bytes[trap_position - 4..trap_position] == 2i32.to_le_bytes();
-    short_guard || near_guard
+/// A SIB byte, displacement or immediate can contain the complete encoding
+/// of a trap or its guard. Walk the final instruction boundaries only in
+/// spans that could contain UD2. The verifier decodes the placed text independently.
+fn visit_x86_traps(bytes: &[u8], mut record: impl FnMut(usize, bool)) -> Result<(), usize> {
+    if !bytes.windows(2).any(|pair| pair == [0x0f, 0x0b]) {
+        return Ok(());
+    }
+
+    let mut decoder = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE);
+    let mut previous = &bytes[..0];
+    while decoder.can_decode() {
+        let start = decoder.position();
+        let instruction = decoder.decode();
+        if instruction.is_invalid() {
+            return Err(start);
+        }
+        if instruction.code() == iced_x86::Code::Ud2 {
+            // A short or near Jcc must skip exactly the following trap.
+            let guarded = instruction.len() == 2
+                && matches!(previous, [0x70..=0x7f, 2] | [0x0f, 0x80..=0x8f, 2, 0, 0, 0]);
+            record(start, guarded);
+        }
+        previous = &bytes[start..decoder.position()];
+    }
+    Ok(())
 }
 
 /// Whether the AArch64 word immediately preceding a `brk` at `word_offset`
@@ -1058,47 +1078,23 @@ fn collect_span_traps(
     obligation_id: u32,
     psi_op_id: u32,
     out: &mut Vec<ObligationEntry>,
-) {
+) -> Result<(), usize> {
+    let mut record = |position: usize, guarded: bool| {
+        out.push(ObligationEntry {
+            obligation_id,
+            kind: ObligationKind::HardwareTrap,
+            flags: if guarded {
+                OBLIGATION_FLAG_DOMINATING_BRANCH
+            } else {
+                0
+            },
+            owner_machine_id: 0,
+            cert_or_trap_offset: span_offset + position as u32,
+            psi_op_id,
+        });
+    };
     match architecture {
-        Architecture::X86_64 => {
-            if bytes.len() >= 2 && bytes.ends_with(&[0x0f, 0x0b]) {
-                let trap_position = bytes.len() - 2;
-                out.push(ObligationEntry {
-                    obligation_id,
-                    kind: ObligationKind::HardwareTrap,
-                    flags: if x86_trap_is_branch_guarded(bytes, trap_position) {
-                        OBLIGATION_FLAG_DOMINATING_BRANCH
-                    } else {
-                        0
-                    },
-                    owner_machine_id: 0,
-                    cert_or_trap_offset: span_offset + trap_position as u32,
-                    psi_op_id,
-                });
-            } else if bytes.len() >= 4 {
-                // Multi-branch trapping templates emit `jcc +2; ud2` (`0x70..=0x7f, 0x02, 0x0f, 0x0b`).
-                let mut offset = 0usize;
-                while offset + 4 <= bytes.len() {
-                    if (0x70..=0x7f).contains(&bytes[offset])
-                        && bytes[offset + 1] == 0x02
-                        && bytes[offset + 2] == 0x0f
-                        && bytes[offset + 3] == 0x0b
-                    {
-                        out.push(ObligationEntry {
-                            obligation_id,
-                            kind: ObligationKind::HardwareTrap,
-                            flags: OBLIGATION_FLAG_DOMINATING_BRANCH,
-                            owner_machine_id: 0,
-                            cert_or_trap_offset: span_offset + offset as u32 + 2,
-                            psi_op_id,
-                        });
-                        offset += 4;
-                    } else {
-                        offset += 1;
-                    }
-                }
-            }
-        }
+        Architecture::X86_64 => visit_x86_traps(bytes, record)?,
         Architecture::Aarch64 => {
             let mut word_offset = 0usize;
             while word_offset + 4 <= bytes.len() {
@@ -1109,18 +1105,10 @@ fn collect_span_traps(
                     bytes[word_offset + 3],
                 ]);
                 if (word & 0xffe0_001f) == 0xd420_0000 {
-                    out.push(ObligationEntry {
-                        obligation_id,
-                        kind: ObligationKind::HardwareTrap,
-                        flags: if aarch64_trap_is_branch_guarded(bytes, word_offset) {
-                            OBLIGATION_FLAG_DOMINATING_BRANCH
-                        } else {
-                            0
-                        },
-                        owner_machine_id: 0,
-                        cert_or_trap_offset: span_offset + word_offset as u32,
-                        psi_op_id,
-                    });
+                    record(
+                        word_offset,
+                        aarch64_trap_is_branch_guarded(bytes, word_offset),
+                    );
                 }
                 word_offset += 4;
             }
@@ -1130,6 +1118,7 @@ fn collect_span_traps(
         | Architecture::Wasm32
         | Architecture::Wasm64 => {}
     }
+    Ok(())
 }
 
 /// Seals all streamed per-function witnesses into one flat POD `PSINWIT\0` blob
@@ -1200,6 +1189,63 @@ mod tests {
     use selected_instructions::SelectedCallTarget;
     use semantic_vocabulary::EdgeId;
     use target_vocabulary::CallSiteOwner;
+
+    #[test]
+    fn x86_trap_bytes_in_addressing_and_immediates_have_no_witness() {
+        for bytes in [
+            // MOV [rdi+rcx+11],dl: the SIB and displacement look like UD2.
+            &[0x88, 0x54, 0x0f, 0x0b][..],
+            // MOV eax,0x0b0f0275: the immediate looks like JNE +2 followed by UD2.
+            &[0xb8, 0x75, 0x02, 0x0f, 0x0b, 0x90],
+            // The same false guard and trap in a 32-bit displacement.
+            &[0x8b, 0x83, 0x75, 0x02, 0x0f, 0x0b],
+        ] {
+            let mut obligations = Vec::new();
+            collect_span_traps(Architecture::X86_64, bytes, 84, 0, 0, &mut obligations).unwrap();
+            assert!(obligations.is_empty());
+        }
+    }
+
+    #[test]
+    fn x86_trap_witnesses_track_each_instruction_and_its_own_guard() {
+        let bytes = [
+            0x75, 2, 0x0f, 0x0b, // short JNE over UD2
+            0x0f, 0x83, 2, 0, 0, 0, 0x0f, 0x0b, // near JAE over UD2
+            0xb8, 0, 0, 0x75, 2, 0x0f, 0x0b, // MOV with a guard-like tail, then UD2
+            0x74, 1, 0x0f, 0x0b, // JE does not skip the whole trap
+        ];
+        let mut obligations = Vec::new();
+        collect_span_traps(Architecture::X86_64, &bytes, 100, 17, 31, &mut obligations).unwrap();
+        assert_eq!(obligations.len(), 4);
+        for (entry, (offset, guarded)) in
+            obligations
+                .iter()
+                .zip([(102, true), (110, true), (117, false), (121, false)])
+        {
+            assert_eq!(entry.cert_or_trap_offset, offset);
+            assert_eq!(
+                entry.flags,
+                if guarded {
+                    OBLIGATION_FLAG_DOMINATING_BRANCH
+                } else {
+                    0
+                }
+            );
+            assert_eq!(entry.kind, ObligationKind::HardwareTrap);
+            assert_eq!((entry.obligation_id, entry.psi_op_id), (17, 31));
+        }
+    }
+
+    #[test]
+    fn x86_trap_capture_rejects_a_truncated_instruction_at_its_start() {
+        let mut obligations = Vec::new();
+        let bytes = [0x90, 0xb8, 0x0f, 0x0b];
+        assert_eq!(
+            collect_span_traps(Architecture::X86_64, &bytes, 0, 0, 0, &mut obligations),
+            Err(1)
+        );
+        assert!(obligations.is_empty());
+    }
 
     #[test]
     fn folded_slice_length_does_not_own_the_call_or_tail_jump() {
