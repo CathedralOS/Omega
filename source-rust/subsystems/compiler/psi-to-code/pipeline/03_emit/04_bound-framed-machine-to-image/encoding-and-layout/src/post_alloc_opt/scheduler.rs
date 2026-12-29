@@ -2,11 +2,11 @@
 // over straight-line pure regions (up to `MAX_SCHED_REGION` instructions),
 // building a stack-only RAW/WAR/WAW and conservative memory-alias DAG to hide
 // load->use and mul/fmla->use stalls while relieving bottleneck execution ports
-// from the unified `MicroarchModel`.
+// from the unified `SimdProfile`.
 
 use super::aarch64::decode::{DecodedInsn, MemAccess, MemLoc, gpr_or_sp};
 use super::aarch64::ldpstp::may_alias_loc;
-use selected_instruction_analyses::simd_cost::{MicroarchModel, PortPressure};
+use selected_instruction_analyses::simd_cost::{PortPressure, SimdProfile};
 
 /// Maximum straight-line region length scheduled in one O(N^2) DAG build.
 /// Larger regions are split into consecutive windows to bound compile time.
@@ -30,14 +30,14 @@ impl Default for SchedulerScratch {
 /// Optional microarchitecture model and reusable scratch workspace for
 /// [`schedule_region_into`].
 pub(crate) struct ScheduleRegionOptions<'a> {
-    pub(crate) model: &'a MicroarchModel,
+    pub(crate) model: &'a SimdProfile,
     pub(crate) scratch: Option<&'a mut SchedulerScratch>,
 }
 
 impl Default for ScheduleRegionOptions<'static> {
     fn default() -> Self {
         Self {
-            model: &MicroarchModel::X86_64_ZEN4,
+            model: &SimdProfile::X86_64_ZEN4,
             scratch: None,
         }
     }
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn port_tie_breaker_relieves_bottleneck_port_and_is_deterministic() {
-        let skylake = MicroarchModel::X86_64_SKYLAKE;
+        let skylake = SimdProfile::X86_64_SKYLAKE;
         // Four independent ready vector instructions with identical 1-cycle latency:
         // two Port-5 in-lane shuffles followed by two P0|P1 saturating ALUs.
         // Without port awareness, original order [0, 1, 2, 3] would bunch both Port-5
@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn dual_port_tie_breaker_accounts_for_secondary_port_contention() {
-        let zen4 = MicroarchModel::X86_64_ZEN4;
+        let zen4 = SimdProfile::X86_64_ZEN4;
         // Three independent ready instructions with equal height (`7` cyc) where:
         // - insn 0: `ScalarMulMem` (agu_load + alu1, 7 cyc) -> warms BOTH agu_load (4 Q12) and alu1 (12 Q12)
         // - insn 1: `ScalarMulMem` (agu_load + alu1, 7 cyc) -> sees alu1 contention = 12 Q12
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn rmw_schedules_across_non_aliasing_ops_and_blocks_aliasing_ops() {
         use super::super::x86::decode::decode_x86_64_for_model;
-        let zen4 = MicroarchModel::X86_64_ZEN4;
+        let zen4 = SimdProfile::X86_64_ZEN4;
 
         // Non-aliasing: load `[rsp+0]` (height 5) -> dependent `mov rcx, rax` (height 1)
         // -> non-aliasing `add qword [rsp+16], 1` (height 6).
@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn vex_avx2_kernel_schedules_with_simd_liveness_and_folded_mem_latency() {
         use super::super::x86::decode::decode_x86_64_for_model;
-        let zen4 = MicroarchModel::X86_64_ZEN4;
+        let zen4 = SimdProfile::X86_64_ZEN4;
 
         // AVX2 kernel:
         // 0: vmovdqu ymm0, [rdi]       (7 cyc, writes ymm0)

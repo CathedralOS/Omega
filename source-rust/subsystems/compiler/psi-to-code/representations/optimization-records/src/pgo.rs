@@ -64,14 +64,11 @@ struct PgoProfileData {
 
 /// Empirical basic-block edge execution counts keyed by `(machine, source_block, destination_block)`.
 #[derive(Debug, Clone, Default)]
-pub struct PgoBlockProfile {
+pub struct PgoProfile {
     inner: Option<Arc<PgoProfileData>>,
 }
 
-/// Alias for [`PgoBlockProfile`].
-pub type PgoProfile = PgoBlockProfile;
-
-impl PartialEq for PgoBlockProfile {
+impl PartialEq for PgoProfile {
     fn eq(&self, other: &Self) -> bool {
         match (&self.inner, &other.inner) {
             (None, None) => true,
@@ -84,7 +81,7 @@ impl PartialEq for PgoBlockProfile {
     }
 }
 
-impl Eq for PgoBlockProfile {}
+impl Eq for PgoProfile {}
 
 /// Sorts edge entries stably by key and keeps the last entry for any duplicate
 /// key, matching map-insertion precedence without tree nodes.
@@ -122,7 +119,7 @@ fn compute_profile_identity(edges: &[PgoEdgeCount]) -> [u8; 32] {
     encoder.finish()
 }
 
-impl PgoBlockProfile {
+impl PgoProfile {
     pub const fn empty() -> Self {
         Self { inner: None }
     }
@@ -494,7 +491,7 @@ fn parse_text_record(
     Ok((machine, source_block, destination_block, count))
 }
 
-fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseError> {
+fn parse_json_profile(text: &str) -> Result<PgoProfile, PgoProfileParseError> {
     let make_error = |message| PgoProfileParseError { line: 1, message };
     let bytes = text.as_bytes();
     let mut position = 0usize;
@@ -623,7 +620,7 @@ fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseErro
     if position != bytes.len() {
         return Err(make_error("trailing characters after JSON profile"));
     }
-    Ok(PgoBlockProfile::from_entries(entries))
+    Ok(PgoProfile::from_entries(entries))
 }
 
 #[cfg(test)]

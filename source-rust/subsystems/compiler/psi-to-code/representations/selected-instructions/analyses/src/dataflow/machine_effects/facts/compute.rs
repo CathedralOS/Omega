@@ -131,6 +131,30 @@ impl<'a> MachineEffectDerivation<'a> {
     }
 }
 
+/// Validate once that `catalog` matches `environment`'s target, register
+/// constraint catalog, and selected constraint keys for single-function streaming.
+pub fn validate_catalog_for_environment(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    catalog: &PreparedMachineEffectCatalog,
+) -> Result<(), MachineEffectError> {
+    if target_register_environment_identity(
+        environment.target(),
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.selected_keys_ref().rows,
+    ) != environment.identity()
+    {
+        return Err(MachineEffectError::RegisterEnvironmentMismatch);
+    }
+    validate_catalog_roots(
+        environment.target(),
+        environment.constraints(),
+        &environment.selected_keys_ref().rows,
+        catalog,
+    )
+}
+
 /// Reusable per-function validation context for streaming machine-effect alternatives
 /// without allocating `BlockMachineEffects` or `InstructionMachineEffects`.
 pub struct PreparedFunctionEffects<'derivation, 'plan> {
@@ -144,26 +168,18 @@ pub struct PreparedFunctionEffects<'derivation, 'plan> {
 }
 
 impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
-    pub fn derive_machine_effects(
+    /// Prepare one function after session setup has validated the environment and catalog.
+    pub fn for_streamed_function(
         function: &'plan SelectedFunction,
         environment: &'plan register_environment::ValidatedTargetRegisterEnvironment,
         catalog: &'plan PreparedMachineEffectCatalog,
     ) -> Result<Self, MachineEffectError> {
-        let physical = environment.physical();
-        let constraints = environment.constraints();
-        let keys = &environment.selected_keys_ref().rows;
-        if target_register_environment_identity(
-            environment.target(),
-            physical,
-            constraints,
-            environment.reservations(),
-            keys,
-        ) != environment.identity()
-        {
-            return Err(MachineEffectError::RegisterEnvironmentMismatch);
-        }
-        validate_catalog_roots(environment.target(), constraints, keys, catalog)?;
-        Self::prepare(function, physical, constraints, catalog)
+        Self::prepare(
+            function,
+            environment.physical(),
+            environment.constraints(),
+            catalog,
+        )
     }
 
     fn prepare(

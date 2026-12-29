@@ -112,7 +112,9 @@ pub use legality::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
     PreparedAllocationLegality, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, admit_optimized_allocation_legality,
-    stage_optimized_allocation_legality, stage_optimized_allocation_legality_for_recovery,
+    materialize_availability_for_environment, stage_optimized_allocation_legality,
+    stage_optimized_allocation_legality_for_recovery,
+    stage_optimized_allocation_legality_for_recovery_with_availability,
 };
 pub use live_ranges::{
     CompactFlows, CompactLiveRangeStageError, LiveRangeAnchorCounts, LiveRangeError,
@@ -130,7 +132,7 @@ pub use machine_effects::{
     MachineEffectDerivation, MachineEffectError, MachineEffectStageError, PreparedFunctionEffects,
     ValidatedPreAllocationMachineEffects, analyze_machine_effects,
     analyze_pre_allocation_machine_effects, derive_machine_effects,
-    prepared_machine_effect_catalog,
+    prepared_machine_effect_catalog, validate_machine_effect_catalog,
 };
 pub use optimization_input::SelectedOptimizationInput;
 pub use recovery_classification::{

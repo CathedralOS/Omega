@@ -42,14 +42,14 @@ impl WordSlots {
     }
 }
 
-/// Byte offsets start at the frame bottom. This is the new sp on RISC-V
-/// and the new stack pointer minus `size_bytes` on upward-growing Alpha.
+/// Byte offsets start at the frame bottom (the new stack pointer minus
+/// `size_bytes` on upward-growing Alpha).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScalarFrame {
     pub size_bytes: u64,
     locals: WordSlots,
     spills: WordSlots,
-    pub saved_registers: Vec<(u8, u64)>, // Ends with (fp, ra) on RISC-V.
+    pub saved_registers: Vec<(u8, u64)>,
 }
 
 impl ScalarFrame {
@@ -88,7 +88,6 @@ pub fn plan_scalar_frame(
         saved_mask.count_ones() as usize,
         convention.stack_alignment,
         ScalarFrame::ALPHA_FRAME_LIMIT,
-        None,
     )
     .map_err(|error| format!("invalid Alpha frame: {error:?}"))
 }
@@ -205,37 +204,6 @@ fn layout_riscv64(
     })
 }
 
-/// The frame pointer points to the caller's sp. Put the two-word frame record
-/// immediately below it, after any alignment padding, so fp-8 holds ra and
-/// fp-16 holds the previous fp even with an odd number of spills or saves.
-pub fn plan_riscv64_frame(
-    locals: usize,
-    spills: usize,
-    saved: &[u8],
-) -> Result<ScalarFrame, String> {
-    // Strip `x8` (`s0`/`fp`) so it is saved once in the `(fp, ra)` frame record.
-    let saved_mask = build_saved_register_mask(saved, RISCV_CALLEE_SAVED_MASK)
-        .map_err(|register| format!("x{register} is not an LP64D callee-saved register"))?
-        & !(1u32 << 8);
-    let convention = register_environment::validated_riscv64_physical_register_model()
-        .model()
-        .convention_named("lp64d")
-        .ok_or("missing LP64D calling convention")?;
-    let registers = RISCV_CALLEE_SAVED_REGISTERS
-        .into_iter()
-        .filter(|register| (saved_mask & (1u32 << *register)) != 0);
-    layout(
-        locals,
-        spills,
-        registers,
-        saved_mask.count_ones() as usize,
-        convention.stack_alignment,
-        MAX_FRAME_BYTES,
-        Some([8, 1]),
-    )
-    .map_err(|error| format!("invalid LP64D frame: {error:?}"))
-}
-
 fn layout(
     locals: usize,
     spills: usize,
@@ -243,11 +211,9 @@ fn layout(
     saved_count: usize,
     stack_alignment: u16,
     limit: u64,
-    frame_record: Option<[u8; 2]>,
 ) -> Result<ScalarFrame, TargetFrameLayoutError> {
     let mut saves = FrameArea::empty();
-    let mut saved_registers =
-        Vec::with_capacity(saved_count + usize::from(frame_record.is_some()) * 2);
+    let mut saved_registers = Vec::with_capacity(saved_count);
     for register in saved {
         saved_registers.push((register, saves.reserve(WORD_BYTES, WORD_BYTES)?));
     }
@@ -262,7 +228,7 @@ fn layout(
         0,
         FramePreservationPlacement::AboveLocals,
         saves,
-        frame_record.map(|_| 2 * WORD_BYTES),
+        None,
         |area| {
             let local_base = area.reserve(words(locals)?, WORD_BYTES)?;
             let spill_base = area.reserve(words(spills)?, WORD_BYTES)?;
@@ -275,13 +241,6 @@ fn layout(
     }
     for (_, offset) in &mut saved_registers {
         *offset += storage.preservation_offset;
-    }
-    if let Some([previous_frame, return_address]) = frame_record {
-        let offset = storage
-            .link_offset
-            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
-        saved_registers.push((previous_frame, offset));
-        saved_registers.push((return_address, offset + WORD_BYTES));
     }
     Ok(ScalarFrame {
         size_bytes,

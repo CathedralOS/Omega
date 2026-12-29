@@ -34,28 +34,28 @@ use machine_code::{
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
 };
 use scheduler::{MAX_SCHED_REGION, ScheduleRegionOptions, schedule_region_into};
-use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::SelectedBlockId;
 use target::{Architecture, MicroarchProfile};
 use x86::decode::decode_x86_64_for_model;
 use x86::peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write};
 
-/// Resolve the active `MicroarchModel` for `architecture` and optional program
+/// Resolve the active `SimdProfile` for `architecture` and optional program
 /// `contracts`, honoring any explicit `MicroarchProfile` selected for this build.
 fn resolve_microarch_model(
     architecture: Architecture,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
-) -> &'static MicroarchModel {
+) -> &'static SimdProfile {
     if let Some(program) = contracts {
         if let Some(explicit) = program.microarch_profile()
             && explicit.is_compatible_with(architecture)
         {
-            return MicroarchModel::for_microarch(explicit);
+            return SimdProfile::for_microarch(explicit);
         }
         if let Some(target_profile) = program.profile() {
             let native_target = target_profile.native_target();
             if native_target.architecture == architecture {
-                return MicroarchModel::for_microarch(
+                return SimdProfile::for_microarch(
                     program.effective_microarch_profile(native_target),
                 );
             }
@@ -69,7 +69,7 @@ fn resolve_microarch_model(
             MicroarchProfile::Generic
         }
     };
-    MicroarchModel::for_microarch(fallback)
+    SimdProfile::for_microarch(fallback)
 }
 
 /// Join the selected spill ledger to bytes by machine and instruction ID.
@@ -2064,7 +2064,7 @@ fn optimize_block(
 fn optimize_region(
     region: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
-    microarch_model: &MicroarchModel,
+    microarch_model: &SimdProfile,
     flags_dead_at_end: bool,
     final_branch: Option<&[u8]>,
     live_gpr_at_end: u32,

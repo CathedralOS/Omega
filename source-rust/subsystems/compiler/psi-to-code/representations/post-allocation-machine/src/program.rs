@@ -72,22 +72,45 @@ impl PostAllocationMachineProgram {
         self.machine.rows.instruction_count() as u64
     }
 
+    /// Compute the canonical program identity directly from settled roots
+    /// without constructing synthetic single-function or stub plan structures.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_identity(
+        psi: TerminalPsiIdentity,
+        work_schedule: WorkScheduleIdentity,
+        entry: MachineId,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        environment: &ValidatedTargetRegisterEnvironment,
+        phase: &crate::PostAllocationMachinePhaseReceipt,
+        function_count: usize,
+    ) -> [u8; 32] {
+        recompute_program_identity_bytes(
+            psi.program_fingerprint.as_bytes(),
+            psi.vocabulary_marker.get(),
+            work_schedule.marker(),
+            entry.get(),
+            &contracts.identity_bytes(),
+            &environment.identity().bytes(),
+            &environment.physical().identity().bytes(),
+            &phase.complete_selection().bytes(),
+            &phase.phase_selections().bytes(),
+            function_count as u64,
+        )
+    }
+
     /// Bind the settled roots. Neither the machine plan, the function rows,
     /// the preservation requirements nor the allocation publication are
     /// hashed: every record that meets them shares them and compares them
     /// directly.
     pub fn recomputed_identity(&self) -> [u8; 32] {
-        recompute_program_identity_bytes(
-            self.psi.program_fingerprint.as_bytes(),
-            self.psi.vocabulary_marker.get(),
-            self.work_schedule.marker(),
-            self.entry.get(),
-            &self.contracts.identity_bytes(),
-            &self.environment.identity().bytes(),
-            &self.physical().identity().bytes(),
-            &self.phase.complete_selection().bytes(),
-            &self.phase.phase_selections().bytes(),
-            self.functions.len() as u64,
+        Self::compute_identity(
+            self.psi,
+            self.work_schedule,
+            self.entry,
+            &self.contracts,
+            &self.environment,
+            &self.phase,
+            self.functions.len(),
         )
     }
 }

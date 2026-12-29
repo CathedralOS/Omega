@@ -253,8 +253,6 @@ pub fn observed_field_declaration<'a>(
     position.field_declaration(unit, field)
 }
 
-pub type Establishment = RootProducer;
-
 pub(crate) fn sort_and_dedup_strict<T: Ord>(values: &mut Vec<T>) {
     if values.len() <= 1 {
         return;

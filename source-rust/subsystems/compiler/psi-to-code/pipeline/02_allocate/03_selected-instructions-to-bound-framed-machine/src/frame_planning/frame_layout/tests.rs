@@ -1594,24 +1594,26 @@ fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
 
 #[test]
 fn riscv_frame_keeps_the_link_chain_at_the_top_of_an_aligned_frame() {
-    let frame = super::plan_riscv64_frame(2, 1, &[27, 9, 27]).unwrap();
+    let frame =
+        super::plan_riscv64_frame_extended(&[(8, 8), (8, 8)], 1, &[27, 9, 27], &[]).unwrap();
     assert_eq!(frame.size_bytes, 64);
-    assert_eq!(frame.local_offset(0), Some(0));
-    assert_eq!(frame.local_offset(1), Some(8));
-    assert_eq!(frame.local_offset(2), None);
-    assert_eq!(frame.spill_offset(0), Some(16));
-    assert_eq!(frame.spill_offset(1), None);
-    assert_eq!(frame.saved_registers, [(9, 24), (27, 32), (8, 48), (1, 56)]);
-    let empty = super::plan_riscv64_frame(0, 0, &[]).unwrap();
+    assert_eq!(frame.local_offsets, [0, 8]);
+    assert_eq!(frame.spill_offsets, [16]);
+    assert_eq!(
+        frame.saved_int_registers,
+        [(9, 24), (27, 32), (8, 48), (1, 56)]
+    );
+    assert!(frame.saved_float_registers.is_empty());
+    let empty = super::plan_riscv64_frame_extended(&[], 0, &[], &[]).unwrap();
     assert_eq!(empty.size_bytes, 16);
-    assert_eq!(empty.saved_registers, [(8, 0), (1, 8)]);
+    assert_eq!(empty.saved_int_registers, [(8, 0), (1, 8)]);
     for register in [0, 1, 2, 3, 4, 5, 10, 17, 28, 31, 32] {
-        assert!(super::plan_riscv64_frame(0, 0, &[register]).is_err());
+        assert!(super::plan_riscv64_frame_extended(&[], 0, &[register], &[]).is_err());
     }
-    assert!(super::plan_riscv64_frame(usize::MAX, 0, &[]).is_err());
-    // The locals alone fit. The frame record must also be checked before
-    // attempting to allocate an offset vector for a 2 GiB frame.
-    assert!(super::plan_riscv64_frame((MAX_FRAME_BYTES / 8 - 1) as usize, 0, &[]).is_err());
+    assert!(super::plan_riscv64_frame_extended(&[], usize::MAX, &[], &[]).is_err());
+    // The local alone fits. The frame record must also be checked before
+    // attempting to allocate an oversized 2 GiB frame.
+    assert!(super::plan_riscv64_frame_extended(&[(MAX_FRAME_BYTES - 8, 8)], 0, &[], &[]).is_err());
 }
 
 #[test]
@@ -1683,7 +1685,7 @@ fn alpha_word_slots_cover_the_upward_address_space_without_expanding_it() {
     assert!(super::plan_scalar_frame(words + 1, 0, &[]).is_err());
     assert!(super::plan_scalar_frame(words, 1, &[]).is_err());
     assert!(super::plan_scalar_frame(words - 1, 1, &[24]).is_err());
-    assert!(super::plan_riscv64_frame(words, 0, &[]).is_err());
+    assert!(super::plan_riscv64_frame_extended(&[], words, &[], &[]).is_err());
 }
 
 #[test]

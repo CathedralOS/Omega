@@ -296,7 +296,7 @@ In that final visit, `final_excluded` counts IDs found only outside graph region
 
 ## Strict SIMD validation
 
-Use `optimize_selected_instructions_strict` with a `SimdLoweringRequest`
+Use `simd_lowering_verifier::verify_plan` (or `verify_simd_lowering`) with a `SimdLoweringRequest`
 for each explicit SIMD machine or proved-width kernel. Supply the machine ID,
 proved features and required width even when selection emitted no packed
 operations. The validator checks reachable instructions before the stage

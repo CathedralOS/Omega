@@ -351,7 +351,7 @@ pub(super) fn emit_functions(
             && state.measuring(fragment.machine.get())
         {
             let microarch_model =
-                selected_instruction_analyses::simd_cost::MicroarchModel::for_microarch(
+                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
                     program
                         .context
                         .contracts

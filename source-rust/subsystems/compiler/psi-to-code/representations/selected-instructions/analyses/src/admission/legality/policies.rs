@@ -21,6 +21,13 @@ pub(super) fn all_environment_allocatable_views(
             .iter()
             .any(|row| row.call.binding.fixed_activation().is_some())
     });
+    all_environment_allocatable_views_for_environment(environment, needs_owner)
+}
+
+pub(super) fn all_environment_allocatable_views_for_environment(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    needs_owner: bool,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
     // When any function has a fixed-activation foreign call, withhold the
     // architecture's activation-owner register (`r12` on x86-64, `x19` on
     // AArch64) and any view overlapping its units from unconstrained allocation
@@ -74,7 +81,12 @@ pub(super) fn all_environment_allocatable_views(
 pub(super) fn frameless_leaf_caller_saved_views(
     ranges: &StagedOptimizedLiveRanges,
 ) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
-    let environment = ranges.register_environment();
+    frameless_leaf_caller_saved_views_for_environment(ranges.register_environment())
+}
+
+pub(super) fn frameless_leaf_caller_saved_views_for_environment(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
     let convention = match environment.target().architecture {
         target::Architecture::X86_64 => {
             x86_64_preservation_convention_for_target(environment.physical(), environment.target())
@@ -120,7 +132,14 @@ pub(super) fn frameless_leaf_caller_saved_views(
 pub(super) fn active_resident_immediate_u64_multi_use_rematerialization_v1(
     ranges: &StagedOptimizedLiveRanges,
 ) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
-    let environment = ranges.register_environment();
+    active_resident_immediate_u64_multi_use_rematerialization_v1_for_environment(
+        ranges.register_environment(),
+    )
+}
+
+pub(super) fn active_resident_immediate_u64_multi_use_rematerialization_v1_for_environment(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<ValidatedAllocatorAvailability, OptimizedAllocationLegalityCustodyError> {
     let views = active_resident_immediate_u64_multi_use_rematerialization_v1_views(
         environment.target().architecture,
         environment.physical().model(),

@@ -3748,7 +3748,7 @@ fn x86_64_backward_liveness_preserves_win64_rsi_and_rdi_restores() {
 
 #[test]
 fn post_alloc_opt_resolves_and_replays_selected_microarch_profile() {
-    use selected_instruction_analyses::simd_cost::MicroarchModel;
+    use selected_instruction_analyses::simd_cost::SimdProfile;
     use selected_instructions::SelectedProgramContracts;
     use target::{Architecture, MicroarchProfile};
 
@@ -3761,20 +3761,20 @@ fn post_alloc_opt_resolves_and_replays_selected_microarch_profile() {
 
     assert_eq!(
         super::resolve_microarch_model(Architecture::X86_64, Some(&skylake_contracts)),
-        &MicroarchModel::X86_64_SKYLAKE
+        &SimdProfile::X86_64_SKYLAKE
     );
     assert_eq!(
         super::resolve_microarch_model(Architecture::X86_64, Some(&alder_lake_contracts)),
-        &MicroarchModel::X86_64_ALDER_LAKE_P
+        &SimdProfile::X86_64_ALDER_LAKE_P
     );
     assert_eq!(
         super::resolve_microarch_model(Architecture::Aarch64, Some(&neoverse_n2_contracts)),
-        &MicroarchModel::ARM64_NEOVERSE_N2
+        &SimdProfile::ARM64_NEOVERSE_N2
     );
     // Incompatible profile falls back safely to the architecture default.
     assert_eq!(
         super::resolve_microarch_model(Architecture::X86_64, Some(&neoverse_n2_contracts)),
-        &MicroarchModel::X86_64_ZEN4
+        &SimdProfile::X86_64_ZEN4
     );
 
     // Scheduling and replay with explicit Skylake profile are deterministic and match identically.

@@ -14,7 +14,7 @@ use crate::feature_availability::{
     refresh_feature_availability_into,
 };
 use crate::loop_optimization::legality::LoopVectorBank;
-use crate::simd_cost::{MicroarchModel, RegisterBudget, SimdProfile};
+use crate::simd_cost::{RegisterBudget, SimdProfile};
 use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
@@ -222,8 +222,8 @@ impl FunctionMachineContext {
         self.microarch_profile
     }
 
-    pub const fn microarch_model(&self) -> &'static MicroarchModel {
-        MicroarchModel::for_microarch(self.microarch_profile)
+    pub const fn microarch_model(&self) -> &'static SimdProfile {
+        SimdProfile::for_microarch(self.microarch_profile)
     }
 
     pub const fn pgo_profile(&self) -> &optimization_core::PgoProfile {

@@ -6,7 +6,7 @@ use super::{
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instruction_analyses::{
     BlockHotness, FunctionMachineContext,
-    simd_cost::{ExecutionPortMask, MicroarchModel, PORT_COUNT, PortPressure, ScheduleEntry},
+    simd_cost::{ExecutionPortMask, PORT_COUNT, PortPressure, ScheduleEntry, SimdProfile},
 };
 use selected_instructions::{
     InstructionSchedulingClass, MemoryEffect, SelectedBlockId, SelectedProgramContracts,
@@ -57,7 +57,7 @@ pub(crate) struct Capacity {
     gpr: u16,
     machine: Option<FunctionMachineContext>,
     hotness: Option<BlockHotness>,
-    microarch: Option<&'static MicroarchModel>,
+    microarch: Option<&'static SimdProfile>,
 }
 
 impl Capacity {
@@ -75,7 +75,7 @@ impl Capacity {
     #[cfg(test)]
     pub(super) fn scalar_for_model(
         gpr: u16,
-        model: &'static MicroarchModel,
+        model: &'static SimdProfile,
         hotness: BlockHotness,
     ) -> Self {
         Self {
@@ -658,7 +658,7 @@ fn simulate_window_ooo(
     rows: &[SelectedInstruction],
     order: &[usize],
     data_inputs: &[[Option<usize>; MAX_INPUTS]],
-    model: &MicroarchModel,
+    model: &SimdProfile,
 ) -> u32 {
     let issue_width = model.frontend.issue_width.max(1);
     let mut finish = [0u32; WIDTH];
@@ -704,7 +704,7 @@ fn plan_latency(
     live_out: &Registers,
     capacity: &Capacity,
     vector_limit: u16,
-    model: &MicroarchModel,
+    model: &SimdProfile,
     scratch: &mut WindowScratch,
 ) -> Option<(Vec<usize>, Vec<[Option<usize>; MAX_INPUTS]>)> {
     let (inputs, _rank, required) = build_window_dag(rows, scratch)?;

@@ -25,7 +25,7 @@ pub fn capture(
     }
 }
 
-fn capture_function(
+pub fn capture_function(
     function: &selected_instructions::SelectedFunction,
 ) -> PhysicalFunctionCpuOrigins {
     let mut result = PhysicalFunctionCpuOrigins {

@@ -40,12 +40,6 @@ use legalized_operations::function_ranges::SingleRange;
 pub fn select_instructions(
     input: SelectionInput,
 ) -> Result<SelectedInstructionBody, OptimizedSelectionPipelineError> {
-    select_instructions_in::<legalized_operations::function_ranges::SingleRange>(input)
-}
-
-pub fn select_instructions_in<Workers: FunctionRanges>(
-    input: SelectionInput,
-) -> Result<SelectedInstructionBody, OptimizedSelectionPipelineError> {
     let (program, semantic, private_references) = input.body.into_selection();
     let target = program.plan.plan();
     if target.psi != semantic.program.psi || target.entry != semantic.program.entry {
@@ -168,7 +162,9 @@ pub fn select_instructions_in<Workers: FunctionRanges>(
         bound.x86_sha_ni = features.contains(target::X86TargetFeature::ShaNi);
     }
     let (mut selected_plan, receipt, deferred) =
-        instruction_selection::select_bound_instructions_deferring::<Workers>(
+        instruction_selection::select_bound_instructions_deferring::<
+            legalized_operations::function_ranges::SingleRange,
+        >(
             &bound,
             &mut sources,
             &register_environment,
