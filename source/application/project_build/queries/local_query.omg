@@ -232,13 +232,18 @@ machine prepare<'stage, 'library>(
     let location: |custody|::TextSpan = scratch.captured.files[0].path;
     let used: u64 = scratch.captured.used;
     let pool: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$subject_bytes);
+    let span_start: u64 = span.start;
+    let span_len: u64 = span.len;
+    let location_start: u64 = location.start;
+    let location_len: u64 = location.len;
     let outcome: bool8 = match {
-        !acquired || used > pool.length || location.start > used || location.len > used - location.start -> false,
-        span.len == 0 || span.start > used || span.len > used - span.start -> false,
+        !acquired || used > pool.length || location_start > used || location_len > used - location_start || location_start > pool.length || location_len > pool.length - location_start ->
+            false,
+        span_len == 0 || span_start > used || span_len > used - span_start || span_start > pool.length || span_len > pool.length - span_start -> false,
         selected.used > selected.paths.length || !|custody|::text_span_eq(requested, @selected.paths[..selected.used], location, @pool[..used]) -> false,
         _ -> {
-            let body: @[u8] = @pool[span.start..span.start + span.len];
-            let path: @[u8] = @pool[location.start..location.start + location.len];
+            let body: @[u8] = @pool[span_start..span_start + span_len];
+            let path: @[u8] = @pool[location_start..location_start + location_len];
             match {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
                 !(blocks? |hosted_sources|::retain_with_packages(body, @product.parsed, path, prefix, inventory, scratch, package_buffers, scratch_slabs, origin) in |batch|::BatchResult::Complete) ->
