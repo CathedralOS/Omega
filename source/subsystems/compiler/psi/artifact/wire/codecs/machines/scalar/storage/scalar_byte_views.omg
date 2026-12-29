@@ -1229,9 +1229,98 @@ public machine mark_address(
     outcome
 }
 
+data PlainViewFootprint [copy] {
+    valid: bool8;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+machine plain_view_scalar_all_bits_valid(
+    field_type: |scalar|::ScalarType
+) -> bool8 {
+    field_type.qualifications == 0u64 && field_type.contract_id == 0u64 && ((field_type.tag == |places|::SCALAR_INTEGER && !field_type.is_address)
+        || field_type.tag == |places|::SCALAR_IEEE_FLOAT)
+}
+
+machine align_up_bytes(
+    byte_offset: u64,
+    alignment: u64
+) -> u64 {
+    let remainder: u64 = match alignment == 0u64 {
+        true -> 0u64,
+        false -> byte_offset % alignment
+    };
+    transition remainder == 0u64 {
+        true -> byte_offset,
+        false -> byte_offset +| (alignment - remainder)
+    }
+}
+
+// Measures a plain storage view target's C-aligned byte footprint across all
+// scalar fields. Fails closed on booleans, addresses, qualified fields, or zero fields.
+machine measure_plain_target_footprint(
+    layout: @|scalar|::FieldLayout,
+    target_place: u64,
+    field_count: u64
+) -> PlainViewFootprint {
+    let outcome: PlainViewFootprint = match field_count == 0u64 {
+        true -> PlainViewFootprint { .. },
+        false -> accumulate(layout, target_place, 0u64, field_count, 0u64, 1u64)
+    };
+    outcome
+
+    machine accumulate(
+        layout: @|scalar|::FieldLayout,
+        target_place: u64,
+        field_index: u64,
+        field_count: u64,
+        byte_offset: u64,
+        max_alignment: u64
+    ) -> PlainViewFootprint
+        requires field_index <= field_count
+        terminates by field_count - field_index
+    {
+        let outcome: PlainViewFootprint = match field_index == field_count {
+            true -> {
+                let aligned_size: u64 = align_up_bytes(byte_offset, max_alignment);
+                match aligned_size > 0u64 && aligned_size >= byte_offset {
+                    true -> PlainViewFootprint {
+                            valid: true,
+                            byte_size: aligned_size,
+                            byte_alignment: max_alignment
+                        },
+                    false -> PlainViewFootprint { .. }
+                }
+            },
+            false -> {
+                let field_type: |scalar|::ScalarType = |field_layout|::local_field_type(layout, target_place, field_index);
+                let field_bytes: u64 = |element_views|::view_stride(field_type);
+                match !plain_view_scalar_all_bits_valid(field_type) || field_bytes == 0u64 {
+                    true -> PlainViewFootprint { .. },
+                    false -> {
+                        let aligned_offset: u64 = align_up_bytes(byte_offset, field_bytes);
+                        let next_offset: u64 = aligned_offset +| field_bytes;
+                        let next_alignment: u64 = match field_bytes > max_alignment {
+                            true -> field_bytes,
+                            false -> max_alignment
+                        };
+                        match aligned_offset < byte_offset || next_offset <= aligned_offset {
+                            true -> PlainViewFootprint { .. },
+                            false -> accumulate(layout, target_place, field_index + 1u64, field_count, next_offset, next_alignment)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Whole returned loans retain their parameter origin. For a field
 // loan keep the source input through release, including the owner's
 // requirements. Its pointer stays within this invocation.
+// Supports `STORAGE_VIEW_SCALAR` (primitive reinterpretation) and
+// `STORAGE_VIEW_PLAIN` (fixed-range or whole scalar-array reinterpretation).
 public machine establish_reference(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
@@ -1255,8 +1344,10 @@ public machine establish_reference(
         true -> |wire|::read_u8(@mutable reader, bytes),
         false -> |wire|::ReadU8Result { status: |err|::CODEC_OK, value: 0u8 }
     };
+    let is_plain_view: bool8 = has_storage && view_form.status == |err|::CODEC_OK && view_form.value == |storage_ops|::STORAGE_VIEW_PLAIN;
+    let is_scalar_view: bool8 = has_storage && view_form.status == |err|::CODEC_OK && view_form.value == |storage_ops|::STORAGE_VIEW_SCALAR;
     let view_scalar: |places|::ReadScalarTypeResult = match has_storage && status == |err|::CODEC_OK && view_offset.status == |err|::CODEC_OK
-            && view_form.status == |err|::CODEC_OK && view_form.value == |storage_ops|::STORAGE_VIEW_SCALAR {
+            && is_scalar_view {
         true -> |places|::decode_scalar_type_wire(@mutable reader, bytes),
         false -> |places|::ReadScalarTypeResult {
                 status: |err|::CODEC_OK,
@@ -1264,25 +1355,61 @@ public machine establish_reference(
             }
     };
     let storage_ok: bool8 = !has_storage || (view_offset.status == |err|::CODEC_OK && view_offset.value != 0u64 && view_form.status == |err|::CODEC_OK
-        && view_form.value == |storage_ops|::STORAGE_VIEW_SCALAR && view_scalar.status == |err|::CODEC_OK);
+        && ((is_scalar_view && view_scalar.status == |err|::CODEC_OK) || is_plain_view));
     cursor_position.offset = reader.offset;
     let place: u64 = source.place;
     let result: u64 = produced.prefix.slot_id;
+    let source_in_range: bool8 = place != 0u64 && place <= locals.slots.length;
+    let plain_range_path: bool8 = is_plain_view && source.path.len == 1u64 && source.path.segments[0].tag == |places|::SEG_FIXED_RANGE;
+    let plain_whole_array: bool8 = is_plain_view && source.path.len == 0u64 && source_in_range && !locals.slots[place - 1].primitive && locals.slots[place - 1].extent != 0u64;
+    let plain_array_view: bool8 = plain_range_path || plain_whole_array;
     let record: bool8 = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
-    let scalar: bool8 = !record && source.path.len == 0;
+    let scalar: bool8 = !record && !plain_array_view && source.path.len == 0;
     let local: bool8 = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
         && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && (source.access == |tags|::ACCESS_MUTABLE_BORROW
-        || (has_storage && source.access == |tags|::ACCESS_SHARED_BORROW));
+        || (is_scalar_view && source.access == |tags|::ACCESS_SHARED_BORROW));
+    let plain_source_ok: bool8 = plain_array_view && source_in_range && locals.slots[place - 1].live && !locals.slots[place - 1].primitive && !locals.slots[place - 1].byte_view
+        && locals.slots[place - 1].count == 0u64 && locals.slots[place - 1].extent != 0u64 && locals.slots[place - 1].element.tag != 0u8 && locals.slots[place - 1].referent == 0u64
+        && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW) && !(locals.slots[place - 1].requirements.end != 0u64
+        && |inputs|::writable(source.access));
+    let plain_range_start: u64 = match plain_range_path {
+        true -> source.path.segments[0].u64_a,
+        false -> 0u64
+    };
+    let plain_range_end: u64 = match plain_range_path {
+        true -> source.path.segments[0].u64_b,
+        false ->
+            match source_in_range {
+                true -> locals.slots[place - 1].extent,
+                false -> 0u64
+            }
+    };
     mutable input: |inputs|::Input = |inputs|::Input { place: place, access: source.access, .. };
     let outcome: bool8 = match {
-        status != |err|::CODEC_OK || !storage_ok || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
-        scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
-        scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
-        locals.open_reference != 0 && (!local || !has_storage || source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+        status != |err|::CODEC_OK || !storage_ok || !source_in_range || result == 0 || result > locals.slots.length -> false,
+        is_plain_view && !plain_source_ok -> false,
+        plain_array_view && (plain_range_start >= plain_range_end || plain_range_end > locals.slots[place - 1].extent) -> false,
+        plain_array_view && locals.open_reference != 0 && (source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
             false,
-        locals.open_reference == 0 && !|call_operands|::pass_argument(locals, @source, @mutable input) -> false,
+        plain_array_view && locals.open_reference == 0 && (|local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+            false,
+        !plain_array_view && scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
+        !plain_array_view && scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
+        !plain_array_view && locals.open_reference != 0 && (!local || !is_scalar_view || source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+            false,
+        !plain_array_view && locals.open_reference == 0 && !|call_operands|::pass_argument(locals, @source, @mutable input) -> false,
         _ -> {
             let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+            match plain_array_view {
+                true -> {
+                    input.projection = |inputs|::Projection {
+                        position: plain_range_start +| 1u64,
+                        owner_width: locals.slots[place - 1].extent,
+                        requirements: locals.slots[place - 1].requirements
+                    };
+                },
+                false -> {}
+            };
             let position: u64 = input.projection.position;
             let projected: |scalar|::ScalarType = match locals.slots[place - 1].element.tag != 0 {
                 true -> |scalar|::admitted_type(input.primitive),
@@ -1293,8 +1420,32 @@ public machine establish_reference(
             let stored_type: |scalar|::ScalarType = |scalar|::admitted_type(view_scalar.value);
             let source_bytes: u64 = |element_views|::view_stride(source_type);
             let target_bytes: u64 = |element_views|::view_stride(target_type);
-            let storage_view_valid: bool8 = has_storage && position == 0 && !home.record_loan && home.count == 1 && locals.slots[place - 1].primitive
+            let scalar_view_valid: bool8 = is_scalar_view && position == 0 && !home.record_loan && home.count == 1 && locals.slots[place - 1].primitive
                 && stored_type.tag != 0 && |scalar|::same_type(source_type, stored_type) && source_bytes > 0 && target_bytes > 0 && target_bytes <= source_bytes;
+            let array_element_bytes: u64 = match plain_array_view {
+                true -> |element_views|::view_stride(|scalar|::admitted_type(locals.slots[place - 1].element)),
+                false -> 0u64
+            };
+            let plain_target: PlainViewFootprint = match plain_array_view {
+                true -> measure_plain_target_footprint(layout, result, home.count),
+                false -> PlainViewFootprint { .. }
+            };
+            let range_elements: u64 = plain_range_end -| plain_range_start;
+            let range_fits_u64: bool8 = array_element_bytes > 0u64 && range_elements <= 18446744073709551615u64 / array_element_bytes && plain_range_start <= 18446744073709551615u64 / array_element_bytes;
+            let range_bytes: u64 = match range_fits_u64 {
+                true -> range_elements *| array_element_bytes,
+                false -> 0u64
+            };
+            let start_byte_offset: u64 = match range_fits_u64 {
+                true -> plain_range_start *| array_element_bytes,
+                false -> 0u64
+            };
+            let plain_view_valid: bool8 = plain_array_view && home.extent == 0u64 && plain_target.valid && plain_target.byte_alignment > 0u64
+                && range_fits_u64 && range_bytes == plain_target.byte_size && (array_element_bytes % plain_target.byte_alignment) == 0u64 && (start_byte_offset % plain_target.byte_alignment) == 0u64;
+            let storage_view_valid: bool8 = match plain_array_view {
+                true -> plain_view_valid,
+                false -> scalar_view_valid
+            };
             match (home.record_loan && position == 0) || local || has_storage {
                 true -> {
                     input.storage = match has_storage {
@@ -1315,12 +1466,13 @@ public machine establish_reference(
                 !home.live || home.referent == 0 || source.access != home.access || |local_records|::has_open_views(locals) -> false,
                 has_storage && !storage_view_valid -> false,
                 !has_storage && position == 0 && home.referent != locals.slots[place - 1].storage -> false,
-                position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_type)) -> false,
-                home.record_loan && (has_storage || input.storage != home.referent || input.count != home.count || input.element_fields != 0) -> false,
-                home.record_loan && position == 0 && home.count != locals.slots[place - 1].count -> false,
-                home.record_loan && position != 0 && (home.extent != 0 || input.array_extent != 0 || home.count == 0 || input.projection.owner_width != locals.slots[place - 1].count || home.count > input.projection.owner_width -| (position - 1) || !|field_layout|::loan_fields_match(layout, place, position - 1, result, home.count)) ->
+                !plain_array_view && position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_type)) -> false,
+                !plain_array_view && home.record_loan && (has_storage || input.storage != home.referent || input.count != home.count || input.element_fields != 0) ->
                     false,
-                home.record_loan && home.extent != 0 && (home.extent != locals.slots[place - 1].extent || home.element_storage != locals.slots[place - 1].element_storage || locals.slots[place - 1].element.tag == 0) ->
+                !plain_array_view && home.record_loan && position == 0 && home.count != locals.slots[place - 1].count -> false,
+                !plain_array_view && home.record_loan && position != 0 && (home.extent != 0 || input.array_extent != 0 || home.count == 0 || input.projection.owner_width != locals.slots[place - 1].count || home.count > input.projection.owner_width -| (position - 1) || !|field_layout|::loan_fields_match(layout, place, position - 1, result, home.count)) ->
+                    false,
+                !plain_array_view && home.record_loan && home.extent != 0 && (home.extent != locals.slots[place - 1].extent || home.element_storage != locals.slots[place - 1].element_storage || locals.slots[place - 1].element.tag == 0) ->
                     false,
                 (!scalar || local || has_storage) && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input) -> false,
                 _ -> {

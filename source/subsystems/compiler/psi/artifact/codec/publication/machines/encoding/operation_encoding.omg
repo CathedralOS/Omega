@@ -330,8 +330,12 @@ machine encode_struct_op_move_ref_view(
                     er.source = sarg;
                     match {
                         sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE -> |eref|::encode_establish_reference(writer, output_bytes, @er),
-                        stored == 0 || stored > input.structural_type_count || stored > input.structural_types.length ->
-                            |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        stored == 0 -> {
+                            er.has_storage = true;
+                            er.storage_view.byte_offset = sop.id_a;
+                            |eref|::encode_establish_reference(writer, output_bytes, @er)
+                        },
+                        stored > input.structural_type_count || stored > input.structural_types.length -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
                             er.has_storage = true;
                             er.storage_view.byte_offset = sop.id_a;

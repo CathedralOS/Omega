@@ -15,6 +15,8 @@ use {wire}/codec_bytes.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use publication/machines/encoding/block_encoding.omg as block_enc;
 use publication/machines/graph/machine_graph.omg as mgraph;
+use {psi_artifact_wire}/codecs/storage/establish_reference.omg as eref;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 
 public trait ByteAccessTests {
     machine run(
@@ -446,4 +448,126 @@ public machine test_parameter_multiplicity_write_only_and_call_formation_suspend
     require_ok(third_form.code == |mwire|::OK && third_form.value.site.id == 12u64 && third_form.value.acknowledgement.suspend_modality == |mwire|::TAG_MODALITY_MAY
         && third_form.value.acknowledgement.block_modality == |mwire|::TAG_MODALITY_NEVER && third_form.value.acknowledgement.suspension_position
         && third_form.offset == written.next_pos);
+}
+
+public machine test_establish_plain_storage_view_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |canon|::reset_publish_input(@mutable buffers.input);
+
+    // Structural types: 1 = Pair record placeholder, 2 = @Pair shared reference, 3 = @mutable Pair reference.
+    buffers.input.structural_types[0u64] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.structural_types[1u64] = |canon|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |stype|::TAG_REFERENCE,
+        has_type_coordinate: true,
+        target_type: 1u64,
+        has_target_access: true,
+        target_access: |access|::ACCESS_SHARED_BORROW,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    buffers.input.structural_types[2u64] = |canon|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |stype|::TAG_REFERENCE,
+        has_type_coordinate: true,
+        target_type: 1u64,
+        has_target_access: true,
+        target_access: |access|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    buffers.input.structural_type_count = 3u64;
+
+    // Op 0: captured u64 zero offset (`ValueId(8)`).
+    buffers.input.ops[0u64] = |scalar|::integer_constant(8u64, |scalar|::ScalarValue { id: 8u64, scalar_type: |scalar|::unsigned_type(64) }, 0u64, 0u64);
+    buffers.input.op_count = 1u64;
+
+    // Path segment 0: SEG_FIXED_RANGE [1..3] (matching `@bytes[1..3] as @Pair`).
+    buffers.input.path_segs[0u64] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIXED_RANGE, u64_a: 1u64, u64_b: 3u64, .. };
+    buffers.input.path_seg_count = 1u64;
+
+    let valid_arg: |canon|::PublishedStructArg = |canon|::PublishedStructArg {
+        place_id: 1u64,
+        access: |access|::ACCESS_SHARED_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+    let owned_arg: |canon|::PublishedStructArg = |canon|::PublishedStructArg {
+        place_id: 1u64,
+        access: |access|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32
+    };
+
+    // Builder negative twins: zero offset, ACCESS_OWNED, mismatched target access, non-reference type.
+    require_ok(|canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 2u64, valid_arg, 0u64) == 0u64);
+    require_ok(|canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 2u64, owned_arg, 8u64) == 0u64);
+    require_ok(|canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 3u64, valid_arg, 8u64) == 0u64);
+    require_ok(|canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 1u64, valid_arg, 8u64) == 0u64);
+    require_ok(buffers.input.struct_op_count == 0u64 && buffers.input.struct_arg_count == 0u64 && buffers.input.op_count == 1u64);
+
+    // Reserve place 1 for the backing `[u8; 4]` home so the view gets place 2.
+    buffers.input.structural_places[0u64] = |canon|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire {
+            tag: |places|::PLACE_OPERATION_RESULT,
+            id_a: 5u64,
+            id_b: 1u64,
+            ..
+        }
+    };
+    buffers.input.structural_place_count = 1u64;
+
+    // Builder positive twin: emits OP_ESTABLISH_REFERENCE_WITH_STORAGE with id_a = 8, id_b = 0 (STORAGE_VIEW_PLAIN).
+    let view_place: u64 = |canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 2u64, valid_arg, 8u64);
+    require_ok(view_place == 2u64 && buffers.input.struct_op_count == 1u64 && buffers.input.struct_arg_count == 1u64 && buffers.input.op_count == 2u64);
+    let view_row: |canon|::PublishedStructOp = buffers.input.struct_ops[0u64];
+    require_ok(view_row.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE && view_row.id_a == 8u64 && view_row.id_b == 0u64);
+
+    // Check positive twin: `valid_storage_view` accepts plain storage view with preceding u64 zero constant.
+    let owner: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {
+        id: 1u64,
+        first_structural_place: 0u32,
+        structural_place_count: 2u32,
+        ..
+    };
+    require_ok(|checks|::valid_storage_view(@buffers.input, owner, 0u64, 1u64, 9u64, view_row));
+
+    // Check negative twins: nonzero offset constant, missing offset op, zero offset id, wrong access.
+    buffers.input.ops[0u64].constant = 1u64;
+    require_ok(!|checks|::valid_storage_view(@buffers.input, owner, 0u64, 1u64, 9u64, view_row));
+    buffers.input.ops[0u64].constant = 0u64;
+    require_ok(!|checks|::valid_storage_view(@buffers.input, owner, 0u64, 0u64, 9u64, view_row));
+    mutable bad_zero_id_row: |canon|::PublishedStructOp = view_row;
+    bad_zero_id_row.id_a = 0u64;
+    require_ok(!|checks|::valid_storage_view(@buffers.input, owner, 0u64, 1u64, 9u64, bad_zero_id_row));
+    buffers.input.struct_args[0u64].access = |access|::ACCESS_OWNED;
+    require_ok(!|checks|::valid_storage_view(@buffers.input, owner, 0u64, 1u64, 9u64, view_row));
+    buffers.input.struct_args[0u64].access = |access|::ACCESS_SHARED_BORROW;
+
+    // Encoding positive + negative twins: encodes STORAGE_VIEW_PLAIN and round-trips via decode_establish_reference.
+    require_ok(buffers.input.struct_id_count <= buffers.input.struct_ids.length && buffers.input.name_len <= buffers.input.name_pool.length && buffers.input.path_seg_count <= buffers.input.path_segs.length);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    require_ok(|encoding|::encode_struct_op_move_ref_view(@buffers.input, @mutable buffers.artifact[..], @mutable writer, bad_zero_id_row) == |error|::CODEC_ERR_ZERO_IDENTITY);
+    writer.offset = 0u64;
+    require_ok(|encoding|::encode_struct_op_move_ref_view(@buffers.input, @mutable buffers.artifact[..], @mutable writer, view_row) == |error|::CODEC_OK);
+    let encoded_len: u64 = writer.offset;
+    require_ok(encoded_len > 0u64 && encoded_len <= buffers.artifact.length);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    mutable decoded: |eref|::EstablishReference;
+    require_ok(|eref|::decode_establish_reference(@mutable reader, @buffers.artifact[..encoded_len], @mutable decoded) == |error|::CODEC_OK);
+    require_ok(reader.offset == encoded_len && decoded.has_storage && !decoded.storage_view.has_scalar && !decoded.storage_view.has_window);
+    require_ok(decoded.storage_view.byte_offset == 8u64 && decoded.source.place == 1u64 && decoded.source.access == |access|::ACCESS_SHARED_BORROW);
+    require_ok(decoded.source.path.len == 1u64 && decoded.source.path.segments[0u64].tag == |places|::SEG_FIXED_RANGE && decoded.source.path.segments[0u64].u64_a == 1u64
+        && decoded.source.path.segments[0u64].u64_b == 3u64);
 }

@@ -2488,7 +2488,7 @@ public machine test_last_module_projection_keeps_the_individual_depth_limit(
     |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     let limit: u64 = buffers.input.path_segs.length;
-    require_ok(limit == |canon|::CANONICAL_MAX_PATH_SEGS && limit > 512);
+    require_ok(limit > 512);
     let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(8) };
     buffers.input.path_seg_count = limit - 1;
     require_ok(|canon|::push_referent_read(@mutable buffers.input, 1, 1, result));

@@ -31,8 +31,6 @@ public data Method [copy] {
     terminates_guarantee: bool8;
 }
 
-public const MAX_TEXT_BYTES: u64 = |identities|::MAX_PROVIDER_POOL_BYTES;
-public const MAX_METHODS: u64 = |identities|::MAX_PROVIDER_IDENTITIES;
 public data TextSpan = |commitment|::TextSpan;
 public data NativeMethod = |service|::NativeMethod;
 

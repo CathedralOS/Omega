@@ -259,13 +259,217 @@ machine clear_bfs_visited_prefix(
 }
 
 // Soundness guard against circular `ensures` self-justification across mutually recursive machines.
+// Walks `input.machines`/`blocks`/`ops` directly via `find_machine_index_by_id` so callers and
+// scratch-reuse tests work with both sequential and non-sequential IDs without relying on `scratch.calls`.
 machine call_graph_reaches_machine(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     start_index: u64,
     forbidden_idx: u64
 ) -> bool8 {
-    call_graph_reaches_machine_slices(input, @scratch.calls, @mutable scratch.bfs_visited[..], @mutable scratch.bfs_queue[..], start_index, forbidden_idx)
+    let machine_limit: u64 = match input.machine_count <= input.machines.length {
+        true -> input.machine_count,
+        false -> input.machines.length
+    };
+    let outcome: bool8 = match {
+        start_index >= machine_limit || forbidden_idx >= machine_limit -> true,
+        machine_limit > scratch.bfs_visited.length || machine_limit > scratch.bfs_queue.length || scratch.bfs_queue.length == 0u64 -> true,
+        start_index == forbidden_idx -> true,
+        _ -> {
+            clear_bfs_visited_prefix(@mutable scratch.bfs_visited[..], 0u64, machine_limit);
+            scratch.bfs_visited[start_index] = true;
+            scratch.bfs_queue[0] = start_index;
+            direct_bfs(
+                input,
+                machine_limit,
+                forbidden_idx,
+                input.machines[forbidden_idx].id,
+                @mutable scratch.bfs_visited[..],
+                @mutable scratch.bfs_queue[..],
+                0u64,
+                1u64
+            )
+        }
+    };
+    outcome
+
+    machine enqueue_block_callees(
+        input: @|canon|::CanonicalPublishInput,
+        machine_limit: u64,
+        first_op: u64,
+        op_count: u64,
+        op_offset: u64,
+        forbidden_index: u64,
+        forbidden_id: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u64],
+        queue_tail: u64
+    ) -> u64
+        requires op_offset <= op_count, queue_tail <= queue.length
+        terminates by op_count - op_offset
+    {
+        let fail_sentinel: u64 = queue.length +| 1u64;
+        let op_slot: u64 = first_op +| op_offset;
+        let outcome: u64 = match {
+            op_offset == op_count || op_slot >= input.op_count || op_slot >= input.ops.length -> queue_tail,
+            !|scalar|::invocation(input.ops[op_slot].kind) ->
+                enqueue_block_callees(input, machine_limit, first_op, op_count, op_offset + 1u64, forbidden_index, forbidden_id, visited, queue, queue_tail),
+            _ -> {
+                let callee_id: u64 = input.ops[op_slot].callee;
+                match callee_id == forbidden_id {
+                    true -> fail_sentinel,
+                    false -> {
+                        let callee_index: u64 = find_machine_index_by_id(input, callee_id, 0u64);
+                        match {
+                            callee_index >= machine_limit || callee_index >= visited.length ->
+                                enqueue_block_callees(
+                                    input,
+                                    machine_limit,
+                                    first_op,
+                                    op_count,
+                                    op_offset + 1u64,
+                                    forbidden_index,
+                                    forbidden_id,
+                                    visited,
+                                    queue,
+                                    queue_tail
+                                ),
+                            callee_index == forbidden_index -> fail_sentinel,
+                            visited[callee_index] ->
+                                enqueue_block_callees(
+                                    input,
+                                    machine_limit,
+                                    first_op,
+                                    op_count,
+                                    op_offset + 1u64,
+                                    forbidden_index,
+                                    forbidden_id,
+                                    visited,
+                                    queue,
+                                    queue_tail
+                                ),
+                            queue_tail >= queue.length -> fail_sentinel,
+                            _ -> {
+                                visited[callee_index] = true;
+                                queue[queue_tail] = callee_index;
+                                enqueue_block_callees(
+                                    input,
+                                    machine_limit,
+                                    first_op,
+                                    op_count,
+                                    op_offset + 1u64,
+                                    forbidden_index,
+                                    forbidden_id,
+                                    visited,
+                                    queue,
+                                    queue_tail + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_caller_blocks(
+        input: @|canon|::CanonicalPublishInput,
+        machine_limit: u64,
+        first_block: u64,
+        block_count: u64,
+        block_offset: u64,
+        forbidden_index: u64,
+        forbidden_id: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u64],
+        queue_tail: u64
+    ) -> u64
+        requires block_offset <= block_count, queue_tail <= queue.length
+        terminates by block_count - block_offset
+    {
+        let block_slot: u64 = first_block +| block_offset;
+        let outcome: u64 = match {
+            block_offset == block_count || block_slot >= input.blocks.count || block_slot >= input.blocks.rows.length -> queue_tail,
+            _ -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
+                let next_tail: u64 = enqueue_block_callees(
+                    input,
+                    machine_limit,
+                    row.first_op,
+                    row.op_count,
+                    0u64,
+                    forbidden_index,
+                    forbidden_id,
+                    visited,
+                    queue,
+                    queue_tail
+                );
+                match next_tail > queue.length {
+                    true -> next_tail,
+                    false ->
+                        enqueue_caller_blocks(
+                            input,
+                            machine_limit,
+                            first_block,
+                            block_count,
+                            block_offset + 1u64,
+                            forbidden_index,
+                            forbidden_id,
+                            visited,
+                            queue,
+                            next_tail
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine direct_bfs(
+        input: @|canon|::CanonicalPublishInput,
+        machine_limit: u64,
+        forbidden_index: u64,
+        forbidden_id: u64,
+        visited: @mutable [bool8],
+        queue: @mutable [u64],
+        queue_head: u64,
+        queue_tail: u64
+    ) -> bool8
+        requires queue_head <= queue_tail, queue_tail <= queue.length
+        terminates by queue.length - queue_head
+    {
+        let outcome: bool8 = match queue_head == queue_tail {
+            true -> false,
+            false -> {
+                let current_index: u64 = queue[queue_head];
+                match current_index >= machine_limit || current_index >= input.machines.length {
+                    true -> true,
+                    false -> {
+                        let caller_spec: |canon|::PublishedMachineSpec = input.machines[current_index];
+                        let next_tail: u64 = enqueue_caller_blocks(
+                            input,
+                            machine_limit,
+                            caller_spec.first_block,
+                            caller_spec.block_count,
+                            0u64,
+                            forbidden_index,
+                            forbidden_id,
+                            visited,
+                            queue,
+                            queue_tail
+                        );
+                        match {
+                            next_tail > queue.length -> true,
+                            next_tail < queue_tail -> true,
+                            _ -> direct_bfs(input, machine_limit, forbidden_index, forbidden_id, visited, queue, queue_head + 1u64, next_tail)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine call_graph_reaches_machine_slices(
@@ -424,7 +628,14 @@ machine discharge_contracts(
         index >= scratch.calls.site_count || index >= scratch.calls.sites.length -> false,
         _ -> {
             let site: |canon|::SummarySite = scratch.calls.sites[index];
-            match site.uses_contract && (site.target == 0 || call_graph_reaches_machine(input, scratch, site.target -1, caller)) {
+            match site.uses_contract && (site.target == 0 || call_graph_reaches_machine_slices(
+                    input,
+                    @scratch.calls,
+                    @mutable scratch.bfs_visited[..],
+                    @mutable scratch.bfs_queue[..],
+                    site.target -1,
+                    caller
+                )) {
                 true -> false,
                 false -> discharge_contracts(input, scratch, caller, index + 1, remaining - 1)
             }
