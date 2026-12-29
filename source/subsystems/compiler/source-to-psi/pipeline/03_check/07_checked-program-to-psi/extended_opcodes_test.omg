@@ -6914,11 +6914,63 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
+    // Unbounded callable contract positive + fail-closed negative twins (180 scalar
+    // parameters > old 32-param / 160-fuel / 512-byte stack limits).
+    let wide_count: u64 = 180u64;
+    let wide_valid_first: u64 = 2u64;
+    let wide_invalid_first: u64 = wide_valid_first + wide_count;
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable types.pool.args, wide_invalid_first + wide_count));
+    fill_pool_u64_args(@mutable types, wide_valid_first, wide_count);
+    fill_pool_u64_args(@mutable types, wide_invalid_first, wide_count - 1u64);
+    types.pool.args_count = (wide_invalid_first + wide_count) as u32;
+    seed_pool_type_with_c(@mutable types, 22u32, |typed_table|::TY_KIND_MACHINE, wide_valid_first as u32, wide_count as u32, |typed_table|::TYPE_U64);
+    seed_pool_type_with_c(@mutable types, 23u32, |typed_table|::TY_KIND_MACHINE, wide_invalid_first as u32, wide_count as u32, |typed_table|::TYPE_U64);
+    let wide_contract: u64 = |callable_values|::register_contract_for_type(@types, 22u32, 0u32, @mutable workspace.input);
+    let wide_dedup: u64 = |callable_values|::register_contract_for_type(@types, 22u32, 0u32, @mutable workspace.input);
+    check(wide_contract == 3u64 && wide_dedup == 3u64 && workspace.input.callable_contract_count == 3u64 && workspace.input.callable_contracts[2].scalar_param_count == wide_count
+        && workspace.input.callable_contracts[2].identity_len > 512u64);
+    let wide_invalid: u64 = |callable_values|::register_contract_for_type(@types, 23u32, 0u32, @mutable workspace.input);
+    check(wide_invalid == 0u64 && workspace.input.callable_contract_count == 3u64);
+
     |arenas_mod|::release(move arenas);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+
+    machine fill_pool_u64_args(
+        target_types: @mutable |typed_table|::LoweredTypes,
+        start: u64,
+        count: u64
+    )
+        crashes? Trap
+    {
+        let args_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable target_types.pool.args);
+        match start <= args_slice.length && count <= args_slice.length - start {
+            true -> step(args_slice, start, count, 0u64),
+            false -> {
+                crash Trap;
+            }
+        };
+
+        machine step(
+            args_slice: @mutable [u32],
+            base: u64,
+            limit: u64,
+            offset: u64
+        )
+            requires offset <= limit && base <= args_slice.length && limit <= args_slice.length - base
+            terminates by limit - offset
+        {
+            match offset < limit {
+                true -> {
+                    args_slice[base + offset] = |typed_table|::TYPE_U64;
+                    step(args_slice, base, limit, offset + 1u64)
+                },
+                false -> {}
+            };
+        }
+    }
 }
 
 public machine test_wide_boolean_element_views_and_width_identity_twins()
