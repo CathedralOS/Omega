@@ -2357,7 +2357,7 @@ public machine run_text_list_captured(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let outcome: |shared_process|::CommandResult = match arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV {
+    let outcome: |shared_process|::CommandResult = match arg_count > |shared_process|::ARG_VIEW_SLOT_COUNT || env_count > |shared_process|::ENV_VIEW_SLOT_COUNT {
         true ->
             |shared_process|::CommandResult {
                 spawned: false,
@@ -2381,7 +2381,7 @@ public machine run_text_list_captured(
         env_count: u64,
         timeout_milliseconds: u64
     ) -> |shared_process|::CommandResult
-        requires arg_count <= 127u64, env_count <= 64u64
+        requires arg_count <= |shared_process|::ARG_VIEW_SLOT_COUNT, env_count <= |shared_process|::ENV_VIEW_SLOT_COUNT
         blocks?
         terminates?
         reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments
@@ -2482,7 +2482,7 @@ public machine run_text_list_inherited(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let outcome: InheritRunOutcome = match arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV {
+    let outcome: InheritRunOutcome = match arg_count > |shared_process|::ARG_VIEW_SLOT_COUNT || env_count > |shared_process|::ENV_VIEW_SLOT_COUNT {
         true -> InheritRunOutcome::SpawnFailed { kind: |console_process|::ProcessErrorKind::InvalidInput },
         false -> blocks? spawn_inherited_wide(executable, arguments, arg_count, working_directory, environment, env_count)
     };
@@ -2523,7 +2523,7 @@ public machine run_text_list_inherited(
         environment: @|text_list|::TextList,
         env_count: u64
     ) -> InheritRunOutcome
-        requires arg_count <= 127u64, env_count <= 64u64
+        requires arg_count <= |shared_process|::ARG_VIEW_SLOT_COUNT, env_count <= |shared_process|::ENV_VIEW_SLOT_COUNT
         blocks?
         terminates?
         reaches |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments

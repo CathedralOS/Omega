@@ -17,6 +17,10 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const DEFAULT_GIT_TIMEOUT_MS: u64 = 120000u64;
+// Slot counts of the stack-staged `TextList` -> `@[@[u8]]` view frames
+// returned by `build_console_arg_views` and `build_console_env_views`.
+public const ARG_VIEW_SLOT_COUNT: u64 = 127u64;
+public const ENV_VIEW_SLOT_COUNT: u64 = 64u64;
 
 public data CommandResult [linear] {
     spawned: bool8;
@@ -1415,7 +1419,7 @@ public machine spawn_from_text_lists(
     stdio: |console_process|::StdioConfig,
     cpu_seconds: u32
 ) -> |console_process|::SpawnOutcome
-    requires arg_count <= 127u64, env_count <= 64u64
+    requires arg_count <= ARG_VIEW_SLOT_COUNT, env_count <= ENV_VIEW_SLOT_COUNT
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
@@ -1483,7 +1487,7 @@ public machine spawn_from_text_lists(
         stdio_config: |console_process|::StdioConfig,
         cpu_limit: u32
     ) -> |console_process|::SpawnOutcome
-        requires arg_len <= 127u64, env_len <= 64u64
+        requires arg_len <= ARG_VIEW_SLOT_COUNT, env_len <= ENV_VIEW_SLOT_COUNT
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
@@ -1995,7 +1999,7 @@ public machine run_captured_text_lists(
 {
     let arg_count: u64 = |text_list|::text_list_count(arguments);
     let env_count: u64 = |text_list|::text_list_count(environment);
-    let exceeds_limits: bool8 = arg_count > |console_process|::CONSOLE_MAX_ARGS || env_count > |console_process|::CONSOLE_MAX_ENV;
+    let exceeds_limits: bool8 = arg_count > ARG_VIEW_SLOT_COUNT || env_count > ENV_VIEW_SLOT_COUNT;
     transition exceeds_limits {
         true -> failed_process_capture(|console_process|::ProcessErrorKind::InvalidInput),
         false ->
@@ -2023,7 +2027,7 @@ public machine run_captured_text_lists(
         timeout_ms: u64,
         cpu_limit: u32
     ) -> ProcessCapture
-        requires arg_len <= 127u64, env_len <= 64u64
+        requires arg_len <= ARG_VIEW_SLOT_COUNT, env_len <= ENV_VIEW_SLOT_COUNT
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
