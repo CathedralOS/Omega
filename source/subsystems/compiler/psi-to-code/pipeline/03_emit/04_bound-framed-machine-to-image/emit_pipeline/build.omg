@@ -3,6 +3,7 @@ use {omega}/build/dependency.omg;
 use emit_pipeline_test.omg as test;
 use pcc_witness_test.omg as pcc_witness_tests;
 use large_frame_and_float_ffi_test.omg as large_frame_test;
+use simd_and_atomics_emit_test.omg as simd_atomics_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -46,4 +47,5 @@ machine build(
     _ = builder.tests.group::<|test|::EmitExternalImportTests::run, |test|::with_emit_bufs>();
     _ = builder.tests.group::<|large_frame_test|::LargeFrameAndFloatFfiTests::run, |test|::with_emit_bufs>();
     _ = builder.tests.group::<|pcc_witness_tests|::PccWitnessTests::run>();
+    _ = builder.tests.group::<|simd_atomics_test|::SimdAndAtomicsEmitTests::run, |test|::with_emit_bufs>();
 }

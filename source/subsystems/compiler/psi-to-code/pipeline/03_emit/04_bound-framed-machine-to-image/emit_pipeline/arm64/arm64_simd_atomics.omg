@@ -1,0 +1,1263 @@
+// AArch64 machine codegen for OP_CPU_SUPPORTS (66), OP_PACKED_* SIMD (67..72),
+// REG_CLASS_VEC128 memory/move forms, and OP_ATOMIC_* (73..78).
+//
+// All emitted sequences use baseline ARMv8.0-A NEON and LL/SC (`ldar`/`stlr`/
+// `ldxr`/`stxr`/`clrex`/`dmb ish*`) with intra-procedural scratch GPRs x16/x17/x13
+// (never touching callee-saved GPRs x19..x28 or callee-saved V8..V15), keep
+// $body_sp == 0 for Native PCC, and fail closed on any invalid selector, width,
+// ordering, arch, or register.
+
+use emit_pipeline.omg as pipeline;
+use image/text_buffer.omg as text;
+use arm64/arm64_opcodes.omg as opcodes;
+use arm64/arm64_integer.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {backend_target}/features/aarch64_features.omg as a64_features;
+use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/encoding/selected_form_encoding.omg as arm64_sfe;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
+use {backend_isa_aarch64}/packed/packed_neon.omg as neon;
+use {backend_isa_aarch64}/packed/packed_neon_register_ops.omg as neon_reg;
+
+machine fail_cursor(
+    status: u32,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    |text|::EncodeCursor {
+        status: status,
+        site: site,
+        text_len: 0u64,
+        encoded_count: cursor.encoded_count
+    }
+}
+
+machine append_neon_bytes(
+    text_store: @mutable [u8],
+    result: |arm64_offset|::AppendBytesResult,
+    buffer: @[u8],
+    start: u64
+) -> u64 {
+    transition result.ok && result.next_len <= buffer.length && start <= |text|::REL32_SPAN {
+        true -> |text|::append_text_slice(buffer, result.next_len, start, text_store),
+        false -> |text|::INVALID_OFFSET
+    }
+}
+
+// ============================================================================
+// 1. OP_CPU_SUPPORTS (66)
+// ============================================================================
+machine encode_aarch64_cpu_supports(
+    text_store: @mutable [u8],
+    profile: u8,
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let destination: u8 = instruction.destination_preg;
+    let encoded_query: u64 = instruction.immediate_value;
+    let arch: u8 = ((encoded_query >> 8u64) & 0xffu64) as u8;
+    let feature: u8 = (encoded_query & 0xffu64) as u8;
+    let outcome: |text|::EncodeCursor = match {
+        destination > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+        instruction.register_class != |machine_forms|::REG_CLASS_GPR64 || !|machine_forms|::valid_cpu_supports_encoded(encoded_query) || instruction.auxiliary_kind != arch ->
+            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        arch != |machine_forms|::CPU_FEATURE_ARCH_AARCH64 ->
+            |text|::finish_instruction(
+                |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | (destination as u32), cursor.text_len, text_store),
+                cursor,
+                site
+            ),
+        _ -> {
+            // Baseline target-profile guarantee: NEON is architectural across all AArch64 targets,
+            // and macOS arm64 guarantees Apple Silicon baseline features (never probing the build host).
+            // Optional unprobed features without an OS probe import conservatively return false (`0`).
+            let baseline_set: |a64_features|::Aarch64FeatureSet = match profile == |target_profile_mod|::PROFILE_MACOS_ARM64 {
+                true -> |a64_features|::aarch64_set_baseline_macos_arm64(),
+                false -> |a64_features|::aarch64_set_baseline()
+            };
+            let guaranteed: bool8 = |a64_features|::aarch64_set_contains(baseline_set, feature);
+            let imm16: u32 = match guaranteed {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let movz_word: u32 = |opcodes|::ARM64_OPC_MOVZ_X | (imm16 << 5u32) | (destination as u32);
+            |text|::finish_instruction(|text|::append_u32_le_text(movz_word, cursor.text_len, text_store), cursor, site)
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// 2. OP_ATOMIC_{LOAD,STORE,RMW,SWAP,CAS,FENCE} (73..78)
+// ============================================================================
+machine a64_size_bits(
+    width_bytes: u8
+) -> u32 {
+    transition width_bytes {
+        1u8 -> 0u32,
+        2u8 -> 0x4000_0000u32,
+        4u8 -> 0x8000_0000u32,
+        _ -> 0xc000_0000u32
+    }
+}
+
+machine a64_word_ldar(
+    width_bytes: u8,
+    destination: u8,
+    address: u8
+) -> u32
+    requires destination <= 30u8 && address <= 30u8
+{
+    a64_size_bits(width_bytes) | 0x08df_fc00u32 | ((address as u32) << 5u32) | (destination as u32)
+}
+
+machine a64_word_stlr(
+    width_bytes: u8,
+    value_reg: u8,
+    address: u8
+) -> u32
+    requires value_reg <= 30u8 && address <= 30u8
+{
+    a64_size_bits(width_bytes) | 0x089f_fc00u32 | ((address as u32) << 5u32) | (value_reg as u32)
+}
+
+machine a64_word_ldxr(
+    width_bytes: u8,
+    destination: u8,
+    address: u8
+) -> u32
+    requires destination <= 30u8 && address <= 30u8
+{
+    a64_size_bits(width_bytes) | 0x085f_7c00u32 | ((address as u32) << 5u32) | (destination as u32)
+}
+
+machine a64_word_stxr(
+    width_bytes: u8,
+    status_reg: u8,
+    value_reg: u8,
+    address: u8
+) -> u32
+    requires status_reg <= 30u8 && value_reg <= 30u8 && address <= 30u8
+{
+    a64_size_bits(width_bytes) | 0x0800_7c00u32 | ((status_reg as u32) << 16u32) | ((address as u32) << 5u32) | (value_reg as u32)
+}
+
+machine a64_word_mov_x(
+    destination: u8,
+    source: u8
+) -> u32
+    requires destination <= 30u8 && source <= 30u8
+{
+    |opcodes|::ARM64_OPC_ORR_X | ((source as u32) << 16u32) | (31u32 << 5u32) | (destination as u32)
+}
+
+machine a64_rmw_alu_base(
+    rmw_op: u8,
+    width_bytes: u8
+) -> u32 {
+    let wide_bit: u32 = match width_bytes == 8u8 {
+        true -> 0x8000_0000u32,
+        false -> 0u32
+    };
+    let op_bits: u32 = match rmw_op {
+        |machine_forms|::ATOMIC_RMW_FETCH_ADD -> 0x0b00_0000u32,
+        |machine_forms|::ATOMIC_RMW_FETCH_SUB -> 0x4b00_0000u32,
+        |machine_forms|::ATOMIC_RMW_FETCH_AND -> 0x0a00_0000u32,
+        |machine_forms|::ATOMIC_RMW_FETCH_OR -> 0x2a00_0000u32,
+        _ -> 0x4a00_0000u32 // XOR
+    };
+    wide_bit | op_bits
+}
+
+machine encode_a64_atomic_swap(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    address: u8,
+    value_reg: u8,
+    destination: u8,
+    start: u64
+) -> u64
+    requires address <= 30u8 && value_reg <= 30u8 && destination <= 30u8
+{
+    // Uses x16 (observed) and w17 (stxr status); never collides with allocatable regs or spill regs x13..x15.
+    let p0: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, start, text_store);
+    let p1: u64 = |text|::append_u32_le_text(a64_word_ldxr(width_bytes, 16u8, address), p0, text_store);
+    let p2: u64 = |text|::append_u32_le_text(a64_word_stxr(width_bytes, 17u8, value_reg, address), p1, text_store);
+    let p3: u64 = |text|::append_u32_le_text(0x35ff_ffd1u32, p2, text_store); // cbnz w17, -8 (back to ldxr)
+    let p4: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, p3, text_store);
+    let outcome: u64 = match destination == 16u8 {
+        true -> p4,
+        false -> |text|::append_u32_le_text(a64_word_mov_x(destination, 16u8), p4, text_store)
+    };
+    outcome
+}
+
+machine encode_a64_atomic_rmw(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    rmw_op: u8,
+    address: u8,
+    value_reg: u8,
+    destination: u8,
+    start: u64
+) -> u64
+    requires address <= 30u8 && value_reg <= 30u8 && destination <= 30u8
+{
+    // Pick obs_reg distinct from address, value_reg, x16, x17 so `stxr w17, x16, [address]` always has Ws != Wt.
+    let obs_reg: u8 = match destination != address && destination != value_reg && destination != 16u8 && destination != 17u8 {
+        true -> destination,
+        false -> 13u8
+    };
+    let alu_word: u32 = a64_rmw_alu_base(rmw_op, width_bytes) | ((value_reg as u32) << 16u32) | ((obs_reg as u32) << 5u32) | 16u32;
+    let p0: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, start, text_store);
+    let p1: u64 = |text|::append_u32_le_text(a64_word_ldxr(width_bytes, obs_reg, address), p0, text_store);
+    let p2: u64 = |text|::append_u32_le_text(alu_word, p1, text_store);
+    let p3: u64 = |text|::append_u32_le_text(a64_word_stxr(width_bytes, 17u8, 16u8, address), p2, text_store);
+    let p4: u64 = |text|::append_u32_le_text(0x35ff_ffb1u32, p3, text_store); // cbnz w17, -12 (back to ldxr)
+    let p5: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, p4, text_store);
+    let outcome: u64 = match obs_reg == destination {
+        true -> p5,
+        false -> |text|::append_u32_le_text(a64_word_mov_x(destination, obs_reg), p5, text_store)
+    };
+    outcome
+}
+
+machine encode_a64_atomic_cas(
+    text_store: @mutable [u8],
+    width_bytes: u8,
+    address: u8,
+    expected: u8,
+    desired: u8,
+    destination: u8,
+    start: u64
+) -> u64
+    requires address <= 30u8 && expected <= 30u8 && desired <= 30u8 && destination <= 30u8
+{
+    let outcome: u64 = match address == 16u8 || address == 17u8 || expected == 16u8 || expected == 17u8 || desired == 16u8 || desired == 17u8 {
+        true -> |text|::INVALID_OFFSET,
+        false -> {
+            let is_narrow: bool8 = width_bytes == 1u8 || width_bytes == 2u8;
+            let cmp_base: u32 = match width_bytes == 8u8 {
+                true -> 0xeb00_001fu32,
+                false -> 0x6b00_001fu32
+            };
+            let p0: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, start, text_store);
+            let p1: u64 = |text|::append_u32_le_text(a64_word_ldxr(width_bytes, 16u8, address), p0, text_store);
+            let p2: u64 = match is_narrow {
+                true -> {
+                    let norm_base: u32 = match width_bytes == 1u8 {
+                        true -> 0x5300_1c00u32, // uxtb
+                        false -> 0x5300_3c00u32 // uxth
+                    };
+                    |text|::append_u32_le_text(norm_base | ((expected as u32) << 5u32) | 17u32, p1, text_store)
+                },
+                false -> p1
+            };
+            let cmp_rhs: u32 = match is_narrow {
+                true -> 17u32,
+                false -> expected as u32
+            };
+            let retry_word: u32 = match is_narrow {
+                true -> 0x35ff_ff71u32, // cbnz w17, -20 (5 words back to ldxr)
+                false -> 0x35ff_ff91u32 // cbnz w17, -16 (4 words back to ldxr)
+            };
+            let p3: u64 = |text|::append_u32_le_text(cmp_base | (cmp_rhs << 16u32) | (16u32 << 5u32), p2, text_store);
+            let p4: u64 = |text|::append_u32_le_text(|arm64_sfe|::word_b_cond(|arm64_sfe|::COND_NE, 4i64), p3, text_store);
+            let p5: u64 = |text|::append_u32_le_text(a64_word_stxr(width_bytes, 17u8, desired, address), p4, text_store);
+            let p6: u64 = |text|::append_u32_le_text(retry_word, p5, text_store);
+            let p7: u64 = |text|::append_u32_le_text(|arm64_sfe|::word_b(2i64), p6, text_store);
+            let p8: u64 = |text|::append_u32_le_text(|arm64_sfe|::CLREX, p7, text_store);
+            let p9: u64 = |text|::append_u32_le_text(|arm64_sfe|::DMB_ISH, p8, text_store);
+            match destination == 16u8 {
+                true -> p9,
+                false -> |text|::append_u32_le_text(a64_word_mov_x(destination, 16u8), p9, text_store)
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_aarch64_atomic(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let width_bytes: u8 = instruction.memory_width_bytes;
+    let ord_a: u8 = (instruction.immediate_value & 0xffu64) as u8;
+    let ord_b: u8 = ((instruction.immediate_value >> 8u64) & 0xffu64) as u8;
+    let hi_zero: bool8 = (instruction.immediate_value >> 16u64) == 0u64;
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let third: u8 = instruction.source_third_preg;
+    let outcome: |text|::EncodeCursor = match instruction.register_class != |machine_forms|::REG_CLASS_GPR64 || !hi_zero {
+        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        false ->
+            match {
+                operation == |machine_forms|::OP_ATOMIC_FENCE ->
+                    match width_bytes != 0u8 || ord_b != 0u8 || instruction.auxiliary_kind != ord_a || !|machine_forms|::valid_atomic_fence_ordering(ord_a) {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        false -> {
+                            let fence_kind: u8 = match ord_a {
+                                |machine_forms|::ATOMIC_FENCE_RECEIVE -> |arm64_scalar|::FENCE_AARCH64_LOAD,
+                                |machine_forms|::ATOMIC_FENCE_PUBLISH -> |arm64_scalar|::FENCE_AARCH64_STORE,
+                                _ -> |arm64_scalar|::FENCE_AARCH64_FULL
+                            };
+                            mutable fence_buf: [u8; 8];
+                            let res: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_memory_fence(fence_kind, @mutable fence_buf[..]);
+                            |text|::finish_instruction(append_neon_bytes(text_store, res, @fence_buf[..], cursor.text_len), cursor, site)
+                        }
+                    },
+                operation == |machine_forms|::OP_ATOMIC_LOAD ->
+                    match {
+                        destination > 30u8 || left > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_load_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                |text|::append_u32_le_text(a64_word_ldar(width_bytes, destination, left), cursor.text_len, text_store),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_STORE ->
+                    match {
+                        left > 30u8 || right > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_store_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                |text|::append_u32_le_text(a64_word_stlr(width_bytes, right, left), cursor.text_len, text_store),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_SWAP ->
+                    match {
+                        destination > 30u8 || left > 30u8 || right > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_memory_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(encode_a64_atomic_swap(text_store, width_bytes, left, right, destination, cursor.text_len), cursor, site)
+                    },
+                operation == |machine_forms|::OP_ATOMIC_RMW ->
+                    match {
+                        destination > 30u8 || left > 30u8 || right > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        ord_b != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_rmw_op(instruction.auxiliary_kind) || !|machine_forms|::valid_atomic_memory_ordering(ord_a) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                encode_a64_atomic_rmw(text_store, width_bytes, instruction.auxiliary_kind, left, right, destination, cursor.text_len),
+                                cursor,
+                                site
+                            )
+                    },
+                operation == |machine_forms|::OP_ATOMIC_CAS ->
+                    match {
+                        destination > 30u8 || left > 30u8 || right > 30u8 || third > 30u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                        instruction.auxiliary_kind != 0u8 || !|machine_forms|::valid_atomic_width(width_bytes) || !|machine_forms|::valid_atomic_cas_orderings(ord_a, ord_b) ->
+                            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+                        _ ->
+                            |text|::finish_instruction(
+                                encode_a64_atomic_cas(text_store, width_bytes, left, right, third, destination, cursor.text_len),
+                                cursor,
+                                site
+                            )
+                    },
+                _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+            }
+    };
+    outcome
+}
+
+// ============================================================================
+// 3. REG_CLASS_VEC128 memory/copy/zero/imm64 forms
+// ============================================================================
+machine encode_aarch64_vec128_misc(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let eff_width: u8 = match instruction.memory_width_bytes == 0u8 {
+        true -> 16u8,
+        false -> instruction.memory_width_bytes
+    };
+    let outcome: |text|::EncodeCursor = match {
+        operation == |machine_forms|::OP_LOAD_MEM ->
+            match destination >= 32u8 || left > 30u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    mutable buf: [u8; 16];
+                    let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_vector_mem(
+                        true,
+                        eff_width,
+                        left,
+                        destination,
+                        instruction.memory_offset,
+                        @mutable buf[..]
+                    );
+                    |text|::finish_instruction(append_neon_bytes(text_store, res, @buf[..], cursor.text_len), cursor, site)
+                }
+            },
+        operation == |machine_forms|::OP_STORE_MEM ->
+            match left > 30u8 || right >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    mutable buf: [u8; 16];
+                    let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_vector_mem(
+                        false,
+                        eff_width,
+                        left,
+                        right,
+                        instruction.memory_offset,
+                        @mutable buf[..]
+                    );
+                    |text|::finish_instruction(append_neon_bytes(text_store, res, @buf[..], cursor.text_len), cursor, site)
+                }
+            },
+        operation == |machine_forms|::OP_COPY_I64 ->
+            match destination >= 32u8 || left >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false ->
+                    match destination == left {
+                        true -> |text|::finish_instruction(cursor.text_len, cursor, site),
+                        false -> {
+                            let word: u32 = |neon|::word_neon_rrr(0x4ea0_1c00u32, destination, left, left);
+                            |text|::finish_instruction(|text|::append_u32_le_text(word, cursor.text_len, text_store), cursor, site)
+                        }
+                    }
+            },
+        operation == |machine_forms|::OP_MOV_IMM64 ->
+            match destination >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false ->
+                    match instruction.immediate_value == 0u64 {
+                        true -> {
+                            let word: u32 = 0x6f00_e400u32 | (destination as u32); // movi vD.2d, #0
+                            |text|::finish_instruction(|text|::append_u32_le_text(word, cursor.text_len, text_store), cursor, site)
+                        },
+                        false -> {
+                            // Materialize 64-bit immediate in x16, then fmov dD, x16 (zero-extends to 128 bits).
+                            let p0: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, instruction.immediate_value, cursor.text_len, text_store);
+                            let fmov_word: u32 = 0x9e67_0000u32 | (16u32 << 5u32) | (destination as u32);
+                            let p1: u64 = match p0 > |text|::REL32_SPAN {
+                                true -> p0,
+                                false -> |text|::append_u32_le_text(fmov_word, p0, text_store)
+                            };
+                            |text|::finish_instruction(p1, cursor, site)
+                        }
+                    }
+            },
+        _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+    };
+    outcome
+}
+
+// ============================================================================
+// 4. OP_PACKED_{INTEGER,FLOAT}_{UNARY,BINARY,TERNARY} (67..72)
+// ============================================================================
+const NEON_BIN_INVALID: u8 = 255u8;
+
+machine map_int_binary_to_neon_bin(
+    selector: u8
+) -> u8 {
+    transition {
+        selector == 0u8 -> |neon_reg|::NEON_BIN_ADD_I16X8,
+        selector == 1u8 -> |neon_reg|::NEON_BIN_SUB_I16X8,
+        selector == 3u8 -> |neon_reg|::NEON_BIN_ADD_U8X16,
+        selector == 4u8 -> |neon_reg|::NEON_BIN_MIN_I16X8,
+        selector == 5u8 -> |neon_reg|::NEON_BIN_CMP_GT_I16X8,
+        selector == 6u8 -> |neon_reg|::NEON_BIN_BIT_AND_I16X8,
+        selector == 7u8 -> |neon_reg|::NEON_BIN_BIT_AND_NOT_I16X8,
+        selector == 8u8 || selector == 16u8 -> |neon_reg|::NEON_BIN_ADD_U32X4,
+        selector == 10u8 || selector == 77u8 || selector == 81u8 || selector == 85u8 -> |neon_reg|::NEON_BIN_BIT_XOR_U64X2,
+        selector == 12u8 -> |neon_reg|::NEON_BIN_ABS_DIFF_I16X8,
+        selector == 13u8 -> |neon_reg|::NEON_BIN_MUL_I16X8,
+        selector == 14u8 -> |neon_reg|::NEON_BIN_TBL_U8X16,
+        selector == 15u8 || selector == 76u8 || selector == 80u8 || selector == 84u8 -> |neon_reg|::NEON_BIN_BIT_OR_U8X16,
+        selector == 17u8 -> |neon_reg|::NEON_BIN_MUL_I32X4,
+        selector == 18u8 || selector == 44u8 -> |neon_reg|::NEON_BIN_SUB_I32X4,
+        selector == 22u8 -> |neon_reg|::NEON_BIN_CMP_EQ_U8X16,
+        selector == 23u8 -> |neon_reg|::NEON_BIN_CMP_GT_I8X16,
+        selector == 24u8 || selector == 78u8 || selector == 82u8 -> |neon_reg|::NEON_BIN_BIT_AND_U8X16,
+        selector == 25u8 || selector == 72u8 -> |neon_reg|::NEON_BIN_BIT_AND_U32X4,
+        selector == 26u8 || selector == 73u8 || selector == 79u8 || selector == 83u8 || selector == 86u8 -> |neon_reg|::NEON_BIN_BIT_AND_NOT_U32X4,
+        selector == 27u8 || selector == 75u8 -> |neon_reg|::NEON_BIN_BIT_XOR_U32X4,
+        selector == 28u8 || selector == 74u8 -> |neon_reg|::NEON_BIN_BIT_OR_U32X4,
+        selector == 33u8 -> |neon_reg|::NEON_BIN_SUB_U8X16,
+        selector == 34u8 -> |neon_reg|::NEON_BIN_MIN_U8X16,
+        selector == 35u8 -> |neon_reg|::NEON_BIN_MAX_U8X16,
+        selector == 36u8 -> |neon_reg|::NEON_BIN_CMP_EQ_U32X4,
+        selector == 37u8 -> |neon_reg|::NEON_BIN_CMP_GT_I32X4,
+        selector == 39u8 -> |neon_reg|::NEON_BIN_MUL_HIGH_ROUND_SCALE_I16X8,
+        selector == 40u8 -> |neon_reg|::NEON_BIN_ADD_U64X2,
+        selector == 41u8 -> |neon_reg|::NEON_BIN_SUB_U64X2,
+        selector == 42u8 -> |neon_reg|::NEON_BIN_MAX_I16X8,
+        selector == 43u8 -> |neon_reg|::NEON_BIN_CMP_EQ_I16X8,
+        selector == 45u8 -> |neon_reg|::NEON_BIN_SAT_ADD_U8X16,
+        selector == 46u8 -> |neon_reg|::NEON_BIN_SAT_SUB_U8X16,
+        selector == 47u8 -> |neon_reg|::NEON_BIN_SAT_ADD_I8X16,
+        selector == 48u8 -> |neon_reg|::NEON_BIN_SAT_SUB_I8X16,
+        selector == 49u8 -> |neon_reg|::NEON_BIN_SAT_ADD_I16X8,
+        selector == 50u8 -> |neon_reg|::NEON_BIN_SAT_SUB_I16X8,
+        selector == 51u8 -> |neon_reg|::NEON_BIN_SAT_ADD_U16X8,
+        selector == 52u8 -> |neon_reg|::NEON_BIN_SAT_SUB_U16X8,
+        selector == 53u8 -> |neon_reg|::NEON_BIN_MIN_I8X16,
+        selector == 54u8 -> |neon_reg|::NEON_BIN_MAX_I8X16,
+        selector == 55u8 -> |neon_reg|::NEON_BIN_MIN_U16X8,
+        selector == 56u8 -> |neon_reg|::NEON_BIN_MAX_U16X8,
+        selector == 57u8 -> |neon_reg|::NEON_BIN_MIN_I32X4,
+        selector == 58u8 -> |neon_reg|::NEON_BIN_MAX_I32X4,
+        selector == 59u8 -> |neon_reg|::NEON_BIN_MIN_U32X4,
+        selector == 60u8 -> |neon_reg|::NEON_BIN_MAX_U32X4,
+        selector == 61u8 || selector == 87u8 -> |neon_reg|::NEON_BIN_AVG_U8X16,
+        selector == 62u8 -> |neon_reg|::NEON_BIN_AVG_U16X8,
+        selector == 65u8 -> |neon_reg|::NEON_BIN_CMP_EQ_U64X2,
+        selector == 66u8 -> |neon_reg|::NEON_BIN_CMP_GT_I64X2,
+        selector == 88u8 || selector == 89u8 -> |neon_reg|::NEON_BIN_WIDEN_ADD_U8X8_TO_I16X8,
+        selector == 90u8 -> |neon_reg|::NEON_BIN_WIDEN_ADD_HIGH_U8X16_TO_I16X8,
+        selector == 91u8 -> |neon_reg|::NEON_BIN_WIDEN_MUL_U8X8_TO_U16X8,
+        selector == 116u8 -> |neon_reg|::NEON_BIN_CMP_GE_U16X8,
+        selector == 117u8 -> |neon_reg|::NEON_BIN_CMP_GT_U16X8,
+        selector == 118u8 -> |neon_reg|::NEON_BIN_SUB_HALVING_U16X8,
+        selector == 119u8 -> |neon_reg|::NEON_BIN_SHIFT_LANES_I16X8,
+        selector == 120u8 -> |neon_reg|::NEON_BIN_SHIFT_LANES_U16X8,
+        selector == 150u8 -> |neon_reg|::NEON_BIN_UNPACK_LOW_BYTES_U8X16,
+        selector == 151u8 -> |neon_reg|::NEON_BIN_UNPACK_HIGH_BYTES_U8X16,
+        _ -> NEON_BIN_INVALID
+    }
+}
+
+machine map_float_binary_to_neon_bin(
+    selector: u8
+) -> u8 {
+    transition {
+        selector == 0u8 -> |neon_reg|::NEON_BIN_ADD_F32X4,
+        selector == 1u8 -> |neon_reg|::NEON_BIN_SUB_F32X4,
+        selector == 2u8 -> |neon_reg|::NEON_BIN_MUL_F32X4,
+        selector == 8u8 -> |neon_reg|::NEON_BIN_DIV_F32X4,
+        selector == 9u8 -> |neon_reg|::NEON_BIN_ADD_F64X2,
+        selector == 10u8 -> |neon_reg|::NEON_BIN_SUB_F64X2,
+        selector == 11u8 -> |neon_reg|::NEON_BIN_MUL_F64X2,
+        selector == 12u8 -> |neon_reg|::NEON_BIN_DIV_F64X2,
+        selector == 13u8 -> |neon_reg|::NEON_BIN_CMP_EQ_F32X4,
+        selector == 14u8 -> |neon_reg|::NEON_BIN_CMP_LT_F32X4,
+        selector == 15u8 -> |neon_reg|::NEON_BIN_CMP_LE_F32X4,
+        selector == 16u8 -> |neon_reg|::NEON_BIN_CMP_EQ_F64X2,
+        selector == 17u8 -> |neon_reg|::NEON_BIN_CMP_LT_F64X2,
+        selector == 18u8 -> |neon_reg|::NEON_BIN_CMP_LE_F64X2,
+        selector == 19u8 -> |neon_reg|::NEON_BIN_MIN_F32X4,
+        selector == 20u8 -> |neon_reg|::NEON_BIN_MAX_F32X4,
+        selector == 21u8 -> |neon_reg|::NEON_BIN_MIN_F64X2,
+        selector == 22u8 -> |neon_reg|::NEON_BIN_MAX_F64X2,
+        _ -> NEON_BIN_INVALID
+    }
+}
+
+machine encode_a64_packed_int_binary(
+    text_store: @mutable [u8],
+    selector: u8,
+    immediate: u64,
+    destination: u8,
+    left: u8,
+    right: u8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && left < 32u8 && right < 32u8
+{
+    let direct_op: u8 = map_int_binary_to_neon_bin(selector);
+    mutable buf: [u8; 64];
+    let outcome: u64 = match {
+        direct_op != NEON_BIN_INVALID -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_binary_neon_reg(direct_op, left, right, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 29u8 || selector == 68u8 || selector == 154u8 ->
+            |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4e80_3800u32, destination, left, right), start, text_store), // zip1 v.4s
+        selector == 30u8 || selector == 69u8 || selector == 155u8 ->
+            |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4e80_7800u32, destination, left, right), start, text_store), // zip2 v.4s
+        selector == 31u8 || selector == 70u8 || selector == 156u8 ->
+            |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4ec0_3800u32, destination, left, right), start, text_store), // zip1 v.2d
+        selector == 32u8 || selector == 71u8 || selector == 157u8 ->
+            |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4ec0_7800u32, destination, left, right), start, text_store), // zip2 v.2d
+        selector == 152u8 -> |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4e40_3800u32, destination, left, right), start, text_store), // zip1 v.8h
+        selector == 153u8 -> |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4e40_7800u32, destination, left, right), start, text_store), // zip2 v.8h
+        selector == 19u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_narrow_pair_reg(
+                |neon|::NARROW_PAIR_SQXTN_I32_I16,
+                0u8,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 20u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_concat_u8x8_reg(left, right, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 21u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_narrow_pair_reg(
+                |neon|::NARROW_PAIR_SQXTUN_I16_U8,
+                0u8,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 38u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_mul_high_or_madd_reg(
+                |neon_reg|::WideningMulKind::MulHighI16x8,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 63u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_mul_high_or_madd_reg(
+                |neon_reg|::WideningMulKind::MulHighU16x8,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 64u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_mul_high_or_madd_reg(
+                |neon_reg|::WideningMulKind::MulAddWordsToI32x4,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 67u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_align_right_bytes_reg(
+                (immediate & 15u64) as u8,
+                left,
+                right,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 9u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_udot_u8x16_reg(left, right, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 11u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_clmul_reg(false, left, right, 0u8, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 146u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_mul_add_bytes_u8_i8_sat_reg(left, right, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_a64_packed_int_unary(
+    text_store: @mutable [u8],
+    selector: u8,
+    immediate: u64,
+    destination: u8,
+    left: u8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && left < 32u8
+{
+    mutable buf: [u8; 64];
+    let shift8: u8 = (immediate & 255u64) as u8;
+    let outcome: u64 = match {
+        (selector == 62u8 || selector == 63u8 || selector == 64u8 || selector == 65u8 || selector == 76u8 || selector == 77u8) && immediate == 0u64 ->
+            match destination == left {
+                true -> start,
+                false -> |text|::append_u32_le_text(|neon|::word_neon_rrr(0x4ea0_1c00u32, destination, left, left), start, text_store)
+            },
+        selector == 0u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftRightArithmeticI16x8,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 1u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::WidenU8x8ToI16x8,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 2u8 || selector == 5u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::NarrowI16x8ToU8x8Saturating,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 6u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::AbsI16x8,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 7u8 && immediate < 32u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftRightArithmeticI32x4,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 8u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::WidenI16x4ToI32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 9u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::NarrowI32x4ToI16x4Saturating,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 14u8 && immediate == 0u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_widen_dup_u8x4_reg(left, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 15u8 && immediate < 32u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::RoundingShiftRightArithmeticI32x4,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 16u8 && immediate == 0u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::WidenLowI16x8ToI32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 17u8 && immediate == 0u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::WidenHighI16x8ToI32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        (selector == 20u8 || selector == 32u8) && immediate < 32u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftLeftU32x4,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        (selector == 21u8 || selector == 33u8) && immediate < 32u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftRightLogicalU32x4,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 23u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftLeftI16x8,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 24u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftRightLogicalI16x8,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 25u8 && immediate < 64u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftLeftU64x2,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 26u8 && immediate < 64u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ShiftRightLogicalU64x2,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 27u8 && immediate == 0u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::AbsI8x16,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 28u8 && immediate == 0u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::AbsI32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 29u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_shift_bytes_reg(true, shift8, left, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 30u8 && immediate < 16u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_shift_bytes_reg(false, shift8, left, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 31u8 && immediate <= 255u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_shuffle_u32x4_reg(left, destination, shift8, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 36u8 && immediate <= 8u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSat,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 41u8 && immediate <= 8u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSat,
+                left,
+                destination,
+                shift8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_a64_packed_float_unary(
+    text_store: @mutable [u8],
+    selector: u8,
+    immediate: u64,
+    destination: u8,
+    left: u8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && left < 32u8
+{
+    mutable buf: [u8; 64];
+    let outcome: u64 = match {
+        selector == 2u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::SqrtF32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 3u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::SqrtF64x2,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 4u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ConvertI32x4ToF32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 5u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::ConvertF32x4ToI32x4Saturating,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 6u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::NegF32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 7u8 && immediate <= 255u64 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_shuffle_u32x4_reg(
+                left,
+                destination,
+                (immediate & 255u64) as u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 8u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::AbsF32x4,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 9u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::AbsF64x2,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 10u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_unary_neon_reg(
+                |neon_reg|::NeonUnaryRegKind::NegF64x2,
+                left,
+                destination,
+                0u8,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector >= 11u8 && selector <= 16u8 -> {
+            let reduce_op: u8 = selector - 11u8;
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_reduce_float_reg(reduce_op, left, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 21u8 || selector == 22u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_convert_f16_f32_reg(selector == 21u8, left, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_a64_packed_int_ternary(
+    text_store: @mutable [u8],
+    selector: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && left < 32u8 && right < 32u8 && third < 32u8
+{
+    mutable buf: [u8; 64];
+    let outcome: u64 = match {
+        selector == 0u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_table_lookup_2_u8x16_reg(left, right, third, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 1u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_MLA_I16X8,
+                false,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 2u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_MLS_I16X8,
+                false,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 3u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_UMLAL_U8X8,
+                false,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 4u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_UDOT_U8X16,
+                true,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 5u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_SDOT_I8X16,
+                true,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 6u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_usdot_add_reg(left, right, third, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_a64_packed_float_ternary(
+    text_store: @mutable [u8],
+    selector: u8,
+    destination: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    start: u64
+) -> u64
+    requires destination < 32u8 && left < 32u8 && right < 32u8 && third < 32u8
+{
+    mutable buf: [u8; 64];
+    let outcome: u64 = match {
+        selector == 0u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_FMA_F32X4,
+                false,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 5u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_acc_reg(
+                |neon|::ACC_FMA_F64X2,
+                false,
+                left,
+                right,
+                third,
+                destination,
+                @mutable buf[..]
+            );
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        selector == 6u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon|::encode_packed_bit_select_reg(left, right, third, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
+        _ -> |text|::INVALID_OFFSET
+    };
+    outcome
+}
+
+machine encode_aarch64_packed_simd(
+    text_store: @mutable [u8],
+    instruction: @|bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let operation: u8 = instruction.opcode;
+    let destination: u8 = instruction.destination_preg;
+    let left: u8 = instruction.source_left_preg;
+    let right: u8 = instruction.source_right_preg;
+    let third: u8 = instruction.source_third_preg;
+    let selector: u8 = instruction.auxiliary_kind;
+    let outcome: |text|::EncodeCursor = match {
+        destination >= 32u8 || left >= 32u8 -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+        instruction.register_class != |machine_forms|::REG_CLASS_VEC128 || !|machine_forms|::valid_packed_selector(operation, selector, instruction.immediate_value) ->
+            fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
+        operation == |machine_forms|::OP_PACKED_INTEGER_BINARY ->
+            match right >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    let next_len: u64 = encode_a64_packed_int_binary(
+                        text_store,
+                        selector,
+                        instruction.immediate_value,
+                        destination,
+                        left,
+                        right,
+                        cursor.text_len
+                    );
+                    match next_len > |text|::REL32_SPAN {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                        false -> |text|::finish_instruction(next_len, cursor, site)
+                    }
+                }
+            },
+        operation == |machine_forms|::OP_PACKED_FLOAT_BINARY ->
+            match right >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    let neon_op: u8 = map_float_binary_to_neon_bin(selector);
+                    match neon_op == NEON_BIN_INVALID {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                        false -> {
+                            mutable buf: [u8; 16];
+                            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_binary_neon_reg(
+                                neon_op,
+                                left,
+                                right,
+                                destination,
+                                @mutable buf[..]
+                            );
+                            let next_len: u64 = append_neon_bytes(text_store, res, @buf[..], cursor.text_len);
+                            match next_len > |text|::REL32_SPAN {
+                                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                                false -> |text|::finish_instruction(next_len, cursor, site)
+                            }
+                        }
+                    }
+                }
+            },
+        operation == |machine_forms|::OP_PACKED_INTEGER_UNARY -> {
+            let next_len: u64 = encode_a64_packed_int_unary(text_store, selector, instruction.immediate_value, destination, left, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_FLOAT_UNARY -> {
+            let next_len: u64 = encode_a64_packed_float_unary(text_store, selector, instruction.immediate_value, destination, left, cursor.text_len);
+            match next_len > |text|::REL32_SPAN {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                false -> |text|::finish_instruction(next_len, cursor, site)
+            }
+        },
+        operation == |machine_forms|::OP_PACKED_INTEGER_TERNARY ->
+            match right >= 32u8 || third >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    let next_len: u64 = encode_a64_packed_int_ternary(text_store, selector, destination, left, right, third, cursor.text_len);
+                    match next_len > |text|::REL32_SPAN {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                        false -> |text|::finish_instruction(next_len, cursor, site)
+                    }
+                }
+            },
+        operation == |machine_forms|::OP_PACKED_FLOAT_TERNARY ->
+            match right >= 32u8 || third >= 32u8 {
+                true -> fail_cursor(|pipeline|::EMIT_REFUSAL_INVALID_PREG, site, cursor),
+                false -> {
+                    let next_len: u64 = encode_a64_packed_float_ternary(text_store, selector, destination, left, right, third, cursor.text_len);
+                    match next_len > |text|::REL32_SPAN {
+                        true -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor),
+                        false -> |text|::finish_instruction(next_len, cursor, site)
+                    }
+                }
+            },
+        _ -> fail_cursor(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, cursor)
+    };
+    outcome
+}

@@ -50,7 +50,7 @@ machine init_test_capture(
         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as owned_capture } -> {
             mutable cap: |pcc_witness|::PccWitnessCapture = move owned_capture;
             require_ok(|pcc_witness|::pcc_begin_image(@mutable cap, profile, 331u16, zero_fingerprint()));
-            |pcc_witness|::pcc_begin_function(@mutable cap, 1u64, 0u64, target_arch, profile, 0u64, 0u64, false, 0u32, 0u64, 0u64, 0u64);
+            |pcc_witness|::pcc_begin_function(@mutable cap, 1u64, 0u64, target_arch, profile, 0u64, 0u64, 0u64, false, 0u32, 0u32, 0u64, 0u64, 0u64);
             move cap
         }
     };
@@ -325,4 +325,218 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
             };
         }
     };
+}
+
+public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
+    satisfies PccWitnessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Win64 (`PROFILE_WINDOWS_X64`): `callee_saved_vec_mask = 0x00c0` (XMM6 | XMM7)
+    //    and spilled `REG_CLASS_VEC128` home records exact 16-byte stack slot offset.
+    let win_created: |pcc_witness|::PccWitnessCreateOutcome = |pcc_witness|::pcc_witness_create();
+    match win_created {
+        |pcc_witness|::PccWitnessCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_win } -> {
+            mutable win_cap: |pcc_witness|::PccWitnessCapture = move raw_win;
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable win_cap, |target_profile_mod|::PROFILE_WINDOWS_X64, 331u16, zero_fingerprint()));
+            // spill_slot_count = 1 -> vec_spill_base = ((1 + 1) >> 1) * 16 = 16; vec_spill_slot_count = 2.
+            |pcc_witness|::pcc_begin_function(
+                @mutable win_cap,
+                1u64,
+                0u64,
+                |bound_ir|::BOUND_ARCH_X86_64,
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                112u64,
+                1u64,
+                2u64,
+                false,
+                0u32,
+                0x00c0u32,
+                0u64,
+                0u64,
+                0u64
+            );
+            // Fake 1-byte nop body + 1-byte ret.
+            let win_text: [u8; 2] = [0x90u8, 0xc3u8];
+            let vec_spilled_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+                opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
+                register_class: |machine_forms|::REG_CLASS_VEC128,
+                destination_preg: |bound_ir|::PHYS_REG_NONE,
+                destination_spill_slot: 2u16,
+                psi_owner_machine: 1u32,
+                psi_operation: 22u32,
+                psi_obligation: 0u32,
+                psi_result_value: 77u32,
+                ..
+            };
+            let insts_win: [|bound_ir|::BoundInstructionEntry; 1] = [vec_spilled_inst];
+            let ends_win: [u64; 1] = [1u64];
+            |pcc_witness|::pcc_record_block_body(
+                @mutable win_cap,
+                @win_text[..1u64],
+                |bound_ir|::BOUND_ARCH_X86_64,
+                0u64,
+                1u64,
+                false,
+                @insts_win[..],
+                @ends_win[..]
+            );
+            |pcc_witness|::pcc_record_span_control(@mutable win_cap, 1u64, 2u64, |witness|::OP_SPAN_FLAG_RETURN);
+            |pcc_witness|::pcc_finish_function(@mutable win_cap, 2u64);
+            let win_fin: bool8 = |pcc_witness|::pcc_finalize_image(@mutable win_cap, @win_text[..]);
+            require_ok(win_fin);
+            let win_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@win_cap);
+            match |witness|::parse_witness_view(win_bytes) {
+                |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+                    |pcc_witness|::pcc_witness_release(move win_cap);
+                    crash Trap;
+                },
+                |witness|::WitnessParseOutcome::Ok { view } -> {
+                    match |witness|::witness_function(view, win_bytes, 0u64) {
+                        |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                            let mask_ok: bool8 = header.callee_saved_vec_mask == 0x00c0u32 && header.home_count == 1u32;
+                            // vec_spill_base(1) = 16; slot 1 -> offset 16 + 1 * 16 = 32.
+                            let home_ok: bool8 = match |witness|::witness_function_home(view, win_bytes, @header, 0u64) {
+                                |witness|::HomeEntryReadOutcome::Ok { home } ->
+                                    home.psi_value_id == 77u32 && home.home_kind == |witness|::HOME_KIND_STACK_SLOT_BYTES && home.reg_or_slot == 32u16,
+                                |witness|::HomeEntryReadOutcome::Failed { error as _ } -> false
+                            };
+                            |pcc_witness|::pcc_witness_release(move win_cap);
+                            require_ok(mask_ok && home_ok);
+                        },
+                        |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                            |pcc_witness|::pcc_witness_release(move win_cap);
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    // 2. SysV x86-64 masks `callee_saved_vec_mask` to 0 even if non-zero bits were passed.
+    let sysv_created: |pcc_witness|::PccWitnessCreateOutcome = |pcc_witness|::pcc_witness_create();
+    match sysv_created {
+        |pcc_witness|::PccWitnessCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_sysv } -> {
+            mutable sysv_cap: |pcc_witness|::PccWitnessCapture = move raw_sysv;
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable sysv_cap, |target_profile_mod|::PROFILE_LINUX_X64, 331u16, zero_fingerprint()));
+            |pcc_witness|::pcc_begin_function(
+                @mutable sysv_cap,
+                1u64,
+                0u64,
+                |bound_ir|::BOUND_ARCH_X86_64,
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                32u64,
+                0u64,
+                1u64,
+                false,
+                0u32,
+                0xffc0u32,
+                0u64,
+                0u64,
+                0u64
+            );
+            let sysv_text: [u8; 1] = [0xc3u8];
+            |pcc_witness|::pcc_record_span_control(@mutable sysv_cap, 0u64, 1u64, |witness|::OP_SPAN_FLAG_RETURN);
+            |pcc_witness|::pcc_finish_function(@mutable sysv_cap, 1u64);
+            require_ok(|pcc_witness|::pcc_finalize_image(@mutable sysv_cap, @sysv_text[..]));
+            let sysv_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@sysv_cap);
+            match |witness|::parse_witness_view(sysv_bytes) {
+                |witness|::WitnessParseOutcome::Ok { view } ->
+                    match |witness|::witness_function(view, sysv_bytes, 0u64) {
+                        |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                            let is_zero: bool8 = header.callee_saved_vec_mask == 0u32;
+                            |pcc_witness|::pcc_witness_release(move sysv_cap);
+                            require_ok(is_zero);
+                        },
+                        |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                            |pcc_witness|::pcc_witness_release(move sysv_cap);
+                            crash Trap;
+                        }
+                    },
+                |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+                    |pcc_witness|::pcc_witness_release(move sysv_cap);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    // 3. AArch64 (`PROFILE_WINDOWS_ARM64`): preserves V8..V15 (`0x0300` for V8 | V9) and strips volatile bits.
+    let arm_created: |pcc_witness|::PccWitnessCreateOutcome = |pcc_witness|::pcc_witness_create();
+    match arm_created {
+        |pcc_witness|::PccWitnessCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_arm } -> {
+            mutable arm_cap: |pcc_witness|::PccWitnessCapture = move raw_arm;
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable arm_cap, |target_profile_mod|::PROFILE_WINDOWS_ARM64, 331u16, zero_fingerprint()));
+            |pcc_witness|::pcc_begin_function(
+                @mutable arm_cap,
+                1u64,
+                0u64,
+                |bound_ir|::BOUND_ARCH_AARCH64,
+                |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+                48u64,
+                0u64,
+                1u64,
+                false,
+                0u32,
+                0x0301u32,
+                0u64,
+                0u64,
+                0u64
+            );
+            let arm_text: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+            |pcc_witness|::pcc_record_span_control(@mutable arm_cap, 0u64, 4u64, |witness|::OP_SPAN_FLAG_RETURN);
+            |pcc_witness|::pcc_finish_function(@mutable arm_cap, 4u64);
+            require_ok(|pcc_witness|::pcc_finalize_image(@mutable arm_cap, @arm_text[..]));
+            let arm_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@arm_cap);
+            match |witness|::parse_witness_view(arm_bytes) {
+                |witness|::WitnessParseOutcome::Ok { view } ->
+                    match |witness|::witness_function(view, arm_bytes, 0u64) {
+                        |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                            let mask_ok: bool8 = header.callee_saved_vec_mask == 0x0300u32;
+                            |pcc_witness|::pcc_witness_release(move arm_cap);
+                            require_ok(mask_ok);
+                        },
+                        |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                            |pcc_witness|::pcc_witness_release(move arm_cap);
+                            crash Trap;
+                        }
+                    },
+                |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+                    |pcc_witness|::pcc_witness_release(move arm_cap);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    // 4. Negative twin: out-of-range VEC128 spill slot (`40000` -> byte offset > FRAME_HOME_BYTES_U16_LIMIT) fails closed.
+    mutable overflow_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    let nop_text: [u8; 1] = [0x90u8];
+    let bad_vec_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
+        register_class: |machine_forms|::REG_CLASS_VEC128,
+        destination_preg: 0u8,
+        destination_spill_slot: 40000u16,
+        psi_owner_machine: 1u32,
+        psi_operation: 23u32,
+        psi_obligation: 0u32,
+        psi_result_value: 88u32,
+        ..
+    };
+    let bad_insts: [|bound_ir|::BoundInstructionEntry; 1] = [bad_vec_inst];
+    let bad_ends: [u64; 1] = [1u64];
+    |pcc_witness|::pcc_record_block_body(@mutable overflow_cap, @nop_text[..], |bound_ir|::BOUND_ARCH_X86_64, 0u64, 1u64, false, @bad_insts[..], @bad_ends[..]);
+    let overflow_failed: bool8 = overflow_cap.failed;
+    |pcc_witness|::pcc_witness_release(move overflow_cap);
+    require_ok(overflow_failed);
 }

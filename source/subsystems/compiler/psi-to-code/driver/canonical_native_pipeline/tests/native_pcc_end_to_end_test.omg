@@ -2558,8 +2558,807 @@ public machine test_native_pcc_aarch64_external_call_ten_args_and_fail_closed()
         wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_MACOS_ARM64, 8u64, "/usr/lib/libSystem.B.dylib", "_ext_eight_args", false);
         _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 1u64, true);
 
+        // Positive 3 (WC-E6a + WC-E6b): full 5-stage 10-arg (>8) AArch64 external call across Windows ARM64 & macOS ARM64 + Native PCC!
+        wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_WINDOWS_ARM64, 10u64, "kernel32.dll", "ExtTenArgs", false);
+        _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_WINDOWS_ARM64, 1u64, true);
+        wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_MACOS_ARM64, 10u64, "/usr/lib/libSystem.B.dylib", "_ext_ten_args", false);
+        _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 1u64, true);
+
         // Negative: 10-arg Linux ARM64 syscall must be refused fail-closed.
         wc_e1_seed_external_call_admitted(buffers, |profile|::PROFILE_LINUX_ARM64, 10u64, "", "", true);
         _ = wc_e1_run_admitted_with_pcc(buffers, |profile|::PROFILE_LINUX_ARM64, 1u64, false);
+    }
+}
+
+// ===========================================================================
+// WC-E6b: Full 5-stage SIMD, CpuSupports, Atomics, Callee-Saved Vector Frames
+// (Win64 XMM6 + AArch64 V8/D8), and Mandatory Native PCC Semantic Tamper Twins
+// ===========================================================================
+
+data WcE6bAdmittedBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    import_entries: [|publication|::ExternalImportEntry; 4];
+    import_names: [u8; 256];
+    import_params: [u8; 32];
+    admitted_types: [u8; 64];
+    admitted_bindings: [|abstract_ir|::ScalarBinding; 32];
+    admitted_arguments: [u32; 32];
+    admitted_evidence_index: [u32; 64];
+    admitted_evidence_rows: [|abstract_ir|::IntegerEvidence; 8];
+    admitted_functions: [|abstract_ir|::AdmittedFunctionInput; 4];
+    admitted_blocks: [|abstract_ir|::AdmittedBlockInput; 4];
+    admitted_operations: [|abstract_ir|::AdmittedOpInput; 64];
+    canonical_workspace: |driver|::CanonicalNativeWorkspace;
+    image_output: [u8; 131072];
+    captured_text: [u8; 16384];
+    captured_witness: [u8; 32768];
+}
+
+machine wc_e6b_seed_base(
+    buffers: @mutable WcE6bAdmittedBufs,
+    target_arch: u8,
+    operation_count: u32,
+    return_value_id: u32
+) {
+    buffers.input_program = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch,
+        entry_machine_id: 1u64,
+        entry: |abstract_ir|::EntryInput::Declared {
+            custody: |abstract_ir|::AdmittedEntryCustodyInput {
+                custody_kind: 1u32,
+                custody_package_id: 0u32,
+                trait_has_package: false,
+                trait_package_id: 0u32,
+                slot_has_boundary_schema: true,
+                slot_boundary_schema_id: 10u32,
+                trait_name_id: 10u32,
+                boundary_kind: 2u64,
+                execution_kind: 1u64,
+                semantic_declaration_hash: 1001u64,
+                machine_identity_hash: 2002u64,
+                callable_identity_hash: 3003u64
+            },
+            policy: |abstract_ir|::AdmittedCallingPolicyInput {
+                has_declaration: true,
+                declaration_identifier: 42u64,
+                instance_count: 1u64,
+                declared_default_eligible: true,
+                abi_identifier: 7u64,
+                declaring_application_identifier: 100u64,
+                owner_application_identifier: 100u64,
+                has_owner_filter: false,
+                binding_kind: 0u8,
+                entry_control: 0u8,
+                syscall_immediate: 0u32,
+                settled_count: 1u64,
+                settled_abi_0: 7u64,
+                settled_target_0: (target_arch as u64) + 1u64,
+                settled_owner_0: 100u64,
+                settled_app_0: 700u64,
+                settled_abi_1: 0u64,
+                settled_target_1: 0u64,
+                settled_owner_1: 0u64,
+                settled_app_1: 0u64,
+                policy_instance_count: 0u64,
+                policy_declaring_app_0: 0u64
+            }
+        },
+        function_count: 1u64,
+        block_count: 1u64,
+        operation_count: operation_count as u64,
+        ..
+    };
+    buffers.admitted_functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    buffers.admitted_blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64,
+        operations_start: 0u32,
+        operations_len: operation_count,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: return_value_id,
+        terminator_return_kind: 1u8,
+        ..
+    };
+}
+
+machine wc_e6b_vec_load_op(
+    psi_op: u64,
+    result_value_id: u64,
+    base_address_value: u64,
+    byte_offset: u32
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_machine: 1u64,
+        psi_operation: psi_op,
+        result_value_id: result_value_id,
+        left_value_id: base_address_value,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: 16u8,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_direct_offset_required: false,
+        ..
+    }
+}
+
+machine wc_e6b_vec_store_op(
+    psi_op: u64,
+    base_address_value: u64,
+    vec_value_id: u64,
+    byte_offset: u32
+) -> |abstract_ir|::AdmittedOpInput {
+    |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_machine: 1u64,
+        psi_operation: psi_op,
+        left_value_id: base_address_value,
+        right_value_id: vec_value_id,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: byte_offset,
+        storage_access_bytes: 16u8,
+        storage_required_access: 2u8,
+        storage_actual_access: 2u8,
+        storage_place_kind: 0u8,
+        storage_has_unique_decl: true,
+        storage_direct_offset_required: false,
+        ..
+    }
+}
+
+machine wc_e6b_run_with_pcc(
+    buffers: @mutable WcE6bAdmittedBufs,
+    selected_profile: u8,
+    import_count: u64,
+    expect_admitted: bool8
+) -> |driver|::CanonicalNativeResult
+    requires import_count <= 4u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let index_outcome: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+        @buffers.input_program,
+        @buffers.admitted_bindings[..],
+        @buffers.admitted_functions[..],
+        @buffers.admitted_blocks[..],
+        @buffers.admitted_operations[..]
+    );
+    let result: |driver|::CanonicalNativeResult = match index_outcome {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+            |fixtures|::require_ok(false);
+            |driver|::CanonicalNativeResult { .. }
+        },
+        |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+            let no_literals: [u8; 0] = [];
+            let compiled: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_checked_psi(
+                @no_literals[..],
+                @buffers.input_program,
+                @buffers.import_entries[..import_count],
+                @buffers.import_names[..],
+                @buffers.import_params[..],
+                @buffers.admitted_types[..],
+                @buffers.admitted_bindings[..],
+                @buffers.admitted_arguments[..],
+                @buffers.admitted_evidence_index[..],
+                @buffers.admitted_evidence_rows[..],
+                @buffers.admitted_functions[..],
+                @buffers.admitted_blocks[..],
+                @buffers.admitted_operations[..],
+                selected_profile,
+                |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+                @mutable buffers.canonical_workspace,
+                @mutable buffers.image_output[..],
+                @owned_index,
+                @mutable buffers.captured_text[..],
+                @mutable buffers.captured_witness[..]
+            );
+            |pcc_psi|::psi_index_release(move owned_index);
+            compiled
+        }
+    };
+    match expect_admitted {
+        true -> {
+            |fixtures|::require_ok(result.admitted);
+            |fixtures|::require_ok(result.failed_stage == |driver|::STAGE_NONE);
+            |fixtures|::require_ok(result.status_code == |driver|::EMIT_OK);
+            |fixtures|::require_ok(result.pcc_verified_functions >= 1u64);
+            |fixtures|::require_ok(result.pcc_verified_instructions > 0u64);
+        },
+        false -> {
+            |fixtures|::require_ok(!result.admitted);
+        }
+    };
+    result
+}
+
+machine wc_e6b_read_witness_vec_mask(
+    witness_bytes: @[u8]
+) -> u32
+    crashes? Trap
+{
+    let mask_val: u32 = match |witness|::parse_witness_view(witness_bytes) {
+        |witness|::WitnessParseOutcome::Ok { view } ->
+            match |witness|::witness_function(view, witness_bytes, 0u64) {
+                |witness|::FunctionHeaderReadOutcome::Ok { header } -> header.callee_saved_vec_mask,
+                |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                    crash Trap;
+                }
+            },
+        |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+            crash Trap;
+        }
+    };
+    mask_val
+}
+
+data Xmm6RestoreMatch [copy] {
+    found: bool8;
+    offset: u64;
+    length: u64;
+}
+
+machine wc_e6b_find_x86_movdqu_load_xmm6(
+    text_bytes: @[u8],
+    text_length: u64,
+    cursor: u64
+) -> Xmm6RestoreMatch
+    requires text_length <= text_bytes.length && cursor <= text_length
+    terminates by text_length - cursor
+{
+    // Matches `movdqu xmm6, [rsp + disp]` in all 3 canonical ModRM forms:
+    // disp0 (5B: F3 0F 6F 34 24), disp8 (6B: F3 0F 6F 74 24 d8), disp32 (9B: F3 0F 6F B4 24 d32).
+    let outcome: Xmm6RestoreMatch = match text_length < 5u64 || cursor > text_length - 5u64 {
+        true -> Xmm6RestoreMatch { found: false, offset: text_length, length: 0u64 },
+        false -> {
+            let is_prefix: bool8 = text_bytes[cursor] == 0xf3u8 && text_bytes[cursor + 1u64] == 0x0fu8 && text_bytes[cursor + 2u64] == 0x6fu8
+                && text_bytes[cursor + 4u64] == 0x24u8;
+            let modrm: u8 = text_bytes[cursor + 3u64];
+            match {
+                is_prefix && modrm == 0x34u8 -> Xmm6RestoreMatch { found: true, offset: cursor, length: 5u64 },
+                is_prefix && modrm == 0x74u8 && text_length >= 6u64 && cursor <= text_length - 6u64 ->
+                    Xmm6RestoreMatch { found: true, offset: cursor, length: 6u64 },
+                is_prefix && modrm == 0xb4u8 && text_length >= 9u64 && cursor <= text_length - 9u64 ->
+                    Xmm6RestoreMatch { found: true, offset: cursor, length: 9u64 },
+                _ -> wc_e6b_find_x86_movdqu_load_xmm6(text_bytes, text_length, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine wc_e6b_find_a64_ldr_d8(
+    text_bytes: @[u8],
+    text_length: u64,
+    cursor: u64
+) -> u64
+    requires text_length <= text_bytes.length && cursor <= text_length
+    terminates by text_length - cursor
+{
+    // Matches `ldr d8, [sp, #imm]` (`(word & 0xffc0_03ff) == 0xfd40_03e8`).
+    let outcome: u64 = match text_length < 4u64 || cursor > text_length - 4u64 {
+        true -> text_length,
+        false -> {
+            let word: u32 = |emit_support|::read_le_u32(text_bytes, cursor);
+            match (word & 0xffc0_03ffu32) == 0xfd40_03e8u32 {
+                true -> cursor,
+                false -> wc_e6b_find_a64_ldr_d8(text_bytes, text_length, cursor + 4u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine wc_e6b_seed_all_thirteen_ops(
+    buffers: @mutable WcE6bAdmittedBufs,
+    target_arch: u8
+) {
+    let x86_avx2: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_X86_64 as u64) << 8u64) | 6u64;
+    let a64_neon: u64 = ((|machine_forms|::CPU_FEATURE_ARCH_AARCH64 as u64) << 8u64) | 1u64;
+    let cas_ord: u64 = (|machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64) | ((|machine_forms|::ATOMIC_ORD_RECEIVE as u64) << 8u64);
+    wc_e6b_seed_base(buffers, target_arch, 20u32, 18u32);
+    // Base pointer v1 + scalar constants v2, v3.
+    buffers.admitted_operations[0u64] = wc_e1_const_u64_op(1u64, 4096u64);
+    buffers.admitted_operations[1u64] = wc_e1_const_u64_op(2u64, 17u64);
+    buffers.admitted_operations[2u64] = wc_e1_const_u64_op(3u64, 29u64);
+    // CpuSupports (both x86 and AArch64 probes).
+    buffers.admitted_operations[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+        auxiliary_kind: |machine_forms|::CPU_FEATURE_ARCH_X86_64,
+        psi_machine: 1u64,
+        psi_operation: 100u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: x86_avx2,
+        ..
+    };
+    buffers.admitted_operations[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+        auxiliary_kind: |machine_forms|::CPU_FEATURE_ARCH_AARCH64,
+        psi_machine: 1u64,
+        psi_operation: 101u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: a64_neon,
+        ..
+    };
+    // Load two VEC128 operands v6, v7 from param pointer v1.
+    buffers.admitted_operations[5u64] = wc_e6b_vec_load_op(102u64, 6u64, 1u64, 0u32);
+    buffers.admitted_operations[6u64] = wc_e6b_vec_load_op(103u64, 7u64, 1u64, 16u32);
+    // All 6 OP_PACKED_* classes (v8..v13) + store v13 back.
+    buffers.admitted_operations[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        auxiliary_kind: 23u8, // ShiftLeftI16x8(2)
+        psi_machine: 1u64,
+        psi_operation: 104u64,
+        result_value_id: 8u64,
+        left_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        immediate_magnitude: 2u64,
+        ..
+    };
+    buffers.admitted_operations[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: 0u8, // WrappingAddI16x8
+        psi_machine: 1u64,
+        psi_operation: 105u64,
+        result_value_id: 9u64,
+        left_value_id: 8u64,
+        right_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
+        auxiliary_kind: 1u8, // MulAddI16x8
+        psi_machine: 1u64,
+        psi_operation: 106u64,
+        result_value_id: 10u64,
+        left_value_id: 6u64,
+        right_value_id: 7u64,
+        third_value_id: 9u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY,
+        auxiliary_kind: 8u8, // AbsF32x4
+        psi_machine: 1u64,
+        psi_operation: 107u64,
+        result_value_id: 11u64,
+        left_value_id: 10u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[11u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY,
+        auxiliary_kind: 0u8, // AddF32x4
+        psi_machine: 1u64,
+        psi_operation: 108u64,
+        result_value_id: 12u64,
+        left_value_id: 11u64,
+        right_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        auxiliary_kind: 6u8, // BitSelectF32x4
+        psi_machine: 1u64,
+        psi_operation: 109u64,
+        result_value_id: 13u64,
+        left_value_id: 10u64,
+        right_value_id: 11u64,
+        third_value_id: 12u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[13u64] = wc_e6b_vec_store_op(110u64, 1u64, 13u64, 32u32);
+    // All 6 OP_ATOMIC_* ops: FENCE, LOAD, STORE, RMW (FETCH_OR), SWAP, CAS (returns v18).
+    buffers.admitted_operations[14u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_FENCE,
+        auxiliary_kind: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH,
+        psi_machine: 1u64,
+        psi_operation: 111u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_FENCE_RECEIVE_PUBLISH as u64,
+        ..
+    };
+    buffers.admitted_operations[15u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_LOAD,
+        psi_machine: 1u64,
+        psi_operation: 112u64,
+        result_value_id: 15u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    buffers.admitted_operations[16u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_STORE,
+        psi_machine: 1u64,
+        psi_operation: 113u64,
+        left_value_id: 1u64,
+        right_value_id: 15u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    buffers.admitted_operations[17u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+        auxiliary_kind: |machine_forms|::ATOMIC_RMW_FETCH_OR,
+        psi_machine: 1u64,
+        psi_operation: 114u64,
+        result_value_id: 16u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_RECEIVE_PUBLISH as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    buffers.admitted_operations[18u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_SWAP,
+        psi_machine: 1u64,
+        psi_operation: 115u64,
+        result_value_id: 17u64,
+        left_value_id: 1u64,
+        right_value_id: 16u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_ORD_GLOBAL_ORDER as u64,
+        storage_access_bytes: 8u8,
+        ..
+    };
+    buffers.admitted_operations[19u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_CAS,
+        psi_machine: 1u64,
+        psi_operation: 116u64,
+        result_value_id: 18u64,
+        left_value_id: 1u64,
+        right_value_id: 17u64,
+        third_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: cas_ord,
+        storage_access_bytes: 8u8,
+        ..
+    };
+}
+
+machine wc_e6b_seed_live_vec_across_call(
+    buffers: @mutable WcE6bAdmittedBufs,
+    target_arch: u8,
+    library_name: @[u8],
+    symbol_name: @[u8]
+)
+    crashes? Trap
+{
+    wc_e6b_seed_base(buffers, target_arch, 6u32, 4u32);
+    buffers.input_program.external_imports = |publication|::ExternalImportTable { .. };
+    let lib_start: u64 = |publication|::append_external_import_name(
+        @mutable buffers.input_program.external_imports,
+        @mutable buffers.import_names[..],
+        library_name
+    );
+    let sym_start: u64 = |publication|::append_external_import_name(
+        @mutable buffers.input_program.external_imports,
+        @mutable buffers.import_names[..],
+        symbol_name
+    );
+    |fixtures|::require_ok(lib_start <= 256u64 && sym_start <= 256u64 && library_name.length <= 256u64 && symbol_name.length <= 256u64);
+    buffers.input_program.external_imports.count = 1u64;
+    buffers.input_program.external_imports.param_len = 1u64;
+    buffers.import_params[0u64] = |publication|::EXTERNAL_PARAM_SCALAR;
+    buffers.import_entries[0u64] = |publication|::ExternalImportEntry {
+        boundary_id: 88u64,
+        library_start: lib_start as u32,
+        library_len: library_name.length as u32,
+        symbol_start: sym_start as u32,
+        symbol_len: symbol_name.length as u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        is_process_exit: false,
+        is_linux_syscall: false,
+        syscall_number: 0u32
+    };
+    buffers.input_program.arguments.count = 1u64;
+    buffers.admitted_arguments[0u64] = 1u32;
+    // Load v2 (VEC128), call external -> v4 (scalar), then use v2 after call (WrappingAddI16x8 -> v5), store v5, return v4.
+    // On Win64 this allocates v2 to callee-saved XMM6 (`callee_saved_vec_mask == 0x40`).
+    // On AArch64 this forces a 16-byte vector spill slot (`str q`/`ldr q`) across the call!
+    buffers.admitted_operations[0u64] = wc_e1_const_u64_op(1u64, 4096u64);
+    buffers.admitted_operations[1u64] = wc_e6b_vec_load_op(200u64, 2u64, 1u64, 0u32);
+    buffers.admitted_operations[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+        psi_machine: 1u64,
+        psi_operation: 201u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 0u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        ..
+    };
+    buffers.admitted_operations[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: 0u8,
+        psi_machine: 1u64,
+        psi_operation: 202u64,
+        result_value_id: 5u64,
+        left_value_id: 2u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    buffers.admitted_operations[4u64] = wc_e6b_vec_store_op(203u64, 1u64, 5u64, 16u32);
+    buffers.admitted_operations[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_FENCE,
+        auxiliary_kind: |machine_forms|::ATOMIC_FENCE_RECEIVE,
+        psi_machine: 1u64,
+        psi_operation: 204u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        immediate_magnitude: |machine_forms|::ATOMIC_FENCE_RECEIVE as u64,
+        ..
+    };
+}
+
+machine wc_e6b_seed_aarch64_v8_pressure(
+    buffers: @mutable WcE6bAdmittedBufs
+) {
+    // 25 simultaneously live VEC128 loads (v2..v26) exceed AArch64's 24 volatile vector regs
+    // (V0..V7, V16..V31), forcing Stage 02 `vec128_alloc` to allocate callee-saved V8 (`mask == 0x100`)!
+    // Fold all 25 with 24 WrappingAddI16x8 ops (v27..v50) + store v50 -> 50 ops total, return param v1.
+    wc_e6b_seed_base(buffers, |abstract_ir|::TARGET_ARCH_AARCH64, 51u32, 1u32);
+    buffers.admitted_operations[0u64] = wc_e1_const_u64_op(1u64, 4096u64);
+    fill_loads(buffers, 0u64);
+    fill_folds(buffers, 0u64);
+    buffers.admitted_operations[50u64] = wc_e6b_vec_store_op(400u64, 1u64, 50u64, 0u32);
+
+    machine fill_loads(
+        target_buffers: @mutable WcE6bAdmittedBufs,
+        index: u64
+    )
+        requires index <= 25u64
+        terminates by 25u64 - index
+    {
+        match index < 25u64 {
+            false -> {},
+            true -> {
+                target_buffers.admitted_operations[1u64 + index] = wc_e6b_vec_load_op(300u64 + index, 2u64 + index, 1u64, (index * 16u64) as u32);
+            }
+        };
+        transition index < 25u64 {
+            false -> {},
+            true -> fill_loads(target_buffers, index + 1u64)
+        }
+    }
+
+    machine fill_folds(
+        target_buffers: @mutable WcE6bAdmittedBufs,
+        index: u64
+    )
+        requires index <= 24u64
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
+            false -> {},
+            true -> {
+                let left_id: u64 = match index == 0u64 {
+                    true -> 2u64,
+                    false -> 26u64 + index
+                };
+                target_buffers.admitted_operations[26u64 + index] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+                    auxiliary_kind: 0u8,
+                    psi_machine: 1u64,
+                    psi_operation: 350u64 + index,
+                    result_value_id: 27u64 + index,
+                    left_value_id: left_id,
+                    right_value_id: 3u64 + index,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                    register_class: |abstract_ir|::REG_CLASS_VEC128,
+                    ..
+                };
+            }
+        };
+        transition index < 24u64 {
+            false -> {},
+            true -> fill_folds(target_buffers, index + 1u64)
+        }
+    }
+}
+
+public machine test_native_pcc_simd_cpu_supports_atomics_and_callee_saved_vec_twins()
+    satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<WcE6bAdmittedBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<WcE6bAdmittedBufs> = move raw_bufs;
+            let buffers_slice: @mutable [WcE6bAdmittedBufs] = |vm_pages|::as_mut_slice::<WcE6bAdmittedBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_wc_e6b_suite(@mutable buffers_slice[0u64]);
+                    |vm_pages|::release_plain::<WcE6bAdmittedBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<WcE6bAdmittedBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_wc_e6b_suite(
+        buffers: @mutable WcE6bAdmittedBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // 1. Positive Linux x86-64 ELF64: all 13 `#30177` ops through all 5 stages + mandatory Native PCC.
+        wc_e6b_seed_all_thirteen_ops(buffers, |abstract_ir|::TARGET_ARCH_X86_64);
+        let x64_res: |driver|::CanonicalNativeResult = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_LINUX_X64, 0u64, true);
+        |fixtures|::require_ok(x64_res.pcc_witness_byte_length <= 32768u64);
+        |fixtures|::require_ok(wc_e6b_read_witness_vec_mask(@buffers.captured_witness[..x64_res.pcc_witness_byte_length]) == 0u32);
+
+        // 2. Positive Windows x64 PE64: live VEC128 across call -> allocates callee-saved XMM6 (`mask == 0x40`),
+        //    emits `movdqu [rsp+off], xmm6` / `movdqu xmm6, [rsp+off]`, passes mandatory Native PCC!
+        wc_e6b_seed_live_vec_across_call(buffers, |abstract_ir|::TARGET_ARCH_X86_64, "kernel32.dll", "VecCallee");
+        let win_res: |driver|::CanonicalNativeResult = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_WINDOWS_X64, 1u64, true);
+        let win_tlen: u64 = win_res.pcc_text_byte_length;
+        let win_wlen: u64 = win_res.pcc_witness_byte_length;
+        |fixtures|::require_ok(win_tlen <= 16384u64 && win_wlen >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && win_wlen <= 32768u64);
+        |fixtures|::require_ok(wc_e6b_read_witness_vec_mask(@buffers.captured_witness[..win_wlen]) == 0x0040u32);
+
+        // 2b. Semantic tamper twin (Win64 XMM6): NOP out `movdqu xmm6, [rsp+disp]` restore, recompute BOTH
+        //     BLAKE3 outer seals, and verify mandatory Native PCC STILL rejects fail-closed!
+        let xmm6_match: Xmm6RestoreMatch = wc_e6b_find_x86_movdqu_load_xmm6(@buffers.captured_text[..], win_tlen, 0u64);
+        |fixtures|::require_ok(xmm6_match.found && xmm6_match.length > 0u64 && xmm6_match.offset <= win_tlen && xmm6_match.length <= win_tlen - xmm6_match.offset);
+        nop_x86_span(@mutable buffers.captured_text[..win_tlen], xmm6_match.offset, xmm6_match.length, 0u64);
+        rehash_witness_outer_seals(@mutable buffers.captured_witness[..], win_wlen, @buffers.captured_text[..win_tlen]);
+        let win_idx_out: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+            @buffers.input_program,
+            @buffers.admitted_bindings[..],
+            @buffers.admitted_functions[..],
+            @buffers.admitted_blocks[..],
+            @buffers.admitted_operations[..]
+        );
+        match win_idx_out {
+            |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+                |fixtures|::require_ok(false);
+            },
+            |pcc_psi|::PsiExtractOutcome::Ok { index as owned_win_idx } -> {
+                let win_tamper: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                    @owned_win_idx,
+                    @buffers.captured_text[..win_tlen],
+                    @buffers.captured_witness[..win_wlen]
+                );
+                |pcc_psi|::psi_index_release(move owned_win_idx);
+                let win_rejected: bool8 = match win_tamper {
+                    |pcc_verify|::VerificationOutcome::Failed { error as _ } -> true,
+                    _ -> false
+                };
+                |fixtures|::require_ok(win_rejected);
+            }
+        };
+
+        // 3. Positive AArch64 (Linux ELF64, macOS Mach-O, Windows PE64): all 13 `#30177` ops + live VEC128 spill across call.
+        wc_e6b_seed_all_thirteen_ops(buffers, |abstract_ir|::TARGET_ARCH_AARCH64);
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_LINUX_ARM64, 0u64, true);
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 0u64, true);
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_WINDOWS_ARM64, 0u64, true);
+
+        wc_e6b_seed_live_vec_across_call(buffers, |abstract_ir|::TARGET_ARCH_AARCH64, "/usr/lib/libSystem.B.dylib", "_vec_callee");
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 1u64, true);
+
+        // 4. Positive AArch64 callee-saved V8/D8 (`callee_saved_vec_mask == 0x0100`) via 25 live VEC128 values
+        //    on macOS ARM64 & Windows ARM64 + semantic re-hashed `NOP` tamper on `ldr d8`!
+        wc_e6b_seed_aarch64_v8_pressure(buffers);
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_WINDOWS_ARM64, 0u64, true);
+        let a64_v8_res: |driver|::CanonicalNativeResult = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_MACOS_ARM64, 0u64, true);
+        let a64_tlen: u64 = a64_v8_res.pcc_text_byte_length;
+        let a64_wlen: u64 = a64_v8_res.pcc_witness_byte_length;
+        |fixtures|::require_ok(a64_tlen <= 16384u64 && a64_wlen >= |witness|::HEADER_BYTES + |witness|::COMMITMENT_BYTES && a64_wlen <= 32768u64);
+        |fixtures|::require_ok(wc_e6b_read_witness_vec_mask(@buffers.captured_witness[..a64_wlen]) == 0x0100u32);
+
+        let d8_restore_off: u64 = wc_e6b_find_a64_ldr_d8(@buffers.captured_text[..], a64_tlen, 0u64);
+        |fixtures|::require_ok(a64_tlen >= 4u64 && d8_restore_off <= a64_tlen - 4u64);
+        // Overwrite `ldr d8, [sp, #...]` with AArch64 NOP (`0xd503_201f`) and re-seal BLAKE3 hashes.
+        buffers.captured_text[d8_restore_off] = 0x1fu8;
+        buffers.captured_text[d8_restore_off + 1u64] = 0x20u8;
+        buffers.captured_text[d8_restore_off + 2u64] = 0x03u8;
+        buffers.captured_text[d8_restore_off + 3u64] = 0xd5u8;
+        rehash_witness_outer_seals(@mutable buffers.captured_witness[..], a64_wlen, @buffers.captured_text[..a64_tlen]);
+        let a64_idx_out: |pcc_psi|::PsiExtractOutcome = |pcc_gate|::build_psi_index_from_admitted_input(
+            @buffers.input_program,
+            @buffers.admitted_bindings[..],
+            @buffers.admitted_functions[..],
+            @buffers.admitted_blocks[..],
+            @buffers.admitted_operations[..]
+        );
+        match a64_idx_out {
+            |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+                |fixtures|::require_ok(false);
+            },
+            |pcc_psi|::PsiExtractOutcome::Ok { index as owned_a64_idx } -> {
+                let a64_tamper: |pcc_verify|::VerificationOutcome = |pcc_verify|::verify_native_body_with_index(
+                    @owned_a64_idx,
+                    @buffers.captured_text[..a64_tlen],
+                    @buffers.captured_witness[..a64_wlen]
+                );
+                |pcc_psi|::psi_index_release(move owned_a64_idx);
+                let a64_rejected: bool8 = match a64_tamper {
+                    |pcc_verify|::VerificationOutcome::Failed { error as _ } -> true,
+                    _ -> false
+                };
+                |fixtures|::require_ok(a64_rejected);
+            }
+        };
+
+        // 5. Negative twins: unsupported 256-bit packed selector (`92`) & invalid atomic ordering refused fail-closed.
+        wc_e6b_seed_all_thirteen_ops(buffers, |abstract_ir|::TARGET_ARCH_X86_64);
+        buffers.admitted_operations[8u64].auxiliary_kind = 92u8;
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_LINUX_X64, 0u64, false);
+
+        wc_e6b_seed_all_thirteen_ops(buffers, |abstract_ir|::TARGET_ARCH_AARCH64);
+        buffers.admitted_operations[15u64].immediate_magnitude = |machine_forms|::ATOMIC_ORD_PUBLISH as u64;
+        _ = wc_e6b_run_with_pcc(buffers, |profile|::PROFILE_LINUX_ARM64, 0u64, false);
+    }
+
+    machine nop_x86_span(
+        text_bytes: @mutable [u8],
+        start_offset: u64,
+        span_length: u64,
+        step_index: u64
+    )
+        requires step_index <= span_length && start_offset <= text_bytes.length && span_length <= text_bytes.length - start_offset
+        terminates by span_length - step_index
+    {
+        match step_index < span_length {
+            false -> {},
+            true -> {
+                text_bytes[start_offset + step_index] = 0x90u8;
+            }
+        };
+        transition step_index < span_length {
+            false -> {},
+            true -> nop_x86_span(text_bytes, start_offset, span_length, step_index + 1u64)
+        }
     }
 }

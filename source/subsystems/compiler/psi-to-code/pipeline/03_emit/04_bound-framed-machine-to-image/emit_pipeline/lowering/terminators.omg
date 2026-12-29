@@ -265,8 +265,10 @@ machine encode_terminator(
     is_entry_function: bool8,
     frame_bytes: u64,
     spill_slot_count: u64,
+    vec_spill_slot_count: u64,
     has_calls: bool8,
     callee_saved_mask: u32,
+    callee_saved_vec_mask: u32,
     emitted_block_count: u64,
     has_next_block: bool8,
     next_block_id: u64,
@@ -984,8 +986,10 @@ machine encode_terminator(
                                 target_arch,
                                 frame_bytes,
                                 spill_slot_count,
+                                vec_spill_slot_count,
                                 has_calls,
                                 callee_saved_mask,
+                                callee_saved_vec_mask,
                                 after_move,
                                 workspace
                             );
@@ -1062,8 +1066,10 @@ machine encode_terminator(
                                 target_arch,
                                 frame_bytes,
                                 spill_slot_count,
+                                vec_spill_slot_count,
                                 has_calls,
                                 callee_saved_mask,
+                                callee_saved_vec_mask,
                                 selected_profile != |target_profile_mod|::PROFILE_WINDOWS_ARM64,
                                 after_move,
                                 workspace
