@@ -37,6 +37,7 @@ machine float_arithmetic(
 }
 
 machine emit(
+    program: @|ir|::LoweredProgram,
     instruction: |ir|::LoweredInst,
     carrier: |scalar|::ScalarType,
     op: u64,
@@ -48,16 +49,35 @@ machine emit(
     let remap: @[u64] = |translation|::val_remap_slice(arenas);
     let left: u64 = |values|::lookup_remapped_value(remap, instruction.arg_a);
     let right: u64 = |values|::lookup_remapped_value(remap, instruction.arg_b);
+    let left_type: |scalar|::ScalarType = |values|::lookup_remapped_type(types, instruction.arg_a);
+    let right_type: |scalar|::ScalarType = |values|::lookup_remapped_type(types, instruction.arg_b);
     let format: u8 = match carrier.width == 32 {
         true -> |ni|::FLOAT_FORMAT_F32,
         false -> |ni|::FLOAT_FORMAT_F64
     };
-    let intrinsic: |ni|::NumericIntrinsic = |ni|::numeric_intrinsic_float_binary(operation(instruction.op), format);
+    let left_slot: u64 = (instruction.arg_a as u64) -| 1u64;
+    let left_is_zero_int: bool8 = match instruction.arg_a != 0u32 && left_slot < (program.inst_count as u64) && left_slot < program.insts.length {
+        true -> {
+            let left_inst: |ir|::LoweredInst = |ir|::insts_at(program, left_slot);
+            (left_inst.op == |ir|::OP_CONST_INT || left_inst.op == |ir|::OP_CONST_UINT) && left_inst.imm_u64 == 0u64 && !|values|::is_ieee_float_scalar(left_type)
+        },
+        false -> false
+    };
+    let is_unary_negate: bool8 = instruction.op == |ir|::OP_SUB && instruction.imm_u64 == 0u64 && |values|::is_ieee_float_scalar(carrier) && right != 0u64
+        && |scalar|::same_type(carrier, right_type) && left_is_zero_int;
     let outcome: bool8 = match {
+        is_unary_negate -> {
+            let negate_op_index: u64 = match carrier.width == 32 {
+                true -> 10u64,
+                false -> 11u64
+            };
+            emit_intrinsic(|ni|::numeric_intrinsic_negation(format), negate_op_index, carrier, carrier, 1u64, right, 0u64, 0u64, op, value, workspace)
+        },
         !|values|::is_ieee_float_scalar(carrier) || left == 0 || right == 0 -> false,
-        !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_a)) -> false,
-        !|scalar|::same_type(carrier, |values|::lookup_remapped_type(types, instruction.arg_b)) -> false,
+        !|scalar|::same_type(carrier, left_type) -> false,
+        !|scalar|::same_type(carrier, right_type) -> false,
         _ -> {
+            let intrinsic: |ni|::NumericIntrinsic = |ni|::numeric_intrinsic_float_binary(operation(instruction.op), format);
             emit_intrinsic(intrinsic, intrinsic.op_tag as u64, carrier, carrier, 2u64, left, right, 0u64, op, value, workspace)
         }
     };

@@ -283,7 +283,8 @@ machine pass_access(
                             }
                         },
                         source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_WRITE_ONLY_BORROW -> false,
-                        home.case_count != 0 && (source.access != |tags|::ACCESS_MUTABLE_BORROW || home.requirements.end != 0) -> false,
+                        home.case_count != 0 && ((source.access != |tags|::ACCESS_MUTABLE_BORROW && source.access != |tags|::ACCESS_WRITE_ONLY_BORROW) || home.requirements.end != 0) ->
+                            false,
                         _ -> {
                             let field: u64 = path.segments[path.len - 1].value;
                             path.len = path.len - 1;

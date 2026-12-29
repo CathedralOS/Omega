@@ -2048,3 +2048,66 @@ public machine test_indexed_membership_retains_the_case_owner_stride_and_subscri
         result
     }
 }
+
+public machine test_joined_write_only_reference_edge_transfer_and_block_parameter()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.closed = true;
+    locals.copies = |sets|::single(1);
+    locals.roots = |sets|::single(2);
+    locals.open_reference = 2;
+    locals.slots[0] = |homes|::Place {
+        producer: 8,
+        count: 1,
+        storage: 4,
+        live: true,
+        primitive: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        storage: 7,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        referent: 4,
+        origin: 1,
+        live: true,
+        ..
+    };
+    locals.slots[2] = |homes|::Place { block: 9, position: 0, .. };
+    mutable actual: |inputs|::Input;
+    mutable argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    // Negative twin 1: shared borrow reference still cannot move to a joined block edge.
+    |support|::require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    // Negative twin 2: record_loan write-only reference still cannot move to a joined block edge.
+    locals.slots[1].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    locals.slots[1].record_loan = true;
+    |support|::require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    // Positive twin: affine scalar @write reference moves to edge and binds a joined @write block parameter.
+    locals.slots[1].record_loan = false;
+    |support|::require_true(|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    |support|::require_true(|inputs|::valid_reference(actual) && actual.place == 2 && actual.storage == 7);
+    |support|::require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 3,
+        storage: 7,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    // Negative twin 3: joined block parameter still refuses shared borrow access.
+    locals.slots[1].access = |tags|::ACCESS_SHARED_BORROW;
+    |support|::require_true(!|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    // Positive twin: joined @write block parameter activates open_reference, forbids return, and releases cleanly.
+    locals.slots[1].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    |support|::require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    |support|::require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0 && locals.slots[2].joined_loan
+        && locals.slots[2].access == |tags|::ACCESS_WRITE_ONLY_BORROW);
+    |support|::require_true(!|homes|::finish_reference(@mutable locals, 3, true));
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 3, false));
+    |support|::require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
+}

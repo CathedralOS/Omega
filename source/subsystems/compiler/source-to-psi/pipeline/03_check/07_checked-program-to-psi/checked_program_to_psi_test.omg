@@ -1,6 +1,10 @@
 use production/boundary_identity.omg as boundary_id;
 use production/publication/values/arrays.omg as pub_arrays;
 use production/publication/structure/block_state.omg as pub_block_state;
+use production/publication/places/places.omg as pub_places;
+use production/publication/structure/instructions.omg as pub_instructions;
+use {wire}/numerics/intrinsics.omg as ni;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_op_enc;
 use production/values/field_projection.omg as pub_projection;
 use production/values/returned_borrow.omg as pub_ret_borrow;
 use cleanup.omg as pub_cleanup;
@@ -4055,4 +4059,416 @@ public machine test_stage07_wave_retry_rolls_back_translation_arenas_cleanly()
             false -> {}
         };
     }
+}
+
+public machine test_stage07_wave3_float_negation_positive_and_nonzero_refusal()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+                    s07_set_pool_kind(@mutable program.types.pool, 11u64, |facts|::TY_KIND_INT);
+                    s07_set_pool_a(@mutable program.types.pool, 11u64, 1u32);
+                    s07_set_pool_b(@mutable program.types.pool, 11u64, 64u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 13u64, |facts|::TY_KIND_FLOAT);
+                    s07_set_pool_b(@mutable program.types.pool, 13u64, 32u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 14u64, |facts|::TY_KIND_FLOAT);
+                    s07_set_pool_b(@mutable program.types.pool, 14u64, 64u32);
+
+                    // Unit positive + negative twins via emit_arithmetic_op:
+                    //   inst 0 (id 1): OP_PARAM f64
+                    //   inst 1 (id 2): OP_PARAM f32
+                    //   inst 2 (id 3): OP_CONST_INT i64 0
+                    //   inst 3 (id 4): OP_CONST_UINT u64 0
+                    //   inst 4 (id 5): OP_CONST_INT i64 1 (non-zero -> must fail closed)
+                    //   inst 5 (id 6): OP_PARAM i64 (non-const -> must fail closed)
+                    let entry: u32 = |lowered|::append_block(@mutable program);
+                    let v_f64: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_PARAM, |facts|::TYPE_F64, 1u32, 0u32, 0u64);
+                    let v_f32: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_PARAM, |facts|::TYPE_F32, 2u32, 0u32, 0u64);
+                    let v_zero_i: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_CONST_INT, |facts|::TYPE_I64, 0u32, 0u32, 0u64);
+                    let v_zero_u: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_CONST_UINT, |facts|::TYPE_U64, 0u32, 0u32, 0u64);
+                    let v_one_i: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_CONST_INT, |facts|::TYPE_I64, 0u32, 0u32, 1u64);
+                    let v_var_i: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_PARAM, |facts|::TYPE_I64, 3u32, 0u32, 0u64);
+                    require_ok(v_f64 == 1u32 && v_f32 == 2u32 && v_zero_i == 3u32 && v_zero_u == 4u32 && v_one_i == 5u32 && v_var_i == 6u32);
+
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_v;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, 16u64);
+                            match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 3u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_wave|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_arenas } -> {
+                                    mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created_arenas;
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_F64));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_F32));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 3u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_I64));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 3u64, 4u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 3u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_U64));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 4u64, 5u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 4u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_I64));
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 5u64, 6u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 5u64, |value_bindings|::pack_builtin_type_id(|facts|::TYPE_I64));
+
+                                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    |publisher|::require_test_input(@ws.input);
+                                    mutable state: |pub_block_state|::MachineBlockState = |pub_block_state|::MachineBlockState {
+                                        machine_id: 1u64,
+                                        next_op_id: 1u64,
+                                        next_value_id: 10u64,
+                                        next_obligation_id: 1u64,
+                                        next_edge_id: 1u64,
+                                        error_code: |publisher|::CANONICAL_PUB_OK,
+                                        ..
+                                    };
+
+                                    // Positive twin 1: `0i64 - x_f64` emits unary `F64::negate` (`INTRINSIC_NEGATION(F64)`).
+                                    let neg_f64: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                        op: |lowered|::OP_SUB,
+                                        type_id: |facts|::TYPE_F64,
+                                        arg_a: v_zero_i,
+                                        arg_b: v_f64,
+                                        ..
+                                    };
+                                    |pub_instructions|::emit_arithmetic_op(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        neg_f64,
+                                        6u64,
+                                        @mutable state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK && ws.input.boundary_machine_count == 1u64 && ws.input.op_count == 1u64);
+                                    require_ok(ws.input.struct_ops[0].op_tag == |structural_op_enc|::OP_BOUNDARY_CALL && ws.input.struct_ops[0].id_a == 1u64);
+                                    require_ok(ws.input.boundary_machines[0].scalar_param_count == 1u64 && ws.input.args[0] == 1u64);
+                                    require_ok(ws.input.boundary_machines[0].source.numeric_intrinsic.some && |ni|::numeric_intrinsic_eq(
+                                        ws.input.boundary_machines[0].source.numeric_intrinsic.value,
+                                        |ni|::numeric_intrinsic_negation(|ni|::FLOAT_FORMAT_F64)
+                                    ));
+
+                                    // Positive twin 2: `0u64 - x_f32` emits unary `F32::negate` (`INTRINSIC_NEGATION(F32)`).
+                                    let neg_f32: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                        op: |lowered|::OP_SUB,
+                                        type_id: |facts|::TYPE_F32,
+                                        arg_a: v_zero_u,
+                                        arg_b: v_f32,
+                                        ..
+                                    };
+                                    |pub_instructions|::emit_arithmetic_op(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        neg_f32,
+                                        7u64,
+                                        @mutable state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(state.error_code == |publisher|::CANONICAL_PUB_OK && ws.input.boundary_machine_count == 2u64 && ws.input.op_count == 2u64);
+                                    require_ok(ws.input.boundary_machines[1].scalar_param_count == 1u64 && ws.input.args[1] == 2u64);
+                                    require_ok(ws.input.boundary_machines[1].source.numeric_intrinsic.some && |ni|::numeric_intrinsic_eq(
+                                        ws.input.boundary_machines[1].source.numeric_intrinsic.value,
+                                        |ni|::numeric_intrinsic_negation(|ni|::FLOAT_FORMAT_F32)
+                                    ));
+
+                                    // Negative twin 1: non-zero integer left (`1i64 - x_f64`) fails closed with INVALID_OPERAND.
+                                    let bad_one: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                        op: |lowered|::OP_SUB,
+                                        type_id: |facts|::TYPE_F64,
+                                        arg_a: v_one_i,
+                                        arg_b: v_f64,
+                                        ..
+                                    };
+                                    |pub_instructions|::emit_arithmetic_op(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        bad_one,
+                                        8u64,
+                                        @mutable state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && ws.input.op_count == 2u64);
+
+                                    // Negative twin 2: non-constant integer left (`param_i64 - x_f64`) fails closed with INVALID_OPERAND.
+                                    state.error_code = |publisher|::CANONICAL_PUB_OK;
+                                    let bad_var: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                        op: |lowered|::OP_SUB,
+                                        type_id: |facts|::TYPE_F64,
+                                        arg_a: v_var_i,
+                                        arg_b: v_f64,
+                                        ..
+                                    };
+                                    |pub_instructions|::emit_arithmetic_op(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        bad_var,
+                                        9u64,
+                                        @mutable state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && ws.input.op_count == 2u64);
+
+                                    |arenas_mod|::release(move arenas);
+                                }
+                            };
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_stage07_wave3_stored_mutable_ref_field_owned_vs_shared_twins()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 26u64));
+                    program.types.pool.count = 26u32;
+                    s07_set_pool_kind(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT);
+                    s07_set_pool_a(@mutable program.types.pool, 4u64, 0u32);
+                    s07_set_pool_b(@mutable program.types.pool, 4u64, 8u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 19u64, |facts|::TY_KIND_DATA);
+                    s07_set_pool_a(@mutable program.types.pool, 19u64, 7u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 20u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 20u64, 20u32);
+                    s07_set_pool_b(@mutable program.types.pool, 20u64, |facts|::REF_ACCESS_MUTABLE);
+                    s07_set_pool_kind(@mutable program.types.pool, 21u64, |facts|::TY_KIND_SLICE);
+                    s07_set_pool_a(@mutable program.types.pool, 21u64, |facts|::TYPE_U8);
+                    s07_set_pool_kind(@mutable program.types.pool, 22u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 22u64, 22u32);
+                    s07_set_pool_b(@mutable program.types.pool, 22u64, |facts|::REF_ACCESS_MUTABLE);
+                    s07_set_pool_kind(@mutable program.types.pool, 23u64, |facts|::TY_KIND_DATA);
+                    s07_set_pool_a(@mutable program.types.pool, 23u64, 8u32);
+
+                    define_provider_symbol(@mutable program.types.publication, 7u32, |declarations|::KIND_DATA, "Cell", 1u32);
+                    define_provider_symbol(@mutable program.types.publication, 8u32, |declarations|::KIND_DATA, "Envelope", 1u32);
+                    define_provider_symbol(@mutable program.types.publication, 9u32, |declarations|::KIND_FIELD, "cell", 8u32);
+                    define_provider_symbol(@mutable program.types.publication, 10u32, |declarations|::KIND_FIELD, "buf", 8u32);
+                    require_ok(|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable program.types.sym_types, 16u64));
+                    let sym_types_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable program.types.sym_types);
+                    require_ok(sym_types_mut.length >= 12u64);
+                    sym_types_mut[8u64] = 21u32;
+                    sym_types_mut[9u64] = 23u32;
+                    |lowered|::set_record_at(@mutable program, 7u64, |lowered|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+                    require_ok(|lowered|::set_fields_at(@mutable program, 0u64, |lowered|::SourceField { symbol: 9u32, type_id: 21u32,.. }));
+                    require_ok(|lowered|::set_fields_at(@mutable program, 1u64, |lowered|::SourceField { symbol: 10u32, type_id: 23u32,.. }));
+                    program.field_count = 2u64;
+
+                    let local_idx: u32 = |lowered|::append_local(@mutable program, 6u32, 24u32, true, false);
+                    require_ok(local_idx == 1u32);
+                    let entry: u32 = |lowered|::append_block(@mutable program);
+                    let v_root: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_PARAM, 24u32, local_idx, 0u32, 0u64);
+                    let v_ref_field: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_FIELD_READ, 21u32, v_root, 0u32, 0u64);
+                    let v_slice_field: u32 = |lowered|::append_inst(@mutable program, entry, |lowered|::OP_FIELD_READ, 23u32, v_root, 1u32, 0u64);
+                    require_ok(v_root == 1u32 && v_ref_field == 2u32 && v_slice_field == 3u32);
+
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_v } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_v;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 3u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_wave|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_arenas } -> {
+                                    mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created_arenas;
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|pub_projection|::Place>(@mutable arenas.value_places, 16u64));
+                                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    |publisher|::require_test_input(@ws.input);
+                                    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 1u64,
+                                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 2u64,
+                                        shape_tag: |stype|::TAG_REFERENCE,
+                                        target_type: 1u64,
+                                        has_target_access: true,
+                                        target_access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        ..
+                                    };
+                                    ws.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 3u64,
+                                        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+                                        target_type: 1u64,
+                                        has_target_access: true,
+                                        target_access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        ..
+                                    };
+                                    ws.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 4u64,
+                                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                                        first_field: 0u64,
+                                        field_count: 2u64,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    ws.input.structural_type_count = 4u64;
+                                    require_ok(ws.input.structural_fields.length >= 2u64);
+                                    ws.input.structural_fields[0] = |codec|::PublishedStructuralField { id: 1u64, .. };
+                                    ws.input.structural_fields[1] = |codec|::PublishedStructuralField { id: 2u64, .. };
+                                    ws.input.structural_field_count = 2u64;
+                                    ws.input.structural_place_count = 2u64;
+                                    |storage_types|::set_id(@mutable arenas.storage_types, 19u64, 1u64);
+                                    |storage_types|::set_id(@mutable arenas.storage_types, 20u64, 2u64);
+                                    |storage_types|::set_id(@mutable arenas.storage_types, 22u64, 3u64);
+                                    |storage_types|::set_id(@mutable arenas.storage_types, 23u64, 4u64);
+                                    let initial_state: |pub_block_state|::MachineBlockState = |pub_block_state|::MachineBlockState {
+                                        next_op_id: 1u64,
+                                        next_value_id: 1u64,
+                                        error_code: |publisher|::CANONICAL_PUB_OK,
+                                        ..
+                                    };
+
+                                    // Positive twin: owned immutable container (`ACCESS_OWNED`, `is_mutable: false`) extracts both
+                                    // stored `@mutable Cell` (`non_slice_reference_field`) and `@mutable [u8]` (`mutable_slice_field`).
+                                    |arenas_mod|::set_value_places(
+                                        @mutable arenas,
+                                        0u64,
+                                        |pub_projection|::Place {
+                                            id: 1u64,
+                                            storage: 4u64,
+                                            access: |decl_tags|::ACCESS_OWNED,
+                                            ..
+                                        }
+                                    );
+                                    let owned_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                        @program.types.publication,
+                                        @verdict,
+                                        @program.types,
+                                        @program,
+                                        1u64,
+                                        initial_state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(owned_ref_res.error_code == |publisher|::CANONICAL_PUB_OK);
+                                    let owned_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                        @program.types.publication,
+                                        @verdict,
+                                        @program.types,
+                                        @program,
+                                        2u64,
+                                        owned_ref_res,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(owned_slice_res.error_code == |publisher|::CANONICAL_PUB_OK);
+
+                                    // Negative twin: shared borrow container (`ACCESS_SHARED_BORROW`) STILL fails closed for both.
+                                    |arenas_mod|::set_value_places(
+                                        @mutable arenas,
+                                        0u64,
+                                        |pub_projection|::Place {
+                                            id: 1u64,
+                                            storage: 4u64,
+                                            access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                            ..
+                                        }
+                                    );
+                                    let shared_ref_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                        @program.types.publication,
+                                        @verdict,
+                                        @program.types,
+                                        @program,
+                                        1u64,
+                                        initial_state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(shared_ref_res.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+                                    let shared_slice_res: |pub_block_state|::MachineBlockState = |pub_places|::emit_projection(
+                                        @program.types.publication,
+                                        @verdict,
+                                        @program.types,
+                                        @program,
+                                        2u64,
+                                        initial_state,
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(shared_slice_res.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+                                    |arenas_mod|::release(move arenas);
+                                }
+                            };
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
 }
