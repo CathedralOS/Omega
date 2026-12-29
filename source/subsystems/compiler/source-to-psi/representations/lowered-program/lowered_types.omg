@@ -4020,18 +4020,20 @@ public machine applied_boundary_signature(
             match {
                 member == 0u64 || declared == TYPE_NONE -> TYPE_NONE,
                 row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
-                row.member_arguments != TYPE_NONE ->
-                    match row.receiver == TYPE_NONE && type_kind(@facts.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
+                row.member_arguments != TYPE_NONE -> {
+                    let receiver_valid: bool8 = row.receiver == TYPE_NONE || (type_kind(@facts.pool, row.receiver) == TY_KIND_GENERIC_INSTANCE
+                        && type_data_a(@facts.pool, row.receiver) == boundary_owner_at(facts, member - 1u64));
+                    match receiver_valid && type_kind(@facts.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
                             @facts.pool,
                             row.member_arguments
                         ) == row.symbol && type_kind(@facts.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@facts.pool, row.signature) == type_data_b(
                             @facts.pool,
                             declared
-                        ) && ((|publication|::is_sealed_primitive(@facts.publication.primitives, row.symbol) && type_data_c(@facts.pool, row.signature) != TYPE_NONE)
-                            || type_data_c(@facts.pool, row.signature) == type_data_c(@facts.pool, declared)) {
+                        ) && type_data_c(@facts.pool, row.signature) != TYPE_NONE {
                         true -> row.signature,
                         false -> TYPE_NONE
-                    },
+                    }
+                },
                 type_kind(@facts.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@facts.pool, row.receiver) != boundary_owner_at(facts, member - 1u64) ->
                     TYPE_NONE,
                 type_kind(@facts.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@facts.pool, row.signature) == TYPE_NONE -> TYPE_NONE,

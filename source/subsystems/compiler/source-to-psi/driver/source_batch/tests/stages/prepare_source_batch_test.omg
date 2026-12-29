@@ -2301,3 +2301,85 @@ public machine test_populate_record_plans_c_abi_twins()
         |test_helpers|::require_true(outer_plan.application.record_type != bad_layout_ty && inner_plan.application.record_type != bad_layout_ty);
     }
 }
+
+public trait Stage04PrepBucketTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stage04_trait_predicate_boundary_binder_and_lifetime_conformance_twins()
+    satisfies Stage04PrepBucketTests::run
+    crashes? Trap
+{
+    // Combined positive program exercising all Stage 03/04 bucket fixes end-to-end:
+    //  1) non-boundary bodyless trait requirements with contracts (`RepresentationModel::unique`, `RepresentationEncoding::inspect`)
+    //     and a generic trait default method whose `requires` predicate calls a sibling requirement (`CheckedModel<T>::check_ok`),
+    //  2) generic boundary trait (`Identity<Value>`) + generic boundary member (`paired<Element>`),
+    //  3) positional implementation binder on non-plain trait (`Chosen satisfies Carrier<u64, Seven, i32> {}` -> `Chosen::floor()`),
+    //  4) lifetime-parameterized conformance (`WriteFirst<'buffer>`) passed as static const implementation operand,
+    //  5) const-parameterized conformance (`FirstReading<T, const Tag: u64> satisfies ReadingConst<Tag>`),
+    //  6) generic boundary requirement with `KIND_MACHINE` callback argument (`ThreadIo::spawn::<WorkerEntry::run>`).
+    let positive_source: @[u8] = "trait RepresentationModel<Value, Frame> { machine valid<'view>(frame: @'view Frame) -> bool8 reaches none; machine represents<'view, 'value>(frame: @'view Frame, value: @'value Value) -> bool8 reaches none; machine unique<'view, 'left, 'right>(frame: @'view Frame, left: @'left Value, right: @'right Value) reaches none requires represents(frame, left) requires represents(frame, right); } trait RepresentationEncoding<Value, Frame, const Model: RepresentationModel<Value, Frame>> { machine inspect<'view>(frame: @'view Frame) -> bool8 reaches none requires Model::valid(frame); } trait CheckedModel<T> { machine represents(frame: u64) -> bool8 reaches none; machine check_ok(frame: u64) -> u64 reaches none requires represents(frame) { frame } } CheckedImpl satisfies CheckedModel<u64> { machine represents(frame: u64) -> bool8 reaches none { frame == 0u64 } } data Payload { value: u64; } domain<Outer, Inner> Payload::Pair<Outer, Inner>; data Word {} data Other {} boundary trait Identity<Value> { machine paired<Element>(value: Payload in Pair<Value, Element>) -> Payload in Pair<Value, Element> reaches none; } machine forward_pair<Outer, Inner>(value: Payload in Pair<Outer, Inner>) -> Payload in Pair<Outer, Inner> reaches Identity<Outer> { Identity::<Outer>::paired::<Inner>(Identity::<Outer>::paired::<Inner>(value)) } trait Reading { machine floor() -> u64 ensures result >= 7; } Seven satisfies Reading { machine floor() -> u64 ensures result >= 7 { 7 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Seven, i32> {} boundary trait ReadingConst<const Tag: u64> { machine total() -> u64 reaches none; } FirstReading<T, const Tag: u64> satisfies ReadingConst<Tag> { machine total() -> u64 { Tag } } boundary trait WorkerEntrySpec { machine run(arg: u64) -> u64 reaches none; } WorkerEntry satisfies WorkerEntrySpec { machine run(arg: u64) -> u64 { arg } } boundary trait ThreadIo { machine spawn<const Entry: WorkerEntrySpec::run>(arg: u64) -> u64 reaches none; } data Frame<'buffer> { output: @'buffer mutable [u8]; } trait Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64; } WriteFirst<'buffer> satisfies Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64 { frame.output.length } } machine call_encode<'buffer, const Selected: Encode<'buffer>>(frame: Frame<'buffer>) -> u64 { Selected::encode(frame) } machine observe<'buffer>(output: @'buffer mutable [u8]) -> u64 { call_encode::<WriteFirst<'buffer>>(Frame { output: output }) } machine main() reaches Identity<Word> + ThreadIo { _ = CheckedImpl::check_ok(0u64); let value: Payload in Pair<Word, Other> = Payload { value: 43 } as + Pair<Word, Other>; _ = forward_pair::<Word, Other>(value); _ = Chosen::floor(); _ = ThreadIo::spawn::<WorkerEntry::run>(1u64); mutable storage: [u8; 3] = [1u8, 2u8, 3u8]; _ = observe(@mutable storage[..]); }";
+    mutable pos_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable pos_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable pos_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable pos_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_through_prepare_single(positive_source, @mutable pos_parsed, @mutable pos_resolved, @mutable pos_typed, @mutable pos_prepared);
+    |syntax|::parsed_text_release(move pos_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move pos_prepared);
+    |types|::typed_syntax_side_table_release(move pos_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move pos_resolved);
+
+    // Fail-closed negative 1: calling a sibling bodyless trait requirement inside a runtime body
+    // (not a `requires`/`ensures` predicate) refuses with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
+    let trait_runtime_bad: @[u8] = "trait RepresentationModel { machine represents(frame: u64) -> bool8 reaches none; machine check(frame: u64) -> bool8 reaches none { represents(frame) } } Impl satisfies RepresentationModel { machine represents(frame: u64) -> bool8 reaches none { frame == 0u64 } } machine main() -> bool8 { Impl::check(0u64) }";
+    mutable n1_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n1_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n1_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable n1_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(trait_runtime_bad, @mutable n1_parsed, @mutable n1_resolved, @mutable n1_typed);
+    |prepare|::prepare_typed_file(@n1_parsed.roots, @n1_resolved, @mutable n1_typed, @mutable n1_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@n1_prepared) && n1_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move n1_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move n1_prepared);
+    |types|::typed_syntax_side_table_release(move n1_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n1_resolved);
+
+    // Fail-closed negative 2a: wrong trait conformance (`Other satisfies Loose`) in `Carrier<u64, Other, i32>` refuses in Stage 03.
+    let binder_wrong_trait: @[u8] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Loose { machine floor() -> u64 ensures result >= 6; } Other satisfies Loose { machine floor() -> u64 ensures result >= 6 { 6 } } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, Other, i32> {} machine main() -> u64 { Chosen::floor() }";
+    mutable n3a_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n3a_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n3a_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(binder_wrong_trait, @mutable n3a_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(binder_wrong_trait, @n3a_parsed.roots, @mutable n3a_resolved);
+    |test_helpers|::require_true(|resolved_table|::is_ok(@n3a_resolved));
+    |type_batch|::type_resolved_file(binder_wrong_trait, @n3a_parsed.roots, @n3a_resolved, @mutable n3a_typed);
+    |test_helpers|::require_true(!|types|::is_ok(@n3a_typed) && n3a_typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    |syntax|::parsed_text_release(move n3a_parsed);
+    |types|::typed_syntax_side_table_release(move n3a_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n3a_resolved);
+
+    // Fail-closed negative 2b: non-conformance type (`u64`) passed for `const Reader: Reading` refuses in Stage 02.
+    let binder_non_conf: @[u8] = "trait Reading { machine floor() -> u64 ensures result >= 7; } trait Carrier<Mark, const Reader: Reading, Tag> { machine floor() -> u64 ensures result >= 7 { Reading::floor::<Reader>() } } Chosen satisfies Carrier<u64, u64, i32> {} machine main() -> u64 { Chosen::floor() }";
+    mutable n3b_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n3b_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(binder_non_conf, @mutable n3b_parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(binder_non_conf, @n3b_parsed.roots, @mutable n3b_resolved);
+    |test_helpers|::require_true(!|resolved_table|::is_ok(@n3b_resolved) && n3b_resolved.refusal.kind == |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    |syntax|::parsed_text_release(move n3b_parsed);
+    |resolved_table|::resolved_syntax_side_table_release(move n3b_resolved);
+
+    // Fail-closed negative 3: mismatched lifetime argument count on conformance (`WriteFirst<'buffer, 'buffer>`) refuses in Stage 04.
+    let lifetime_conf_bad: @[u8] = "data Frame<'buffer> { output: @'buffer mutable [u8]; } trait Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64; } WriteFirst<'buffer> satisfies Encode<'buffer> { machine encode(frame: Frame<'buffer>) -> u64 { frame.output.length } } machine call_encode<'buffer, const Selected: Encode<'buffer>>(frame: Frame<'buffer>) -> u64 { Selected::encode(frame) } machine observe<'buffer>(output: @'buffer mutable [u8]) -> u64 { call_encode::<WriteFirst<'buffer, 'buffer>>(Frame { output: output }) } machine main() -> u64 { mutable storage: [u8; 3] = [1u8, 2u8, 3u8]; observe(@mutable storage[..]) }";
+    mutable n4_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable n4_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable n4_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable n4_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(lifetime_conf_bad, @mutable n4_parsed, @mutable n4_resolved, @mutable n4_typed);
+    |prepare|::prepare_typed_file(@n4_parsed.roots, @n4_resolved, @mutable n4_typed, @mutable n4_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@n4_prepared) && n4_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    |syntax|::parsed_text_release(move n4_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move n4_prepared);
+    |types|::typed_syntax_side_table_release(move n4_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move n4_resolved);
+}

@@ -413,39 +413,32 @@ machine prepare_roots(
         phase: Pass,
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) {
-        match requirement.bodyless && phase in Pass::Bodies && requirement.clauses.count > 0 {
-            true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+        // Bodyless non-boundary trait requirements are checked at each conformance
+        // implementation (matching Stage 03 `type_source_batch.omg` and Rust
+        // `expressions/bodies.rs:504-506`). Only defaulted non-boundary bodies
+        // are prepared here.
+        match requirement.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, symbol) {
+            true -> {},
             false ->
-                match requirement.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, symbol) {
-                    true -> {},
-                    false ->
-                        match declares(phase) {
-                            true -> {
-                                let parent: u64 = owner as u64;
-                                match parent > 0 && parent <= resolved.type_parameters.length {
-                                    true ->
-                                        |prepared_syntax_side_table|::set_sym_enclosing_generic_param_count(
-                                            prepared,
-                                            symbol,
-                                            |resolved_syntax_side_table|::type_parameters_get(resolved, parent - 1).count
-                                        ),
-                                    false ->
-                                        |prepared_syntax_side_table|::record_refusal(
-                                            prepared,
-                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
-                                            0,
-                                            0,
-                                            owner
-                                        )
-                                };
-                                |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, requirement, symbol, slot, prepared);
-                            },
+                match declares(phase) {
+                    true -> {
+                        let parent: u64 = owner as u64;
+                        match parent > 0 && parent <= resolved.type_parameters.length {
+                            true ->
+                                |prepared_syntax_side_table|::set_sym_enclosing_generic_param_count(
+                                    prepared,
+                                    symbol,
+                                    |resolved_syntax_side_table|::type_parameters_get(resolved, parent - 1).count
+                                ),
                             false ->
-                                match take_body(resolved, symbol, phase, prepared) {
-                                    true ->
-                                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
-                                    false -> {}
-                                }
+                                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                        };
+                        |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, requirement, symbol, slot, prepared);
+                    },
+                    false ->
+                        match take_body(resolved, symbol, phase, prepared) {
+                            true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                            false -> {}
                         }
                 }
         };

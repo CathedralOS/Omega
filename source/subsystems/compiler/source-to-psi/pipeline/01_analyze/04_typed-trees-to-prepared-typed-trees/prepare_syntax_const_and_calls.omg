@@ -1228,6 +1228,19 @@ machine applied_operand(
     pending: @mutable PendingApplication,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> u32 {
+    let raw_owner: u64 = symbol as u64;
+    let raw_kind: u8 = match raw_owner > 0u64 && raw_owner <= resolved.symbol_kind.length && raw_owner <= (resolved.symbol_count as u64) {
+        true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, raw_owner - 1u64),
+        false -> 0u8
+    };
+    let raw_expected_lifetimes: u32 = match raw_owner > 0u64 && raw_owner <= resolved.generic_binders.length {
+        true -> |resolved_syntax_side_table|::generic_binders_get(resolved, raw_owner - 1u64).lifetimes,
+        false -> 0u32
+    };
+    let raw_type_param_count: u32 = match raw_owner > 0u64 && raw_owner <= resolved.type_parameters.length {
+        true -> |resolved_syntax_side_table|::type_parameters_get(resolved, raw_owner - 1u64).count,
+        false -> 0u32
+    };
     let template: u32 = applied_template_symbol(resolved, symbol);
     let owner: u64 = template as u64;
     let first: u64 = application.arguments.start.arena_index as u64;
@@ -1238,10 +1251,19 @@ machine applied_operand(
     };
     let is_machine: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_MACHINE;
     let is_conformance: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE;
+    let expected_lifetimes: u32 = match is_conformance && owner > 0u64 && owner <= resolved.generic_binders.length {
+        true -> |resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1u64).lifetimes,
+        false -> 0u32
+    };
     let outcome: u32 = match {
+        raw_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE && count == 0u64 && raw_type_param_count == 0u32 ->
+            match application.lifetime_arguments.count > 0u32 && application.lifetime_arguments.count == raw_expected_lifetimes {
+                true -> symbol,
+                false -> 0u32
+            },
         owner == 0u64 || owner > resolved.symbol_kind.length -> 0u32,
         !is_machine && !is_conformance -> template,
-        application.lifetime_arguments.count != 0u32 || count == 0u64 || first == 0u64 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count as u64) ->
+        application.lifetime_arguments.count != expected_lifetimes || count == 0u64 || first == 0u64 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count as u64) ->
             0u32,
         is_machine && !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_TEMPLATE_VALIDATED) ->
             template,
@@ -2176,7 +2198,7 @@ public machine extract_call_static_type_args(
                     || optional_constant_value.kind == |prepared_syntax_side_table|::CONST_BOOL);
                 let plain_conformance_name: bool8 = match static_argument {
                     |exprs|::StaticMachineArgument::Name { application,.. } ->
-                        !|exprs|::has_application(application) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
+                        (!|exprs|::has_application(application) || application.arguments.count == 0u32) && resolved_argument_symbol > 0u32 && (resolved_argument_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
                             && |resolved_syntax_side_table|::symbol_kind_get(resolved, (resolved_argument_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE,
                     _ -> false
                 };

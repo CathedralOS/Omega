@@ -498,7 +498,7 @@ public machine prepare(
             }
         },
         owner_id == 0 || owner_id > |symbols|::MAX_SYMBOLS || |symbols|::generic_binders_get(resolved, owner_id - 1).plain_types -> {},
-        !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
+        !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && !has_kind(resolved, owner, |symbols|::KIND_TRAIT) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
         arguments.count != |symbols|::type_parameters_get(resolved, owner_id - 1).count -> {},
         _ -> visit(tables, resolved, owner, arguments, arguments.count, typed)
     };
@@ -547,8 +547,23 @@ public machine prepare(
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
                             !valid_arguments(tables, resolved, supplied, expected, typed) ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, provider),
-                            // The trait supplies no subject. The complete application is the value.
+                            // The trait supplies no subject. A parameterized provider keeps its
+                            // complete application; an unparameterized provider binds directly.
                             bound.unindexed && expected != 0 -> {},
+                            bound.unindexed && expected == 0 && supplied.lifetimes == 0 ->
+                                match handle_index == 0 || handle_index > typed.type_ref_types.length {
+                                    true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
+                                    false -> {
+                                        let value: u32 = |types|::intern_type(
+                                            @mutable typed.pool,
+                                            |types|::TY_KIND_CONST_IMPLEMENTATION,
+                                            provider,
+                                            bound.selected,
+                                            0u32
+                                        );
+                                        retain(typed, handle_index -| 1, value)
+                                    }
+                                },
                             // Leave open forwarding available for substitution at the closed use.
                             has_kind(resolved, subject, |symbols|::KIND_GENERIC_PARAM) && (subject == actual || (expected == 1 && subject == subject_at(tables, resolved, supplied.inputs, 1))) -> {},
                             index == 0 || index > typed.sym_types.length || subject != actual || !valid_subject ->
@@ -573,7 +588,32 @@ public machine prepare(
                             }
                         }
                     },
-                    false -> {}
+                    false -> {
+                        match has_kind(resolved, owner, |symbols|::KIND_TRAIT) {
+                            true -> {
+                                let formal_binder: u32 = |symbols|::formal_binder(resolved, owner, remaining - 1);
+                                let formal_id: u64 = formal_binder as u64;
+                                let required_trait: u32 = match formal_id > 0 && formal_id <= resolved.implementation_heads.length {
+                                    true -> |symbols|::implementation_heads_get(resolved, formal_id - 1).selected_trait,
+                                    false -> 0u32
+                                };
+                                match required_trait != 0u32 {
+                                    true -> {
+                                        let arg_symbol: u32 = named_symbol(tables, resolved, handle);
+                                        let arg_id: u64 = arg_symbol as u64;
+                                        let forwarded_ok: bool8 = has_kind(resolved, arg_symbol, |symbols|::KIND_GENERIC_PARAM) && arg_id > 0
+                                            && arg_id <= resolved.implementation_heads.length && |symbols|::implementation_heads_get(resolved, arg_id - 1).selected_trait == required_trait;
+                                        match forwarded_ok {
+                                            true -> {},
+                                            false -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, arg_symbol)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    }
                 };
                 visit(tables, resolved, owner, inputs, remaining - 1, typed)
             }
@@ -643,7 +683,7 @@ public machine valid_alias(
 
 // Before the postorder walk we only have the seeded nominal type.
 // An unapplied generic data declaration has one too.
-machine closed_record(
+public machine closed_record(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     typed: @|types|::TypedSyntaxSideTable

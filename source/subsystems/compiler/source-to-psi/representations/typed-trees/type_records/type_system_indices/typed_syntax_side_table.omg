@@ -6098,8 +6098,10 @@ public machine applied_boundary_signature(
             match {
                 member == 0 || member > typed.boundary_owner.length || declared == TYPE_NONE -> TYPE_NONE,
                 row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
-                row.member_arguments != TYPE_NONE ->
-                    match row.receiver == TYPE_NONE && type_kind(@typed.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
+                row.member_arguments != TYPE_NONE -> {
+                    let receiver_valid: bool8 = row.receiver == TYPE_NONE || (type_kind(@typed.pool, row.receiver) == TY_KIND_GENERIC_INSTANCE
+                        && type_data_a(@typed.pool, row.receiver) == boundary_owner_get(typed, member - 1));
+                    match receiver_valid && type_kind(@typed.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
                             @typed.pool,
                             row.member_arguments
                         ) == row.symbol && type_kind(@typed.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@typed.pool, row.signature) == type_data_b(
@@ -6108,7 +6110,8 @@ public machine applied_boundary_signature(
                         ) && type_data_c(@typed.pool, row.signature) != TYPE_NONE {
                         true -> row.signature,
                         false -> TYPE_NONE
-                    },
+                    }
+                },
                 type_kind(@typed.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@typed.pool, row.receiver) != boundary_owner_get(typed, member - 1) ->
                     TYPE_NONE,
                 type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NONE -> TYPE_NONE,

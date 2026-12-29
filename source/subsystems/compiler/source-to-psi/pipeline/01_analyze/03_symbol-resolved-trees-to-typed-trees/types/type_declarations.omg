@@ -1204,6 +1204,12 @@ public machine named_argument(
             };
             index_argument(typed, saved)
         },
+        // A named machine passed as a static callback/callable argument retains
+        // its declaration identity and signature in `TY_KIND_CONST_IMPLEMENTATION`
+        // so downstream boundary specialization and Stage 07 publication distinguish
+        // distinct callbacks sharing the same signature (`pthread_create::<Entry::run>`).
+        kind == |resolved_syntax_side_table|::KIND_MACHINE && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_MACHINE ->
+            |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION, symbol, 0u32, carrier),
         _ -> carrier
     };
     outcome
@@ -1473,9 +1479,14 @@ machine instance_type(
     };
     let scalar_sign: u8 = integer_family(resolved, symbol);
     let is_bool_family: bool8 = boolean_family(resolved, symbol);
+    let is_deferred_provider_alias: bool8 = lookup_symbol_kind(resolved, symbol) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && |implementation_values|::deferred(
+        resolved,
+        symbol
+    );
     let applied: u32 = match {
         !|typed_syntax_side_table|::is_ok(typed) -> |typed_syntax_side_table|::TYPE_NONE,
         scalar_sign != 255u8 || is_bool_family -> scalar_family_static_instance(resolved, symbol, scalar_sign, is_bool_family, start, public_count, typed),
+        is_deferred_provider_alias -> close_deferred_provider_alias(resolved, symbol, start, public_count, typed),
         expected != public_count -> {
             typed.pool.args_count = start;
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, public_count);
@@ -1501,7 +1512,8 @@ machine instance_type(
     };
     let outcome: u32 = match {
         !|typed_syntax_side_table|::is_ok(typed) -> |typed_syntax_side_table|::TYPE_NONE,
-        applied == |typed_syntax_side_table|::TYPE_NONE || lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> applied,
+        applied == |typed_syntax_side_table|::TYPE_NONE || is_deferred_provider_alias || lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
+            applied,
         owner == 0 || owner > resolved.type_parameters.length -> |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
             // The application supplies the alias binders. The expansion
@@ -1531,6 +1543,57 @@ machine instance_type(
                         false -> {}
                     };
                     target
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine close_deferred_provider_alias(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    alias: u32,
+    start: u32,
+    public_count: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let entry_position: u64 = alias as u64;
+    let subject_slot: u64 = start as u64;
+    let outcome: u32 = match {
+        public_count != 1u32 -> {
+            typed.pool.args_count = start;
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, 1u32, public_count);
+            |typed_syntax_side_table|::TYPE_NONE
+        },
+        !|implementation_values|::valid_alias(resolved, alias) || entry_position == 0u64 || entry_position > resolved.provider_aliases.length || subject_slot >= typed.pool.args.length || subject_slot >= (typed.pool.args_count as u64) -> {
+            typed.pool.args_count = start;
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, alias, 0u32);
+            |typed_syntax_side_table|::TYPE_NONE
+        },
+        _ -> {
+            let raw_subject: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, subject_slot);
+            let subject_symbol: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, raw_subject) == |typed_syntax_side_table|::TY_KIND_DATA {
+                true -> |typed_syntax_side_table|::type_data_a(@typed.pool, raw_subject),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            let subject: u32 = |implementation_values|::closed_record(resolved, subject_symbol, typed);
+            match subject == |typed_syntax_side_table|::TYPE_NONE || subject != raw_subject {
+                true -> {
+                    typed.pool.args_count = start;
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, alias, 0u32);
+                    |typed_syntax_side_table|::TYPE_NONE
+                },
+                false -> {
+                    let row: |resolved_syntax_side_table|::ProviderAlias = |resolved_syntax_side_table|::provider_aliases_get(resolved, entry_position - 1u64);
+                    let value: u32 = |typed_syntax_side_table|::intern_type(
+                        @mutable typed.pool,
+                        |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION,
+                        row.provider,
+                        row.requirement,
+                        subject
+                    );
+                    append_type_argument(value, typed);
+                    finish_instance(row.owner, start, 2u32, typed)
                 }
             }
         }
@@ -1982,9 +2045,18 @@ machine value_argument_carrier_ok(
         kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER -> |typed_syntax_side_table|::is_int_type(@typed.pool, parameter),
         kind == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION -> {
             let parameter_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, parameter);
+            let subject: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
             let requirement: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, argument);
-            requirement != 0u32 && (parameter_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || parameter_kind == |typed_syntax_side_table|::TY_KIND_DATA)
-                && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == requirement
+            let payload: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, argument);
+            match requirement == 0u32 && lookup_symbol_kind(resolved, subject) == |resolved_syntax_side_table|::KIND_MACHINE && |typed_syntax_side_table|::type_kind(
+                    @typed.pool,
+                    payload
+                ) == |typed_syntax_side_table|::TY_KIND_MACHINE {
+                true -> value_carrier_matches(@typed.pool, parameter, payload),
+                false ->
+                    requirement != 0u32 && (parameter_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || parameter_kind == |typed_syntax_side_table|::TY_KIND_DATA)
+                        && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == requirement
+            }
         },
         kind == |typed_syntax_side_table|::TY_KIND_UNIT -> true,
         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
@@ -3594,14 +3666,67 @@ public machine type_conformance_application(
         false -> 0
     };
     bind_const_parameters(tables, resolved, owner, declaration.generics.type_parameters, 0, typed);
-    match target > 0 && target <= resolved.generic_binders.length && |resolved_syntax_side_table|::generic_binders_get(resolved, target -1).plain_types
-            && |resolved_syntax_side_table|::generic_binders_get(resolved, target -1).lifetimes == 0 {
+    let has_supported_trait_binders: bool8 = target > 0 && target <= resolved.generic_binders.length && |resolved_syntax_side_table|::generic_binders_get(
+        resolved,
+        target -1
+    ).lifetimes == 0 && (|resolved_syntax_side_table|::generic_binders_get(resolved, target -1).plain_types || (declaration.generics.lifetime_parameters.count == 0u32
+        && trait_binders_are_types_or_values(resolved, target as u32, declaration.generics.type_parameters.count == 0u32)));
+    match has_supported_trait_binders {
         false -> {},
         true -> {
             let application: u32 = lower_type_reference(tables, resolved, declaration.trait_reference, typed);
             set_sym_type(typed, owner, application);
         }
     };
+}
+
+machine trait_binders_are_types_or_values(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    trait_symbol: u32,
+    allow_implementations: bool8
+) -> bool8 {
+    let trait_id: u64 = trait_symbol as u64;
+    let outcome: bool8 = match trait_id > 0u64 && trait_id <= resolved.type_parameters.length && lookup_symbol_kind(resolved, trait_symbol) == |resolved_syntax_side_table|::KIND_TRAIT {
+        false -> false,
+        true -> {
+            let count: u32 = |resolved_syntax_side_table|::type_parameters_get(resolved, trait_id - 1u64).count;
+            count > 0u32 && scan_binders(resolved, trait_symbol, allow_implementations, 0u32, count)
+        }
+    };
+    outcome
+
+    machine scan_binders(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        trait_symbol: u32,
+        allow_implementations: bool8,
+        offset: u32,
+        count: u32
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let binder: u32 = |resolved_syntax_side_table|::formal_binder(resolved, trait_symbol, offset);
+                let binder_id: u64 = binder as u64;
+                let supported: bool8 = match binder_id > 0u64 && binder_id <= resolved.parameter_role.length && binder_id <= resolved.implementation_heads.length {
+                    false -> false,
+                    true -> {
+                        let role: u8 = |resolved_syntax_side_table|::parameter_role_get(resolved, binder_id - 1u64);
+                        let is_impl: bool8 = |resolved_syntax_side_table|::implementation_heads_get(resolved, binder_id - 1u64).selected_trait != 0u32;
+                        role == |resolved_syntax_side_table|::PARAMETER_TYPE || (role == |resolved_syntax_side_table|::PARAMETER_VALUE && (!is_impl
+                            || allow_implementations))
+                    }
+                };
+                match supported {
+                    true -> scan_binders(resolved, trait_symbol, allow_implementations, offset + 1u32, count),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine bind_const_parameters(

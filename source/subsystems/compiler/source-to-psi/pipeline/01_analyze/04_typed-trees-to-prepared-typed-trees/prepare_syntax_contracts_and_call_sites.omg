@@ -1920,6 +1920,90 @@ public machine nullary_case(
     outcome
 }
 
+// In a trait requirement's `requires`/`ensures` predicate, calling a sibling
+// requirement of the same non-boundary trait (or a const trait-binder's
+// requirement from a bodyless trait requirement) is a specification predicate
+// and does not require a runtime specialization target.
+public machine trait_requirement_predicate_call(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    caller: u32,
+    slot: u64,
+    receiver: |relocation|::PageHandle,
+    callee: |relocation|::PageHandle
+) -> bool8 {
+    let caller_id: u64 = caller as u64;
+    let caller_is_trait_state: bool8 = caller_id > 0u64 && caller_id <= (resolved.symbol_count as u64) && caller_id <= resolved.symbol_kind.length
+        && caller_id <= resolved.symbol_parent.length && caller_id <= resolved.machine_overloads.length && |resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        caller_id - 1u64
+    ) == |resolved_syntax_side_table|::KIND_STATE;
+    let outcome: bool8 = match caller_is_trait_state {
+        false -> false,
+        true -> {
+            let caller_owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, caller_id - 1u64);
+            let caller_owner_id: u64 = caller_owner as u64;
+            let owner_is_non_boundary_trait: bool8 = caller_owner_id > 0u64 && caller_owner_id <= (resolved.symbol_count as u64) && caller_owner_id <= resolved.symbol_kind.length
+                && caller_owner_id <= resolved.symbol_is_boundary_trait.length && |resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                caller_owner_id - 1u64
+            ) == |resolved_syntax_side_table|::KIND_TRAIT && !|resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, caller_owner_id - 1u64);
+            match owner_is_non_boundary_trait {
+                false -> false,
+                true -> {
+                    let direct_target: u32 = match slot < resolved.expr_syms.length {
+                        true -> |resolved_syntax_side_table|::expr_syms_get(resolved, slot),
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    let callee_slot: u64 = (callee.arena_index as u64) -| 1u64;
+                    let target: u32 = match direct_target != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> direct_target,
+                        false ->
+                            match callee.arena_index != 0u32 && callee_slot < resolved.expr_syms.length {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_slot),
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                    };
+                    let target_id: u64 = target as u64;
+                    let target_is_trait_state: bool8 = target_id > 0u64 && target_id <= (resolved.symbol_count as u64) && target_id <= resolved.symbol_kind.length
+                        && target_id <= resolved.symbol_parent.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, target_id - 1u64) == |resolved_syntax_side_table|::KIND_STATE;
+                    match target_is_trait_state {
+                        false -> false,
+                        true -> {
+                            let target_owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, target_id - 1u64);
+                            let target_owner_id: u64 = target_owner as u64;
+                            let target_owner_is_non_boundary_trait: bool8 = target_owner_id > 0u64 && target_owner_id <= (resolved.symbol_count as u64)
+                                && target_owner_id <= resolved.symbol_kind.length && target_owner_id <= resolved.symbol_is_boundary_trait.length
+                                && |resolved_syntax_side_table|::symbol_kind_get(resolved, target_owner_id - 1u64) == |resolved_syntax_side_table|::KIND_TRAIT
+                                && !|resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, target_owner_id - 1u64);
+                            match target_owner_is_non_boundary_trait {
+                                false -> false,
+                                true ->
+                                    match receiver.arena_index == 0u32 {
+                                        true -> target_owner == caller_owner,
+                                        false -> {
+                                            let caller_is_bodyless: bool8 = !|resolved_syntax_side_table|::machine_overloads_get(resolved, caller_id - 1u64).has_body;
+                                            let receiver_slot: u64 = (receiver.arena_index as u64) -| 1u64;
+                                            let receiver_symbol: u32 = match receiver_slot < resolved.expr_syms.length {
+                                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, receiver_slot),
+                                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                            };
+                                            caller_is_bodyless && ((receiver_symbol == caller_owner && target_owner == caller_owner) || (|static_args|::caller_binder(
+                                                resolved,
+                                                caller,
+                                                receiver_symbol
+                                            ) && |ps_body|::conformance_trait(resolved, receiver_symbol) == target_owner))
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine contract_intrinsic(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
