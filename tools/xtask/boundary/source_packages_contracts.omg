@@ -328,7 +328,14 @@ machine permits_facade_contracts(
                     reads_any(has_imported, imported, "|vocabulary.omg|layout/terminal_layout.omg|"),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/targets/runtime-abi") -> reads_one(has_imported, imported, "hosted_imports.omg"),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline") ->
-                    reads_one(has_imported, imported, "external_imports.omg"),
+                    reads_one(has_imported, imported, "external_imports.omg") || reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/lowered_to_admitted_input_test.omg|",
+                        "|admit_pipeline.omg|"
+                    ),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/driver/lean_native_pipeline") -> reads_one(has_imported, imported, "lean_native_pipeline.omg"),
                 _ -> false
             },

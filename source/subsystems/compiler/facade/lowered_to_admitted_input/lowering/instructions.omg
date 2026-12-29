@@ -1,0 +1,3863 @@
+// Exhaustive 68-opcode lowering from Stage 05 `LoweredInst` directly to Stage 00
+// `AdmittedOpInput` + synthesized `IntegerEvidence`.
+//
+// Literal integer match arms follow `bootstrap/omega/SUBSET.md` strictly (no named
+// `const` identifiers in integer match arms), failing closed on `0u8`, unassigned
+// `48u8`, privileged hardware/descriptor ops (`65u8`, `66u8`), 128-bit constants
+// (`42u8`), and any unknown opcode tag.
+
+use lowered_to_admitted_input.omg as facade;
+use lowering/boundaries.omg;
+use lowering/bridge_tables.omg;
+use lowering/machine_state.omg;
+use lowering/storage_ops.omg;
+use lowering/types_and_layouts.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {operation_operands}/integer_arithmetic.omg as int_arith;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine lower_instruction(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    inst_slot: u64,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable result_val: |machine_state|::ValueSlot = |machine_state|::ValueSlot {
+        kind: |types_and_layouts|::VAL_KIND_UNIT,
+        type_id: instruction.type_id,
+        ..
+    };
+    let opcode: u8 = instruction.op;
+    let status: u8 = match opcode {
+        0u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_NONE
+        1u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_UINT
+        2u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_INT
+        3u8 -> lower_const_bool(tables, state, instruction, @mutable result_val), // OP_CONST_BOOL
+        4u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_PARAM
+        5u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_LOAD_LOCAL
+        6u8 -> lower_store_local(lowered, tables, state, instruction), // OP_STORE_LOCAL
+        7u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_ADD
+        8u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_SUB
+        9u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MUL
+        10u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_DIV
+        11u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MOD
+        12u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_AND, @mutable result_val), // OP_BIT_AND
+        13u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_OR, @mutable result_val), // OP_BIT_OR
+        14u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_XOR, @mutable result_val), // OP_BIT_XOR
+        15u8 -> lower_shift(lowered, tables, state, instruction, false, @mutable result_val), // OP_SHL
+        16u8 -> lower_shift(lowered, tables, state, instruction, true, @mutable result_val), // OP_SHR
+        17u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_EQ
+        18u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_NE
+        19u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LT
+        20u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LE
+        21u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GT
+        22u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GE
+        23u8 -> lower_logical_split(tables, state, instruction, true, @mutable result_val), // OP_LOG_AND
+        24u8 -> lower_logical_split(tables, state, instruction, false, @mutable result_val), // OP_LOG_OR
+        25u8 -> lower_unary_not(tables, state, instruction, true, @mutable result_val), // OP_LOG_NOT
+        26u8 -> lower_unary_not(tables, state, instruction, false, @mutable result_val), // OP_BIT_NOT
+        27u8 -> lower_borrow(lowered, tables, state, instruction, @mutable result_val), // OP_BORROW
+        28u8 -> lower_deref(lowered, tables, state, instruction, @mutable result_val), // OP_DEREF
+        29u8 -> lower_cast(lowered, tables, state, instruction, @mutable result_val), // OP_CAST
+        30u8 -> lower_field_read(lowered, tables, state, instruction, @mutable result_val), // OP_FIELD_READ
+        31u8 -> lower_struct_init(lowered, tables, state, instruction, @mutable result_val), // OP_STRUCT_INIT
+        32u8 -> lower_index_read(lowered, tables, state, instruction, @mutable result_val), // OP_INDEX_READ
+        33u8 -> lower_direct_call(lowered, tables, state, instruction, @mutable result_val), // OP_CALL
+        34u8 -> lower_block_param(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_BLOCK_PARAM
+        35u8 -> lower_field_write(lowered, tables, state, instruction), // OP_FIELD_WRITE
+        36u8 -> lower_index_write(lowered, tables, state, instruction), // OP_INDEX_WRITE
+        37u8 -> lower_array_init(lowered, tables, state, instruction, @mutable result_val), // OP_ARRAY_INIT
+        38u8 -> lower_case_init(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_INIT
+        39u8 -> lower_case_test(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_TEST
+        40u8 -> lower_const_bytes(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_BYTES
+        41u8 -> |boundaries|::lower_boundary_call(lowered, tables, state, instruction, @mutable result_val), // OP_BOUNDARY_CALL
+        42u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE, // OP_CONST_INTEGER128
+        43u8 -> lower_collection_length(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_LENGTH
+        44u8 -> lower_collection_window(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_WINDOW
+        45u8 -> lower_establish_zeroed(lowered, tables, state, instruction, @mutable result_val), // OP_ESTABLISH_ZEROED_STRUCTURAL
+        46u8 -> lower_machine_value(lowered, instruction, @mutable result_val), // OP_MACHINE_VALUE
+        47u8 -> lower_const_float(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_FLOAT
+        48u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // unassigned
+        49u8 -> lower_indirect_call(lowered, tables, state, instruction, @mutable result_val), // OP_INDIRECT_CALL
+        50u8 -> lower_layout_query(lowered, tables, state, instruction, false, @mutable result_val), // OP_SIZE_OF
+        51u8 -> lower_layout_query(lowered, tables, state, instruction, true, @mutable result_val), // OP_ALIGN_OF
+        52u8 -> lower_atomic_op(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_ATOMIC_OP
+        53u8 -> lower_storage_alignment(lowered, tables, state, instruction, @mutable result_val), // OP_STORAGE_ALIGNMENT
+        54u8 -> lower_storage_address(state, instruction, @mutable result_val), // OP_STORAGE_ADDRESS
+        55u8 -> lower_byte_predicate(tables, state, instruction, @mutable result_val), // OP_BYTE_PREDICATE
+        56u8 -> lower_byte_word_read(lowered, tables, state, instruction, @mutable result_val), // OP_BYTE_WORD_READ
+        57u8 -> lower_byte_word_write(lowered, tables, state, instruction), // OP_BYTE_WORD_WRITE
+        58u8 -> lower_cpu_supports(tables, state, instruction, @mutable result_val), // OP_CPU_SUPPORTS
+        59u8 -> lower_scalar_bit(lowered, tables, state, instruction, @mutable result_val), // OP_SCALAR_BIT
+        60u8 -> lower_float_operation(lowered, tables, state, instruction, @mutable result_val), // OP_FLOAT_OPERATION
+        61u8 -> lower_cpu_pause(tables, state, instruction), // OP_CPU_PAUSE
+        62u8 -> lower_borrow_at(lowered, state, instruction, @mutable result_val), // OP_BORROW_AT
+        63u8 -> lower_upgrade_mutability(state, instruction, @mutable result_val), // OP_UPGRADE_MUTABILITY
+        64u8 -> lower_decompose(state, instruction, @mutable result_val), // OP_DECOMPOSE
+        65u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_REGISTER_ACCESS (privileged)
+        66u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_DESCRIPTOR_OP (privileged)
+        67u8 -> lower_packed_operation(lowered, tables, state, instruction, @mutable result_val), // OP_PACKED_OPERATION
+        68u8 -> lower_atomic_fence(tables, state, instruction), // OP_ATOMIC_FENCE
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE
+    };
+    let outcome: u8 = match status != |bridge_tables|::BRIDGE_OK {
+        true -> status,
+        false ->
+            match |machine_state|::set_value_slot(state, inst_slot, result_val) {
+                true -> |bridge_tables|::BRIDGE_OK,
+                false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+            }
+    };
+    outcome
+}
+
+machine lower_const_int(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar_tag: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let outcome: u8 = match !|abstract_ir|::is_integer(scalar_tag) {
+        true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_const_int(tables, op_id, res_reg, scalar_tag, instruction.imm_u64);
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: scalar_tag,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_const_bool(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let res_reg: u64 = |machine_state|::alloc_reg(state);
+    let op_id: u64 = |machine_state|::alloc_psi_op(state);
+    let status: u8 = |bridge_tables|::emit_const_bool(tables, op_id, res_reg, instruction.imm_u64);
+    let outcome: u8 = match status != |bridge_tables|::BRIDGE_OK {
+        true -> status,
+        false -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                type_id: instruction.type_id,
+                reg_a: res_reg,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_const_float(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let scalar_tag: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        tables.is_alpha_target -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+        !|abstract_ir|::is_ieee_float(scalar_tag) -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        _ -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_const_int(tables, op_id, res_reg, scalar_tag, instruction.imm_u64);
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: scalar_tag,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_load_or_param(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let local_id: u32 = instruction.arg_a;
+    let slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, local_id);
+    let outcome: u8 = match {
+        slot.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        slot.kind == |types_and_layouts|::VAL_KIND_UNIT -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_UNIT,
+                type_id: slot.type_id,
+                from_local: local_id,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        slot.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL -> {
+            match slot.frame_addr_reg == 0u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                        type_id: slot.type_id,
+                        reg_a: slot.frame_addr_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        is_mutable_ref: slot.is_mutable,
+                        from_local: local_id,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        },
+        slot.needs_frame_home -> {
+            mutable loaded: |machine_state|::ValueSlot = |machine_state|::ValueSlot { .. };
+            let load_status: u8 = |storage_ops|::emit_load_value_at(
+                lowered,
+                tables,
+                state,
+                slot.frame_addr_reg,
+                0u64,
+                !slot.is_mutable,
+                slot.type_id,
+                @mutable loaded
+            );
+            match load_status != |bridge_tables|::BRIDGE_OK {
+                true -> load_status,
+                false -> {
+                    loaded.from_local = local_id;
+                    loaded.static_machine_id = slot.static_machine_id;
+                    $out_val = loaded;
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        },
+        !slot.has_forwarded_reg -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: slot.kind,
+                type_id: slot.type_id,
+                reg_a: slot.forwarded_reg_a,
+                reg_b: slot.forwarded_reg_b,
+                scalar_type: slot.scalar_type,
+                is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, slot.type_id),
+                static_machine_id: slot.static_machine_id,
+                from_local: local_id
+            };
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_store_local(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let local_id: u32 = instruction.arg_a;
+    mutable slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, local_id);
+    let rhs: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let outcome: u8 = match {
+        slot.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        slot.kind == |types_and_layouts|::VAL_KIND_UNIT -> |bridge_tables|::BRIDGE_OK,
+        rhs.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        slot.needs_frame_home -> {
+            let store_status: u8 = |storage_ops|::emit_store_value_at(lowered, tables, state, slot.frame_addr_reg, 0u64, rhs);
+            match store_status != |bridge_tables|::BRIDGE_OK {
+                true -> store_status,
+                false -> {
+                    slot.static_machine_id = rhs.static_machine_id;
+                    match |machine_state|::set_local_slot(state, local_id, slot) {
+                        true -> |bridge_tables|::BRIDGE_OK,
+                        false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                    }
+                }
+            }
+        },
+        _ -> {
+            slot.has_forwarded_reg = true;
+            slot.forwarded_reg_a = rhs.reg_a;
+            slot.forwarded_reg_b = rhs.reg_b;
+            slot.static_machine_id = rhs.static_machine_id;
+            match |machine_state|::set_local_slot(state, local_id, slot) {
+                true -> |bridge_tables|::BRIDGE_OK,
+                false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_arithmetic(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let right: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        left.kind != |types_and_layouts|::VAL_KIND_SCALAR || right.kind != |types_and_layouts|::VAL_KIND_SCALAR -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        |abstract_ir|::is_ieee_float(res_scalar) ->
+            lower_float_arith(tables, state, instruction.op, instruction.imm_u64, res_scalar, left.reg_a, right.reg_a, instruction.type_id, out_val),
+        !|abstract_ir|::is_integer(res_scalar) -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        _ -> lower_int_arith(tables, state, instruction.op, instruction.imm_u64, res_scalar, left.reg_a, right.reg_a, instruction.type_id, out_val)
+    };
+    outcome
+
+    machine lower_float_arith(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        opcode: u8,
+        policy: u64,
+        res_scalar: u8,
+        left_reg: u64,
+        right_reg: u64,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let is_f64: bool8 = res_scalar == |abstract_ir|::SCALAR_TYPE_F64;
+        let sub_op: u8 = match opcode {
+            7u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_ADD_F64,
+                    false -> |abstract_ir|::FLOAT_OP_ADD_F32
+                },
+            8u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_SUB_F64,
+                    false -> |abstract_ir|::FLOAT_OP_SUB_F32
+                },
+            9u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_MUL_F64,
+                    false -> |abstract_ir|::FLOAT_OP_MUL_F32
+                },
+            10u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_DIV_F64,
+                    false -> |abstract_ir|::FLOAT_OP_DIV_F32
+                },
+            _ -> 255u8
+        };
+        let outcome: u8 = match tables.is_alpha_target || policy != 0u64 || sub_op >= |abstract_ir|::FLOAT_OP_COUNT {
+            true ->
+                match tables.is_alpha_target {
+                    true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+                    false -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE
+                },
+            false -> {
+                let res_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                let status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+                        psi_operation: op_id,
+                        result_value_id: res_reg,
+                        left_value_id: left_reg,
+                        right_value_id: right_reg,
+                        result_scalar_type: res_scalar,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        immediate_magnitude: sub_op as u64,
+                        ..
+                    }
+                );
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> {
+                        $out_val = |machine_state|::ValueSlot {
+                            kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                            type_id: type_id,
+                            reg_a: res_reg,
+                            scalar_type: res_scalar,
+                            ..
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_int_arith(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        opcode: u8,
+        policy: u64,
+        res_scalar: u8,
+        left_reg: u64,
+        right_reg: u64,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res_reg: u64 = |machine_state|::alloc_reg(state);
+        let op_id: u64 = |machine_state|::alloc_psi_op(state);
+        let status: u8 = match policy == 3u64 {
+            true -> {
+                let trap_prim: u8 = match opcode {
+                    7u8 -> |abstract_ir|::TRAPPING_ADD,
+                    8u8 -> |abstract_ir|::TRAPPING_SUBTRACT,
+                    9u8 -> |abstract_ir|::TRAPPING_MULTIPLY,
+                    10u8 -> |abstract_ir|::TRAPPING_DIVIDE,
+                    11u8 -> |abstract_ir|::TRAPPING_REMAINDER,
+                    _ -> 255u8
+                };
+                match trap_prim == 255u8 {
+                    true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE,
+                    false ->
+                        |bridge_tables|::emit_op(
+                            tables,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                                psi_operation: op_id,
+                                result_value_id: res_reg,
+                                left_value_id: left_reg,
+                                right_value_id: right_reg,
+                                result_scalar_type: res_scalar,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                trapping: |abstract_ir|::TrappingInteger { primitive: trap_prim, operand_type: res_scalar },
+                                ..
+                            }
+                        )
+                }
+            },
+            false -> {
+                let admit_kind: u8 = match opcode {
+                    7u8 -> |abstract_ir|::ADMIT_OP_ADD,
+                    8u8 -> |abstract_ir|::ADMIT_OP_SUB,
+                    9u8 -> |abstract_ir|::ADMIT_OP_MUL,
+                    10u8 -> |abstract_ir|::ADMIT_OP_DIV,
+                    11u8 -> |abstract_ir|::ADMIT_OP_REM,
+                    _ -> 255u8
+                };
+                let overflow_policy: u8 = match {
+                    policy == 0u64 -> |int_arith|::OVERFLOW_EXACT,
+                    policy == 1u64 -> |int_arith|::OVERFLOW_WRAPPING,
+                    policy == 2u64 -> |int_arith|::OVERFLOW_SATURATING,
+                    _ -> 255u8
+                };
+                let is_div_or_rem: bool8 = admit_kind == |abstract_ir|::ADMIT_OP_DIV || admit_kind == |abstract_ir|::ADMIT_OP_REM;
+                let needs_evidence: bool8 = overflow_policy == |int_arith|::OVERFLOW_EXACT || is_div_or_rem;
+                match admit_kind == 255u8 || overflow_policy > |int_arith|::OVERFLOW_SATURATING {
+                    true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                    false -> {
+                        let base_op: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
+                            operation_kind: admit_kind,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: left_reg,
+                            right_value_id: right_reg,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            overflow_policy: overflow_policy,
+                            ..
+                        };
+                        match needs_evidence {
+                            true -> |bridge_tables|::emit_checked_op(tables, state.machine_id, base_op),
+                            false -> |bridge_tables|::emit_op(tables, base_op)
+                        }
+                    }
+                }
+            }
+        };
+        let outcome: u8 = match status != |bridge_tables|::BRIDGE_OK {
+            true -> status,
+            false -> {
+                $out_val = |machine_state|::ValueSlot {
+                    kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                    type_id: type_id,
+                    reg_a: res_reg,
+                    scalar_type: res_scalar,
+                    ..
+                };
+                |bridge_tables|::BRIDGE_OK
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_bitwise(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    admit_kind: u8,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let right: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let outcome: u8 = match left.kind != |types_and_layouts|::VAL_KIND_SCALAR || right.kind != |types_and_layouts|::VAL_KIND_SCALAR || !|abstract_ir|::is_integer(left.scalar_type)
+            || left.scalar_type != right.scalar_type {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: admit_kind,
+                    psi_operation: op_id,
+                    result_value_id: res_reg,
+                    left_value_id: left.reg_a,
+                    right_value_id: right.reg_a,
+                    result_scalar_type: left.scalar_type,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            );
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: left.scalar_type,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_shift(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    is_right: bool8,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let right: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let policy: u64 = instruction.imm_u64;
+    let outcome: u8 = match left.kind != |types_and_layouts|::VAL_KIND_SCALAR || right.kind != |types_and_layouts|::VAL_KIND_SCALAR || !|abstract_ir|::is_integer(res_scalar)
+            || !|abstract_ir|::is_integer(right.scalar_type) {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = match {
+                policy == 0u64 ->
+                    |bridge_tables|::emit_checked_op(
+                        tables,
+                        state.machine_id,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: left.reg_a,
+                            right_value_id: right.reg_a,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            overflow_policy: |int_arith|::SHIFT_POLICY_EXACT,
+                            shift_site: |abstract_ir|::IntegerShiftSite { count_type: right.scalar_type, right: is_right },
+                            ..
+                        }
+                    ),
+                policy == 1u64 ->
+                    |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: left.reg_a,
+                            right_value_id: right.reg_a,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            overflow_policy: |int_arith|::SHIFT_POLICY_WRAPPING,
+                            shift_site: |abstract_ir|::IntegerShiftSite { count_type: right.scalar_type, right: is_right },
+                            ..
+                        }
+                    ),
+                policy == 3u64 ->
+                    |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: left.reg_a,
+                            right_value_id: right.reg_a,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            trapping: |abstract_ir|::TrappingInteger {
+                                primitive: match is_right {
+                                    true -> |abstract_ir|::TRAPPING_SHIFT_RIGHT,
+                                    false -> |abstract_ir|::TRAPPING_SHIFT_LEFT
+                                },
+                                operand_type: right.scalar_type
+                            },
+                            ..
+                        }
+                    ),
+                _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            };
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: res_scalar,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_compare(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let right: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let opcode: u8 = instruction.op;
+    let outcome: u8 = match {
+        left.kind == |types_and_layouts|::VAL_KIND_SLICE && right.kind == |types_and_layouts|::VAL_KIND_SLICE && (opcode == 17u8 || opcode == 18u8) ->
+            lower_byte_slice_compare(tables, state, left, right, opcode == 18u8, instruction.type_id, out_val),
+        left.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL && right.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL && (opcode == 17u8 || opcode == 18u8) && |types_and_layouts|::is_sum_type(lowered, left.type_id) ->
+            lower_sum_tag_compare(tables, state, left.reg_a, right.reg_a, opcode == 18u8, instruction.type_id, out_val),
+        left.kind == |types_and_layouts|::VAL_KIND_SCALAR && right.kind == |types_and_layouts|::VAL_KIND_SCALAR && |abstract_ir|::is_ieee_float(left.scalar_type) && left.scalar_type == right.scalar_type ->
+            lower_float_compare(tables, state, opcode, left, right, instruction.type_id, out_val),
+        (left.kind == |types_and_layouts|::VAL_KIND_SCALAR || left.kind == |types_and_layouts|::VAL_KIND_REFERENCE) && (right.kind == |types_and_layouts|::VAL_KIND_SCALAR || right.kind == |types_and_layouts|::VAL_KIND_REFERENCE) ->
+            lower_int_or_bool_compare(tables, state, opcode, left, right, instruction.type_id, out_val),
+        _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+    };
+    outcome
+
+    machine lower_byte_slice_compare(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        left: |machine_state|::ValueSlot,
+        right: |machine_state|::ValueSlot,
+        negate: bool8,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let span_start: u64 = tables.ad_args.length;
+        let arg_a_status: u8 = |bridge_tables|::push_arg(tables, left.reg_b);
+        let arg_b_status: u8 = match arg_a_status == |bridge_tables|::BRIDGE_OK {
+            true -> |bridge_tables|::push_arg(tables, right.reg_b),
+            false -> arg_a_status
+        };
+        let outcome: u8 = match arg_b_status != |bridge_tables|::BRIDGE_OK || span_start > 4294967295u64 {
+            true ->
+                match arg_b_status != |bridge_tables|::BRIDGE_OK {
+                    true -> arg_b_status,
+                    false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                },
+            false -> {
+                let eq_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_eq: u64 = |machine_state|::alloc_psi_op(state);
+                let eq_status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL,
+                        psi_operation: op_eq,
+                        result_value_id: eq_reg,
+                        left_value_id: left.reg_a,
+                        right_value_id: right.reg_a,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        arguments: |abstract_ir|::CallArgumentSpan { start: span_start as u32, count: 2u32 },
+                        ..
+                    }
+                );
+                match eq_status != |bridge_tables|::BRIDGE_OK {
+                    true -> eq_status,
+                    false -> finish_maybe_negated_bool(tables, state, eq_reg, negate, type_id, out_val)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_sum_tag_compare(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        left_addr: u64,
+        right_addr: u64,
+        negate: bool8,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let left_tag: u64 = |machine_state|::alloc_reg(state);
+        let op_left: u64 = |machine_state|::alloc_psi_op(state);
+        let left_status: u8 = |bridge_tables|::emit_load_field(tables, op_left, left_addr, 0u64, 4u64, true, left_tag, |abstract_ir|::SCALAR_TYPE_U32);
+        let outcome: u8 = match left_status != |bridge_tables|::BRIDGE_OK {
+            true -> left_status,
+            false -> {
+                let right_tag: u64 = |machine_state|::alloc_reg(state);
+                let op_right: u64 = |machine_state|::alloc_psi_op(state);
+                let right_status: u8 = |bridge_tables|::emit_load_field(
+                    tables,
+                    op_right,
+                    right_addr,
+                    0u64,
+                    4u64,
+                    true,
+                    right_tag,
+                    |abstract_ir|::SCALAR_TYPE_U32
+                );
+                match right_status != |bridge_tables|::BRIDGE_OK {
+                    true -> right_status,
+                    false -> {
+                        let eq_reg: u64 = |machine_state|::alloc_reg(state);
+                        let op_eq: u64 = |machine_state|::alloc_psi_op(state);
+                        let cmp_status: u8 = |bridge_tables|::emit_op(
+                            tables,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+                                psi_operation: op_eq,
+                                result_value_id: eq_reg,
+                                left_value_id: left_tag,
+                                right_value_id: right_tag,
+                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                comparison: |abstract_ir|::ScalarComparison {
+                                    predicate: |abstract_ir|::COMPARE_EQUAL,
+                                    left_type: |abstract_ir|::SCALAR_TYPE_U32,
+                                    right_type: |abstract_ir|::SCALAR_TYPE_U32
+                                },
+                                ..
+                            }
+                        );
+                        match cmp_status != |bridge_tables|::BRIDGE_OK {
+                            true -> cmp_status,
+                            false -> finish_maybe_negated_bool(tables, state, eq_reg, negate, type_id, out_val)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_float_compare(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        opcode: u8,
+        left: |machine_state|::ValueSlot,
+        right: |machine_state|::ValueSlot,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let is_f64: bool8 = left.scalar_type == |abstract_ir|::SCALAR_TYPE_F64;
+        let sub_op: u8 = match opcode {
+            17u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_EQ_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_EQ_F32
+                },
+            18u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_NE_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_NE_F32
+                },
+            19u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_LT_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_LT_F32
+                },
+            20u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_LE_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_LE_F32
+                },
+            21u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_GT_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_GT_F32
+                },
+            22u8 ->
+                match is_f64 {
+                    true -> |abstract_ir|::FLOAT_OP_CMP_GE_F64,
+                    false -> |abstract_ir|::FLOAT_OP_CMP_GE_F32
+                },
+            _ -> 255u8
+        };
+        let outcome: u8 = match tables.is_alpha_target || sub_op >= |abstract_ir|::FLOAT_OP_COUNT {
+            true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+            false -> {
+                let res_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                let status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+                        psi_operation: op_id,
+                        result_value_id: res_reg,
+                        left_value_id: left.reg_a,
+                        right_value_id: right.reg_a,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        immediate_magnitude: sub_op as u64,
+                        ..
+                    }
+                );
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> {
+                        $out_val = |machine_state|::ValueSlot {
+                            kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                            type_id: type_id,
+                            reg_a: res_reg,
+                            scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                            ..
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_int_or_bool_compare(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        opcode: u8,
+        left: |machine_state|::ValueSlot,
+        right: |machine_state|::ValueSlot,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let left_type: u8 = match left.kind == |types_and_layouts|::VAL_KIND_REFERENCE {
+            true -> |abstract_ir|::SCALAR_TYPE_U64,
+            false -> left.scalar_type
+        };
+        let right_type: u8 = match right.kind == |types_and_layouts|::VAL_KIND_REFERENCE {
+            true -> |abstract_ir|::SCALAR_TYPE_U64,
+            false -> right.scalar_type
+        };
+        let swap: bool8 = opcode == 21u8 || opcode == 22u8;
+        let negate: bool8 = opcode == 18u8;
+        let predicate: u8 = match opcode {
+            17u8 -> |abstract_ir|::COMPARE_EQUAL,
+            18u8 -> |abstract_ir|::COMPARE_EQUAL,
+            19u8 -> |abstract_ir|::COMPARE_LESS_THAN,
+            20u8 -> |abstract_ir|::COMPARE_LESS_OR_EQUAL,
+            21u8 -> |abstract_ir|::COMPARE_LESS_THAN,
+            22u8 -> |abstract_ir|::COMPARE_LESS_OR_EQUAL,
+            _ -> 255u8
+        };
+        let cmp_left_reg: u64 = match swap {
+            true -> right.reg_a,
+            false -> left.reg_a
+        };
+        let cmp_right_reg: u64 = match swap {
+            true -> left.reg_a,
+            false -> right.reg_a
+        };
+        let cmp_left_type: u8 = match swap {
+            true -> right_type,
+            false -> left_type
+        };
+        let cmp_right_type: u8 = match swap {
+            true -> left_type,
+            false -> right_type
+        };
+        let comparison: |abstract_ir|::ScalarComparison = |abstract_ir|::ScalarComparison {
+            predicate: predicate,
+            left_type: cmp_left_type,
+            right_type: cmp_right_type
+        };
+        let outcome: u8 = match !|abstract_ir|::valid_comparison(comparison, |abstract_ir|::SCALAR_TYPE_BOOL, false) {
+            true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+            false -> {
+                let cmp_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_cmp: u64 = |machine_state|::alloc_psi_op(state);
+                let cmp_status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+                        psi_operation: op_cmp,
+                        result_value_id: cmp_reg,
+                        left_value_id: cmp_left_reg,
+                        right_value_id: cmp_right_reg,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        comparison: comparison,
+                        ..
+                    }
+                );
+                match cmp_status != |bridge_tables|::BRIDGE_OK {
+                    true -> cmp_status,
+                    false -> finish_maybe_negated_bool(tables, state, cmp_reg, negate, type_id, out_val)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine finish_maybe_negated_bool(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        base_bool_reg: u64,
+        negate: bool8,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match !negate {
+            true -> {
+                $out_val = |machine_state|::ValueSlot {
+                    kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                    type_id: type_id,
+                    reg_a: base_bool_reg,
+                    scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                    ..
+                };
+                |bridge_tables|::BRIDGE_OK
+            },
+            false -> {
+                let not_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_not: u64 = |machine_state|::alloc_psi_op(state);
+                let not_status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_NOT,
+                        psi_operation: op_not,
+                        result_value_id: not_reg,
+                        left_value_id: base_bool_reg,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        ..
+                    }
+                );
+                match not_status != |bridge_tables|::BRIDGE_OK {
+                    true -> not_status,
+                    false -> {
+                        $out_val = |machine_state|::ValueSlot {
+                            kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                            type_id: type_id,
+                            reg_a: not_reg,
+                            scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                            ..
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Lowers `OP_LOG_AND` / `OP_LOG_OR` soundly without using bitwise ops on BOOL:
+// terminates the current block with `ADMIT_TERM_BRANCH(left, join_blk, alt_blk)`,
+// emits 0-op `alt_blk -> ADMIT_TERM_JUMP(join_blk)` with its `ScalarBinding`, and
+// resumes the rest of the lowered block in `join_blk` (1 BOOL param = `join_reg`).
+machine lower_logical_split(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    is_and: bool8,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let left: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let right: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let join_regs: @[u64] = |dynamic_buffer|::as_slice::<u64>(@state.log_join_regs);
+    let join_index: u64 = state.next_log_join_index;
+    let outcome: u8 = match left.kind != |types_and_layouts|::VAL_KIND_SCALAR || right.kind != |types_and_layouts|::VAL_KIND_SCALAR || left.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL
+            || right.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL || join_index >= join_regs.length {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let join_param_reg: u64 = join_regs[join_index];
+            state.next_log_join_index = join_index + 1u64;
+            let current_id: u64 = state.current_emitted_block_id;
+            let alt_id: u64 = current_id +| 1u64;
+            let join_id: u64 = current_id +| 2u64;
+            let ops_start: u32 = state.current_block_ops_start;
+            let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+            let true_arg_reg: u64 = match is_and {
+                true -> right.reg_a,
+                false -> left.reg_a
+            };
+            let false_arg_reg: u64 = match is_and {
+                true -> left.reg_a,
+                false -> right.reg_a
+            };
+            let taken_binding_start: u64 = tables.ad_bindings.length;
+            let bind_true_status: u8 = |bridge_tables|::push_binding(tables, true_arg_reg, join_param_reg, |abstract_ir|::SCALAR_TYPE_BOOL);
+            match bind_true_status != |bridge_tables|::BRIDGE_OK || taken_binding_start > 4294967295u64 || ops_len > 4294967295u64 || left.reg_a > 4294967295u64 {
+                true ->
+                    match bind_true_status != |bridge_tables|::BRIDGE_OK {
+                        true -> bind_true_status,
+                        false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                    },
+                false -> {
+                    let branch_blk_status: u8 = |bridge_tables|::push_block(
+                        tables,
+                        |abstract_ir|::AdmittedBlockInput {
+                            block_id: current_id,
+                            scalar_param_count: state.current_block_param_count,
+                            operations_start: ops_start,
+                            operations_len: ops_len as u32,
+                            terminator_value_id: left.reg_a as u32,
+                            true_target_block: join_id,
+                            false_target_block: alt_id,
+                            scalar_edges: |abstract_ir|::ScalarSuccessors {
+                                taken: |abstract_ir|::ScalarEdge { start: taken_binding_start as u32, count: 1u32 },
+                                other: |abstract_ir|::ScalarEdge { .. }
+                            },
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+                            ..
+                        }
+                    );
+                    match branch_blk_status != |bridge_tables|::BRIDGE_OK {
+                        true -> branch_blk_status,
+                        false -> {
+                            let alt_binding_start: u64 = tables.ad_bindings.length;
+                            let bind_false_status: u8 = |bridge_tables|::push_binding(tables, false_arg_reg, join_param_reg, |abstract_ir|::SCALAR_TYPE_BOOL);
+                            match bind_false_status != |bridge_tables|::BRIDGE_OK || alt_binding_start > 4294967295u64 || tables.ad_ops.length > 4294967295u64 {
+                                true ->
+                                    match bind_false_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> bind_false_status,
+                                        false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                                    },
+                                false -> {
+                                    let alt_blk_status: u8 = |bridge_tables|::push_block(
+                                        tables,
+                                        |abstract_ir|::AdmittedBlockInput {
+                                            block_id: alt_id,
+                                            scalar_param_count: 0u64,
+                                            operations_start: tables.ad_ops.length as u32,
+                                            operations_len: 0u32,
+                                            true_target_block: join_id,
+                                            scalar_edges: |abstract_ir|::ScalarSuccessors {
+                                                taken: |abstract_ir|::ScalarEdge { start: alt_binding_start as u32, count: 1u32 },
+                                                other: |abstract_ir|::ScalarEdge { .. }
+                                            },
+                                            terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+                                            ..
+                                        }
+                                    );
+                                    match alt_blk_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> alt_blk_status,
+                                        false -> {
+                                            state.current_emitted_block_id = join_id;
+                                            state.current_block_ops_start = tables.ad_ops.length as u32;
+                                            state.current_block_param_count = 1u64;
+                                            $out_val = |machine_state|::ValueSlot {
+                                                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                                type_id: instruction.type_id,
+                                                reg_a: join_param_reg,
+                                                scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                                ..
+                                            };
+                                            |bridge_tables|::BRIDGE_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_unary_not(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    expect_bool: bool8,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operand: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let type_ok: bool8 = match expect_bool {
+        true -> operand.scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL,
+        false -> |abstract_ir|::is_integer(operand.scalar_type)
+    };
+    let outcome: u8 = match operand.kind != |types_and_layouts|::VAL_KIND_SCALAR || !type_ok || operand.reg_a == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_NOT,
+                    psi_operation: op_id,
+                    result_value_id: res_reg,
+                    left_value_id: operand.reg_a,
+                    result_scalar_type: operand.scalar_type,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            );
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: operand.scalar_type,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_borrow(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let is_mut: bool8 = instruction.arg_b == |lowered_types|::REF_ACCESS_MUTABLE || instruction.arg_b == |lowered_types|::REF_ACCESS_WRITE_ONLY
+        || |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id);
+    let res_kind: u8 = |types_and_layouts|::classify_value_type(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        res_kind == |types_and_layouts|::VAL_KIND_UNIT -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_UNIT,
+                type_id: instruction.type_id,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        res_kind == |types_and_layouts|::VAL_KIND_SLICE && source.kind == |types_and_layouts|::VAL_KIND_SLICE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                reg_b: source.reg_b,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: is_mut,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        source.from_local != 0u32 -> {
+            let local_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, source.from_local);
+            match local_slot.needs_frame_home && local_slot.frame_addr_reg != 0u64 {
+                true -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                        type_id: instruction.type_id,
+                        reg_a: local_slot.frame_addr_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        is_mutable_ref: is_mut,
+                        from_local: source.from_local,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                },
+                false -> materialize_temp_borrow(lowered, tables, state, source, is_mut, instruction.type_id, out_val)
+            }
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL || source.kind == |types_and_layouts|::VAL_KIND_REFERENCE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: is_mut,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        _ -> materialize_temp_borrow(lowered, tables, state, source, is_mut, instruction.type_id, out_val)
+    };
+    outcome
+
+    machine materialize_temp_borrow(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        source: |machine_state|::ValueSlot,
+        is_mut: bool8,
+        ref_type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+            lowered,
+            source.type_id,
+            |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+        );
+        let outcome: u8 = match !layout.ok {
+            true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+            false -> {
+                let frame_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+                let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+                match frame_status != |bridge_tables|::BRIDGE_OK {
+                    true -> frame_status,
+                    false -> {
+                        let store_status: u8 = |storage_ops|::emit_store_value_at(lowered, tables, state, frame_reg, 0u64, source);
+                        match store_status != |bridge_tables|::BRIDGE_OK {
+                            true -> store_status,
+                            false -> {
+                                $out_val = |machine_state|::ValueSlot {
+                                    kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                                    type_id: ref_type_id,
+                                    reg_a: frame_reg,
+                                    scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    is_mutable_ref: is_mut,
+                                    ..
+                                };
+                                |bridge_tables|::BRIDGE_OK
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_deref(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match source.kind != |types_and_layouts|::VAL_KIND_REFERENCE || source.reg_a == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> |storage_ops|::emit_load_value_at(lowered, tables, state, source.reg_a, 0u64, !source.is_mutable_ref, instruction.type_id, out_val)
+    };
+    outcome
+}
+
+machine lower_cast(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let target_kind: u8 = |types_and_layouts|::classify_value_type(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        source.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED || target_kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED ->
+            |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        target_kind == |types_and_layouts|::VAL_KIND_UNIT -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_UNIT,
+                type_id: instruction.type_id,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_REFERENCE && target_kind == |types_and_layouts|::VAL_KIND_REFERENCE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id),
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_SLICE && target_kind == |types_and_layouts|::VAL_KIND_SLICE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                reg_b: source.reg_b,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id),
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_SCALAR && target_kind == |types_and_layouts|::VAL_KIND_SCALAR ->
+            lower_scalar_cast(lowered, tables, state, source, instruction, out_val),
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+
+    machine lower_scalar_cast(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        source: |machine_state|::ValueSlot,
+        instruction: |lowered_ir|::LoweredInst,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let src_ty: u8 = source.scalar_type;
+        let dst_ty: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+        let outcome: u8 = match {
+            dst_ty == |abstract_ir|::SCALAR_TYPE_INVALID -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+            src_ty == dst_ty -> {
+                let res_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                let copy_status: u8 = |bridge_tables|::emit_op(
+                    tables,
+                    |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+                        psi_operation: op_id,
+                        result_value_id: res_reg,
+                        left_value_id: source.reg_a,
+                        result_scalar_type: dst_ty,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        ..
+                    }
+                );
+                match copy_status != |bridge_tables|::BRIDGE_OK {
+                    true -> copy_status,
+                    false -> {
+                        $out_val = |machine_state|::ValueSlot {
+                            kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                            type_id: instruction.type_id,
+                            reg_a: res_reg,
+                            scalar_type: dst_ty,
+                            ..
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    }
+                }
+            },
+            |abstract_ir|::is_integer(src_ty) && |abstract_ir|::is_integer(dst_ty) -> {
+                let res_reg: u64 = |machine_state|::alloc_reg(state);
+                let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                let can_widen: bool8 = |abstract_ir|::valid_integer_conversion(|abstract_ir|::ADMIT_OP_INTEGER_WIDEN, op_id, src_ty, dst_ty, 0u64);
+                let cast_status: u8 = match {
+                    instruction.imm_u64 == 3u64 ->
+                        |bridge_tables|::emit_op(
+                            tables,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
+                                psi_operation: op_id,
+                                result_value_id: res_reg,
+                                left_value_id: source.reg_a,
+                                result_scalar_type: dst_ty,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                trapping: |abstract_ir|::TrappingInteger {
+                                    primitive: |abstract_ir|::TRAPPING_CONVERT,
+                                    operand_type: src_ty
+                                },
+                                ..
+                            }
+                        ),
+                    can_widen ->
+                        |bridge_tables|::emit_op(
+                            tables,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+                                psi_operation: op_id,
+                                result_value_id: res_reg,
+                                left_value_id: source.reg_a,
+                                result_scalar_type: dst_ty,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                conversion_source_type: src_ty,
+                                ..
+                            }
+                        ),
+                    _ ->
+                        |bridge_tables|::emit_checked_op(
+                            tables,
+                            state.machine_id,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+                                psi_operation: op_id,
+                                result_value_id: res_reg,
+                                left_value_id: source.reg_a,
+                                result_scalar_type: dst_ty,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                conversion_source_type: src_ty,
+                                ..
+                            }
+                        )
+                };
+                match cast_status != |bridge_tables|::BRIDGE_OK {
+                    true -> cast_status,
+                    false -> {
+                        $out_val = |machine_state|::ValueSlot {
+                            kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                            type_id: instruction.type_id,
+                            reg_a: res_reg,
+                            scalar_type: dst_ty,
+                            ..
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    }
+                }
+            },
+            (|abstract_ir|::is_ieee_float(src_ty) || |abstract_ir|::is_ieee_float(dst_ty)) && !tables.is_alpha_target -> {
+                let float_sub: u8 = match {
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F32 && dst_ty == |abstract_ir|::SCALAR_TYPE_F64 -> |abstract_ir|::FLOAT_OP_F32_TO_F64,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F64 && dst_ty == |abstract_ir|::SCALAR_TYPE_F32 -> |abstract_ir|::FLOAT_OP_F64_TO_F32,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_I32 && dst_ty == |abstract_ir|::SCALAR_TYPE_F32 -> |abstract_ir|::FLOAT_OP_FROM_I32_F32,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_I32 && dst_ty == |abstract_ir|::SCALAR_TYPE_F64 -> |abstract_ir|::FLOAT_OP_FROM_I32_F64,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_I64 && dst_ty == |abstract_ir|::SCALAR_TYPE_F32 -> |abstract_ir|::FLOAT_OP_FROM_I64_F32,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_I64 && dst_ty == |abstract_ir|::SCALAR_TYPE_F64 -> |abstract_ir|::FLOAT_OP_FROM_I64_F64,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F32 && dst_ty == |abstract_ir|::SCALAR_TYPE_I32 -> |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F64 && dst_ty == |abstract_ir|::SCALAR_TYPE_I32 -> |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F32 && dst_ty == |abstract_ir|::SCALAR_TYPE_I64 -> |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32,
+                    src_ty == |abstract_ir|::SCALAR_TYPE_F64 && dst_ty == |abstract_ir|::SCALAR_TYPE_I64 -> |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64,
+                    _ -> 255u8
+                };
+                match float_sub >= |abstract_ir|::FLOAT_OP_COUNT {
+                    true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                    false -> {
+                        let res_reg: u64 = |machine_state|::alloc_reg(state);
+                        let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                        let status: u8 = |bridge_tables|::emit_op(
+                            tables,
+                            |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+                                psi_operation: op_id,
+                                result_value_id: res_reg,
+                                left_value_id: source.reg_a,
+                                result_scalar_type: dst_ty,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                immediate_magnitude: float_sub as u64,
+                                ..
+                            }
+                        );
+                        match status != |bridge_tables|::BRIDGE_OK {
+                            true -> status,
+                            false -> {
+                                $out_val = |machine_state|::ValueSlot {
+                                    kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                    type_id: instruction.type_id,
+                                    reg_a: res_reg,
+                                    scalar_type: dst_ty,
+                                    ..
+                                };
+                                |bridge_tables|::BRIDGE_OK
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+        };
+        outcome
+    }
+}
+
+machine lower_field_read(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let field_ordinal: u64 = instruction.arg_b as u64;
+    let outcome: u8 = match {
+        base.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL && base.kind != |types_and_layouts|::VAL_KIND_REFERENCE ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        base.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let field_layout: |types_and_layouts|::FieldLayout = match instruction.imm_u64 != 0u64 {
+                true -> {
+                    let case_info: |types_and_layouts|::CaseTagLookup = |types_and_layouts|::lookup_sum_case(lowered, base.type_id, instruction.imm_u64);
+                    |types_and_layouts|::compute_case_field_layout(lowered, base.type_id, case_info, field_ordinal)
+                },
+                false -> |types_and_layouts|::compute_struct_field_layout(lowered, base.type_id, field_ordinal)
+            };
+            match {
+                !field_layout.ok -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                field_layout.erased -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_UNIT,
+                        type_id: instruction.type_id,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                },
+                _ ->
+                    |storage_ops|::emit_load_value_at(
+                        lowered,
+                        tables,
+                        state,
+                        base.reg_a,
+                        field_layout.byte_offset,
+                        !base.is_mutable_ref,
+                        instruction.type_id,
+                        out_val
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_field_write(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let receiver: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let rhs: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let field_ordinal: u64 = instruction.imm_u64;
+    let outcome: u8 = match {
+        (receiver.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL && receiver.kind != |types_and_layouts|::VAL_KIND_REFERENCE) || receiver.reg_a == 0u64 ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        !receiver.is_mutable_ref -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        rhs.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let field_layout: |types_and_layouts|::FieldLayout = |types_and_layouts|::compute_struct_field_layout(lowered, receiver.type_id, field_ordinal);
+            match {
+                !field_layout.ok -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                field_layout.erased -> |bridge_tables|::BRIDGE_OK,
+                _ -> |storage_ops|::emit_store_value_at(lowered, tables, state, receiver.reg_a, field_layout.byte_offset, rhs)
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_struct_init(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let args_start: u64 = instruction.arg_a as u64;
+    let field_count: u64 = instruction.arg_b as u64;
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        instruction.type_id,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let outcome: u8 = match !layout.ok || args_start >(lowered.arg_count as u64) || field_count >(lowered.arg_count as u64) - args_start {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let frame_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+            let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+            match frame_status != |bridge_tables|::BRIDGE_OK {
+                true -> frame_status,
+                false -> {
+                    let init_status: u8 = store_struct_fields(lowered, tables, state, instruction.type_id, frame_reg, args_start, field_count, 0u64);
+                    match init_status != |bridge_tables|::BRIDGE_OK {
+                        true -> init_status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                type_id: instruction.type_id,
+                                reg_a: frame_reg,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: true,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine store_struct_fields(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        record_type_id: u32,
+        frame_reg: u64,
+        args_start: u64,
+        field_count: u64,
+        field_index: u64
+    ) -> u8
+        requires field_index <= field_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by field_count - field_index
+    {
+        let outcome: u8 = match field_index == field_count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let field_layout: |types_and_layouts|::FieldLayout = |types_and_layouts|::compute_struct_field_layout(lowered, record_type_id, field_index);
+                match {
+                    !field_layout.ok -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                    field_layout.erased -> store_struct_fields(lowered, tables, state, record_type_id, frame_reg, args_start, field_count, field_index + 1u64),
+                    _ -> {
+                        let arg_inst: u32 = |lowered_ir|::args_at(lowered, args_start +| field_index);
+                        let val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg_inst);
+                        let status: u8 = |storage_ops|::emit_store_value_at(lowered, tables, state, frame_reg, field_layout.byte_offset, val);
+                        match status != |bridge_tables|::BRIDGE_OK {
+                            true -> status,
+                            false -> store_struct_fields(lowered, tables, state, record_type_id, frame_reg, args_start, field_count, field_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_case_init(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let args_start: u64 = instruction.arg_a as u64;
+    let field_count: u64 = instruction.arg_b as u64;
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        instruction.type_id,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let case_info: |types_and_layouts|::CaseTagLookup = |types_and_layouts|::lookup_sum_case(lowered, instruction.type_id, instruction.imm_u64);
+    let outcome: u8 = match !layout.ok || !case_info.found || field_count != (case_info.field_count as u64) || args_start >(lowered.arg_count as u64)
+            || field_count >(lowered.arg_count as u64) - args_start {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let frame_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+            let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+            match frame_status != |bridge_tables|::BRIDGE_OK {
+                true -> frame_status,
+                false -> {
+                    let tag_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_tag: u64 = |machine_state|::alloc_psi_op(state);
+                    let tag_status: u8 = |bridge_tables|::emit_const_int(tables, op_tag, tag_reg, |abstract_ir|::SCALAR_TYPE_U32, case_info.tag_value);
+                    match tag_status != |bridge_tables|::BRIDGE_OK {
+                        true -> tag_status,
+                        false -> {
+                            let op_store_tag: u64 = |machine_state|::alloc_psi_op(state);
+                            let store_tag_status: u8 = |bridge_tables|::emit_store_field(tables, op_store_tag, frame_reg, 0u64, 4u64, tag_reg);
+                            match store_tag_status != |bridge_tables|::BRIDGE_OK {
+                                true -> store_tag_status,
+                                false -> {
+                                    let payload_status: u8 = store_case_fields(
+                                        lowered,
+                                        tables,
+                                        state,
+                                        instruction.type_id,
+                                        case_info,
+                                        frame_reg,
+                                        args_start,
+                                        field_count,
+                                        0u64
+                                    );
+                                    match payload_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> payload_status,
+                                        false -> {
+                                            $out_val = |machine_state|::ValueSlot {
+                                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                                type_id: instruction.type_id,
+                                                reg_a: frame_reg,
+                                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                is_mutable_ref: true,
+                                                ..
+                                            };
+                                            |bridge_tables|::BRIDGE_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine store_case_fields(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        sum_type_id: u32,
+        case_info: |types_and_layouts|::CaseTagLookup,
+        frame_reg: u64,
+        args_start: u64,
+        field_count: u64,
+        field_index: u64
+    ) -> u8
+        requires field_index <= field_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by field_count - field_index
+    {
+        let outcome: u8 = match field_index == field_count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let field_layout: |types_and_layouts|::FieldLayout = |types_and_layouts|::compute_case_field_layout(
+                    lowered,
+                    sum_type_id,
+                    case_info,
+                    field_index
+                );
+                match {
+                    !field_layout.ok -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                    field_layout.erased ->
+                        store_case_fields(lowered, tables, state, sum_type_id, case_info, frame_reg, args_start, field_count, field_index + 1u64),
+                    _ -> {
+                        let arg_inst: u32 = |lowered_ir|::args_at(lowered, args_start +| field_index);
+                        let val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg_inst);
+                        let status: u8 = |storage_ops|::emit_store_value_at(lowered, tables, state, frame_reg, field_layout.byte_offset, val);
+                        match status != |bridge_tables|::BRIDGE_OK {
+                            true -> status,
+                            false -> store_case_fields(lowered, tables, state, sum_type_id, case_info, frame_reg, args_start, field_count, field_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_case_test(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let subject: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let case_info: |types_and_layouts|::CaseTagLookup = |types_and_layouts|::lookup_sum_case(lowered, subject.type_id, instruction.imm_u64);
+    let outcome: u8 = match (subject.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL && subject.kind != |types_and_layouts|::VAL_KIND_REFERENCE)
+            || subject.reg_a == 0u64 || !case_info.found {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let loaded_tag: u64 = |machine_state|::alloc_reg(state);
+            let op_load: u64 = |machine_state|::alloc_psi_op(state);
+            let load_status: u8 = |bridge_tables|::emit_load_field(
+                tables,
+                op_load,
+                subject.reg_a,
+                0u64,
+                4u64,
+                !subject.is_mutable_ref,
+                loaded_tag,
+                |abstract_ir|::SCALAR_TYPE_U32
+            );
+            match load_status != |bridge_tables|::BRIDGE_OK {
+                true -> load_status,
+                false -> {
+                    let expected_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_const: u64 = |machine_state|::alloc_psi_op(state);
+                    let const_status: u8 = |bridge_tables|::emit_const_int(tables, op_const, expected_reg, |abstract_ir|::SCALAR_TYPE_U32, case_info.tag_value);
+                    match const_status != |bridge_tables|::BRIDGE_OK {
+                        true -> const_status,
+                        false -> {
+                            let res_reg: u64 = |machine_state|::alloc_reg(state);
+                            let op_cmp: u64 = |machine_state|::alloc_psi_op(state);
+                            let cmp_status: u8 = |bridge_tables|::emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+                                    psi_operation: op_cmp,
+                                    result_value_id: res_reg,
+                                    left_value_id: loaded_tag,
+                                    right_value_id: expected_reg,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    comparison: |abstract_ir|::ScalarComparison {
+                                        predicate: |abstract_ir|::COMPARE_EQUAL,
+                                        left_type: |abstract_ir|::SCALAR_TYPE_U32,
+                                        right_type: |abstract_ir|::SCALAR_TYPE_U32
+                                    },
+                                    ..
+                                }
+                            );
+                            match cmp_status != |bridge_tables|::BRIDGE_OK {
+                                true -> cmp_status,
+                                false -> {
+                                    $out_val = |machine_state|::ValueSlot {
+                                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                        type_id: instruction.type_id,
+                                        reg_a: res_reg,
+                                        scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                        ..
+                                    };
+                                    |bridge_tables|::BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_array_init(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let args_start: u64 = instruction.arg_a as u64;
+    let element_count: u64 = instruction.arg_b as u64;
+    let element_type: u32 = |lowered_types|::type_data_a(@lowered.types.pool, instruction.type_id);
+    let arr_layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        instruction.type_id,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let elem_layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        element_type,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let outcome: u8 = match !arr_layout.ok || !elem_layout.ok || args_start >(lowered.arg_count as u64) || element_count >(lowered.arg_count as u64) - args_start {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let stride: u64 = |types_and_layouts|::align_up(elem_layout.byte_size, elem_layout.byte_align);
+            let frame_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+            let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, arr_layout.byte_size);
+            match frame_status != |bridge_tables|::BRIDGE_OK {
+                true -> frame_status,
+                false -> {
+                    let store_status: u8 = store_elements(lowered, tables, state, frame_reg, stride, args_start, element_count, 0u64);
+                    match store_status != |bridge_tables|::BRIDGE_OK {
+                        true -> store_status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                type_id: instruction.type_id,
+                                reg_a: frame_reg,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: true,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine store_elements(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        frame_reg: u64,
+        stride: u64,
+        args_start: u64,
+        element_count: u64,
+        element_index: u64
+    ) -> u8
+        requires element_index <= element_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by element_count - element_index
+    {
+        let outcome: u8 = match element_index == element_count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let arg_inst: u32 = |lowered_ir|::args_at(lowered, args_start +| element_index);
+                let val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg_inst);
+                let status: u8 = |storage_ops|::emit_store_value_at(lowered, tables, state, frame_reg, stride *| element_index, val);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> store_elements(lowered, tables, state, frame_reg, stride, args_start, element_count, element_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine emit_indexed_element_ptr(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    collection: |machine_state|::ValueSlot,
+    index_val: |machine_state|::ValueSlot,
+    out_elem_ptr: @mutable u64,
+    out_elem_type: @mutable u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let elem_type: u32 = match collection.kind == |types_and_layouts|::VAL_KIND_SLICE {
+        true -> |types_and_layouts|::slice_element_type(@lowered.types.pool, collection.type_id),
+        false -> {
+            let carrier: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, collection.type_id);
+            match |lowered_types|::type_kind(@lowered.types.pool, carrier) == |lowered_types|::TY_KIND_ARRAY {
+                true -> |lowered_types|::type_data_a(@lowered.types.pool, carrier),
+                false -> |lowered_types|::TYPE_NONE
+            }
+        }
+    };
+    let elem_layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(lowered, elem_type, |types_and_layouts|::LAYOUT_RECURSION_LIMIT);
+    let outcome: u8 = match elem_type == |lowered_types|::TYPE_NONE || !elem_layout.ok || collection.reg_a == 0u64 || index_val.kind != |types_and_layouts|::VAL_KIND_SCALAR
+            || !|abstract_ir|::is_integer(index_val.scalar_type) {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            $out_elem_type = elem_type;
+            let stride: u64 = |types_and_layouts|::align_up(elem_layout.byte_size, elem_layout.byte_align);
+            mutable idx_u64: u64 = index_val.reg_a;
+            let widen_status: u8 = match index_val.scalar_type == |abstract_ir|::SCALAR_TYPE_U64 {
+                true -> |bridge_tables|::BRIDGE_OK,
+                false -> {
+                    let widened: u64 = |machine_state|::alloc_reg(state);
+                    let op_w: u64 = |machine_state|::alloc_psi_op(state);
+                    let can_widen: bool8 = |abstract_ir|::valid_integer_conversion(
+                        |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+                        op_w,
+                        index_val.scalar_type,
+                        |abstract_ir|::SCALAR_TYPE_U64,
+                        0u64
+                    );
+                    let status: u8 = match can_widen {
+                        true ->
+                            |bridge_tables|::emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_WIDEN,
+                                    psi_operation: op_w,
+                                    result_value_id: widened,
+                                    left_value_id: index_val.reg_a,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    conversion_source_type: index_val.scalar_type,
+                                    ..
+                                }
+                            ),
+                        false ->
+                            |bridge_tables|::emit_checked_op(
+                                tables,
+                                state.machine_id,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+                                    psi_operation: op_w,
+                                    result_value_id: widened,
+                                    left_value_id: index_val.reg_a,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    conversion_source_type: index_val.scalar_type,
+                                    ..
+                                }
+                            )
+                    };
+                    match status == |bridge_tables|::BRIDGE_OK {
+                        true -> {
+                            idx_u64 = widened;
+                            |bridge_tables|::BRIDGE_OK
+                        },
+                        false -> status
+                    }
+                }
+            };
+            match widen_status != |bridge_tables|::BRIDGE_OK {
+                true -> widen_status,
+                false -> {
+                    mutable offset_reg: u64 = idx_u64;
+                    let scale_status: u8 = match stride == 1u64 {
+                        true -> |bridge_tables|::BRIDGE_OK,
+                        false -> {
+                            let stride_reg: u64 = |machine_state|::alloc_reg(state);
+                            let op_s: u64 = |machine_state|::alloc_psi_op(state);
+                            let c_status: u8 = |bridge_tables|::emit_const_int(tables, op_s, stride_reg, |abstract_ir|::SCALAR_TYPE_U64, stride);
+                            match c_status != |bridge_tables|::BRIDGE_OK {
+                                true -> c_status,
+                                false -> {
+                                    let scaled: u64 = |machine_state|::alloc_reg(state);
+                                    let op_mul: u64 = |machine_state|::alloc_psi_op(state);
+                                    let mul_status: u8 = |bridge_tables|::emit_op(
+                                        tables,
+                                        |abstract_ir|::AdmittedOpInput {
+                                            operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+                                            psi_operation: op_mul,
+                                            result_value_id: scaled,
+                                            left_value_id: idx_u64,
+                                            right_value_id: stride_reg,
+                                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                            overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                                            ..
+                                        }
+                                    );
+                                    match mul_status == |bridge_tables|::BRIDGE_OK {
+                                        true -> {
+                                            offset_reg = scaled;
+                                            |bridge_tables|::BRIDGE_OK
+                                        },
+                                        false -> mul_status
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match scale_status != |bridge_tables|::BRIDGE_OK {
+                        true -> scale_status,
+                        false -> {
+                            let addr_reg: u64 = |machine_state|::alloc_reg(state);
+                            let op_add: u64 = |machine_state|::alloc_psi_op(state);
+                            let add_status: u8 = |bridge_tables|::emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                                    psi_operation: op_add,
+                                    result_value_id: addr_reg,
+                                    left_value_id: collection.reg_a,
+                                    right_value_id: offset_reg,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                                    ..
+                                }
+                            );
+                            match add_status != |bridge_tables|::BRIDGE_OK {
+                                true -> add_status,
+                                false -> {
+                                    $out_elem_ptr = addr_reg;
+                                    |bridge_tables|::BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_index_read(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let collection: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let index_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    mutable elem_ptr: u64 = 0u64;
+    mutable elem_type: u32 = 0u32;
+    let ptr_status: u8 = emit_indexed_element_ptr(lowered, tables, state, collection, index_val, @mutable elem_ptr, @mutable elem_type);
+    let outcome: u8 = match ptr_status != |bridge_tables|::BRIDGE_OK {
+        true -> ptr_status,
+        false -> |storage_ops|::emit_load_value_at(lowered, tables, state, elem_ptr, 0u64, !collection.is_mutable_ref, instruction.type_id, out_val)
+    };
+    outcome
+}
+
+machine lower_index_write(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let collection: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let index_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let outcome: u8 = match instruction.imm_u64 > 4294967295u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let rhs: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.imm_u64 as u32);
+            match !collection.is_mutable_ref || rhs.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    mutable elem_ptr: u64 = 0u64;
+                    mutable elem_type: u32 = 0u32;
+                    let ptr_status: u8 = emit_indexed_element_ptr(lowered, tables, state, collection, index_val, @mutable elem_ptr, @mutable elem_type);
+                    match ptr_status != |bridge_tables|::BRIDGE_OK {
+                        true -> ptr_status,
+                        false -> |storage_ops|::emit_store_value_at(lowered, tables, state, elem_ptr, 0u64, rhs)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_const_bytes(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lit_start: u64 = instruction.arg_a as u64;
+    let lit_len: u64 = instruction.arg_b as u64;
+    let res_kind: u8 = |types_and_layouts|::classify_value_type(lowered, instruction.type_id);
+    let allow_alpha_literal: bool8 = res_kind == |types_and_layouts|::VAL_KIND_SLICE;
+    mutable ptr_reg: u64 = 0u64;
+    let addr_status: u8 = |bridge_tables|::emit_literal_bytes_address(
+        tables,
+        lit_start,
+        lit_len,
+        allow_alpha_literal,
+        @mutable state.next_reg_id,
+        @mutable state.next_psi_op_id,
+        @mutable ptr_reg
+    );
+    let outcome: u8 = match addr_status != |bridge_tables|::BRIDGE_OK {
+        true -> addr_status,
+        false ->
+            match res_kind == |types_and_layouts|::VAL_KIND_SLICE {
+                true -> {
+                    let len_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_len: u64 = |machine_state|::alloc_psi_op(state);
+                    let len_status: u8 = |bridge_tables|::emit_const_int(tables, op_len, len_reg, |abstract_ir|::SCALAR_TYPE_U64, lit_len);
+                    match len_status != |bridge_tables|::BRIDGE_OK {
+                        true -> len_status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                                type_id: instruction.type_id,
+                                reg_a: ptr_reg,
+                                reg_b: len_reg,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: false,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                },
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                        type_id: instruction.type_id,
+                        reg_a: ptr_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        is_mutable_ref: true,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+    };
+    outcome
+}
+
+machine lower_collection_length(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let collection: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match collection.kind == |types_and_layouts|::VAL_KIND_SLICE {
+        true -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                type_id: instruction.type_id,
+                reg_a: collection.reg_b,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        false -> {
+            let carrier: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, collection.type_id);
+            match |lowered_types|::array_length(@lowered.types.pool, carrier) {
+                |lowered_types|::FixedArrayLength::Literal { value as count } -> {
+                    let res_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                    let status: u8 = |bridge_tables|::emit_const_int(tables, op_id, res_reg, |abstract_ir|::SCALAR_TYPE_U64, count);
+                    match status != |bridge_tables|::BRIDGE_OK {
+                        true -> status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                type_id: instruction.type_id,
+                                reg_a: res_reg,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                },
+                _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_collection_window(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let collection: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let elem_type: u32 = |types_and_layouts|::slice_element_type(@lowered.types.pool, instruction.type_id);
+    let elem_layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(lowered, elem_type, |types_and_layouts|::LAYOUT_RECURSION_LIMIT);
+    let outcome: u8 = match collection.reg_a == 0u64 || elem_type == |lowered_types|::TYPE_NONE || !elem_layout.ok {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let stride: u64 = |types_and_layouts|::align_up(elem_layout.byte_size, elem_layout.byte_align);
+            mutable start_reg: u64 = 0u64;
+            let start_status: u8 = match instruction.arg_b == 0u32 {
+                true -> {
+                    let zero_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_z: u64 = |machine_state|::alloc_psi_op(state);
+                    start_reg = zero_reg;
+                    |bridge_tables|::emit_const_int(tables, op_z, zero_reg, |abstract_ir|::SCALAR_TYPE_U64, 0u64)
+                },
+                false -> {
+                    let s_slot: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+                    match s_slot.kind == |types_and_layouts|::VAL_KIND_SCALAR && s_slot.reg_a != 0u64 {
+                        true -> {
+                            start_reg = s_slot.reg_a;
+                            |bridge_tables|::BRIDGE_OK
+                        },
+                        false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                    }
+                }
+            };
+            match start_status != |bridge_tables|::BRIDGE_OK {
+                true -> start_status,
+                false -> {
+                    mutable end_reg: u64 = 0u64;
+                    let end_status: u8 = match instruction.imm_u64 == 0u64 {
+                        true ->
+                            match collection.kind == |types_and_layouts|::VAL_KIND_SLICE {
+                                true -> {
+                                    end_reg = collection.reg_b;
+                                    |bridge_tables|::BRIDGE_OK
+                                },
+                                false -> {
+                                    let carrier: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, collection.type_id);
+                                    match |lowered_types|::array_length(@lowered.types.pool, carrier) {
+                                        |lowered_types|::FixedArrayLength::Literal { value as count } -> {
+                                            let len_reg: u64 = |machine_state|::alloc_reg(state);
+                                            let op_l: u64 = |machine_state|::alloc_psi_op(state);
+                                            end_reg = len_reg;
+                                            |bridge_tables|::emit_const_int(tables, op_l, len_reg, |abstract_ir|::SCALAR_TYPE_U64, count)
+                                        },
+                                        _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                                    }
+                                }
+                            },
+                        false ->
+                            match instruction.imm_u64 > 4294967295u64 {
+                                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                false -> {
+                                    let e_slot: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.imm_u64 as u32);
+                                    match e_slot.kind == |types_and_layouts|::VAL_KIND_SCALAR && e_slot.reg_a != 0u64 {
+                                        true -> {
+                                            end_reg = e_slot.reg_a;
+                                            |bridge_tables|::BRIDGE_OK
+                                        },
+                                        false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                                    }
+                                }
+                            }
+                    };
+                    match end_status != |bridge_tables|::BRIDGE_OK {
+                        true -> end_status,
+                        false -> {
+                            mutable byte_offset_reg: u64 = start_reg;
+                            let scale_status: u8 = match stride == 1u64 {
+                                true -> |bridge_tables|::BRIDGE_OK,
+                                false -> {
+                                    let stride_reg: u64 = |machine_state|::alloc_reg(state);
+                                    let op_st: u64 = |machine_state|::alloc_psi_op(state);
+                                    let c_status: u8 = |bridge_tables|::emit_const_int(tables, op_st, stride_reg, |abstract_ir|::SCALAR_TYPE_U64, stride);
+                                    match c_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> c_status,
+                                        false -> {
+                                            let scaled: u64 = |machine_state|::alloc_reg(state);
+                                            let op_m: u64 = |machine_state|::alloc_psi_op(state);
+                                            byte_offset_reg = scaled;
+                                            |bridge_tables|::emit_op(
+                                                tables,
+                                                |abstract_ir|::AdmittedOpInput {
+                                                    operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+                                                    psi_operation: op_m,
+                                                    result_value_id: scaled,
+                                                    left_value_id: start_reg,
+                                                    right_value_id: stride_reg,
+                                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                    overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                                                    ..
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            };
+                            match scale_status != |bridge_tables|::BRIDGE_OK {
+                                true -> scale_status,
+                                false -> {
+                                    let new_ptr: u64 = |machine_state|::alloc_reg(state);
+                                    let op_add: u64 = |machine_state|::alloc_psi_op(state);
+                                    let add_status: u8 = |bridge_tables|::emit_op(
+                                        tables,
+                                        |abstract_ir|::AdmittedOpInput {
+                                            operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                                            psi_operation: op_add,
+                                            result_value_id: new_ptr,
+                                            left_value_id: collection.reg_a,
+                                            right_value_id: byte_offset_reg,
+                                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                            overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                                            ..
+                                        }
+                                    );
+                                    match add_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> add_status,
+                                        false -> {
+                                            let new_len: u64 = |machine_state|::alloc_reg(state);
+                                            let op_sub: u64 = |machine_state|::alloc_psi_op(state);
+                                            let sub_status: u8 = |bridge_tables|::emit_op(
+                                                tables,
+                                                |abstract_ir|::AdmittedOpInput {
+                                                    operation_kind: |abstract_ir|::ADMIT_OP_SUB,
+                                                    psi_operation: op_sub,
+                                                    result_value_id: new_len,
+                                                    left_value_id: end_reg,
+                                                    right_value_id: start_reg,
+                                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                    overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                                                    ..
+                                                }
+                                            );
+                                            match sub_status != |bridge_tables|::BRIDGE_OK {
+                                                true -> sub_status,
+                                                false -> {
+                                                    $out_val = |machine_state|::ValueSlot {
+                                                        kind: |types_and_layouts|::VAL_KIND_SLICE,
+                                                        type_id: instruction.type_id,
+                                                        reg_a: new_ptr,
+                                                        reg_b: new_len,
+                                                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                        is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id),
+                                                        ..
+                                                    };
+                                                    |bridge_tables|::BRIDGE_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_establish_zeroed(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        instruction.type_id,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let outcome: u8 = match !layout.ok {
+        true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        false -> {
+            let frame_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+            let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+            match frame_status != |bridge_tables|::BRIDGE_OK {
+                true -> frame_status,
+                false -> {
+                    let zero_status: u8 = |storage_ops|::emit_zero_bytes(tables, state, frame_reg, layout.byte_size);
+                    match zero_status != |bridge_tables|::BRIDGE_OK {
+                        true -> zero_status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                type_id: instruction.type_id,
+                                reg_a: frame_reg,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: true,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_direct_call(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let by_spec: u32 = |lowered_ir|::find_machine_by_spec(lowered, instruction.arg_a);
+    let callee_id: u64 = match by_spec != 0u32 {
+        true -> by_spec as u64,
+        false -> 0u64
+    };
+    |storage_ops|::emit_internal_machine_call(lowered, tables, state, callee_id, instruction.arg_b as u64, instruction.imm_u64, instruction.type_id, out_val)
+}
+
+machine lower_machine_value(
+    lowered: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8 {
+    let by_spec: u32 = |lowered_ir|::find_machine_by_spec(lowered, instruction.arg_a);
+    let outcome: u8 = match by_spec == 0u32 {
+        true -> |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL,
+        false -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_MACHINE,
+                type_id: instruction.type_id,
+                static_machine_id: by_spec as u64,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_indirect_call(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let callee_slot: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match callee_slot.static_machine_id == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL,
+        false ->
+            |storage_ops|::emit_internal_machine_call(
+                lowered,
+                tables,
+                state,
+                callee_slot.static_machine_id,
+                instruction.arg_b as u64,
+                instruction.imm_u64,
+                instruction.type_id,
+                out_val
+            )
+    };
+    outcome
+}
+
+machine lower_block_param(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    inst_slot: u64,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let plans: @[|machine_state|::BlockPlan] = |dynamic_buffer|::as_slice::<|machine_state|::BlockPlan>(@state.blocks);
+    let plan: |machine_state|::BlockPlan = find_plan_by_inst(plans, inst_slot +| 1u64, 0u64);
+    let param_kind: u8 = |types_and_layouts|::classify_value_type(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        plan.emitted_block_id == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+        param_kind == |types_and_layouts|::VAL_KIND_UNIT -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_UNIT,
+                type_id: instruction.type_id,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        param_kind == |types_and_layouts|::VAL_KIND_SCALAR || param_kind == |types_and_layouts|::VAL_KIND_REFERENCE || param_kind == |types_and_layouts|::VAL_KIND_MACHINE -> {
+            let scalar_tag: u8 = match param_kind == |types_and_layouts|::VAL_KIND_SCALAR {
+                true -> |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id),
+                false -> |abstract_ir|::SCALAR_TYPE_U64
+            };
+            $out_val = |machine_state|::ValueSlot {
+                kind: param_kind,
+                type_id: instruction.type_id,
+                reg_a: plan.param_reg_start,
+                scalar_type: scalar_tag,
+                is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id),
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        param_kind == |types_and_layouts|::VAL_KIND_SLICE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                type_id: instruction.type_id,
+                reg_a: plan.param_reg_start,
+                reg_b: plan.param_reg_start +| 1u64,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id),
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        param_kind == |types_and_layouts|::VAL_KIND_STRUCTURAL -> {
+            let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+                lowered,
+                instruction.type_id,
+                |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+            );
+            match !layout.ok {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                false -> {
+                    let frame_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+                    let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, layout.byte_size);
+                    match frame_status != |bridge_tables|::BRIDGE_OK {
+                        true -> frame_status,
+                        false -> {
+                            let store_status: u8 = |storage_ops|::store_consecutive_leaves(
+                                tables,
+                                state,
+                                |storage_ops|::LEAF_SOURCE_BLOCK_PARAM,
+                                plan.param_leaf_start,
+                                plan.param_leaf_count,
+                                plan.param_reg_start,
+                                frame_reg
+                            );
+                            match store_status != |bridge_tables|::BRIDGE_OK {
+                                true -> store_status,
+                                false -> {
+                                    $out_val = |machine_state|::ValueSlot {
+                                        kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                        type_id: instruction.type_id,
+                                        reg_a: frame_reg,
+                                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                        is_mutable_ref: true,
+                                        ..
+                                    };
+                                    |bridge_tables|::BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+
+    machine find_plan_by_inst(
+        plans: @[|machine_state|::BlockPlan],
+        target_one_based: u64,
+        plan_index: u64
+    ) -> |machine_state|::BlockPlan
+        requires plan_index <= plans.length
+        terminates by plans.length - plan_index
+    {
+        transition {
+            plan_index == plans.length -> |machine_state|::BlockPlan { .. },
+            plans[plan_index].param_inst_slot == target_one_based -> plans[plan_index],
+            _ -> find_plan_by_inst(plans, target_one_based, plan_index + 1u64)
+        }
+    }
+}
+
+machine lower_layout_query(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    is_align: bool8,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+        lowered,
+        instruction.arg_a,
+        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+    );
+    let outcome: u8 = match !layout.ok {
+        true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        false -> {
+            let value_bytes: u64 = match is_align {
+                true -> layout.byte_align,
+                false -> layout.byte_size
+            };
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_const_int(tables, op_id, res_reg, |abstract_ir|::SCALAR_TYPE_U64, value_bytes);
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_storage_alignment(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let subject: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let target_ty: u32 = match subject.kind == |types_and_layouts|::VAL_KIND_SLICE {
+        true -> |types_and_layouts|::slice_element_type(@lowered.types.pool, subject.type_id),
+        false -> |lowered_types|::reference_carrier(@lowered.types.pool, subject.type_id)
+    };
+    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(lowered, target_ty, |types_and_layouts|::LAYOUT_RECURSION_LIMIT);
+    let outcome: u8 = match subject.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED || !layout.ok {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_const_int(tables, op_id, res_reg, |abstract_ir|::SCALAR_TYPE_U64, layout.byte_align);
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_storage_address(
+    state: @|machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8 {
+    let subject: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match (subject.kind != |types_and_layouts|::VAL_KIND_REFERENCE && subject.kind != |types_and_layouts|::VAL_KIND_SLICE && subject.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL)
+            || subject.reg_a == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                type_id: instruction.type_id,
+                reg_a: subject.reg_a,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_byte_predicate(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let raw_pred: u8 = match instruction.arg_b <= 255u32 {
+        true -> instruction.arg_b as u8,
+        false -> 255u8
+    };
+    // Map Stage 05 `byte_predicates` (`VALID_UTF8=0, NO_NUL=1, ASCII_ONLY=2, NON_EMPTY=3`)
+    // to Stage 00 `SCAN_PRED_*` (`NON_EMPTY=0, NO_NUL=1, ASCII_ONLY=2, VALID_UTF8=3`).
+    let scan_pred: u8 = match raw_pred {
+        0u8 -> |abstract_ir|::SCAN_PRED_VALID_UTF8,
+        1u8 -> |abstract_ir|::SCAN_PRED_NO_NUL,
+        2u8 -> |abstract_ir|::SCAN_PRED_ASCII_ONLY,
+        3u8 -> |abstract_ir|::SCAN_PRED_NON_EMPTY,
+        _ -> 255u8
+    };
+    let outcome: u8 = match slice_val.kind != |types_and_layouts|::VAL_KIND_SLICE || slice_val.reg_a == 0u64 || slice_val.reg_b == 0u64 || scan_pred > 3u8 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+                    psi_operation: op_id,
+                    result_value_id: res_reg,
+                    left_value_id: slice_val.reg_a,
+                    right_value_id: slice_val.reg_b,
+                    immediate_magnitude: scan_pred as u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            );
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_byte_word_read(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let offset_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let width_bytes: u64 = |types_and_layouts|::scalar_byte_size(res_scalar);
+    let outcome: u8 = match slice_val.kind != |types_and_layouts|::VAL_KIND_SLICE || offset_val.kind != |types_and_layouts|::VAL_KIND_SCALAR || (width_bytes != 4u64
+            && width_bytes != 8u64) {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let addr_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_add: u64 = |machine_state|::alloc_psi_op(state);
+            let add_status: u8 = |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                    psi_operation: op_add,
+                    result_value_id: addr_reg,
+                    left_value_id: slice_val.reg_a,
+                    right_value_id: offset_val.reg_a,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                    ..
+                }
+            );
+            match add_status != |bridge_tables|::BRIDGE_OK {
+                true -> add_status,
+                false -> {
+                    let res_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_load: u64 = |machine_state|::alloc_psi_op(state);
+                    let load_status: u8 = |bridge_tables|::emit_load_field(
+                        tables,
+                        op_load,
+                        addr_reg,
+                        0u64,
+                        width_bytes,
+                        !slice_val.is_mutable_ref,
+                        res_reg,
+                        res_scalar
+                    );
+                    match load_status != |bridge_tables|::BRIDGE_OK {
+                        true -> load_status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                type_id: instruction.type_id,
+                                reg_a: res_reg,
+                                scalar_type: res_scalar,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_byte_word_write(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let offset_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let outcome: u8 = match instruction.imm_u64 > 4294967295u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let rhs: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.imm_u64 as u32);
+            let width_bytes: u64 = |types_and_layouts|::scalar_byte_size(rhs.scalar_type);
+            match slice_val.kind != |types_and_layouts|::VAL_KIND_SLICE || !slice_val.is_mutable_ref || offset_val.kind != |types_and_layouts|::VAL_KIND_SCALAR
+                    || rhs.kind != |types_and_layouts|::VAL_KIND_SCALAR || (width_bytes != 4u64 && width_bytes != 8u64) {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    let addr_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_add: u64 = |machine_state|::alloc_psi_op(state);
+                    let add_status: u8 = |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                            psi_operation: op_add,
+                            result_value_id: addr_reg,
+                            left_value_id: slice_val.reg_a,
+                            right_value_id: offset_val.reg_a,
+                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            overflow_policy: |int_arith|::OVERFLOW_WRAPPING,
+                            ..
+                        }
+                    );
+                    match add_status != |bridge_tables|::BRIDGE_OK {
+                        true -> add_status,
+                        false -> {
+                            let op_store: u64 = |machine_state|::alloc_psi_op(state);
+                            |bridge_tables|::emit_store_field(tables, op_store, addr_reg, 0u64, width_bytes, rhs.reg_a)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_cpu_supports(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let encoded: u64 = ((instruction.arg_a as u64) <<% 8u64) | ((instruction.arg_b as u64) & 255u64);
+    let outcome: u8 = match instruction.arg_a > 255u32 || instruction.arg_b > 255u32 || !|machine_forms|::valid_cpu_supports_encoded(encoded) {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = match tables.is_alpha_target {
+                true -> |bridge_tables|::emit_const_bool(tables, op_id, res_reg, 0u64),
+                false ->
+                    |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_CPU_SUPPORTS,
+                            auxiliary_kind: instruction.arg_a as u8,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            immediate_magnitude: encoded,
+                            ..
+                        }
+                    )
+            };
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_scalar_bit(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let operand: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let admit_kind: u8 = match instruction.arg_a {
+        0u32 -> |abstract_ir|::ADMIT_OP_TRAILING_ZEROS,
+        1u32 -> |abstract_ir|::ADMIT_OP_LEADING_ZEROS,
+        2u32 -> |abstract_ir|::ADMIT_OP_SWAP_BYTES,
+        3u32 -> |abstract_ir|::ADMIT_OP_COUNT_ONES,
+        _ -> 255u8
+    };
+    let outcome: u8 = match operand.kind != |types_and_layouts|::VAL_KIND_SCALAR || operand.reg_a == 0u64 || !|abstract_ir|::valid_scalar_bit_op(
+            admit_kind,
+            res_scalar
+        ) {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let res_reg: u64 = |machine_state|::alloc_reg(state);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            let status: u8 = |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: admit_kind,
+                    psi_operation: op_id,
+                    result_value_id: res_reg,
+                    left_value_id: operand.reg_a,
+                    result_scalar_type: res_scalar,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                }
+            );
+            match status != |bridge_tables|::BRIDGE_OK {
+                true -> status,
+                false -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                        type_id: instruction.type_id,
+                        reg_a: res_reg,
+                        scalar_type: res_scalar,
+                        ..
+                    };
+                    |bridge_tables|::BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_float_operation(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let op_index: u32 = instruction.arg_a;
+    let args_start: u64 = instruction.arg_b as u64;
+    let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let outcome: u8 = match tables.is_alpha_target || args_start >= (lowered.arg_count as u64) {
+        true ->
+            match tables.is_alpha_target {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+                false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+            },
+        false -> {
+            let arg0_inst: u32 = |lowered_ir|::args_at(lowered, args_start);
+            let arg0: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg0_inst);
+            let is_f64_input: bool8 = arg0.scalar_type == |abstract_ir|::SCALAR_TYPE_F64;
+            let sub_op: u8 = match op_index {
+                0u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_ADD_F64,
+                        false -> |abstract_ir|::FLOAT_OP_ADD_F32
+                    },
+                1u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_SUB_F64,
+                        false -> |abstract_ir|::FLOAT_OP_SUB_F32
+                    },
+                2u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_MUL_F64,
+                        false -> |abstract_ir|::FLOAT_OP_MUL_F32
+                    },
+                3u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_DIV_F64,
+                        false -> |abstract_ir|::FLOAT_OP_DIV_F32
+                    },
+                4u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_EQ_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_EQ_F32
+                    },
+                5u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_NE_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_NE_F32
+                    },
+                6u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_LT_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_LT_F32
+                    },
+                7u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_LE_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_LE_F32
+                    },
+                8u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_GT_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_GT_F32
+                    },
+                9u32 ->
+                    match is_f64_input {
+                        true -> |abstract_ir|::FLOAT_OP_CMP_GE_F64,
+                        false -> |abstract_ir|::FLOAT_OP_CMP_GE_F32
+                    },
+                22u32 -> |abstract_ir|::FLOAT_OP_F64_TO_F32,
+                23u32 -> |abstract_ir|::FLOAT_OP_F32_TO_F64,
+                26u32 -> |abstract_ir|::FLOAT_OP_FROM_I32_F32,
+                27u32 -> |abstract_ir|::FLOAT_OP_FROM_I64_F32,
+                34u32 -> |abstract_ir|::FLOAT_OP_FROM_I32_F64,
+                35u32 -> |abstract_ir|::FLOAT_OP_FROM_I64_F64,
+                42u32 -> |abstract_ir|::FLOAT_OP_TO_I32_SAT_F32,
+                43u32 -> |abstract_ir|::FLOAT_OP_TO_I64_SAT_F32,
+                50u32 -> |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64,
+                51u32 -> |abstract_ir|::FLOAT_OP_TO_I64_SAT_F64,
+                _ -> 255u8
+            };
+            let is_binary: bool8 = sub_op < |abstract_ir|::FLOAT_OP_COUNT && |abstract_ir|::float_op_is_binary(sub_op);
+            let right_reg: u64 = match is_binary && args_start +| 1u64 < (lowered.arg_count as u64) {
+                true -> |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 1u64)).reg_a,
+                false -> 0u64
+            };
+            match arg0.kind != |types_and_layouts|::VAL_KIND_SCALAR || arg0.reg_a == 0u64 || sub_op >= |abstract_ir|::FLOAT_OP_COUNT || (is_binary
+                    && right_reg == 0u64) || !|abstract_ir|::valid_scalar_float_op(sub_op as u64, res_scalar, is_binary) {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE,
+                false -> {
+                    let res_reg: u64 = |machine_state|::alloc_reg(state);
+                    let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                    let status: u8 = |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: arg0.reg_a,
+                            right_value_id: right_reg,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            immediate_magnitude: sub_op as u64,
+                            ..
+                        }
+                    );
+                    match status != |bridge_tables|::BRIDGE_OK {
+                        true -> status,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                type_id: instruction.type_id,
+                                reg_a: res_reg,
+                                scalar_type: res_scalar,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_cpu_pause(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match instruction.arg_a != 0u32 || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            |bridge_tables|::emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_CPU_PAUSE,
+                    psi_operation: op_id,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                    ..
+                }
+            )
+        }
+    };
+    outcome
+}
+
+machine lower_borrow_at(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @|machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8 {
+    let base: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let is_slice: bool8 = |types_and_layouts|::is_slice_type(@lowered.types.pool, instruction.type_id);
+    let is_mut: bool8 = |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id);
+    let outcome: u8 = match base.kind != |types_and_layouts|::VAL_KIND_SCALAR || base.reg_a == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            match is_slice {
+                true -> {
+                    let count_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+                    match instruction.arg_b == 0u32 || count_val.kind != |types_and_layouts|::VAL_KIND_SCALAR || count_val.reg_a == 0u64 {
+                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                                type_id: instruction.type_id,
+                                reg_a: base.reg_a,
+                                reg_b: count_val.reg_a,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: is_mut,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+                },
+                false ->
+                    match instruction.arg_b != 0u32 {
+                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                        false -> {
+                            $out_val = |machine_state|::ValueSlot {
+                                kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                                type_id: instruction.type_id,
+                                reg_a: base.reg_a,
+                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                is_mutable_ref: is_mut,
+                                ..
+                            };
+                            |bridge_tables|::BRIDGE_OK
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine lower_upgrade_mutability(
+    state: @|machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8 {
+    let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match (source.kind != |types_and_layouts|::VAL_KIND_REFERENCE && source.kind != |types_and_layouts|::VAL_KIND_SLICE) || source.reg_a == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: source.kind,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                reg_b: source.reg_b,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: true,
+                from_local: source.from_local,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_decompose(
+    state: @|machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8 {
+    let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let outcome: u8 = match source.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        false -> {
+            $out_val = source;
+            |bridge_tables|::BRIDGE_OK
+        }
+    };
+    outcome
+}
+
+machine lower_atomic_fence(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        tables.is_alpha_target -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+        instruction.arg_a > 255u32 || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let fence_ord: u8 = instruction.arg_a as u8;
+            match !|machine_forms|::valid_atomic_fence_ordering(fence_ord) {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> {
+                    let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                    |bridge_tables|::emit_op(
+                        tables,
+                        |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_FENCE,
+                            auxiliary_kind: fence_ord,
+                            psi_operation: op_id,
+                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            immediate_magnitude: fence_ord as u64,
+                            ..
+                        }
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_atomic_ordering_const(
+    lowered: @|lowered_ir|::LoweredProgram,
+    arg_index: u64
+) -> u8 {
+    let outcome: u8 = match arg_index >= (lowered.arg_count as u64) {
+        true -> 0u8,
+        false -> {
+            let inst_id: u32 = |lowered_ir|::args_at(lowered, arg_index);
+            match inst_id == 0u32 || (inst_id as u64) >(lowered.inst_count as u64) {
+                true -> 0u8,
+                false -> {
+                    let ord_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, (inst_id - 1u32) as u64);
+                    match ord_inst.op == 1u8 && ord_inst.imm_u64 <= 4u64 {
+                        true -> (ord_inst.imm_u64 as u8) + 1u8,
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_atomic_op(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    inst_slot: u64,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let atomic_kind: u32 = instruction.arg_a;
+    let args_start: u64 = instruction.arg_b as u64;
+    let restricted: bool8 = |lowered_ir|::atomic_domain_at(lowered, inst_slot) != 0u32;
+    let outcome: u8 = match {
+        tables.is_alpha_target -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+        atomic_kind == 5u32 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // COMPARE_EXCHANGE_ONCE returns sum
+        args_start +| 1u64 >= (lowered.arg_count as u64) -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let cell: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start));
+            let res_scalar: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+            let op_id: u64 = |machine_state|::alloc_psi_op(state);
+            match atomic_kind {
+                1u32 -> {
+                    // ATOMIC_OP_LOAD: [cell, ord]
+                    let ord_a: u8 = read_atomic_ordering_const(lowered, args_start +| 1u64);
+                    let width: u8 = |abstract_ir|::atomic_scalar_bytes(res_scalar);
+                    let res_reg: u64 = |machine_state|::alloc_reg(state);
+                    match cell.reg_a == 0u64 || !|abstract_ir|::valid_atomic_op(
+                            |abstract_ir|::ADMIT_OP_ATOMIC_LOAD,
+                            |abstract_ir|::REG_CLASS_GPR64,
+                            res_scalar,
+                            res_reg,
+                            cell.reg_a,
+                            0u64,
+                            0u64,
+                            ord_a as u64,
+                            0u8,
+                            width,
+                            0u64
+                        ) {
+                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                        false -> {
+                            let status: u8 = |bridge_tables|::emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_LOAD,
+                                    psi_operation: op_id,
+                                    result_value_id: res_reg,
+                                    left_value_id: cell.reg_a,
+                                    result_scalar_type: res_scalar,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    immediate_magnitude: ord_a as u64,
+                                    storage_access_bytes: width,
+                                    ..
+                                }
+                            );
+                            match status != |bridge_tables|::BRIDGE_OK {
+                                true -> status,
+                                false -> {
+                                    $out_val = |machine_state|::ValueSlot {
+                                        kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                        type_id: instruction.type_id,
+                                        reg_a: res_reg,
+                                        scalar_type: res_scalar,
+                                        ..
+                                    };
+                                    |bridge_tables|::BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                },
+                2u32 -> {
+                    // ATOMIC_OP_STORE: [cell, val, ord]
+                    match args_start +| 2u64 >= (lowered.arg_count as u64) {
+                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                        false -> {
+                            let val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 1u64));
+                            let ord_a: u8 = read_atomic_ordering_const(lowered, args_start +| 2u64);
+                            let width: u8 = |abstract_ir|::atomic_scalar_bytes(val.scalar_type);
+                            let check_ob: u64 = match restricted {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            match cell.reg_a == 0u64 || val.reg_a == 0u64 || !|abstract_ir|::valid_atomic_op(
+                                    |abstract_ir|::ADMIT_OP_ATOMIC_STORE,
+                                    |abstract_ir|::REG_CLASS_GPR64,
+                                    |abstract_ir|::SCALAR_TYPE_UNIT,
+                                    0u64,
+                                    cell.reg_a,
+                                    val.reg_a,
+                                    0u64,
+                                    ord_a as u64,
+                                    0u8,
+                                    width,
+                                    check_ob
+                                ) {
+                                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                false -> {
+                                    let base_op: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_STORE,
+                                        psi_operation: op_id,
+                                        left_value_id: cell.reg_a,
+                                        right_value_id: val.reg_a,
+                                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        immediate_magnitude: ord_a as u64,
+                                        storage_access_bytes: width,
+                                        ..
+                                    };
+                                    match restricted {
+                                        true -> |bridge_tables|::emit_checked_op(tables, state.machine_id, base_op),
+                                        false -> |bridge_tables|::emit_op(tables, base_op)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                3u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_SWAP,
+                        0u8,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                4u32 -> {
+                    // ATOMIC_OP_COMPARE_EXCHANGE: [cell, expected, desired, ord_succ, ord_fail]
+                    match args_start +| 4u64 >= (lowered.arg_count as u64) {
+                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                        false -> {
+                            let expected: |machine_state|::ValueSlot = |machine_state|::get_value_slot(
+                                state,
+                                |lowered_ir|::args_at(lowered, args_start +| 1u64)
+                            );
+                            let desired: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 2u64));
+                            let ord_succ: u8 = read_atomic_ordering_const(lowered, args_start +| 3u64);
+                            let ord_fail: u8 = read_atomic_ordering_const(lowered, args_start +| 4u64);
+                            let enc_ord: u64 = (ord_succ as u64) | ((ord_fail as u64) <<% 8u64);
+                            let width: u8 = |abstract_ir|::atomic_scalar_bytes(res_scalar);
+                            let res_reg: u64 = |machine_state|::alloc_reg(state);
+                            let check_ob: u64 = match restricted {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            match cell.reg_a == 0u64 || expected.reg_a == 0u64 || desired.reg_a == 0u64 || !|abstract_ir|::valid_atomic_op(
+                                    |abstract_ir|::ADMIT_OP_ATOMIC_CAS,
+                                    |abstract_ir|::REG_CLASS_GPR64,
+                                    res_scalar,
+                                    res_reg,
+                                    cell.reg_a,
+                                    expected.reg_a,
+                                    desired.reg_a,
+                                    enc_ord,
+                                    0u8,
+                                    width,
+                                    check_ob
+                                ) {
+                                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                false -> {
+                                    let base_op: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: |abstract_ir|::ADMIT_OP_ATOMIC_CAS,
+                                        psi_operation: op_id,
+                                        result_value_id: res_reg,
+                                        left_value_id: cell.reg_a,
+                                        right_value_id: expected.reg_a,
+                                        third_value_id: desired.reg_a,
+                                        result_scalar_type: res_scalar,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        immediate_magnitude: enc_ord,
+                                        storage_access_bytes: width,
+                                        ..
+                                    };
+                                    let status: u8 = match restricted {
+                                        true -> |bridge_tables|::emit_checked_op(tables, state.machine_id, base_op),
+                                        false -> |bridge_tables|::emit_op(tables, base_op)
+                                    };
+                                    match status != |bridge_tables|::BRIDGE_OK {
+                                        true -> status,
+                                        false -> {
+                                            $out_val = |machine_state|::ValueSlot {
+                                                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                                type_id: instruction.type_id,
+                                                reg_a: res_reg,
+                                                scalar_type: res_scalar,
+                                                ..
+                                            };
+                                            |bridge_tables|::BRIDGE_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                6u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                        |machine_forms|::ATOMIC_RMW_FETCH_ADD,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                7u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                        |machine_forms|::ATOMIC_RMW_FETCH_SUB,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                8u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                        |machine_forms|::ATOMIC_RMW_FETCH_AND,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                9u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                        |machine_forms|::ATOMIC_RMW_FETCH_OR,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                10u32 ->
+                    emit_atomic_swap_or_rmw(
+                        lowered,
+                        tables,
+                        state,
+                        cell,
+                        args_start,
+                        |abstract_ir|::ADMIT_OP_ATOMIC_RMW,
+                        |machine_forms|::ATOMIC_RMW_FETCH_XOR,
+                        res_scalar,
+                        restricted,
+                        op_id,
+                        instruction.type_id,
+                        out_val
+                    ),
+                _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE
+            }
+        }
+    };
+    outcome
+
+    machine emit_atomic_swap_or_rmw(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        cell: |machine_state|::ValueSlot,
+        args_start: u64,
+        admit_kind: u8,
+        rmw_op: u8,
+        res_scalar: u8,
+        restricted: bool8,
+        op_id: u64,
+        type_id: u32,
+        out_val: @mutable |machine_state|::ValueSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u8 = match args_start +| 2u64 >= (lowered.arg_count as u64) {
+            true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+            false -> {
+                let operand: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 1u64));
+                let ord_a: u8 = read_atomic_ordering_const(lowered, args_start +| 2u64);
+                let width: u8 = |abstract_ir|::atomic_scalar_bytes(res_scalar);
+                let res_reg: u64 = |machine_state|::alloc_reg(state);
+                let check_ob: u64 = match restricted {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match cell.reg_a == 0u64 || operand.reg_a == 0u64 || !|abstract_ir|::valid_atomic_op(
+                        admit_kind,
+                        |abstract_ir|::REG_CLASS_GPR64,
+                        res_scalar,
+                        res_reg,
+                        cell.reg_a,
+                        operand.reg_a,
+                        0u64,
+                        ord_a as u64,
+                        rmw_op,
+                        width,
+                        check_ob
+                    ) {
+                    true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                    false -> {
+                        let base_op: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
+                            operation_kind: admit_kind,
+                            auxiliary_kind: rmw_op,
+                            psi_operation: op_id,
+                            result_value_id: res_reg,
+                            left_value_id: cell.reg_a,
+                            right_value_id: operand.reg_a,
+                            result_scalar_type: res_scalar,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            immediate_magnitude: ord_a as u64,
+                            storage_access_bytes: width,
+                            ..
+                        };
+                        let status: u8 = match restricted {
+                            true -> |bridge_tables|::emit_checked_op(tables, state.machine_id, base_op),
+                            false -> |bridge_tables|::emit_op(tables, base_op)
+                        };
+                        match status != |bridge_tables|::BRIDGE_OK {
+                            true -> status,
+                            false -> {
+                                $out_val = |machine_state|::ValueSlot {
+                                    kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                                    type_id: type_id,
+                                    reg_a: res_reg,
+                                    scalar_type: res_scalar,
+                                    ..
+                                };
+                                |bridge_tables|::BRIDGE_OK
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_packed_operation(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wire_tag: u8 = |lowered_ir|::packed_op_wire_tag(instruction.arg_a);
+    let selector: u8 = |lowered_ir|::packed_op_selector(instruction.arg_a);
+    let arg_count: u64 = |lowered_ir|::packed_op_arg_count(instruction.arg_a);
+    let args_start: u64 = instruction.arg_b as u64;
+    let admit_kind: u8 = match wire_tag {
+        142u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        143u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+        148u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY,
+        149u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY,
+        153u8 -> |abstract_ir|::ADMIT_OP_PACKED_FLOAT_UNARY,
+        156u8 -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
+        _ -> 255u8
+    };
+    let expected_arity: u64 = match admit_kind != 255u8 {
+        true -> |machine_forms|::packed_simd_arity(|abstract_ir|::packed_op_to_machine_opcode(admit_kind)) as u64,
+        false -> 0u64
+    };
+    let outcome: u8 = match {
+        tables.is_alpha_target -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP,
+        admit_kind == 255u8 || expected_arity == 0u64 || arg_count != expected_arity || args_start >(lowered.arg_count as u64) || arg_count >(lowered.arg_count as u64) - args_start ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+                lowered,
+                instruction.type_id,
+                |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+            );
+            let left_reg: u64 = |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start)).reg_a;
+            let right_reg: u64 = match expected_arity >= 2u64 {
+                true -> |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 1u64)).reg_a,
+                false -> 0u64
+            };
+            let third_reg: u64 = match expected_arity >= 3u64 {
+                true -> |machine_state|::get_value_slot(state, |lowered_ir|::args_at(lowered, args_start +| 2u64)).reg_a,
+                false -> 0u64
+            };
+            match !layout.ok || layout.byte_size == 0u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                false -> {
+                    let dst_frame: u64 = |machine_state|::alloc_reg(state);
+                    let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+                    let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, dst_frame, layout.byte_size);
+                    match frame_status != |bridge_tables|::BRIDGE_OK {
+                        true -> frame_status,
+                        false ->
+                            match !|abstract_ir|::valid_packed_simd_op(
+                                    admit_kind,
+                                    |abstract_ir|::REG_CLASS_VEC128,
+                                    dst_frame,
+                                    left_reg,
+                                    right_reg,
+                                    third_reg,
+                                    selector,
+                                    instruction.imm_u64
+                                ) {
+                                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                false -> {
+                                    let op_id: u64 = |machine_state|::alloc_psi_op(state);
+                                    let status: u8 = |bridge_tables|::emit_op(
+                                        tables,
+                                        |abstract_ir|::AdmittedOpInput {
+                                            operation_kind: admit_kind,
+                                            auxiliary_kind: selector,
+                                            psi_operation: op_id,
+                                            result_value_id: dst_frame,
+                                            left_value_id: left_reg,
+                                            right_value_id: right_reg,
+                                            third_value_id: third_reg,
+                                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                                            register_class: |abstract_ir|::REG_CLASS_VEC128,
+                                            immediate_magnitude: instruction.imm_u64,
+                                            ..
+                                        }
+                                    );
+                                    match status != |bridge_tables|::BRIDGE_OK {
+                                        true -> status,
+                                        false -> {
+                                            $out_val = |machine_state|::ValueSlot {
+                                                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                                type_id: instruction.type_id,
+                                                reg_a: dst_frame,
+                                                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                is_mutable_ref: true,
+                                                ..
+                                            };
+                                            |bridge_tables|::BRIDGE_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
