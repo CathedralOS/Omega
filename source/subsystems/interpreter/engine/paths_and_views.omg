@@ -175,7 +175,7 @@ machine eval_path_segments_loop(
                                                 origin,
                                                 remaining - 1u64
                                             ),
-                                        !follow_shared_loan(interpreter, structural_types, origin, accumulator, current_type) ->
+                                        !follow_home_loan(interpreter, structural_types, origin, accumulator, current_type) ->
                                             PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                                         _ ->
                                             eval_path_segments_loop(
@@ -253,38 +253,56 @@ machine indexed_base(
             match {
                 !|storage|::path_is_valid(@path) -> |storage|::invalid_path(),
                 !field.found || field.binding.kind != |storage|::PLACE_ELEM_VIEW -> prefix,
-                element == 0 || field.binding.type_id != element || field.binding.root_id == 0 -> |storage|::invalid_path(),
-                _ -> {
-                    $origin = field.binding;
-                    |storage|::empty_path()
-                }
+                element == 0 || field.binding.type_id != element -> |storage|::invalid_path(),
+                !follow_stored_loan(interpreter, origin, field.binding) -> |storage|::invalid_path(),
+                _ -> |storage|::empty_path()
             }
         }
     };
     outcome
 }
 
-machine follow_shared_loan(
+machine follow_home_loan(
     interpreter: @|storage|::InterpreterState,
     structural_types: @[|structural|::StructuralRow],
     origin: @mutable |storage|::PlaceBinding,
     relative: |storage|::PathKey,
     reference: u64
 ) -> bool8 {
-    let target: u64 = shared_referent(structural_types, reference);
     let path: |storage|::PathKey = |storage|::path_concat_loop(origin.path, relative, 0);
     let outcome: bool8 = match {
-        origin.kind != |storage|::PLACE_HOME || target == 0 || !|storage|::path_is_valid(@path) -> false,
+        origin.kind != |storage|::PLACE_HOME || !|storage|::path_is_valid(@path) -> false,
         _ -> {
             let loan: |storage|::PlaceLookupResult = |storage|::byte_field_get(interpreter, origin.root_id, path);
+            let target: u64 = home_referent(structural_types, reference, loan.binding.access);
             match {
-                !loan.found || loan.binding.kind != |storage|::PLACE_HOME || loan.binding.type_id != target -> false,
-                loan.binding.access != |tags|::ACCESS_SHARED_BORROW || loan.binding.layout.writable || loan.binding.root_id == 0 -> false,
-                _ -> {
-                    $origin = loan.binding;
-                    true
-                }
+                !loan.found || loan.binding.kind != |storage|::PLACE_HOME || target == 0 || loan.binding.type_id != target -> false,
+                _ -> follow_stored_loan(interpreter, origin, loan.binding)
             }
+        }
+    };
+    outcome
+}
+
+// Every descriptor crossing keeps the restrictions of the preceding
+// loan, including an intermediate shared reference to a mutable view.
+machine follow_stored_loan(
+    interpreter: @|storage|::InterpreterState,
+    origin: @mutable |storage|::PlaceBinding,
+    loan: |storage|::PlaceBinding
+) -> bool8 {
+    let outcome: bool8 = match {
+        origin.root_id == 0 || origin.root_id > interpreter.next_root_id || !permits_argument(origin.access, |tags|::ACCESS_SHARED_BORROW) -> false,
+        loan.root_id == 0 || loan.root_id > interpreter.next_root_id || !|storage|::path_is_valid(@loan.path) -> false,
+        loan.access != |tags|::ACCESS_SHARED_BORROW && loan.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        loan.access == |tags|::ACCESS_SHARED_BORROW && loan.layout.writable -> false,
+        _ -> {
+            let access: u8 = match origin.access == |tags|::ACCESS_SHARED_BORROW {
+                true -> |tags|::ACCESS_SHARED_BORROW,
+                false -> loan.access
+            };
+            $origin = loan;
+            bind_argument(origin, access) == |codec|::CODEC_OK
         }
     };
     outcome
@@ -334,7 +352,7 @@ machine eval_canonical_path(
     semantic: @[u8],
     structural_types: @[|structural|::StructuralRow],
     interpreter: @|storage|::InterpreterState,
-    place: @|storage|::PlaceBinding,
+    place: @mutable |storage|::PlaceBinding,
     expected: |scalar_values|::ScalarVal
 ) -> PathRead {
     let count_res: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 1u64);
@@ -370,7 +388,7 @@ machine eval_canonical_path_general(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|storage|::InterpreterState,
-    place: @|storage|::PlaceBinding,
+    place: @mutable |storage|::PlaceBinding,
     expected: |scalar_values|::ScalarVal,
     count_res: |wire|::ReadU64Result
 ) -> PathRead {
@@ -396,20 +414,8 @@ machine eval_canonical_path_general(
     let outcome: PathRead = match leaf.status == |codec|::CODEC_OK && segment_ok && count_res.value <= segments.length {
         true -> {
             let metadata_read_only: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
-            project(
-                stypes,
-                vm,
-                metadata_read_only,
-                place,
-                @segments[..count_res.value],
-                0,
-                |storage|::empty_path(),
-                place.type_id,
-                0,
-                false,
-                leaf.value,
-                expected
-            )
+            let start_type: u64 = place.type_id;
+            project(stypes, vm, metadata_read_only, place, @segments[..count_res.value], 0, |storage|::empty_path(), start_type, 0, false, leaf.value, expected)
         },
         false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
     };
@@ -445,7 +451,7 @@ machine eval_canonical_path_general(
         structural_types: @[|structural|::StructuralRow],
         interpreter: @|storage|::InterpreterState,
         metadata_read_only: @[|storage|::FieldMeta],
-        place: @|storage|::PlaceBinding,
+        place: @mutable |storage|::PlaceBinding,
         segments: @[|fields|::CanonicalStructuralSegment],
         index: u64,
         path: |storage|::PathKey,
@@ -468,6 +474,7 @@ machine eval_canonical_path_general(
                     false -> invalid
                 },
             depth >= |storage|::MAX_PATH_DEPTH -> invalid,
+            path.len != 0 && owner != current && index == segments.length -> invalid,
             index >= segments.length -> {
                 let field: u64 = declared_field_slot(interpreter, owner, selected, leaf);
                 match field < interpreter.field_map_count && field < metadata_read_only.length && same_scalar_type(metadata_read_only[field].zero, expected) {
@@ -483,6 +490,7 @@ machine eval_canonical_path_general(
             _ -> {
                 let segment: |fields|::CanonicalStructuralSegment = segments[index];
                 match {
+                    path.len != 0 && owner != current && segment.tag != |fields|::SEG_REFERENT -> invalid,
                     segment.tag == |fields|::SEG_FIELD -> {
                         let field: u64 = declared_field_slot(interpreter, owner, selected, segment.value);
                         match field < interpreter.field_map_count && field < metadata_read_only.length {
@@ -566,8 +574,12 @@ machine eval_canonical_path_general(
                     },
                     segment.tag == |fields|::SEG_REFERENT -> {
                         let target: u64 = |indexing|::unwrap_ref_type_loop(structural_types, current, 1);
-                        match target != current {
-                            true ->
+                        // A reference field redirects the remaining path to
+                        // its captured home. A leading reference is already there.
+                        match {
+                            target == current -> invalid,
+                            path.len != 0 && !follow_home_loan(interpreter, structural_types, place, path, current) -> invalid,
+                            _ ->
                                 project(
                                     structural_types,
                                     interpreter,
@@ -575,14 +587,13 @@ machine eval_canonical_path_general(
                                     place,
                                     segments,
                                     index + 1,
-                                    path,
+                                    |storage|::empty_path(),
                                     target,
                                     0,
                                     saw_case,
                                     leaf,
                                     expected
-                                ),
-                            false -> invalid
+                                )
                         }
                     },
                     _ -> invalid
@@ -675,11 +686,19 @@ public machine shared_referent(
     stypes: @[|structural|::StructuralRow],
     reference: u64
 ) -> u64 {
+    home_referent(stypes, reference, |tags|::ACCESS_SHARED_BORROW)
+}
+
+machine home_referent(
+    stypes: @[|structural|::StructuralRow],
+    reference: u64,
+    access: u8
+) -> u64 {
     let row: |storage|::IndexLookupResult = |indexing|::find_structural_row_loop(stypes, reference, 0);
     transition {
+        reference == 0 || (access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_MUTABLE_BORROW) -> 0,
         !row.found || row.index >= stypes.length -> 0,
-        stypes[row.index].header.shape.shape_tag != |structural_type_wire|::TAG_REFERENCE || stypes[row.index].target_access != |tags|::ACCESS_SHARED_BORROW ->
-            0,
+        stypes[row.index].header.shape.shape_tag != |structural_type_wire|::TAG_REFERENCE || stypes[row.index].target_access != access -> 0,
         _ -> stypes[row.index].target_type
     }
 }
@@ -865,6 +884,9 @@ machine project_argument(
         |engine|::ViewProjection::Descriptor { binding } -> {
             $result = binding;
             match {
+                // A field alone selects the descriptor. Only a Referent
+                // segment can select its captured home via follow_home_loan.
+                binding.kind == |storage|::PLACE_HOME -> invalid,
                 binding.kind == |storage|::PLACE_SCALAR_REFERENCE && segments != 0 ->
                     match direct && access == |tags|::ACCESS_SHARED_BORROW && binding.access == access && segments == 1 && selected.path.len == 0
                             && selected.type_id != 0 && shared_referent(structural_types, binding.type_id) == selected.type_id {

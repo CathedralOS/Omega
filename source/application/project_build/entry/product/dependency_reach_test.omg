@@ -191,6 +191,22 @@ machine run_reach_test_body(
     expect(|bytes|::patch_bytes(|dynamic_buffer|::as_mut_slice::<u8>(@mutable graph_buffers.ceilings.names), 0, "root::Exit"));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     expect(|reach|::check_entries(graph, graph_buffers, hosted, program, verdict, @tests[..], @mutable scratch) in |reach|::Result::Admitted);
+    // Move the live row. Its first grant must survive the move, while a
+    // new service needs its own identity and grant. Shrinking drops that use.
+    let withheld: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_TRAIT, "Time");
+    let previous: u64 = |ir|::service_row_base(@program.reach, 1);
+    let relocated: u64 = |ir|::reserve_service_row(@mutable program.reach, 1, 8);
+    expect(relocated != 18446744073709551615u64 && relocated != previous);
+    expect(|ir|::set_service_row_count(@mutable program.reach, 1, 2));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
+    expect(|ir|::set_service_row_symbol(@mutable program.reach, 1, 1, withheld as u64));
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) {
+        |reach|::Result::Exceeded { edge, service as atom, caller, callee } ->
+            expect(edge == 0 && atom == withheld && caller == 0 && callee == live_machine.sym_id),
+        _ -> expect(false)
+    };
+    expect(|ir|::set_service_row_count(@mutable program.reach, 1, 1));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     // Even identical bytes must not satisfy a pending Product service.
     set_service_identity(@mutable graph_buffers.ceilings, 0u64, |ceilings|::Identity::Deferred);
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);

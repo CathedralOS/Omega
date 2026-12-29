@@ -471,10 +471,12 @@ machine construct_member(
     let transfer: bool8 = source.path_length == 0 && |paths|::consumes_whole(@value);
     let stored: bool8 = match {
         status != |codec|::CODEC_OK -> false,
-        value.kind == |storage|::PLACE_HOME && value.access == |tags|::ACCESS_SHARED_BORROW -> {
-            let referent: u64 = |paths|::shared_referent(structural_types, target);
+        value.kind == |storage|::PLACE_HOME && value.access != |tags|::ACCESS_OWNED -> {
+            let referent: u64 = |paths|::home_referent(structural_types, target, value.access);
             match {
-                value.type_id != target || referent == 0 || value.layout.writable -> false,
+                value.type_id != target || referent == 0 || value.root_id == 0 || value.root_id > interpreter.next_root_id -> false,
+                value.access == |tags|::ACCESS_SHARED_BORROW && value.layout.writable -> false,
+                value.access == |tags|::ACCESS_MUTABLE_BORROW && !transfer -> false,
                 _ -> {
                     mutable loan: |storage|::PlaceBinding = value;
                     loan.type_id = referent;
@@ -587,6 +589,28 @@ machine exec_establish_struct_array(
     outcome
 }
 
+// A scalar store may only address an inline cell in the selected home.
+// Crossing a descriptor requires a Referent or a checked element index.
+machine scalar_store_path(
+    interpreter: @|storage|::InterpreterState,
+    structural_types: @[|structural|::StructuralRow],
+    origin: |storage|::PlaceBinding,
+    relative: |storage|::PathKey
+) -> |storage|::PathKey {
+    let outcome: |storage|::PathKey = match {
+        !|paths|::permits_argument(origin.access, |tags|::ACCESS_WRITE_ONLY_BORROW) -> |storage|::invalid_path(),
+        origin.kind != |storage|::PLACE_HOME && origin.kind != |storage|::PLACE_ELEM_VIEW -> |storage|::invalid_path(),
+        origin.layout.backing_bytes != 0 || origin.layout.projected_size != 0 -> |storage|::invalid_path(),
+        _ ->
+            match |engine|::project_view(interpreter, structural_types, origin, relative) {
+                |engine|::ViewProjection::Inline { path } -> path,
+                |engine|::ViewProjection::Descriptor { .. } -> |storage|::invalid_path(),
+                |engine|::ViewProjection::Invalid -> |storage|::invalid_path()
+            }
+    };
+    outcome
+}
+
 machine exec_projected_prim_store(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -594,11 +618,10 @@ machine exec_projected_prim_store(
     interpreter: @mutable |storage|::InterpreterState
 ) -> |engine|::OpOutcome {
     let place_id_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let slot: |storage|::IndexLookupResult = |storage|::frame_get_place_slot(interpreter, place_id_read.value);
-    let places: @[|storage|::PlaceSlot] = |storage|::opt_as_slice::<|storage|::PlaceSlot>(@interpreter.places);
-    let has_place: bool8 = place_id_read.status == |codec|::CODEC_OK && slot.found && slot.index < places.length;
+    mutable origin: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id_read.value);
+    let has_place: bool8 = place_id_read.status == |codec|::CODEC_OK && origin.found;
     let pr: |paths|::PathRead = match has_place {
-        true -> |paths|::eval_structural_path(reader, semantic, structural_types, interpreter, places[slot.index].binding.type_id),
+        true -> |paths|::eval_place_path(reader, semantic, structural_types, interpreter, @mutable origin.binding),
         false -> |paths|::PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |storage|::empty_path(),
@@ -613,8 +636,8 @@ machine exec_projected_prim_store(
     let outcome: |engine|::OpOutcome = match value_id_read.status == |codec|::CODEC_OK && has_place && got.found {
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 80u8 }),
         true -> {
-            let root_id: u64 = places[slot.index].binding.root_id;
-            let path: |storage|::PathKey = |storage|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
+            let root_id: u64 = origin.binding.root_id;
+            let path: |storage|::PathKey = scalar_store_path(interpreter, structural_types, origin.binding, pr.path);
             let leaf: |storage|::PathKey = |storage|::primitive_cell_path(interpreter, root_id, path);
             let stored: bool8 = |storage|::path_is_valid(@leaf) && |storage|::cell_set_ref(interpreter, root_id, @leaf, got.val);
             match stored {
@@ -648,29 +671,28 @@ machine exec_struct_field_read(
     result: |contracts|::ScalarDeclaration
 ) -> |engine|::OpOutcome {
     let place_id_read: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let slot: |storage|::IndexLookupResult = |storage|::frame_get_place_slot(interpreter, place_id_read.value);
-    let places: @[|storage|::PlaceSlot] = |storage|::opt_as_slice::<|storage|::PlaceSlot>(@interpreter.places);
+    mutable origin: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id_read.value);
     let zero: |scalar_values|::ScalarVal = |indexing|::zero_scalar_for_type(result.scalar_type);
-    let has_place: bool8 = place_id_read.status == |codec|::CODEC_OK && slot.found && slot.index < places.length && zero.tag != |scalar_values|::VAL_UNIT;
+    let has_place: bool8 = place_id_read.status == |codec|::CODEC_OK && origin.found && zero.tag != |scalar_values|::VAL_UNIT;
     let pr: |paths|::PathRead = match has_place {
-        true -> {
-            let place_binding: |storage|::PlaceBinding = places[slot.index].binding;
-            |paths|::eval_canonical_path(reader, semantic, structural_types, interpreter, @place_binding, zero)
-        },
+        true -> |paths|::eval_canonical_path(reader, semantic, structural_types, interpreter, @mutable origin.binding, zero),
         false -> |paths|::PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |storage|::empty_path(),
                 type_id: 0u64
             }
     };
-    let outcome: |engine|::OpOutcome = match pr.status == |codec|::CODEC_OK && has_place && result.identity != 0 {
+    let outcome: |engine|::OpOutcome = match pr.status == |codec|::CODEC_OK && has_place && result.identity != 0 && |paths|::permits_argument(
+            origin.binding.access,
+            |tags|::ACCESS_SHARED_BORROW
+        ) {
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 82u8 }),
         true -> {
-            let root_id: u64 = places[slot.index].binding.root_id;
-            let cell: |storage|::ScalarLookupResult = match places[slot.index].binding.path.len == 0u8 {
+            let root_id: u64 = origin.binding.root_id;
+            let cell: |storage|::ScalarLookupResult = match origin.binding.path.len == 0u8 {
                 true -> |storage|::cell_get_ref(interpreter, root_id, @pr.path),
                 false -> {
-                    let full_p: |storage|::PathKey = |storage|::path_concat_loop(places[slot.index].binding.path, pr.path, 0u64);
+                    let full_p: |storage|::PathKey = |storage|::path_concat_loop(origin.binding.path, pr.path, 0u64);
                     |storage|::cell_get_ref(interpreter, root_id, @full_p)
                 }
             };
@@ -705,7 +727,10 @@ machine exec_struct_field_store(
             let base_type: u64 = places[slot.index].binding.type_id;
             let base_path_length: u8 = places[slot.index].binding.path.len;
             let segment_count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-            match segment_count.status == |codec|::CODEC_OK && segment_count.value == 0u32 && base_path_length == 0u8 && base_access != |tags|::ACCESS_SHARED_BORROW {
+            match segment_count.status == |codec|::CODEC_OK && segment_count.value == 0u32 && base_path_length == 0u8 && |paths|::permits_argument(
+                    base_access,
+                    |tags|::ACCESS_WRITE_ONLY_BORROW
+                ) {
                 true -> {
                     // Direct root record field write (`plan.count = ...`): zero path copying.
                     let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -751,7 +776,7 @@ machine exec_struct_field_store_general(
     let outcome: |engine|::OpOutcome = match place_slot < places.length && segment_count.status == |codec|::CODEC_OK && segment_count.value as u64 <= |storage|::MAX_PATH_DEPTH {
         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 84u8 }),
         true -> {
-            mutable origin: |storage|::PlaceBinding = |storage|::empty_place();
+            mutable origin: |storage|::PlaceBinding = places[place_slot].binding;
             let pr: |paths|::PathRead = match segment_count.value == 0u32 {
                 true -> |paths|::PathRead {
                         status: |codec|::CODEC_OK,
@@ -779,8 +804,7 @@ machine exec_struct_field_store_general(
                 false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
             };
             let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, value_id_read.value);
-            let base_access: u8 = places[place_slot].binding.access;
-            match value_id_read.status == |codec|::CODEC_OK && got.found && base_access != |tags|::ACCESS_SHARED_BORROW {
+            match value_id_read.status == |codec|::CODEC_OK && got.found {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 84u8 }),
                 true -> {
                     let selected: u64 = |storage|::parent_case_id_ref(@pr.path);
@@ -791,16 +815,12 @@ machine exec_struct_field_store_general(
                         },
                         false -> {}
                     };
-                    let base_root: u64 = places[place_slot].binding.root_id;
-                    let base_length: u64 = places[place_slot].binding.path.len as u64;
-                    let parent: |storage|::PathKey = match base_length == 0u64 {
-                        true -> prefix,
-                        false -> |storage|::path_concat_loop(places[place_slot].binding.path, prefix, 0u64)
-                    };
+                    let base_root: u64 = origin.root_id;
+                    let parent: |storage|::PathKey = scalar_store_path(interpreter, structural_types, origin, prefix);
                     let owner: u64 = |indexing|::unwrap_ref_type_loop(structural_types, pr.type_id, 8);
                     let identity: u64 = resolve_case_field_identity(interpreter, owner, selected, fid.value);
                     match {
-                        base_length + (prefix.len as u64) >= |storage|::MAX_PATH_DEPTH -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
+                        (parent.len as u64) >= |storage|::MAX_PATH_DEPTH -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
                         selected != 0 && |storage|::case_get_ref(interpreter, base_root, @parent).case_id != selected ->
                             |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
                         identity == 4294967296u64 -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 85 }),
@@ -1244,7 +1264,7 @@ machine exec_struct_leaf_copy(
     mutable place_lookup: |storage|::PlaceLookupResult = |storage|::frame_get_place(interpreter, place_id_read.value);
     let pr: |paths|::PathRead = match {
         place_id_read.status == |codec|::CODEC_OK && place_lookup.found && canonical ->
-            |paths|::eval_canonical_path(reader, semantic, structural_types, interpreter, @place_lookup.binding, |scalar_values|::zero_val()),
+            |paths|::eval_canonical_path(reader, semantic, structural_types, interpreter, @mutable place_lookup.binding, |scalar_values|::zero_val()),
         place_id_read.status == |codec|::CODEC_OK && place_lookup.found ->
             |paths|::eval_place_path(reader, semantic, structural_types, interpreter, @mutable place_lookup.binding),
         _ -> |paths|::PathRead {

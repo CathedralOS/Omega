@@ -49,6 +49,7 @@ use project_build/inputs/path_input.omg as local_child;
 use project_build/planning/hosted_imports.omg;
 use {build_entry}/host/dependencies/dependency_requests.omg as requests;
 use project_build/queries/local_query.omg;
+use project_build/queries/query_inputs.omg;
 use {build_entry}/host/dependencies/staged_children.omg as children;
 use {build_entry}/host/dependencies/checked_paths.omg as checked;
 use {build_entry}/host/dependencies/dependency_scope.omg as scope;
@@ -2947,6 +2948,9 @@ public machine evaluate_build_with_grants(
     crashes? Abort
 {
     |installed|::clear(@mutable runtime.dependencies, @mutable buffers.root_session);
+    // A previous command can stop after its query, before the final
+    // planner consumes the children. Never reissue their activation IDs.
+    advance_activation(@mutable runtime.dependencies, child.execution.dependencies.last_activation);
     runtime.dependencies.host.allow_network = allow_network;
     runtime.dependencies.host.allow_program_launch = allow_program_launch;
     child.library_count = 0;
@@ -3996,6 +4000,34 @@ machine needs_children(
         _ -> false
     };
     selected_outcome
+}
+
+machine query_dependency_role(
+    outcome: |plan_core|::BuildInputResult,
+    execution: @|activation|::InterpreterWorkspace
+) -> |local_pages|::QueryRole {
+    let session: @|installed|::Session = @execution.dependencies;
+    let owner: u64 = session.host.registrations.owner.activation_id;
+    let length: u64 = session.query_length;
+    let role: |local_pages|::QueryRole = match outcome {
+        |plan_core|::BuildInputResult::Activation { result,.. } ->
+            match {
+                !session.host.roots.active || session.last_activation != owner || session.host.roots.owner.invocation != owner ->
+                    |local_pages|::QueryRole::Refused,
+                session.query_serial <= session.host.last_serial || length > session.query_name.length -> |local_pages|::QueryRole::Refused,
+                _ ->
+                    |local_pages|::query_role(
+                        result,
+                        owner,
+                        session.query_serial,
+                        session.query_variant,
+                        @execution.product_text[..],
+                        @session.query_name[..length]
+                    )
+            },
+        _ -> |local_pages|::QueryRole::Refused
+    };
+    role
 }
 
 machine child_error(
@@ -5818,20 +5850,79 @@ machine acquire_children(
     crashes? Trap
     crashes? Abort
 {
-    |children|::reset(@mutable buffers.child_candidates);
-    |child_selections|::reset(@mutable buffers.child_selections);
-    let stage: |custody|::TextSpan = inputs.files[0].path;
-    let used: u64 = inputs.prepared.byte_count;
+    // The query has already evaluated these children. Keep the checked
+    // candidates and validate the returned registration markers again in
+    // the final planner. A changed registration set cannot use stale rows.
+    let queried: bool8 = runtime.dependencies.query_length != 0 && buffers.child_candidates.checked;
     let selected_outcome: bool8 = match {
         !needs_children(outcome) || |installed|::pending(@runtime.dependencies) == 0 -> {
             report_build_input_error(command, path, outcome, inputs, rows, inputs_pool, inputs_successor_pool, @runtime.product_text[..]);
             false
         },
+        queried -> {
+            let valid: bool8 = runtime.dependencies.query_serial == 0 && runtime.dependencies.last_activation == runtime.dependencies.host.registrations.owner.activation_id
+                && !inputs.child && child.execution.dependencies.last_activation >= runtime.dependencies.last_activation && buffers.child_candidates.pending == |installed|::pending(@runtime.dependencies);
+            match valid {
+                true -> {
+                    runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
+                    true
+                },
+                false -> fail_child(command, path, "Build dependencies changed after the Product query")
+            }
+        },
+        _ ->
+            blocks? evaluate_registered_children(
+                command,
+                path,
+                inputs,
+                inputs_pool,
+                runtime,
+                children,
+                library_bytes,
+                target,
+                root,
+                child,
+                child_slabs,
+                query_slabs,
+                buffers
+            )
+    };
+    selected_outcome
+}
+
+// Only the completed Build and its authenticated declaration pause can
+// evaluate these requests. Keep the parent's session and source pages live.
+machine evaluate_registered_children(
+    command: SourceCommand,
+    path: @[u8],
+    inputs: @|build_sources|::Workspace,
+    inputs_pool: @[u8],
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    children: @mutable |bundled|::Workspace,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    target: u8,
+    root: @[u8],
+    child: @mutable ChildWorkspace,
+    child_slabs: @mutable |page_slabs|::PageStorage,
+    query_slabs: @mutable |page_slabs|::PageStorage,
+    buffers: @mutable BuildBuffers
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let stage: |custody|::TextSpan = inputs.files[0].path;
+    let used: u64 = inputs.prepared.byte_count;
+    let selected_outcome: bool8 = match {
         inputs.child || used > inputs_pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start -> {
             source_error(command, "", path, "", ": ", "invalid retained Build entry");
             false
         },
         _ -> {
+            |children|::reset(@mutable buffers.child_candidates);
+            |child_selections|::reset(@mutable buffers.child_selections);
             let manifest: @[u8] = @inputs_pool[stage.start..stage.start + stage.len];
             // Build and run hold the canonical directory of the explicit
             // local entry. Successors keep that package's acquisition origin.
@@ -5883,13 +5974,32 @@ machine acquire_children(
     selected_outcome
 }
 
+machine advance_activation(
+    session: @mutable |installed|::Session,
+    issued: u64
+) {
+    match issued > session.last_activation {
+        true -> {
+            session.last_activation = issued;
+        },
+        false -> {}
+    };
+}
+
 machine finish_visit_children(
     runtime: @mutable |activation|::InterpreterWorkspace,
     child: @mutable ChildWorkspace,
     buffers: @mutable BuildBuffers,
     complete: bool8
 ) -> bool8 {
-    runtime.dependencies.last_activation = child.execution.dependencies.last_activation;
+    // A paused receiver must continue with its own activation number.
+    // Transfer the child counter when the root has actually returned.
+    match runtime.dependencies.query_serial == 0 || !complete {
+        true -> {
+            advance_activation(@mutable runtime.dependencies, child.execution.dependencies.last_activation);
+        },
+        false -> {}
+    };
     |installed|::clear(@mutable child.execution.dependencies, @mutable buffers.child_session);
     match complete {
         true -> |checked|::reset(@mutable child.scopes.completed, @mutable buffers.child_scopes.completed),
@@ -8675,7 +8785,6 @@ machine build_registered_test_groups_with_scratch<'a>(
 
 machine run_build_root_stage(
     plan: @|planner|::SelectedStage,
-    check_only: bool8,
     project: @mutable Project,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -8726,7 +8835,8 @@ machine run_build_root_stage(
             );
             let outcome: |plan_core|::BuildInputResult = blocks? drive_root_build_query(
                 started,
-                check_only,
+                plan.selected_target_profile,
+                library_bytes,
                 project,
                 subject_bytes,
                 workspace,
@@ -8747,9 +8857,61 @@ machine run_build_root_stage(
     selected_outcome
 }
 
+// A declaration query can use only dependencies already registered by
+// the suspended Build. Authenticate the request before opening a child.
+machine prepare_query_dependencies(
+    started: |plan_core|::BuildInputResult,
+    target: u8,
+    project: @mutable Project,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    vm: @|storage|::InterpreterState,
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    root: @[u8],
+    path: @[u8],
+    buffers: @mutable BuildBuffers
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let command: SourceCommand = SourceCommand::Build { verbose: false };
+    let accepted: bool8 = match query_dependency_role(started, @project.execution) {
+        |local_pages|::QueryRole::Refused -> fail_child(command, path, "invalid Product query issuer"),
+        |local_pages|::QueryRole::Named { role } ->
+            match {
+                |local_query|::current(root, publication, roots, @project.build_inputs, @slabs.root, @mutable slabs.child, @mutable project.query, @project.execution, @buffers.root_session, vm) in |query_inputs|::Request::Refused ->
+                    fail_child(command, path, "invalid Product query site"),
+                !blocks? evaluate_registered_children(command, path, @project.build_inputs, |page_slabs|::slice_bytes(@slabs.root.product_pool), @mutable project.execution, @mutable project.children, library_bytes, target, root, @mutable project.child, @mutable slabs.child, @mutable slabs.query, buffers) ->
+                    false,
+                !|local_query|::check_dependencies(role, root, @project.execution.dependencies, @buffers.root_session.host_bufs, @mutable buffers.child_candidates, @mutable project.child.query.inputs.packages, @mutable project.child.inputs.packages, @mutable buffers.child_packages) ->
+                    fail_child(command, path, "invalid Product query dependencies"),
+                _ -> true
+            }
+    };
+    accepted
+}
+
+machine discard_failed_query(
+    project: @mutable Project,
+    vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) {
+    vm.waiting.call.available = false;
+    vm.prepared_record.machine_id = 0;
+    |installed|::clear(@mutable project.execution.dependencies, @mutable buffers.root_session);
+    advance_activation(@mutable project.execution.dependencies, project.child.execution.dependencies.last_activation);
+    |scope|::reset(@mutable project.child.scopes, @mutable buffers.child_scopes, @mutable project.child.query.inputs.packages, @mutable buffers.child_packages);
+    discard_children(@mutable project.child, @mutable buffers.child_candidates);
+}
+
 machine drive_root_build_query(
     started: |plan_core|::BuildInputResult,
-    check_only: bool8,
+    target: u8,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     project: @mutable Project,
     subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     workspace: @|frontend|::Stage06Workspace,
@@ -8772,12 +8934,39 @@ machine drive_root_build_query(
     let outcome: |plan_core|::BuildInputResult = match started {
         |plan_core|::BuildInputResult::Activation { result, machine_id, written } -> {
             match {
-                !(result in |initial|::Invocation::Query) || !check_only || project.build_inputs.successor_name.len != 0 -> started,
+                !(result in |initial|::Invocation::Query) || project.build_inputs.successor_name.len != 0 -> started,
                 logical_path.length >= manifest_path.length || |tokens|::bytes_equal(logical_path, "main.omg") -> started,
+                |installed|::pending(@project.execution.dependencies) != 0 && !blocks? prepare_query_dependencies(started, target, project, library_bytes, build_publication, @workspace.parsed.roots, root_vm, slabs, root, manifest_path, buffers) -> {
+                    discard_failed_query(project, root_vm, buffers);
+                    |plan_core|::BuildInputResult::ChildFailure
+                },
                 _ -> {
                     project.query.source.activation = 0;
+                    let pending: u64 = |installed|::pending(@project.execution.dependencies);
+                    let origin: |hosted_sources|::Origin = match pending == 0 {
+                        true -> |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
+                        false ->
+                            |hosted_sources|::Origin::Bound {
+                                inputs: @project.build_inputs,
+                                inputs_pool: |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                                inputs_successor_pool: |page_slabs|::slice_bytes(@slabs.root.successor_pool),
+                                frozen: false,
+                                entries: |hosted_sources|::Entries::Empty,
+                                access: |hosted_sources|::Access::Application {
+                                    registered: true,
+                                    library: |bundled|::view(@project.children, @buffers.bundled_buffers, |dynamic_buffer|::as_slice::<u8>(@$library_bytes))
+                                },
+                                author: |custody|::SourceFile {
+                                    has_package_identity: true,
+                                    package_identity: |packages|::identity(@project.child.inputs.packages, @buffers.child_packages, 0),
+                                    ..
+                                }
+                            }
+                    };
                     let resumed: |initial|::Invocation = blocks? |local_query|::drive(
                         result,
+                        origin,
+                        @mutable buffers.child_packages,
                         root,
                         @manifest_path[..manifest_path.length - logical_path.length],
                         inventory,
@@ -8795,6 +8984,10 @@ machine drive_root_build_query(
                         root_vm,
                         @mutable buffers.root_session
                     );
+                    match resumed in |initial|::Invocation::Completed {
+                        true -> {},
+                        false -> discard_failed_query(project, root_vm, buffers)
+                    };
                     |plan_core|::BuildInputResult::Activation { result: resumed, machine_id: machine_id, written: written }
                 }
             }
@@ -9089,7 +9282,6 @@ machine run_build_root_and_admit_in_slice(
         true -> {
             let outcome: |plan_core|::BuildInputResult = blocks? run_build_root_stage(
                 plan,
-                plan_request.check_only,
                 project,
                 subject_bytes,
                 library_bytes,

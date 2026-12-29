@@ -1,4 +1,7 @@
 use host/queries/local_query_pages.omg as pages;
+use activation/receiver_inputs.omg as receiver;
+use {build_evaluation_activation}/project_and_providers.omg as product;
+use {build_inputs}/dependency_graph.omg as graph;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -12,7 +15,8 @@ public trait LocalQueryPageTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -21,9 +25,33 @@ machine check(
     }
 }
 
+public machine test_only_the_current_named_query_can_select_a_dependency_graph()
+    satisfies LocalQueryPageTests::run
+    crashes? Trap
+{
+    let role: u8 = |product|::PRODUCT_VARIANT_APPLICATION;
+    let pending: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 2, serial: 7, variant: role, length: 5 };
+    match |pages|::query_role(pending, 2, 7, role, "paint", "paint") {
+        |pages|::QueryRole::Named { role as selected } -> check(selected == |graph|::DECL_APPLICATION),
+        |pages|::QueryRole::Refused -> {
+            crash Trap;
+        }
+    };
+    check(|pages|::query_role(pending, 1, 7, role, "paint", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(pending, 2, 6, role, "paint", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(pending, 2, 7, |product|::PRODUCT_VARIANT_PACKAGE, "paint", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(pending, 2, 7, role, "point", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(pending, 2, 7, role, "pain", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(pending, 2, 7, role, "a/../", "a/../") in |pages|::QueryRole::Refused);
+    let unsupported: |receiver|::Invocation = |receiver|::Invocation::Query { activation: 2, serial: 7, variant: 255, length: 5 };
+    check(|pages|::query_role(unsupported, 2, 7, 255, "paint", "paint") in |pages|::QueryRole::Refused);
+    check(|pages|::query_role(|receiver|::Invocation::MissingQueryProduct, 2, 7, role, "paint", "paint") in |pages|::QueryRole::Refused);
+}
+
 public machine test_local_query_relocates_the_issuing_file_without_replacing_the_product()
     satisfies LocalQueryPageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inputs: @[u8] = "build.omguse entry.omg as app;";
     mutable pool: [u8; 55];
     check(|codec|::write_bytes(@mutable pool[..], 0, "entry.omgpublic data X {}").ok);
@@ -79,7 +107,8 @@ public machine test_local_query_relocates_the_issuing_file_without_replacing_the
 
 public machine test_local_issuer_binds_the_named_root_and_keeps_the_input()
     satisfies LocalQueryPageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "build.omgbody";
     mutable author: |custody|::SourceFile;
     author.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -87,6 +116,17 @@ public machine test_local_issuer_binds_the_named_root_and_keeps_the_input()
     author.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     author.path.len = 9;
     author.source = |custody|::TextSpan { start: 9, len: 4 };
+    mutable files: [|custody|::SourceFile; 2];
+    files[1] = author;
+    files[1].source_id.index = 1;
+    check(|pages|::owns_request("/work/demo", "example", 1, @files[..], pool, pool.length));
+    check(!|pages|::owns_request("/work/demo", "example", 1, @files[..1], pool, pool.length));
+    check(!|pages|::owns_request("/work/demo", "example", 1, @files[..], pool, 12));
+    files[1].package_root.len = 1;
+    check(!|pages|::owns_request("/work/demo", "example", 1, @files[..], pool, pool.length));
+    files[1].package_root.len = 0;
+    files[1].source_id.index = 0;
+    check(!|pages|::owns_request("/work/demo", "example", 1, @files[..], pool, pool.length));
     match |pages|::issuer("/work/demo", "example", author, pool) {
         |pages|::Issuer::Refused -> {
             crash Trap;
@@ -96,6 +136,9 @@ public machine test_local_issuer_binds_the_named_root_and_keeps_the_input()
             check(|pages|::issuer("/work/demo", "example", file, pool) in |pages|::Issuer::Local);
             check(|pages|::issuer("/work/other", "example", file, pool) in |pages|::Issuer::Refused);
             check(|pages|::issuer("/work/demo", "other", file, pool) in |pages|::Issuer::Refused);
+            files[0] = file;
+            check(|pages|::owns_request("/work/demo", "example", 0, @files[..], pool, pool.length));
+            check(!|pages|::owns_request("/work/other", "example", 0, @files[..], pool, pool.length));
         }
     };
     check(|pages|::issuer("/work/demo", "", author, pool) in |pages|::Issuer::Refused);
