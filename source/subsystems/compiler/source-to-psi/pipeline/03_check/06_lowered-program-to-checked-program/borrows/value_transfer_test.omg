@@ -1,6 +1,8 @@
 use fixture_types.omg;
 use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as publication;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -934,6 +936,281 @@ public machine test_copy_field_read_and_reinit_after_all_affine_fields_moved_twi
     build_partial_affine_container_program(@mutable program, 6u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted);
+
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+machine build_linear_and_decompose_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let lin_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let aff_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    let shared_lin_ref: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, lin_type);
+    |lpir|::set_affine_record(program, 0u64, true);
+    |lpir|::set_affine_record(program, 1u64, true);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+    |lpir|::set_record_at(program, 1u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 1u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+    require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 24u64));
+    require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 24u64));
+    program.types.symbol_count = 24u64;
+    program.types.publication.symbol_count = 24u32;
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 0u64, lin_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 1u64, aff_type);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 9u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type_at(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
+    // Mark symbol slot 0 (sym_id 1 -> lin_type) as MULTIPLICITY_LINEAR, slot 1 (sym_id 2 -> aff_type) as MULTIPLICITY_AFFINE.
+    let mult: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable program.types.publication);
+    match mult.length >= 2u64 {
+        true -> {
+            mult[0u64] = |semantics|::MULTIPLICITY_LINEAR;
+            mult[1u64] = |semantics|::MULTIPLICITY_AFFINE;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Mode 0 (POS): [linear] param returned directly.
+    // Mode 1 (POS): [linear] param moved into callee.
+    // Mode 2 (POS): [linear] param OP_DECOMPOSEd once, copy field read, returned.
+    // Mode 3 (POS): [affine] param dropped at TERM_RETURN (must still admit!).
+    // Mode 4 (NEG): [linear] param silently dropped at TERM_RETURN -> CHECK_REFUSAL_UNUSED_RESULT.
+    // Mode 5 (NEG): [linear] mutable local overwritten while live -> CHECK_REFUSAL_UNUSED_RESULT.
+    // Mode 6 (NEG): [linear] param abandoned at TERM_CRASH -> CHECK_REFUSAL_UNUSED_RESULT.
+    // Mode 7 (NEG): double OP_DECOMPOSE on same [linear] param -> refused.
+    // Mode 8 (NEG): OP_DECOMPOSE while shared borrow active -> CHECK_REFUSAL_LOAN_CONFLICT.
+    // Mode 9 (NEG): OP_DECOMPOSE on scalar TYPE_U64 -> CHECK_REFUSAL_INVALID_SSA_USE.
+    // Mode 10 (NEG): returning whole [linear] local after OP_DECOMPOSE -> refused.
+    match mode {
+        0u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let v: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, v, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(program, |fixture|::row(801u32, lin_type, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32)));
+        },
+        1u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let callee_p: u32 = |lpir|::append_local(program, 21u32, lin_type, true, false);
+            let b0: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b0);
+            let v: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            let arg_base: u32 = program.arg_count;
+            _ = |lpir|::append_arg(program, v);
+            let r: u32 = |lpir|::append_inst(program, b0, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 802u32, arg_base, 1u64);
+            |lpir|::set_block_terminator(program, b0, |lpir|::TERM_RETURN, r, 0u32, 0u32, 0u32);
+            let b1: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b1);
+            let cv: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, lin_type, callee_p, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b1, |lpir|::OP_DECOMPOSE, lin_type, cv, 0u32, 0u64);
+            let cv2: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_LOAD_LOCAL, lin_type, callee_p, 0u32, 0u64);
+            let fld: u32 = |lpir|::append_inst(program, b1, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, cv2, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b1, |lpir|::TERM_RETURN, fld, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b0, 1u32))
+            );
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(802u32, |lowered_types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, b1, 1u32))
+            );
+        },
+        2u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let v: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, lin_type, v, 0u32, 0u64);
+            let v2: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            let fld: u32 = |lpir|::append_inst(program, b, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, v2, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, fld, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        3u8 -> {
+            _ = |lpir|::append_local(program, 20u32, aff_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let z: u32 = |lpir|::append_inst(program, b, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 7u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        4u8 -> {
+            _ = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let z: u32 = |lpir|::append_inst(program, b, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 7u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, z, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        5u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let p1: u32 = |lpir|::append_local(program, 21u32, lin_type, true, false);
+            let loc: u32 = |lpir|::append_local(program, 22u32, lin_type, false, true);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let v0: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_STORE_LOCAL, lin_type, loc, v0, 0u64);
+            let v1: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p1, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_STORE_LOCAL, lin_type, loc, v1, 0u64);
+            let out: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, loc, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, out, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(program, |fixture|::row(801u32, lin_type, |fixture|::frame(0u32, 2u32, 3u32), |fixture|::block_range(0u32, b, 1u32)));
+        },
+        6u8 -> {
+            _ = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_CRASH, |lpir|::CRASH_TRAP, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+            _ = |lpir|::append_crash_route(
+                program,
+                |lpir|::LoweredCrashRoute {
+                    machine_id: 1u32,
+                    cause: |lpir|::CRASH_TRAP,
+                    unconditional: true,
+                    guaranteed: false
+                },
+                801u32
+            );
+        },
+        7u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let v: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, lin_type, v, 0u32, 0u64);
+            let v2: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, lin_type, v2, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        8u8 -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let ref_loc: u32 = |lpir|::append_local(program, 21u32, shared_lin_ref, false, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let p0_for_brw: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            let brw: u32 = |lpir|::append_inst(program, b, |lpir|::OP_BORROW, shared_lin_ref, p0_for_brw, |lowered_types|::REF_ACCESS_SHARED, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_STORE_LOCAL, shared_lin_ref, ref_loc, brw, 0u64);
+            let v: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, lin_type, v, 0u32, 0u64);
+            let use_ref: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, shared_lin_ref, ref_loc, 0u32, 0u64);
+            let fld: u32 = |lpir|::append_inst(program, b, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, use_ref, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, fld, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 1u32, 2u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        9u8 -> {
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let z: u32 = |lpir|::append_inst(program, b, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, |lowered_types|::TYPE_UNIT, z, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(
+                program,
+                |fixture|::row(801u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 0u32), |fixture|::block_range(0u32, b, 1u32))
+            );
+        },
+        _ -> {
+            let p0: u32 = |lpir|::append_local(program, 20u32, lin_type, true, false);
+            let b: u32 = |lpir|::append_block(program);
+            |lpir|::begin_block_insts(program, b);
+            let v: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, b, |lpir|::OP_DECOMPOSE, lin_type, v, 0u32, 0u64);
+            let v2: u32 = |lpir|::append_inst(program, b, |lpir|::OP_LOAD_LOCAL, lin_type, p0, 0u32, 0u64);
+            |lpir|::set_block_terminator(program, b, |lpir|::TERM_RETURN, v2, 0u32, 0u32, 0u32);
+            _ = |lpir|::append_machine(program, |fixture|::row(801u32, lin_type, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, b, 1u32)));
+        }
+    };
+}
+
+public machine test_wc_s06_hub_linear_and_decompose_twins()
+    satisfies ValueTransferTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+
+    // Positive twins (modes 0..3)
+    build_linear_and_decompose_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_linear_and_decompose_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_linear_and_decompose_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    build_linear_and_decompose_program(@mutable program, 3u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: dropping [linear] at TERM_RETURN -> CHECK_REFUSAL_UNUSED_RESULT
+    build_linear_and_decompose_program(@mutable program, 4u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    // Negative twin 2: overwriting live [linear] local at OP_STORE_LOCAL -> CHECK_REFUSAL_UNUSED_RESULT
+    build_linear_and_decompose_program(@mutable program, 5u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    // Negative twin 3: abandoning live [linear] local at TERM_CRASH -> CHECK_REFUSAL_UNUSED_RESULT
+    build_linear_and_decompose_program(@mutable program, 6u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNUSED_RESULT);
+
+    // Negative twin 4: double OP_DECOMPOSE -> refused
+    build_linear_and_decompose_program(@mutable program, 7u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && (verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL));
+
+    // Negative twin 5: OP_DECOMPOSE while borrowed -> CHECK_REFUSAL_LOAN_CONFLICT
+    build_linear_and_decompose_program(@mutable program, 8u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Negative twin 6: OP_DECOMPOSE on scalar TYPE_U64 -> CHECK_REFUSAL_INVALID_SSA_USE
+    build_linear_and_decompose_program(@mutable program, 9u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 7: returning whole [linear] local after OP_DECOMPOSE -> refused
+    build_linear_and_decompose_program(@mutable program, 10u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && (verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE));
 
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);

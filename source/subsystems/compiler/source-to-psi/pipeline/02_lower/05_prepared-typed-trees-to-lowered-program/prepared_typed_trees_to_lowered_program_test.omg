@@ -36,6 +36,10 @@ use read/bodies/casts.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg;
 use read/storage/record_storage.omg;
 use read/typing/instance_types.omg;
+use {lowered_program_names}/call_facts.omg;
+use read/proofs/parameter_bounds.omg;
+use service_ceilings.omg;
+use service_parents.omg;
 
 public trait PreparedTypedTreesToLoweredProgramTests {
     machine run()
@@ -2492,5 +2496,348 @@ public machine test_indexed_domain_template_and_cast_obligation_twins()
     |support|::require_ok(cast_nonconst == |lowered_program|::VALUE_NONE && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     |machine_declarations|::clause_page_release(move clauses);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_wc_s06_hub_c1_sg03_sg04a_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // --- C1 (`call_facts.omg`): OP_PACKED_OPERATION is pure (not a barrier -> replacement preserved),
+    // whereas OP_REGISTER_ACCESS / OP_DESCRIPTOR_OP / OP_ATOMIC_FENCE are side-effect barriers! ---
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+
+    // Helper: 2-param machine (p_dst mutable, p_src immutable) running `op` then OP_STORE_LOCAL(p_dst, p_src).
+    // Machine 0: OP_PACKED_OPERATION -> replacement_target == p_dst && replacement_source == p_src!
+    let p0_dst: u32 = |lowered_program|::append_local(@mutable program, 100u32, |typed_syntax_side_table|::TYPE_U64, true, true);
+    let p0_src: u32 = |lowered_program|::append_local(@mutable program, 101u32, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let blk_packed: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk_packed);
+    let c1: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk_packed,
+        |lowered_program|::OP_CONST_UINT,
+        |typed_syntax_side_table|::TYPE_U64,
+        0u32,
+        0u32,
+        1u64
+    );
+    let packed_spec: u32 = |lowered_program|::pack_packed_op_meta(142u8, 0u8, 1u8);
+    let packed_arg_start: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, c1);
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        blk_packed,
+        |lowered_program|::OP_PACKED_OPERATION,
+        |typed_syntax_side_table|::TYPE_U64,
+        packed_spec,
+        packed_arg_start,
+        0u64
+    );
+    let s0_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk_packed,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p0_src,
+        0u32,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        blk_packed,
+        |lowered_program|::OP_STORE_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p0_dst,
+        s0_val,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, blk_packed, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 0u32,
+            param_start: 0u32,
+            param_count: 2u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: blk_packed,
+            block_start: blk_packed -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Machine 1: OP_REGISTER_ACCESS -> barrier -> replacement_target == 0!
+    let p1_dst: u32 = |lowered_program|::append_local(@mutable program, 102u32, |typed_syntax_side_table|::TYPE_U64, true, true);
+    let p1_src: u32 = |lowered_program|::append_local(@mutable program, 103u32, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let blk_reg: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk_reg);
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        blk_reg,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        0x0509u32,
+        0u32,
+        0u64
+    );
+    let s1_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk_reg,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p1_src,
+        0u32,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(@mutable program, blk_reg, |lowered_program|::OP_STORE_LOCAL, |typed_syntax_side_table|::TYPE_U64, p1_dst, s1_val, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, blk_reg, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 11u32,
+            spec_id: 0u32,
+            param_start: 2u32,
+            param_count: 2u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: blk_reg,
+            block_start: blk_reg -| 1u32,
+            block_count: 1u32,
+            local_start: 2u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Machine 2: OP_DESCRIPTOR_OP -> barrier -> replacement_target == 0!
+    let p2_dst: u32 = |lowered_program|::append_local(@mutable program, 104u32, |typed_syntax_side_table|::TYPE_U64, true, true);
+    let p2_src: u32 = |lowered_program|::append_local(@mutable program, 105u32, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let blk_desc: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk_desc);
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        blk_desc,
+        |lowered_program|::OP_DESCRIPTOR_OP,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        |lowered_program|::pack_descriptor_op_meta(154u8, 0u8, 0u16),
+        0u32,
+        0u64
+    );
+    let s2_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk_desc,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p2_src,
+        0u32,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(@mutable program, blk_desc, |lowered_program|::OP_STORE_LOCAL, |typed_syntax_side_table|::TYPE_U64, p2_dst, s2_val, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, blk_desc, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 12u32,
+            spec_id: 0u32,
+            param_start: 4u32,
+            param_count: 2u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: blk_desc,
+            block_start: blk_desc -| 1u32,
+            block_count: 1u32,
+            local_start: 4u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // Machine 3: OP_ATOMIC_FENCE -> barrier -> replacement_target == 0!
+    let p3_dst: u32 = |lowered_program|::append_local(@mutable program, 106u32, |typed_syntax_side_table|::TYPE_U64, true, true);
+    let p3_src: u32 = |lowered_program|::append_local(@mutable program, 107u32, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let blk_fence: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk_fence);
+    _ = |lowered_program|::append_inst(@mutable program, blk_fence, |lowered_program|::OP_ATOMIC_FENCE, |typed_syntax_side_table|::TYPE_UNIT, 0u32, 0u32, 0u64);
+    let s3_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk_fence,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p3_src,
+        0u32,
+        0u64
+    );
+    _ = |lowered_program|::append_inst(
+        @mutable program,
+        blk_fence,
+        |lowered_program|::OP_STORE_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        p3_dst,
+        s3_val,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, blk_fence, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 13u32,
+            spec_id: 0u32,
+            param_start: 6u32,
+            param_count: 2u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: blk_fence,
+            block_start: blk_fence -| 1u32,
+            block_count: 1u32,
+            local_start: 6u32,
+            local_count: 2u32,
+            assembly_verbatim: false
+        }
+    );
+
+    let empty_kinds: [u8; 1] = [0u8];
+    let empty_access: [u32; 1] = [0u32];
+    |support|::require_ok(|call_facts|::summarize(@mutable program, 0u64, @empty_kinds[0u64..0u64], @empty_access[0u64..0u64]));
+    |support|::require_ok(|call_facts|::summarize(@mutable program, 1u64, @empty_kinds[0u64..0u64], @empty_access[0u64..0u64]));
+    |support|::require_ok(|call_facts|::summarize(@mutable program, 2u64, @empty_kinds[0u64..0u64], @empty_access[0u64..0u64]));
+    |support|::require_ok(|call_facts|::summarize(@mutable program, 3u64, @empty_kinds[0u64..0u64], @empty_access[0u64..0u64]));
+    // Positive: OP_PACKED_OPERATION is pure (not a barrier) so parameter replacement is preserved!
+    |support|::require_ok(|call_facts|::at(@program, 0u64).replacement_target == p0_dst && |call_facts|::at(@program, 0u64).replacement_source == p0_src);
+    // Negative twins: OP_REGISTER_ACCESS, OP_DESCRIPTOR_OP, OP_ATOMIC_FENCE are side-effect barriers!
+    |support|::require_ok(|call_facts|::at(@program, 1u64).replacement_target == 0u32);
+    |support|::require_ok(|call_facts|::at(@program, 2u64).replacement_target == 0u32);
+    |support|::require_ok(|call_facts|::at(@program, 3u64).replacement_target == 0u32);
+
+    // --- SG-04a (`parameter_bounds.omg`): retain_boundary_requires_residual positive + fail-closed member==0 ---
+    |lowered_program|::init_lowered_program(@mutable program);
+    |parameter_bounds|::retain_boundary_requires_residual(@mutable program, 7u32);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.boundary_requires_count == 1u64);
+    let breq: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 0u64);
+    |support|::require_ok(breq.member == 7u32 && breq.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    // Negative twin: member == 0 fails closed with LOWER_REFUSAL_INVALID_HANDLE.
+    |parameter_bounds|::retain_boundary_requires_residual(@mutable program, 0u32);
+    |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+
+    // --- SG-03 (`service_ceilings.omg`): hardware op reach seeding for unauthored machines + authored `reaches none` preservation ---
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    |lowered_program|::init_lowered_program(@mutable program);
+    // Machine 0 (unauthored): OP_REGISTER_ACCESS with selection = 77
+    let b0: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b0);
+    let hw0: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        b0,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        0x0401u32,
+        0u32,
+        0u64
+    );
+    let insts_hw0: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match hw0 > 0u32 && ((hw0 -| 1u32) as u64) < insts_hw0.length {
+        true -> {
+            insts_hw0[(hw0 -| 1u32) as u64].selection = 77u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 20u32,
+            spec_id: 20u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b0,
+            block_start: b0 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    // Machine 1 (unauthored caller): calls Machine 0 (sym_id 20) -> must inherit 77 transitively!
+    let b1: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b1);
+    _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CALL, |typed_syntax_side_table|::TYPE_UNIT, 20u32, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 21u32,
+            spec_id: 21u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: b1 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    // Machine 2 (authored `reaches none`): OP_DESCRIPTOR_OP with selection = 88 -> MUST remain empty (0 symbols) so Stage 06 refuses!
+    let b2: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, b2);
+    let hw2: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        b2,
+        |lowered_program|::OP_DESCRIPTOR_OP,
+        |typed_syntax_side_table|::TYPE_UNIT,
+        |lowered_program|::pack_descriptor_op_meta(133u8, 0u8, 0u16),
+        0u32,
+        0u64
+    );
+    let insts_hw2: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(@mutable program);
+    match hw2 > 0u32 && ((hw2 -| 1u32) as u64) < insts_hw2.length {
+        true -> {
+            insts_hw2[(hw2 -| 1u32) as u64].selection = 88u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowered_program|::set_block_terminator(@mutable program, b2, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 22u32,
+            spec_id: 22u32,
+            param_start: 0u32,
+            param_count: 0u32,
+            return_type: |typed_syntax_side_table|::TYPE_UNIT,
+            entry_block: b2,
+            block_start: b2 -| 1u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 0u32,
+            assembly_verbatim: false
+        }
+    );
+    _ = |lowered_program|::set_service_row_authored(@mutable program.reach, 2u64, true);
+    _ = |lowered_program|::set_service_row_count(@mutable program.reach, 2u64, 0u64);
+
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 100u64));
+    resolved.symbol_count = 100u32;
+    program.summarizing = false;
+    |service_ceilings|::finish(|service_parents|::ServiceRoots::Callable, @resolved, @typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    let r0: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 0u64);
+    let r1: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 1u64);
+    let r2: @[u64] = |lowered_program|::service_row_symbols(@program.reach, 2u64);
+    |support|::require_ok(r0.length == 1u64 && r0[0u64] == 77u64);
+    |support|::require_ok(r1.length == 1u64 && r1[0u64] == 77u64);
+    |support|::require_ok(r2.length == 0u64);
+
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }

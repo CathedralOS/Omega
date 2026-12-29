@@ -478,7 +478,35 @@ machine retain_residual(
             let residual: |lowered_program|::FieldBound = |lowered_program|::FieldBound { owner: symbol, .. };
             |data_bounds|::retain(program, residual);
         },
-        Target::Boundary { .. } -> {}
+        Target::Boundary { member,.. } ->
+            match member == 0u32 {
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                false -> {}
+            }
+    };
+}
+
+// Records a fail-closed `BOUNDARY_REQ_UNPROVED` residual precondition for a
+// boundary declaration member whose `requires` clause falls outside the
+// modeled fragment; refuses invalid member IDs or capacity overflow.
+public machine retain_boundary_requires_residual(
+    program: @mutable |lowered_program|::LoweredProgram,
+    member: u32
+) {
+    match member == 0u32 {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        false ->
+            match |lowered_program|::append_boundary_requires(
+                    program,
+                    |lowered_program|::BoundaryRequirementPrecondition {
+                        member: member,
+                        kind: |lowered_program|::BOUNDARY_REQ_UNPROVED,
+                        ..
+                    }
+                ) {
+                true -> {},
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, member)
+            }
     };
 }
 
@@ -3354,7 +3382,7 @@ public machine lower_boundary_requirement_clauses(
     let generation: u32 = tables.text.sources[0].generation;
     match {
         count == 0 || !|lowered_program|::is_ok(program) -> {},
-        first == 0 || span.start.generation != generation || (clauses.used as u64) > clauses.items.length || first - 1 >(clauses.used as u64) || count >(clauses.used as u64) - (first - 1) ->
+        member == 0u32 || first == 0 || span.start.generation != generation || (clauses.used as u64) > clauses.items.length || first - 1 >(clauses.used as u64) || count >(clauses.used as u64) - (first - 1) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
         _ -> {
             let start: u64 = first - 1;
@@ -3370,7 +3398,10 @@ public machine lower_boundary_requirement_clauses(
         program: @mutable |lowered_program|::LoweredProgram,
         row: |lowered_program|::BoundaryRequirementPrecondition
     ) {
-        _ = |lowered_program|::append_boundary_requires(program, row);
+        match |lowered_program|::append_boundary_requires(program, row) {
+            true -> {},
+            false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.member)
+        };
     }
 
     machine append_unproved(
@@ -3883,7 +3914,7 @@ public machine lower_boundary_requirement_clauses(
                     true -> false,
                     false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, entry_index - 1u64) {
-                            |exprs|::ExpressionNode::Binary { expression as mul } if mul.operator in |exprs|::BinaryOperator::Multiply -> {
+                            |exprs|::ExpressionNode::Binary { expression as mul } if !mul.negation && mul.policy == |numeric|::ARITH_EXACT && (mul.operator in |exprs|::BinaryOperator::Multiply) -> {
                                 let left_p: u32 = read_const_generic_param_index(tables, resolved, typed, member, mul.left);
                                 match left_p != 4294967295u32 {
                                     true ->

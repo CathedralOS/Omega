@@ -5,8 +5,14 @@ use borrows/waiting_guarantees.omg;
 use engine/deadlock_graph.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
+use {stage06_control_flow_check}/sync_termination.omg as sync_term;
+use {stage06_discharge_knowledge_index}/each_custody.omg as each_cust;
+use {stage06_effects_check}/fx_control.omg as fx_ctrl;
+use {stage06_effects_check}/gs_regime.omg as gs_reg;
+use {stage06_proof_laws}/theorems.omg as s6_theorems;
 use {omega_arena}/csr_table.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -253,13 +259,27 @@ machine check_machines_with_prior(
     reaches |virtual_memory|::OsPageMemory
     requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
 {
-    let has_mask: bool8 = prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count;
+    let mask_supplied: bool8 = prior_reused_mask.length > 0u64;
+    let mask_well_formed: bool8 = !mask_supplied || (prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count
+        && prior_abi_rev_offsets.length > machine_count && (prior_abi_rev_hdr.item_count as u64) <= prior_abi_rev_items.length && prior_mask_values_valid(
+        prior_reused_mask,
+        0u64,
+        machine_count
+    ));
+    match !mask_well_formed {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, 0u32, 0u32, 0u32, 0u32),
+        false -> {}
+    };
+    let has_mask: bool8 = mask_well_formed && prior_reused_mask.length == machine_count && (prior_abi_rev_hdr.row_count as u64) == machine_count;
     let reused_count: u64 = match has_mask {
         true -> count_reused_slots(prior_reused_mask, machine_count, 0u64, 0u64),
         false -> 0u64
     };
     let reuse_all: bool8 = machine_count > 0u64 && reused_count == machine_count;
-    begin_checks(program, facts, machine_count, reuse_all, workspace, waits, verdict);
+    match |cverdict|::is_ok(verdict) {
+        true -> begin_checks(program, facts, machine_count, reuse_all, workspace, waits, verdict),
+        false -> {}
+    };
     match |cverdict|::is_ok(verdict) {
         true -> {
             match reuse_all {
@@ -310,13 +330,11 @@ machine begin_checks(
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         true -> {
             workspace.proof_read_recorder = |proof_read_deps|::proof_read_init(machine_count as u32, |check_workspace|::proof_read_seen_mut_slice(workspace));
+            |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
+            check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
             match reuse_all {
                 true -> {},
-                false -> {
-                    |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
-                    check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
-                    |call_progress|::prepare_inheritance(@mutable workspace.calls, program, facts, machine_count, verdict);
-                }
+                false -> |call_progress|::prepare_inheritance(@mutable workspace.calls, program, facts, machine_count, verdict)
             };
         }
     };
@@ -370,6 +388,7 @@ machine finish_checks(
         false -> {
             let needed: bool8 = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, waits, false);
             |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
+            |waiting_guarantees|::check_waiting_ceilings(program, facts, @workspace.calls, machine_count, verdict);
             match needed && |cverdict|::is_ok(verdict) {
                 true -> |waiting_guarantees|::check_dynamic(program, @workspace.calls, machine_count, waits, verdict),
                 false -> {}
@@ -439,12 +458,62 @@ machine check_requirement_ceilings(
                                         0u32,
                                         |lowered_program|::CRASH_ABORT
                                     ),
-                                false ->
-                                    match (boundary && !|call_progress|::permits_provider(program, requirement_symbol, slot)) {
+                                false -> {
+                                    let req_contract: |lowered_types|::CallableContract = match requirement_id > 0u64 && requirement_id <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                                        true -> |lowered_types|::callable_contract_at(facts, requirement_id - 1u64),
+                                        false -> |lowered_types|::CallableContract { .. }
+                                    };
+                                    let provider_sym: u64 = match slot < program.machines.length {
+                                        true -> |lowered_program|::machines_at(program, slot).sym_id as u64,
+                                        false -> 0u64
+                                    };
+                                    let req_wait: |lowered_types|::WaitingContract = match requirement_id > 0u64 && requirement_id <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                                        true -> |lowered_types|::waiting_at(facts, requirement_id - 1u64),
+                                        false -> |lowered_types|::WaitingContract { .. }
+                                    };
+                                    let prov_wait: |lowered_types|::WaitingContract = match provider_sym > 0u64 && provider_sym <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                                        true -> |lowered_types|::waiting_at(facts, provider_sym - 1u64),
+                                        false -> |lowered_types|::WaitingContract { .. }
+                                    };
+                                    let waiting_ok: bool8 = |semantics|::modality_satisfies(prov_wait.suspend_modality, req_wait.suspend_modality)
+                                        && |semantics|::modality_satisfies(prov_wait.block_modality, req_wait.block_modality);
+                                    match !req_contract.may_diverge && |lowered_program|::progress_at(program, slot).may_diverge {
                                         true ->
-                                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_id, 0, 0, requirement_symbol),
-                                        false -> {}
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                                                machine_id,
+                                                0u32,
+                                                0u32,
+                                                requirement_symbol
+                                            ),
+                                        false ->
+                                            match !waiting_ok {
+                                                true ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                        machine_id,
+                                                        0u32,
+                                                        0u32,
+                                                        requirement_symbol
+                                                    ),
+                                                false ->
+                                                    match boundary && !|call_progress|::permits_provider(program, requirement_symbol, slot) {
+                                                        true ->
+                                                            |cverdict|::record_refusal(
+                                                                verdict,
+                                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                                machine_id,
+                                                                0,
+                                                                0,
+                                                                requirement_symbol
+                                                            ),
+                                                        false -> {}
+                                                    }
+                                            }
                                     }
+                                }
                             }
                     };
                 },
@@ -690,6 +759,10 @@ machine loop_machines_with_prior(
                     };
                     match workspace.proof_storage_failed && |cverdict|::is_ok(verdict) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+                        false -> {}
+                    };
+                    match |cverdict|::is_ok(verdict) {
+                        true -> check_machine_fx_and_gs(program, facts, machine_id, lowered_machine, verdict),
                         false -> {}
                     };
                     // Check before reusing the workspace. A later machine must never
@@ -1075,4 +1148,834 @@ machine diagnose_bodies(
         };
         complete
     }
+}
+
+// Fails closed if any entry in `prior_reused_mask` is outside `{0u8, 1u8}`.
+machine prior_mask_values_valid(
+    mask: @[u8],
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= mask.length
+    terminates by limit - index
+{
+    transition {
+        index == limit -> true,
+        mask[index] > 1u8 -> false,
+        _ -> prior_mask_values_valid(mask, index + 1u64, limit)
+    }
+}
+
+// Wires `#30127` `fx_control` and `gs_regime` dataflow verifiers per machine.
+// Zero allocations and O(1) skip when the machine contains neither `fxrstor64`
+// nor `swapgs`. Uses `DynamicBuffer` when active (zero fixed capacity caps).
+machine check_machine_fx_and_gs(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_id: u32,
+    lowered_machine: |lowered_program|::LoweredMachine,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let b_start: u64 = lowered_machine.block_start as u64;
+    let b_count: u64 = lowered_machine.block_count as u64;
+    match b_count > 0u64 && b_start <= program.blocks.length && b_count <= program.blocks.length - b_start {
+        false -> {},
+        true -> {
+            let flags: u8 = scan_blocks_flags(program, b_start, 0u64, b_count, 0u8);
+            match (flags & 1u8) != 0u8 && |cverdict|::is_ok(verdict) {
+                true -> run_fx_control_check(program, facts, machine_id, lowered_machine, b_start, b_count, verdict),
+                false -> {}
+            };
+            match (flags & 2u8) != 0u8 && |cverdict|::is_ok(verdict) {
+                true -> run_gs_regime_check(program, machine_id, lowered_machine, b_start, b_count, verdict),
+                false -> {}
+            };
+        }
+    };
+
+    machine scan_blocks_flags(
+        program: @|lowered_program|::LoweredProgram,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        acc: u8
+    ) -> u8
+        requires offset <= b_count && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+        terminates by b_count - offset
+    {
+        let outcome: u8 = match offset == b_count || acc == 3u8 {
+            true -> acc,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start + offset);
+                let next: u8 = scan_insts_flags(program, blk.inst_start as u64, blk.inst_count as u64, acc);
+                scan_blocks_flags(program, b_start, offset + 1u64, b_count, next)
+            }
+        };
+        outcome
+    }
+
+    machine scan_insts_flags(
+        program: @|lowered_program|::LoweredProgram,
+        at: u64,
+        remaining: u64,
+        acc: u8
+    ) -> u8
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0u64 || at >= program.insts.length || acc == 3u8 {
+            true -> acc,
+            false -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                let is_fxrstor: bool8 = inst.op == |lowered_program|::OP_DESCRIPTOR_OP && |lowered_program|::descriptor_op_wire_tag(inst.arg_a) == |fx_ctrl|::FX_WIRE_OP_FX_STATE
+                    && |lowered_program|::descriptor_op_sub_tag(inst.arg_a) == |fx_ctrl|::FX_SUB_RESTORE;
+                let is_swapgs: bool8 = inst.op == |lowered_program|::OP_REGISTER_ACCESS && inst.arg_a == (|gs_reg|::GS_REG_TAG_SWAP_GS_BASE as u32);
+                let next: u8 = acc | match is_fxrstor {
+                    true -> 1u8,
+                    false -> 0u8
+                } | match is_swapgs {
+                    true -> 2u8,
+                    false -> 0u8
+                };
+                scan_insts_flags(program, at +| 1u64, remaining - 1u64, next)
+            }
+        };
+        outcome
+    }
+
+    machine total_machine_insts(
+        program: @|lowered_program|::LoweredProgram,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        acc: u64
+    ) -> u64
+        requires offset <= b_count && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+        terminates by b_count - offset
+    {
+        let outcome: u64 = match offset == b_count {
+            true -> acc,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start + offset);
+                total_machine_insts(program, b_start, offset + 1u64, b_count, acc +| (blk.inst_count as u64))
+            }
+        };
+        outcome
+    }
+
+    machine fx_local_slot_for_buf(
+        program: @|lowered_program|::LoweredProgram,
+        local_start: u32,
+        val_id: u32,
+        fuel: u64
+    ) -> u64
+        terminates by fuel
+    {
+        let slot: u64 = (val_id as u64) -| 1u64;
+        let outcome: u64 = match fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+            true -> 64u64,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                match {
+                    row.op == |lowered_program|::OP_LOAD_LOCAL || row.op == |lowered_program|::OP_PARAM -> {
+                        let lid: u64 = (row.arg_a as u64) -| 1u64;
+                        let rel: u64 = lid -| (local_start as u64);
+                        match row.arg_a > 0u32 && lid >= (local_start as u64) && rel < 64u64 {
+                            true -> rel,
+                            false -> 64u64
+                        }
+                    },
+                    row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_CAST ->
+                        fx_local_slot_for_buf(program, local_start, row.arg_a, fuel - 1u64),
+                    _ -> 64u64
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_fx_control_check(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_id: u32,
+        lowered_machine: |lowered_program|::LoweredMachine,
+        b_start: u64,
+        b_count: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        reaches |virtual_memory|::OsPageMemory
+        requires b_count > 0u64 && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+    {
+        let inst_total: u64 = total_machine_insts(program, b_start, 0u64, b_count, 0u64);
+        let ops_cap: u64 = match inst_total > 0u64 {
+            true -> inst_total,
+            false -> 1u64
+        };
+        let succ_cap: u64 = b_count *| 2u64 +| 1u64;
+        match |dynamic_buffer|::allocate_zeroed::<|fx_ctrl|::FxBlock>(b_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as fx_blocks_buf } -> {
+                mutable fx_blocks: |dynamic_buffer|::DynamicBuffer<|fx_ctrl|::FxBlock> = move fx_blocks_buf;
+                match |dynamic_buffer|::allocate_zeroed::<|fx_ctrl|::FxOp>(ops_cap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move fx_blocks);
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fx_ops_buf } -> {
+                        mutable fx_ops: |dynamic_buffer|::DynamicBuffer<|fx_ctrl|::FxOp> = move fx_ops_buf;
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(succ_cap) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|fx_ctrl|::FxOp>(move fx_ops);
+                                |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move fx_blocks);
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as succs_buf } -> {
+                                mutable succs: |dynamic_buffer|::DynamicBuffer<u32> = move succs_buf;
+                                match |dynamic_buffer|::allocate_zeroed::<|fx_ctrl|::FxState>(b_count) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move succs);
+                                        |dynamic_buffer|::release::<|fx_ctrl|::FxOp>(move fx_ops);
+                                        |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move fx_blocks);
+                                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as states_buf } -> {
+                                        mutable entry_states: |dynamic_buffer|::DynamicBuffer<|fx_ctrl|::FxState> = move states_buf;
+                                        match |dynamic_buffer|::allocate_zeroed::<u32>(b_count +| 1u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxState>(move entry_states);
+                                                |dynamic_buffer|::release::<u32>(move succs);
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxOp>(move fx_ops);
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move fx_blocks);
+                                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buf } -> {
+                                                mutable worklist: |dynamic_buffer|::DynamicBuffer<u32> = move work_buf;
+                                                let ok_fill: bool8 = fill_fx_graph(
+                                                    program,
+                                                    facts,
+                                                    lowered_machine.local_start,
+                                                    b_start,
+                                                    0u64,
+                                                    b_count,
+                                                    0u64,
+                                                    0u64,
+                                                    |dynamic_buffer|::as_mut_slice::<|fx_ctrl|::FxBlock>(@mutable fx_blocks),
+                                                    |dynamic_buffer|::as_mut_slice::<|fx_ctrl|::FxOp>(@mutable fx_ops),
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable succs)
+                                                );
+                                                let entry_local: u64 = match lowered_machine.entry_block > 0u32 && ((lowered_machine.entry_block - 1u32) as u64) >= b_start {
+                                                    true -> ((lowered_machine.entry_block - 1u32) as u64) - b_start,
+                                                    false -> 0u64
+                                                };
+                                                let bs: @[|fx_ctrl|::FxBlock] = |dynamic_buffer|::as_slice::<|fx_ctrl|::FxBlock>(@fx_blocks);
+                                                let os: @[|fx_ctrl|::FxOp] = |dynamic_buffer|::as_slice::<|fx_ctrl|::FxOp>(@fx_ops);
+                                                let ss: @[u32] = |dynamic_buffer|::as_slice::<u32>(@succs);
+                                                let es: @mutable [|fx_ctrl|::FxState] = |dynamic_buffer|::as_mut_slice::<|fx_ctrl|::FxState>(@mutable entry_states);
+                                                let wl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable worklist);
+                                                match ok_fill && b_count <= bs.length && b_count <= es.length && wl.length > 0u64 {
+                                                    false ->
+                                                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+                                                    true -> {
+                                                        let fx_res: |fx_ctrl|::FxCheckResult = |fx_ctrl|::validate_fx_control(
+                                                            b_count,
+                                                            entry_local,
+                                                            bs,
+                                                            os,
+                                                            ss,
+                                                            es,
+                                                            wl
+                                                        );
+                                                        match fx_res.error_code == |fx_ctrl|::FX_OK {
+                                                            true -> {},
+                                                            false ->
+                                                                |cverdict|::record_refusal(
+                                                                    verdict,
+                                                                    |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                                    machine_id,
+                                                                    0u32,
+                                                                    fx_res.site_id,
+                                                                    fx_res.error_code as u32
+                                                                )
+                                                        };
+                                                    }
+                                                };
+                                                |dynamic_buffer|::release::<u32>(move worklist);
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxState>(move entry_states);
+                                                |dynamic_buffer|::release::<u32>(move succs);
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxOp>(move fx_ops);
+                                                |dynamic_buffer|::release::<|fx_ctrl|::FxBlock>(move fx_blocks);
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+            }
+        };
+    }
+
+    machine fill_fx_graph(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        local_start: u32,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        op_cursor: u64,
+        succ_cursor: u64,
+        fx_blocks: @mutable [|fx_ctrl|::FxBlock],
+        fx_ops: @mutable [|fx_ctrl|::FxOp],
+        succs: @mutable [u32]
+    ) -> bool8
+        requires offset <= b_count && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+        terminates by b_count - offset
+    {
+        let outcome: bool8 = match offset == b_count {
+            true -> true,
+            false ->
+                match offset >= fx_blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start + offset);
+                        let icount: u64 = blk.inst_count as u64;
+                        let op_end: u64 = op_cursor +| icount;
+                        let filled_ops: bool8 = op_end <= fx_ops.length && fill_fx_ops(
+                            program,
+                            facts,
+                            local_start,
+                            blk.inst_start as u64,
+                            0u64,
+                            icount,
+                            op_cursor,
+                            fx_ops
+                        );
+                        let t_kind: u8 = |fx_ctrl|::classify_fx_terminator(blk.terminator_kind, false);
+                        let mut_succ_end: u64 = match blk.terminator_kind {
+                            |lowered_program|::TERM_JUMP -> {
+                                let tgt: u64 = (blk.term_target_true as u64) -| 1u64;
+                                match succ_cursor < succs.length && blk.term_target_true > 0u32 && tgt >= b_start && tgt - b_start < b_count {
+                                    true -> {
+                                        succs[succ_cursor] = clamp_u64_to_u32(tgt - b_start);
+                                        succ_cursor + 1u64
+                                    },
+                                    false -> succ_cursor
+                                }
+                            },
+                            |lowered_program|::TERM_BRANCH -> {
+                                let t1: u64 = (blk.term_target_true as u64) -| 1u64;
+                                let t2: u64 = (blk.term_target_false as u64) -| 1u64;
+                                let c1: u64 = match succ_cursor < succs.length && blk.term_target_true > 0u32 && t1 >= b_start && t1 - b_start < b_count {
+                                    true -> {
+                                        succs[succ_cursor] = clamp_u64_to_u32(t1 - b_start);
+                                        succ_cursor + 1u64
+                                    },
+                                    false -> succ_cursor
+                                };
+                                match c1 < succs.length && blk.term_target_false > 0u32 && t2 >= b_start && t2 - b_start < b_count {
+                                    true -> {
+                                        succs[c1] = clamp_u64_to_u32(t2 - b_start);
+                                        c1 + 1u64
+                                    },
+                                    false -> c1
+                                }
+                            },
+                            _ -> succ_cursor
+                        };
+                        fx_blocks[offset] = |fx_ctrl|::FxBlock {
+                            op_start: clamp_u64_to_u32(op_cursor),
+                            op_end: clamp_u64_to_u32(op_end),
+                            term_kind: t_kind,
+                            edge_id: clamp_u64_to_u32((b_start +| offset) +| 1u64),
+                            succ_start: clamp_u64_to_u32(succ_cursor),
+                            succ_end: clamp_u64_to_u32(mut_succ_end)
+                        };
+                        match filled_ops {
+                            true -> fill_fx_graph(program, facts, local_start, b_start, offset + 1u64, b_count, op_end, mut_succ_end, fx_blocks, fx_ops, succs),
+                            false -> false
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine fill_fx_ops(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        local_start: u32,
+        inst_start: u64,
+        idx: u64,
+        count: u64,
+        out_base: u64,
+        fx_ops: @mutable [|fx_ctrl|::FxOp]
+    ) -> bool8
+        requires idx <= count
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx == count {
+            true -> true,
+            false -> {
+                let islot: u64 = inst_start +| idx;
+                let oslot: u64 = out_base +| idx;
+                match islot >= program.insts.length || oslot >= fx_ops.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, islot);
+                        let desc_wire: u8 = match inst.op == |lowered_program|::OP_DESCRIPTOR_OP {
+                            true -> |lowered_program|::descriptor_op_wire_tag(inst.arg_a),
+                            false -> 0u8
+                        };
+                        let desc_sub: u8 = match inst.op == |lowered_program|::OP_DESCRIPTOR_OP {
+                            true -> |lowered_program|::descriptor_op_sub_tag(inst.arg_a),
+                            false -> 0u8
+                        };
+                        let reg_tag: u16 = match inst.op == |lowered_program|::OP_REGISTER_ACCESS && inst.arg_a <= 65535u32 {
+                            true -> inst.arg_a as u16,
+                            false -> 0u16
+                        };
+                        let res_is_float: bool8 = inst.type_id == |lowered_types|::TYPE_F32 || inst.type_id == |lowered_types|::TYPE_F64;
+                        let packed_is_float: bool8 = inst.op == |lowered_program|::OP_PACKED_OPERATION && (|lowered_program|::packed_op_wire_tag(inst.arg_a) == 148u8
+                            || |lowered_program|::packed_op_wire_tag(inst.arg_a) == 149u8 || |lowered_program|::packed_op_wire_tag(inst.arg_a) == 153u8);
+                        let is_call_like: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL;
+                        let writes_storage: bool8 = inst.op == |lowered_program|::OP_STORE_LOCAL || inst.op == |lowered_program|::OP_FIELD_WRITE
+                            || inst.op == |lowered_program|::OP_INDEX_WRITE || inst.op == |lowered_program|::OP_BYTE_WORD_WRITE;
+                        let kind: u8 = match is_call_like {
+                            true -> |fx_ctrl|::FX_OP_FLOAT_OR_CALL,
+                            false -> |fx_ctrl|::classify_fx_operation(inst.op, desc_wire, desc_sub, reg_tag, res_is_float, packed_is_float, writes_storage)
+                        };
+                        let local_rel: u64 = match {
+                            (kind == |fx_ctrl|::FX_OP_FXSAVE || kind == |fx_ctrl|::FX_OP_FXRSTOR) && (inst.arg_b as u64) < (program.arg_count as u64) && (inst.arg_b as u64) < program.args.length ->
+                                fx_local_slot_for_buf(program, local_start, |lowered_program|::args_at(program, inst.arg_b as u64), 4u64),
+                            inst.op == |lowered_program|::OP_STORE_LOCAL && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) >= (local_start as u64) && ((inst.arg_a - 1u32) as u64) - (local_start as u64) < 64u64 ->
+                                ((inst.arg_a - 1u32) as u64) - (local_start as u64),
+                            (inst.op == |lowered_program|::OP_FIELD_WRITE || inst.op == |lowered_program|::OP_INDEX_WRITE) ->
+                                fx_local_slot_for_buf(program, local_start, inst.arg_a, 4u64),
+                            _ -> 64u64
+                        };
+                        let root_mask: u64 = match local_rel < 64u64 {
+                            true -> 1u64 << local_rel,
+                            false ->
+                                match writes_storage {
+                                    true -> 18446744073709551615u64,
+                                    false -> 0u64
+                                }
+                        };
+                        fx_ops[oslot] = |fx_ctrl|::FxOp {
+                            kind: kind,
+                            op_id: clamp_u64_to_u32(islot +| 1u64),
+                            image_slot: match local_rel < 64u64 {
+                                true -> clamp_u64_to_u32(local_rel),
+                                false -> 64u32
+                            },
+                            root_mask: root_mask,
+                            is_exclusive_static: local_rel < 64u64
+                        };
+                        fill_fx_ops(program, facts, local_start, inst_start, idx + 1u64, count, out_base, fx_ops)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_gs_regime_check(
+        program: @|lowered_program|::LoweredProgram,
+        machine_id: u32,
+        lowered_machine: |lowered_program|::LoweredMachine,
+        b_start: u64,
+        b_count: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        reaches |virtual_memory|::OsPageMemory
+        requires b_count > 0u64 && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+    {
+        let inst_total: u64 = total_machine_insts(program, b_start, 0u64, b_count, 0u64);
+        let ops_cap: u64 = match inst_total > 0u64 {
+            true -> inst_total,
+            false -> 1u64
+        };
+        let succ_cap: u64 = b_count *| 2u64 +| 1u64;
+        match |dynamic_buffer|::allocate_zeroed::<|gs_reg|::GsBlock>(b_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as gs_blocks_buf } -> {
+                mutable gs_blocks: |dynamic_buffer|::DynamicBuffer<|gs_reg|::GsBlock> = move gs_blocks_buf;
+                match |dynamic_buffer|::allocate_zeroed::<|gs_reg|::GsOp>(ops_cap) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move gs_blocks);
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as gs_ops_buf } -> {
+                        mutable gs_ops: |dynamic_buffer|::DynamicBuffer<|gs_reg|::GsOp> = move gs_ops_buf;
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(succ_cap) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|gs_reg|::GsOp>(move gs_ops);
+                                |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move gs_blocks);
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as succs_buf } -> {
+                                mutable succs: |dynamic_buffer|::DynamicBuffer<u32> = move succs_buf;
+                                match |dynamic_buffer|::allocate_zeroed::<u8>(b_count) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u32>(move succs);
+                                        |dynamic_buffer|::release::<|gs_reg|::GsOp>(move gs_ops);
+                                        |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move gs_blocks);
+                                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as states_buf } -> {
+                                        mutable entry_states: |dynamic_buffer|::DynamicBuffer<u8> = move states_buf;
+                                        match |dynamic_buffer|::allocate_zeroed::<u32>(b_count +| 1u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u8>(move entry_states);
+                                                |dynamic_buffer|::release::<u32>(move succs);
+                                                |dynamic_buffer|::release::<|gs_reg|::GsOp>(move gs_ops);
+                                                |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move gs_blocks);
+                                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32);
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buf } -> {
+                                                mutable worklist: |dynamic_buffer|::DynamicBuffer<u32> = move work_buf;
+                                                let ok_fill: bool8 = fill_gs_graph(
+                                                    program,
+                                                    b_start,
+                                                    0u64,
+                                                    b_count,
+                                                    0u64,
+                                                    0u64,
+                                                    |dynamic_buffer|::as_mut_slice::<|gs_reg|::GsBlock>(@mutable gs_blocks),
+                                                    |dynamic_buffer|::as_mut_slice::<|gs_reg|::GsOp>(@mutable gs_ops),
+                                                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable succs)
+                                                );
+                                                let entry_local: u64 = match lowered_machine.entry_block > 0u32 && ((lowered_machine.entry_block - 1u32) as u64) >= b_start {
+                                                    true -> ((lowered_machine.entry_block - 1u32) as u64) - b_start,
+                                                    false -> 0u64
+                                                };
+                                                let bs: @[|gs_reg|::GsBlock] = |dynamic_buffer|::as_slice::<|gs_reg|::GsBlock>(@gs_blocks);
+                                                let os: @[|gs_reg|::GsOp] = |dynamic_buffer|::as_slice::<|gs_reg|::GsOp>(@gs_ops);
+                                                let ss: @[u32] = |dynamic_buffer|::as_slice::<u32>(@succs);
+                                                let es: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable entry_states);
+                                                let wl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable worklist);
+                                                match ok_fill && b_count <= bs.length && b_count <= es.length && wl.length > 0u64 {
+                                                    false ->
+                                                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
+                                                    true -> {
+                                                        let gs_res: |gs_reg|::GsCheckResult = |gs_reg|::validate_gs_regime(
+                                                            b_count,
+                                                            entry_local,
+                                                            false,
+                                                            bs,
+                                                            os,
+                                                            ss,
+                                                            es,
+                                                            wl
+                                                        );
+                                                        match gs_res.error_code == |gs_reg|::GS_OK {
+                                                            true -> {},
+                                                            false ->
+                                                                |cverdict|::record_refusal(
+                                                                    verdict,
+                                                                    |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                                    machine_id,
+                                                                    0u32,
+                                                                    gs_res.site_id,
+                                                                    gs_res.error_code as u32
+                                                                )
+                                                        };
+                                                    }
+                                                };
+                                                |dynamic_buffer|::release::<u32>(move worklist);
+                                                |dynamic_buffer|::release::<u8>(move entry_states);
+                                                |dynamic_buffer|::release::<u32>(move succs);
+                                                |dynamic_buffer|::release::<|gs_reg|::GsOp>(move gs_ops);
+                                                |dynamic_buffer|::release::<|gs_reg|::GsBlock>(move gs_blocks);
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+            }
+        };
+    }
+
+    machine fill_gs_graph(
+        program: @|lowered_program|::LoweredProgram,
+        b_start: u64,
+        offset: u64,
+        b_count: u64,
+        op_cursor: u64,
+        succ_cursor: u64,
+        gs_blocks: @mutable [|gs_reg|::GsBlock],
+        gs_ops: @mutable [|gs_reg|::GsOp],
+        succs: @mutable [u32]
+    ) -> bool8
+        requires offset <= b_count && b_start <= program.
+        blocks.length && b_count <= program.
+        blocks.length - b_start
+        terminates by b_count - offset
+    {
+        let outcome: bool8 = match offset == b_count {
+            true -> true,
+            false ->
+                match offset >= gs_blocks.length {
+                    true -> false,
+                    false -> {
+                        let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start + offset);
+                        let icount: u64 = blk.inst_count as u64;
+                        let op_end: u64 = op_cursor +| icount;
+                        let filled_ops: bool8 = op_end <= gs_ops.length && fill_gs_ops(program, blk.inst_start as u64, 0u64, icount, op_cursor, gs_ops);
+                        let t_kind: u8 = |gs_reg|::classify_gs_terminator(blk.terminator_kind, false, 0u8);
+                        let mut_succ_end: u64 = match blk.terminator_kind {
+                            |lowered_program|::TERM_JUMP -> {
+                                let tgt: u64 = (blk.term_target_true as u64) -| 1u64;
+                                match succ_cursor < succs.length && blk.term_target_true > 0u32 && tgt >= b_start && tgt - b_start < b_count {
+                                    true -> {
+                                        succs[succ_cursor] = clamp_u64_to_u32(tgt - b_start);
+                                        succ_cursor + 1u64
+                                    },
+                                    false -> succ_cursor
+                                }
+                            },
+                            |lowered_program|::TERM_BRANCH -> {
+                                let t1: u64 = (blk.term_target_true as u64) -| 1u64;
+                                let t2: u64 = (blk.term_target_false as u64) -| 1u64;
+                                let c1: u64 = match succ_cursor < succs.length && blk.term_target_true > 0u32 && t1 >= b_start && t1 - b_start < b_count {
+                                    true -> {
+                                        succs[succ_cursor] = clamp_u64_to_u32(t1 - b_start);
+                                        succ_cursor + 1u64
+                                    },
+                                    false -> succ_cursor
+                                };
+                                match c1 < succs.length && blk.term_target_false > 0u32 && t2 >= b_start && t2 - b_start < b_count {
+                                    true -> {
+                                        succs[c1] = clamp_u64_to_u32(t2 - b_start);
+                                        c1 + 1u64
+                                    },
+                                    false -> c1
+                                }
+                            },
+                            _ -> succ_cursor
+                        };
+                        gs_blocks[offset] = |gs_reg|::GsBlock {
+                            op_start: clamp_u64_to_u32(op_cursor),
+                            op_end: clamp_u64_to_u32(op_end),
+                            term_kind: t_kind,
+                            edge_id: clamp_u64_to_u32((b_start +| offset) +| 1u64),
+                            succ_start: clamp_u64_to_u32(succ_cursor),
+                            succ_end: clamp_u64_to_u32(mut_succ_end)
+                        };
+                        match filled_ops {
+                            true -> fill_gs_graph(program, b_start, offset + 1u64, b_count, op_end, mut_succ_end, gs_blocks, gs_ops, succs),
+                            false -> false
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine fill_gs_ops(
+        program: @|lowered_program|::LoweredProgram,
+        inst_start: u64,
+        idx: u64,
+        count: u64,
+        out_base: u64,
+        gs_ops: @mutable [|gs_reg|::GsOp]
+    ) -> bool8
+        requires idx <= count
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx == count {
+            true -> true,
+            false -> {
+                let islot: u64 = inst_start +| idx;
+                let oslot: u64 = out_base +| idx;
+                match islot >= program.insts.length || oslot >= gs_ops.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, islot);
+                        let reg_tag: u16 = match inst.op == |lowered_program|::OP_REGISTER_ACCESS && inst.arg_a <= 65535u32 {
+                            true -> inst.arg_a as u16,
+                            false -> 0u16
+                        };
+                        let is_call: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL;
+                        gs_ops[oslot] = |gs_reg|::GsOp {
+                            kind: |gs_reg|::classify_gs_operation(inst.op, reg_tag, is_call),
+                            op_id: clamp_u64_to_u32(islot +| 1u64)
+                        };
+                        fill_gs_ops(program, inst_start, idx + 1u64, count, out_base, gs_ops)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Wires `#30133` `sync_termination::verify_sync_retry_cycles_full` directly
+// into Stage 06 verdict refusal recording (`CHECK_REFUSAL_UNRANKED_CYCLE`).
+public machine verify_machine_sync_retry_cycles_verdict(
+    machine_id: u32,
+    identity_bytes: @[u8],
+    expected_owner_bytes: @[u8],
+    termination_kind: u8,
+    entry_block_id: u64,
+    cycles: @[|sync_term|::SyncRetryCycleSpec],
+    cycle_blocks: @[u64],
+    cycle_edges: @[|sync_term|::SyncRetryCycleEdge],
+    structural_param_places: @[u64],
+    park_ops: @[|sync_term|::SyncParkedWaitOp],
+    park_helpers: @[|sync_term|::SyncParkHelperSummary],
+    case_edges: @[|sync_term|::SyncStructuralCaseEdge],
+    direct_cas_ops: @[|sync_term|::SyncDirectCasOp],
+    case_producers: @[|sync_term|::SyncCaseProducerRow],
+    pred_diamond_rows: @[|sync_term|::SyncPredCasDiamondRow],
+    place_roots: @[u64],
+    observed_words: @[u64],
+    cf_sources: @mutable [u64],
+    cf_targets: @mutable [u64],
+    csr_offsets: @mutable [u64],
+    csr_cursor: @mutable [u64],
+    csr_targets: @mutable [u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let outcome: |sync_term|::SyncVerifyOutcome = |sync_term|::verify_sync_retry_cycles_full(
+        identity_bytes,
+        expected_owner_bytes,
+        termination_kind,
+        entry_block_id,
+        cycles,
+        cycle_blocks,
+        cycle_edges,
+        structural_param_places,
+        park_ops,
+        park_helpers,
+        case_edges,
+        direct_cas_ops,
+        case_producers,
+        pred_diamond_rows,
+        place_roots,
+        observed_words,
+        cf_sources,
+        cf_targets,
+        csr_offsets,
+        csr_cursor,
+        csr_targets,
+        color,
+        stack_node,
+        stack_edge
+    );
+    match outcome.status == |sync_term|::SYNC_TERM_OK {
+        true -> {},
+        false ->
+            |cverdict|::record_refusal(
+                verdict,
+                |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                machine_id,
+                0u32,
+                clamp_u64_to_u32(outcome.failing_edge_id),
+                outcome.status as u32
+            )
+    };
+}
+
+// Wires `#30133` `each_custody::check_machine_each_custody` directly into
+// Stage 06 verdict refusal recording (`CHECK_REFUSAL_LOAN_CONFLICT`).
+public machine verify_machine_each_custody_verdict(
+    machine_id: u32,
+    fields: @mutable [|each_cust|::FieldLink],
+    steps: @[|each_cust|::MachineCustodyStep],
+    domains: @mutable [|each_cust|::SparseDomainEntry],
+    intervals: @mutable [|each_cust|::SparseInterval],
+    aliases: @mutable [|each_cust|::ReferenceAliasEntry],
+    loans: @mutable [|each_cust|::ActiveLoanEntry],
+    scratch: @mutable [|each_cust|::SparseInterval],
+    uses: @mutable [|each_cust|::StorageUseRow],
+    initial_use_count: u64,
+    initial_counts: |each_cust|::CustodyStateCounts,
+    facts: @[|each_cust|::TermRelationFact],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires initial_use_count <= uses.length
+    requires initial_counts.domain_count <= domains.length
+    requires initial_counts.interval_count <= intervals.length
+    requires initial_counts.alias_count <= aliases.length
+    requires initial_counts.loan_count <= loans.length
+{
+    let res: |each_cust|::MachineCustodyResult = |each_cust|::check_machine_each_custody(
+        fields,
+        steps,
+        domains,
+        intervals,
+        aliases,
+        loans,
+        scratch,
+        uses,
+        initial_use_count,
+        initial_counts,
+        facts
+    );
+    match res.status == |each_cust|::CUSTODY_OK {
+        true -> {},
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_id, 0u32, res.status as u32, res.status as u32)
+    };
+}
+
+// Wires `#30133` `proofs/laws/theorems::check_inductive_machine_contracts`
+// directly into Stage 06 verdict refusal recording.
+public machine verify_inductive_machine_contracts_verdict(
+    machines: @[|s6_theorems|::InductiveMachineSpec],
+    calls: @[|s6_theorems|::InductiveCallSite],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let res: |s6_theorems|::InductiveCheckResult = |s6_theorems|::check_inductive_machine_contracts(machines, calls);
+    match {
+        res.status == |s6_theorems|::THM_CHECK_OK -> {},
+        res.status == |s6_theorems|::THM_CHECK_INDUCTIVE_NON_TERMINATING ->
+            |cverdict|::record_refusal(
+                verdict,
+                |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING,
+                clamp_u64_to_u32(res.failing_machine_id),
+                0u32,
+                0u32,
+                res.status as u32
+            ),
+        _ ->
+            |cverdict|::record_refusal(
+                verdict,
+                |cverdict|::CHECK_REFUSAL_POSTCONDITION,
+                clamp_u64_to_u32(res.failing_machine_id),
+                0u32,
+                0u32,
+                res.status as u32
+            )
+    };
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32
+    reaches none
+{
+    let result: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    result
 }

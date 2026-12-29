@@ -2,8 +2,12 @@ use proofs/bounds/arithmetic/guard_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp_sets;
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {stage06_discharge_knowledge_index}/assembly_obligations.omg as asm_obl;
+use borrows/waiting_guarantees.omg;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use invocations/entry_guards.omg as guards;
 use proofs/bounds/arithmetic/branch_bounds.omg;
@@ -5865,7 +5869,46 @@ machine check_instruction(
                                         workspace,
                                         verdict
                                     );
+                                    match |check_workspace|::state_init_at(states, local_slot) && !is_dereference_reference_write {
+                                        true ->
+                                            |value_transfer|::check_linear_overwrite(
+                                                facts,
+                                                local_type,
+                                                instruction.arg_a,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                verdict
+                                            ),
+                                        false -> {}
+                                    };
                                     let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                                    match |cverdict|::is_ok(verdict) && !is_dereference_reference_write && program.domain_element_bound_count > 0u64
+                                            && local.sym_id > 0u32 && (local.sym_id as u64) <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                                        true -> {
+                                            let bound_domain: u32 = |lowered_types|::binding_domain_at(facts, (local.sym_id - 1u32) as u64);
+                                            match bound_domain != 0u32 && !|element_bounds|::establishes_domain_element_bounds(
+                                                    program,
+                                                    block_idx,
+                                                    instruction_id,
+                                                    bound_domain,
+                                                    instruction.arg_b,
+                                                    verdict
+                                                ) {
+                                                true ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        instruction_id,
+                                                        bound_domain
+                                                    ),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                     match is_dereference_reference_write && |cverdict|::is_ok(verdict) {
                                         true -> {
                                             let deref_source: u32 = match local.is_param {
@@ -8287,16 +8330,16 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             let empty: bool8 = instruction.arg_a == 0 && instruction.arg_b == 0 && instruction.imm_u64 == 0;
             let type_kind: u8 = |lowered_types|::type_kind(@facts.pool, instruction.type_id as u32);
-            let valid_zero: bool8 = empty && (type_kind == |lowered_types|::TY_KIND_DATA || type_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE
+            let is_linear: bool8 = |value_transfer|::is_linear_type(facts, instruction.type_id as u32, 8u32);
+            let valid_zero: bool8 = empty && !is_linear && (type_kind == |lowered_types|::TY_KIND_DATA || type_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE
                 || type_kind == |lowered_types|::TY_KIND_ARRAY || type_kind == |lowered_types|::TY_KIND_ATOMIC) && |instruction_shapes|::can_zero_element_type(
                 program,
                 facts,
                 instruction.type_id as u32,
                 8u32
             );
-            match valid_zero {
-                true -> {},
-                false ->
+            match !valid_zero {
+                true ->
                     |cverdict|::record_refusal(
                         verdict,
                         |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
@@ -8304,7 +8347,20 @@ machine check_instruction(
                         block_idx,
                         instruction_id,
                         instruction.type_id as u32
-                    )
+                    ),
+                false ->
+                    match !zeroed_structural_satisfies_invariants(program, facts, instruction.type_id as u32) {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                instruction.type_id as u32
+                            ),
+                        false -> {}
+                    }
             };
         },
         operation_code == |lowered_program|::OP_STRUCT_INIT -> {
@@ -8348,6 +8404,10 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_ARRAY_INIT -> {
             |value_transfer|::check_arg_list(program, facts, instruction, instruction_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+            match |cverdict|::is_ok(verdict) {
+                true -> check_array_init_bounds(program, facts, instruction, instruction_id, machine_idx, block_idx, verdict),
+                false -> {}
+            };
             |check_workspace|::set_collection_length(workspace, inst_slot, |cverdict|::unsigned_interval(instruction.arg_b as u64, instruction.arg_b as u64));
         },
         operation_code == |lowered_program|::OP_BOUNDARY_CALL -> {
@@ -8403,6 +8463,14 @@ machine check_instruction(
                                 verdict
                             );
                             let app_slot: u64 = (instruction.arg_a as u64) -| 1u64;
+                            match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && app_slot < facts.boundary_applications.length {
+                                true -> {
+                                    let b_member: u32 = |lowered_types|::boundary_application_at(facts, app_slot).symbol;
+                                    |waiting_guarantees|::check_call_waiting_ceiling(program, facts, machine_idx, block_idx, instruction_id, b_member, verdict);
+                                    record_sync_call_waiting(facts, b_member, @mutable workspace.deadlock);
+                                },
+                                false -> {}
+                            };
                             match |cverdict|::is_ok(verdict) && instruction.arg_a > 0u32 && app_slot < facts.boundary_applications.length {
                                 true ->
                                     |boundary_checks|::record_selected_boundary_provider_calls(
@@ -8507,14 +8575,19 @@ machine check_instruction(
             check_borrow_at(program, facts, instruction, inst_slot, instruction_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
         operation_code == |lowered_program|::OP_UPGRADE_MUTABILITY ->
             check_upgrade_mutability(program, facts, instruction, inst_slot, instruction_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
-        operation_code == |lowered_program|::OP_DECOMPOSE -> {
-            |ssa|::check_ssa_use(instruction.arg_a, instruction_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
-            match instruction.arg_a == 0u32 || instruction.arg_b != 0u32 || instruction.imm_u64 != 0u64 {
-                true ->
-                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a),
-                false -> {}
-            };
-        },
+        operation_code == |lowered_program|::OP_DECOMPOSE ->
+            |value_transfer|::transfer_decompose(
+                program,
+                facts,
+                instruction,
+                instruction_id,
+                block_local_slot,
+                machine_idx,
+                block_idx,
+                states,
+                workspace,
+                verdict
+            ),
         operation_code == |lowered_program|::OP_CPU_SUPPORTS -> {
             let valid_query: bool8 = |lowered_types|::is_boolean_type(@facts.pool, instruction.type_id as u32) && instruction.imm_u64 == 0u64
                 && instruction.arg_a <= 255u32 && instruction.arg_b <= 255u32 && |cpu_features|::cpu_feature_from_tags(
@@ -8651,7 +8724,7 @@ machine check_instruction(
         },
         operation_code == |lowered_program|::OP_REGISTER_ACCESS -> {
             match valid_register_access_instruction(instruction) {
-                true ->
+                true -> {
                     |value_transfer|::check_arg_list(
                         program,
                         facts,
@@ -8663,14 +8736,19 @@ machine check_instruction(
                         states,
                         workspace,
                         verdict
-                    ),
+                    );
+                    match |cverdict|::is_ok(verdict) {
+                        true -> check_register_access_obligations(program, instruction, instruction_id, machine_idx, block_idx, workspace, verdict),
+                        false -> {}
+                    };
+                },
                 false ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
             };
         },
         operation_code == |lowered_program|::OP_DESCRIPTOR_OP -> {
             match valid_descriptor_op_instruction(instruction) {
-                true ->
+                true -> {
                     |value_transfer|::check_arg_list(
                         program,
                         facts,
@@ -8682,14 +8760,19 @@ machine check_instruction(
                         states,
                         workspace,
                         verdict
-                    ),
+                    );
+                    match |cverdict|::is_ok(verdict) {
+                        true -> check_descriptor_op_obligations(program, facts, instruction, instruction_id, machine_idx, block_idx, workspace, verdict),
+                        false -> {}
+                    };
+                },
                 false ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
             };
         },
         operation_code == |lowered_program|::OP_PACKED_OPERATION -> {
             match valid_packed_operation_instruction(facts, instruction) {
-                true ->
+                true -> {
                     |value_transfer|::check_arg_list(
                         program,
                         facts,
@@ -8701,7 +8784,12 @@ machine check_instruction(
                         states,
                         workspace,
                         verdict
-                    ),
+                    );
+                    match |cverdict|::is_ok(verdict) {
+                        true -> check_packed_op_obligations(program, instruction, instruction_id, block_local_slot, machine_idx, block_idx, workspace, verdict),
+                        false -> {}
+                    };
+                },
                 false ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
             };
@@ -8933,6 +9021,16 @@ machine check_instruction(
                                         workspace,
                                         verdict
                                     );
+                                    |waiting_guarantees|::check_call_waiting_ceiling(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        block_idx,
+                                        instruction_id,
+                                        callee.sym_id,
+                                        verdict
+                                    );
+                                    record_sync_call_waiting(facts, callee.sym_id, @mutable workspace.deadlock);
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == instruction.type_id {
                                         true -> {
@@ -15968,6 +16066,912 @@ machine tighten_sub_by_linear_guards(
                         }
                 };
                 scan(program, facts, machine_idx, inst, slot + 1u64, lim, next)
+            }
+        };
+        outcome
+    }
+}
+
+// Checks whether a machine's `program.reach` row permits a required hardware
+// service symbol (`selection != 0`). Authored ceilings (including `reaches none`)
+// and non-empty inferred rows must contain `service_sym`.
+machine permits_hw_service_symbol(
+    program: @|lowered_program|::LoweredProgram,
+    machine_idx: u32,
+    service_sym: u32
+) -> bool8 {
+    let slot: u64 = (machine_idx as u64) -| 1u64;
+    let outcome: bool8 = match service_sym == 0u32 {
+        true -> true,
+        false ->
+            match machine_idx == 0u32 || slot >= (program.machine_count as u64) {
+                true -> false,
+                false -> {
+                    let authored: bool8 = |lowered_program|::service_row_authored(@program.reach, slot);
+                    let row: @[u64] = |lowered_program|::service_row_symbols(@program.reach, slot);
+                    match !authored && row.length == 0u64 {
+                        true -> true,
+                        false -> contains_u64_sym(row, 0u64, service_sym as u64)
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine contains_u64_sym(
+        symbols: @[u64],
+        index: u64,
+        target: u64
+    ) -> bool8
+        requires index <= symbols.length
+        terminates by symbols.length - index
+    {
+        transition {
+            index == symbols.length -> false,
+            symbols[index] == target -> true,
+            _ -> contains_u64_sym(symbols, index + 1u64, target)
+        }
+    }
+}
+
+// Records blocking/suspending call transitions on the active deadlock graph
+// when `workspace.deadlock` has synchronization operations.
+machine record_sync_call_waiting(
+    facts: @|lowered_types|::LoweredTypes,
+    callee_sym: u32,
+    sync: @mutable |deadlock_graph|::MachineSync
+) {
+    let owner: u64 = callee_sym as u64;
+    match (sync.state in |deadlock_graph|::SyncState::HasSyncOps) && owner > 0u64 && owner <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+        false -> {},
+        true -> {
+            let contract: |lowered_types|::WaitingContract = |lowered_types|::waiting_at(facts, owner - 1u64);
+            match contract.block_modality != |semantics|::MODALITY_NEVER {
+                true -> |deadlock_graph|::sync_record_signal_wait(sync, false),
+                false -> {}
+            };
+            match contract.suspend_modality != |semantics|::MODALITY_NEVER {
+                true -> |deadlock_graph|::sync_record_suspend(sync),
+                false -> {}
+            };
+        }
+    };
+}
+
+// Discharges `#30127` hardware register obligations (CR3 alignment/physical width,
+// CR3 read post-facts, MSR canonical/FMASK/sealed-entry checks, HW service reach)
+// and `#30133` IRQ-mask transitions for `OP_REGISTER_ACCESS`.
+machine check_register_access_obligations(
+    program: @|lowered_program|::LoweredProgram,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match !permits_hw_service_symbol(program, machine_idx, instruction.selection) {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, instruction_id, instruction.selection),
+        false -> {
+            let catalog_tag: u16 = match instruction.arg_a <= 65535u32 {
+                true -> instruction.arg_a as u16,
+                false -> 0u16
+            };
+            match catalog_tag == 0x000cu16 {
+                // `read_cr3` (`REGOP_SYSTEM_READ` + `SYSREG_CR3 = 12`): publish post-facts.
+                true -> {
+                    let facts_cr3: |asm_obl|::Cr3ReadFacts = |asm_obl|::cr3_read_post_facts(instruction_id);
+                    |cverdict|::set_value_range(verdict, instruction_id, |cverdict|::unsigned_interval(0u64, facts_cr3.max_physical_address));
+                    |scalar_facts|::store_value_kb(
+                        workspace,
+                        verdict,
+                        instruction_id,
+                        |s6_kb|::KnownBits {
+                            mask: facts_cr3.alignment_mask,
+                            value: facts_cr3.alignment_expected,
+                            width: 64u32
+                        },
+                        false,
+                        false
+                    );
+                },
+                false ->
+                    match catalog_tag == 0x010cu16 {
+                        // `write_cr3` (`REGOP_SYSTEM_WRITE` + `SYSREG_CR3 = 12`): prove 4KB alignment & <= 52-bit physical width.
+                        true -> {
+                            let base: u64 = instruction.arg_b as u64;
+                            let arg_ok: bool8 = instruction.imm_u64 == 1u64 && base < (program.arg_count as u64) && base < program.args.length;
+                            match !arg_ok {
+                                true ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                        machine_idx,
+                                        block_idx,
+                                        instruction_id,
+                                        instruction.arg_a
+                                    ),
+                                false -> {
+                                    let val_id: u32 = |lowered_program|::args_at(program, base);
+                                    let val_slot: u64 = (val_id as u64) -| 1u64;
+                                    let range: |cverdict|::Interval = match val_id > 0u32 && val_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                        true -> |cverdict|::value_range_at(verdict, val_slot),
+                                        false -> |cverdict|::Interval { .. }
+                                    };
+                                    let exact_const: bool8 = range.known && range.minimum == range.maximum && range.minimum >= 0i128 && range.maximum <= 18446744073709551615i128;
+                                    let cr3_proved: bool8 = match exact_const && range.minimum >= 0i128 && range.minimum <= 18446744073709551615i128 {
+                                        true -> |asm_obl|::check_cr3_root_address(true, range.minimum as u64).status == |asm_obl|::ASM_OBL_OK,
+                                        false -> {
+                                            let kb_mask: u64 = match val_id > 0u32 {
+                                                true -> |check_workspace|::val_kb_mask_at(workspace, val_slot),
+                                                false -> 0u64
+                                            };
+                                            let kb_val: u64 = match val_id > 0u32 {
+                                                true -> |check_workspace|::val_kb_value_at(workspace, val_slot),
+                                                false -> 0u64
+                                            };
+                                            let aligned: bool8 = (kb_mask & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) == |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK
+                                                && (kb_val & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) == 0u64;
+                                            let bounded: bool8 = range.known && range.minimum >= 0i128 && range.maximum <= (|reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS as i128);
+                                            aligned && bounded
+                                        }
+                                    };
+                                    match cr3_proved {
+                                        true -> {},
+                                        false ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                val_id
+                                            )
+                                    };
+                                }
+                            };
+                        },
+                        false ->
+                            match catalog_tag == 0x0301u16 || catalog_tag == 0x0302u16 {
+                                // `wrmsr` (`0x0301`) and `wrmsr_entry` (`0x0302`): enforce MSR canonical/FMASK/sealed-entry obligations.
+                                true -> {
+                                    let is_sealed_entry: bool8 = catalog_tag == 0x0302u16;
+                                    let base: u64 = instruction.arg_b as u64;
+                                    let args_ok: bool8 = instruction.imm_u64 == 2u64 && base +| 1u64 < (program.arg_count as u64) && base +| 1u64 < program.args.length;
+                                    match !args_ok {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                instruction.arg_a
+                                            ),
+                                        false -> {
+                                            let msr_val_id: u32 = |lowered_program|::args_at(program, base);
+                                            let data_val_id: u32 = |lowered_program|::args_at(program, base +| 1u64);
+                                            let msr_slot: u64 = (msr_val_id as u64) -| 1u64;
+                                            let data_slot: u64 = (data_val_id as u64) -| 1u64;
+                                            let msr_range: |cverdict|::Interval = match msr_val_id > 0u32 && msr_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                                true -> |cverdict|::value_range_at(verdict, msr_slot),
+                                                false -> |cverdict|::Interval { .. }
+                                            };
+                                            let data_range: |cverdict|::Interval = match data_val_id > 0u32 && data_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                                                true -> |cverdict|::value_range_at(verdict, data_slot),
+                                                false -> |cverdict|::Interval { .. }
+                                            };
+                                            let msr_known: bool8 = msr_range.known && msr_range.minimum == msr_range.maximum && msr_range.minimum >= 0i128
+                                                && msr_range.maximum <= 4294967295i128;
+                                            let msr_index: u32 = match msr_range.minimum >= 0i128 && msr_range.minimum <= 4294967295i128 {
+                                                true -> msr_range.minimum as u32,
+                                                false -> 0u32
+                                            };
+                                            let data_known: bool8 = data_range.known && data_range.minimum == data_range.maximum && data_range.minimum >= 0i128
+                                                && data_range.maximum <= 18446744073709551615i128;
+                                            let data_u64: u64 = match data_range.minimum >= 0i128 && data_range.minimum <= 18446744073709551615i128 {
+                                                true -> data_range.minimum as u64,
+                                                false -> 0u64
+                                            };
+                                            let entry_ok: bool8 = !is_sealed_entry || |asm_obl|::check_msr_sealed_entry_index(msr_known, msr_index).status == |asm_obl|::ASM_OBL_OK;
+                                            let write_res: |asm_obl|::AsmObligationVerdict = |asm_obl|::check_msr_write_value(
+                                                msr_known,
+                                                msr_index,
+                                                data_known,
+                                                data_u64,
+                                                is_sealed_entry
+                                            );
+                                            match entry_ok && write_res.status == |asm_obl|::ASM_OBL_OK {
+                                                true -> {},
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        instruction_id,
+                                                        msr_index
+                                                    )
+                                            };
+                                        }
+                                    };
+                                },
+                                false ->
+                                    // Interrupt mask disable (`cli` = 0x0401) / enable (`sti` = 0x0402): hook `#30133` deadlock graph.
+                                    match catalog_tag == 0x0401u16 {
+                                        true -> {
+                                            |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
+                                            |deadlock_graph|::sync_set_irq_masked(@mutable workspace.deadlock, true);
+                                        },
+                                        false ->
+                                            match catalog_tag == 0x0402u16 {
+                                                true -> |deadlock_graph|::sync_set_irq_masked(@mutable workspace.deadlock, false),
+                                                false -> {}
+                                            }
+                                    }
+                            }
+                    }
+            };
+        }
+    };
+}
+
+// Discharges `#30127` descriptor/FXSAVE obligations (HW service reach and
+// 16-byte / 512-byte FXSAVE buffer alignment checks when operand carries an
+// address or reference buffer) for `OP_DESCRIPTOR_OP`.
+machine check_descriptor_op_obligations(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match !permits_hw_service_symbol(program, machine_idx, instruction.selection) {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, instruction_id, instruction.selection),
+        false -> {
+            let wire_tag: u8 = |lowered_program|::descriptor_op_wire_tag(instruction.arg_a);
+            match wire_tag == 154u8 && instruction.imm_u64 == 1u64 && (instruction.arg_b as u64) < (program.arg_count as u64) && (instruction.arg_b as u64) < program.args.length {
+                false -> {},
+                true -> {
+                    let buf_id: u32 = |lowered_program|::args_at(program, instruction.arg_b as u64);
+                    let buf_slot: u64 = (buf_id as u64) -| 1u64;
+                    match buf_id > 0u32 && buf_slot < program.insts.length && buf_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                        false -> {},
+                        true -> {
+                            let buf_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, buf_slot);
+                            let buf_ty: u32 = buf_inst.type_id as u32;
+                            let buf_kind: u8 = |lowered_types|::type_kind(@facts.pool, buf_ty);
+                            match buf_ty == |lowered_types|::TYPE_ADDRESS || buf_kind == |lowered_types|::TY_KIND_REFERENCE {
+                                false -> {},
+                                true -> {
+                                    let buf_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, buf_slot);
+                                    let addr_known: bool8 = buf_range.known && buf_range.minimum == buf_range.maximum && buf_range.minimum >= 0i128
+                                        && buf_range.maximum <= 18446744073709551615i128;
+                                    let addr_val: u64 = match buf_range.minimum >= 0i128 && buf_range.minimum <= 18446744073709551615i128 {
+                                        true -> buf_range.minimum as u64,
+                                        false -> 0u64
+                                    };
+                                    let kb_mask: u64 = |check_workspace|::val_kb_mask_at(workspace, buf_slot);
+                                    let kb_val: u64 = |check_workspace|::val_kb_value_at(workspace, buf_slot);
+                                    let kb_aligned_16: bool8 = (kb_mask & 15u64) == 15u64 && (kb_val & 15u64) == 0u64;
+                                    let col_len: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, buf_slot);
+                                    let buf_bytes: u64 = match {
+                                        col_len.known && col_len.minimum >= 0i128 && col_len.minimum <= 18446744073709551615i128 -> col_len.minimum as u64,
+                                        buf_ty == |lowered_types|::TYPE_ADDRESS -> 512u64,
+                                        buf_kind == |lowered_types|::TY_KIND_REFERENCE -> {
+                                            let referent: u32 = |lowered_types|::type_data_a(@facts.pool, buf_ty);
+                                            match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_ARRAY {
+                                                true ->
+                                                    match |lowered_types|::array_length(@facts.pool, referent) {
+                                                        |lowered_types|::FixedArrayLength::Literal { value } -> value,
+                                                        _ -> 0u64
+                                                    },
+                                                false -> 512u64
+                                            }
+                                        },
+                                        _ -> 512u64
+                                    };
+                                    let fx_verdict: |asm_obl|::AsmObligationVerdict = |asm_obl|::check_fx_state_buffer_alignment(
+                                        buf_bytes,
+                                        kb_aligned_16,
+                                        match kb_aligned_16 {
+                                            true -> 16u64,
+                                            false -> 1u64
+                                        },
+                                        addr_known,
+                                        addr_val
+                                    );
+                                    match fx_verdict.status == |asm_obl|::ASM_OBL_OK {
+                                        true -> {},
+                                        false ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_PRECONDITION,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                fx_verdict.status as u32
+                                            )
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+// Reverse-maps `(wire_tag, selector)` of `OP_PACKED_OPERATION` to its canonical
+// `packed_intrinsics` primitive ID (`0..377`), or `65535u16` if absent.
+public machine lookup_packed_primitive_id(
+    wire_tag: u8,
+    selector: u8
+) -> u16 {
+    scan_wire_specs(wire_tag, selector, 0u64)
+
+    machine scan_wire_specs(
+        wire_tag: u8,
+        selector: u8,
+        ordinal: u64
+    ) -> u16
+        requires ordinal <= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT
+        terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal
+    {
+        let outcome: u16 = match ordinal >= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
+            true -> 65535u16,
+            false -> {
+                let spec: |packed_intrinsics|::PackedWireSpec = |packed_intrinsics|::packed_integer_wire_spec(ordinal as u16);
+                match spec.found && spec.wire_op_tag == wire_tag && spec.wire_selector == selector {
+                    true -> ordinal as u16,
+                    false -> scan_wire_specs(wire_tag, selector, ordinal + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Collects proven CPU feature bits for `arch` from `program.cpu_guards` for
+// `machine_idx` and from dominating `OP_CPU_SUPPORTS` branches, invalidating
+// dynamic probe facts after any intervening CR0/CR4 write via `#30127`.
+public machine collect_proven_cpu_bits_for_site(
+    program: @|lowered_program|::LoweredProgram,
+    machine_idx: u32,
+    block_idx: u32,
+    instruction_id: u32,
+    arch: u8
+) -> u32 {
+    let entry_bits: u32 = collect_entry_guards(program, machine_idx, arch, 0u64, program.cpu_guard_count, 0u32);
+    let block_slot: u64 = (block_idx as u64) -| 1u64;
+    let mslot: u64 = (machine_idx as u64) -| 1u64;
+    let has_cr_write: bool8 = match block_idx > 0u32 && block_slot < program.blocks.length {
+        true -> {
+            let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_slot);
+            block_has_vector_control_write_before(program, blk.inst_start as u64, instruction_id, blk.inst_count as u64)
+        },
+        false -> false
+    };
+    let branch_bits: u32 = match machine_idx > 0u32 && mslot < program.machines.length {
+        true -> {
+            let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mslot);
+            collect_predecessor_cpu_probes(program, mrow.block_start as u64, mrow.block_count as u64, block_idx, arch, 0u32)
+        },
+        false -> 0u32
+    };
+    let combined: u32 = entry_bits | branch_bits;
+    let final_bits: u32 = |asm_obl|::invalidate_cpu_supports_after_vector_control_write(combined, has_cr_write);
+    final_bits
+
+    machine cpu_tag_bit_for_arch(
+        target_arch: u8,
+        feature_tag: u8
+    ) -> u32
+        reaches none
+    {
+        let bit: u32 = match target_arch == |cpu_features|::CPU_ARCH_X86_64 {
+            true -> |cpu_features|::x86_tag_bit(feature_tag),
+            false ->
+                match target_arch == |cpu_features|::CPU_ARCH_AARCH64 {
+                    true -> |cpu_features|::aarch64_tag_bit(feature_tag),
+                    false -> 0u32
+                }
+        };
+        bit
+    }
+
+    machine collect_entry_guards(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32,
+        arch: u8,
+        index: u64,
+        limit: u64,
+        acc: u32
+    ) -> u32
+        requires index <= limit
+        terminates by limit - index
+    {
+        let outcome: u32 = match index >= limit || index >= program.cpu_guards.length {
+            true -> acc,
+            false -> {
+                let row: |lowered_program|::CpuFeatureGuard = |lowered_program|::cpu_guards_at(program, index);
+                let next_acc: u32 = match row.machine_id == machine_idx {
+                    false -> acc,
+                    true -> {
+                        let a_bit: u32 = match row.arch_a == arch {
+                            true -> cpu_tag_bit_for_arch(row.arch_a, row.feature_a),
+                            false -> 0u32
+                        };
+                        let b_bit: u32 = match row.has_alt && row.arch_b == arch {
+                            true -> cpu_tag_bit_for_arch(row.arch_b, row.feature_b),
+                            false -> 0u32
+                        };
+                        acc | a_bit | b_bit
+                    }
+                };
+                collect_entry_guards(program, machine_idx, arch, index + 1u64, limit, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine block_has_vector_control_write_before(
+        program: @|lowered_program|::LoweredProgram,
+        cursor: u64,
+        before_inst_id: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || cursor >= program.insts.length || (cursor +| 1u64) >= (before_inst_id as u64) {
+            true -> false,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                match row.op == |lowered_program|::OP_REGISTER_ACCESS && (row.arg_a == 0x010au32 || row.arg_a == 0x010du32) {
+                    true -> true,
+                    false -> block_has_vector_control_write_before(program, cursor +| 1u64, before_inst_id, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_predecessor_cpu_probes(
+        program: @|lowered_program|::LoweredProgram,
+        block_at: u64,
+        remaining: u64,
+        target_block_id: u32,
+        arch: u8,
+        acc: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 || block_at >= program.blocks.length {
+            true -> acc,
+            false -> {
+                let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_at);
+                let next_acc: u32 = match blk.terminator_kind == |lowered_program|::TERM_BRANCH && blk.term_target_true == target_block_id && blk.term_target_false != target_block_id
+                        && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < program.insts.length {
+                    true -> {
+                        let cond: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (blk.term_val_a - 1u32) as u64);
+                        match cond.op == |lowered_program|::OP_CPU_SUPPORTS && cond.arg_a <= 255u32 && cond.arg_b <= 255u32 && (cond.arg_a as u8) == arch {
+                            true -> acc | cpu_tag_bit_for_arch(cond.arg_a as u8, cond.arg_b as u8),
+                            false -> acc
+                        }
+                    },
+                    false -> acc
+                };
+                collect_predecessor_cpu_probes(program, block_at +| 1u64, remaining - 1u64, target_block_id, arch, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
+// Wires `#30127` `check_packed_op_cpu_guard` into `OP_PACKED_OPERATION` when the
+// enclosing machine declares `cpu_guards` or probes `OP_CPU_SUPPORTS` (or writes
+// CR0/CR4 vector control state before the packed op).
+machine check_packed_op_obligations(
+    program: @|lowered_program|::LoweredProgram,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    block_local_slot: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let wire_tag: u8 = |lowered_program|::packed_op_wire_tag(instruction.arg_a);
+    let selector: u8 = |lowered_program|::packed_op_selector(instruction.arg_a);
+    let prim_id: u16 = lookup_packed_primitive_id(wire_tag, selector);
+    match (prim_id as u64) >= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
+        true -> {},
+        false -> {
+            let inferred_arch: u8 = infer_machine_cpu_arch(program, machine_idx);
+            match inferred_arch == 255u8 {
+                true -> {},
+                false -> {
+                    let policies: |cpu_features|::TargetCpuFeaturePolicies = match inferred_arch == |cpu_features|::CPU_ARCH_AARCH64 {
+                        true ->
+                            |cpu_features|::target_cpu_policies_aarch64(
+                                |cpu_features|::aarch64_feature_set_baseline_aarch64(),
+                                |cpu_features|::aarch64_feature_set_empty()
+                            ),
+                        false ->
+                            |cpu_features|::target_cpu_policies_x86_64(
+                                |cpu_features|::x86_feature_set_baseline_x86_64(),
+                                |cpu_features|::x86_feature_set_empty()
+                            )
+                    };
+                    let proven_bits: u32 = collect_proven_cpu_bits_for_site(program, machine_idx, block_idx, instruction_id, inferred_arch);
+                    let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
+                    let guard_res: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(prim_id, policies, proven_bits, routes.trap.unconditional);
+                    match guard_res.status == |asm_obl|::CPU_GUARD_OK || guard_res.status == |asm_obl|::CPU_GUARD_OK_VIA_TRAP {
+                        true -> {},
+                        false ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, instruction_id, prim_id as u32)
+                    };
+                }
+            };
+        }
+    };
+
+    machine infer_machine_cpu_arch(
+        program: @|lowered_program|::LoweredProgram,
+        machine_idx: u32
+    ) -> u8 {
+        let from_guards: u8 = scan_guards(program, machine_idx, 0u64, program.cpu_guard_count);
+        let outcome: u8 = match from_guards != 255u8 {
+            true -> from_guards,
+            false -> {
+                let mslot: u64 = (machine_idx as u64) -| 1u64;
+                match machine_idx > 0u32 && mslot < program.machines.length {
+                    true -> {
+                        let mrow: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mslot);
+                        scan_blocks_for_probe(program, mrow.block_start as u64, mrow.block_count as u64)
+                    },
+                    false -> 255u8
+                }
+            }
+        };
+        outcome
+
+        machine scan_guards(
+            program: @|lowered_program|::LoweredProgram,
+            machine_idx: u32,
+            index: u64,
+            limit: u64
+        ) -> u8
+            requires index <= limit
+            terminates by limit - index
+        {
+            let outcome: u8 = match index >= limit || index >= program.cpu_guards.length {
+                true -> 255u8,
+                false -> {
+                    let row: |lowered_program|::CpuFeatureGuard = |lowered_program|::cpu_guards_at(program, index);
+                    match row.machine_id == machine_idx {
+                        true -> row.arch_a,
+                        false -> scan_guards(program, machine_idx, index + 1u64, limit)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_blocks_for_probe(
+            program: @|lowered_program|::LoweredProgram,
+            block_at: u64,
+            remaining: u64
+        ) -> u8
+            terminates by remaining
+        {
+            let outcome: u8 = match remaining == 0u64 || block_at >= program.blocks.length {
+                true -> 255u8,
+                false -> {
+                    let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_at);
+                    let found: u8 = scan_insts_for_probe(program, blk.inst_start as u64, blk.inst_count as u64);
+                    match found != 255u8 {
+                        true -> found,
+                        false -> scan_blocks_for_probe(program, block_at +| 1u64, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine scan_insts_for_probe(
+            program: @|lowered_program|::LoweredProgram,
+            cursor: u64,
+            remaining: u64
+        ) -> u8
+            terminates by remaining
+        {
+            let outcome: u8 = match remaining == 0u64 || cursor >= program.insts.length {
+                true -> 255u8,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                    match row.op == |lowered_program|::OP_CPU_SUPPORTS && row.arg_a <= 255u32 {
+                        true -> row.arg_a as u8,
+                        false -> scan_insts_for_probe(program, cursor +| 1u64, remaining - 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+// SG-09: Checks `OP_ARRAY_INIT` literal length agreement and domain bounds on
+// element values when the array carries a domain element type.
+machine check_array_init_bounds(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    instruction: |lowered_program|::LoweredInst,
+    instruction_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let arr_ty: u32 = instruction.type_id as u32;
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, arr_ty);
+    match kind == |lowered_types|::TY_KIND_ARRAY {
+        false -> {},
+        true -> {
+            match |lowered_types|::array_length(@facts.pool, arr_ty) {
+                |lowered_types|::FixedArrayLength::Literal { value } ->
+                    match (instruction.arg_b as u64) != value {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                instruction.arg_b
+                            ),
+                        false -> {}
+                    },
+                |lowered_types|::FixedArrayLength::Missing ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, arr_ty),
+                |lowered_types|::FixedArrayLength::Deferred -> {},
+                |lowered_types|::FixedArrayLength::ConstParameter { .. } -> {}
+            };
+            let elem_ty: u32 = |lowered_types|::type_data_a(@facts.pool, arr_ty);
+            let elem_kind: u8 = |lowered_types|::type_kind(@facts.pool, elem_ty);
+            match |cverdict|::is_ok(verdict) && elem_kind == |lowered_types|::TY_KIND_DATA {
+                true -> {
+                    let dom_sym: u32 = |lowered_types|::type_data_a(@facts.pool, elem_ty);
+                    let bounds: |lowered_program|::DomainBounds = |lowered_program|::domain_bounds(program, dom_sym as u64);
+                    match bounds.complete {
+                        true ->
+                            match bounds.interval {
+                                |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                                    check_elem_intervals(
+                                        program,
+                                        instruction.arg_a as u64,
+                                        0u64,
+                                        instruction.arg_b as u64,
+                                        minimum,
+                                        maximum,
+                                        machine_idx,
+                                        block_idx,
+                                        instruction_id,
+                                        dom_sym,
+                                        verdict
+                                    ),
+                                |lowered_program|::EntryRange::Unrestricted -> {}
+                            },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+
+    machine check_elem_intervals(
+        program: @|lowered_program|::LoweredProgram,
+        arg_base: u64,
+        offset: u64,
+        count: u64,
+        minimum: i128,
+        maximum: i128,
+        machine_idx: u32,
+        block_idx: u32,
+        instruction_id: u32,
+        dom_sym: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        match offset == count || !|cverdict|::is_ok(verdict) {
+            true -> {},
+            false -> {
+                let pos: u64 = arg_base +| offset;
+                match pos < (program.arg_count as u64) && pos < program.args.length {
+                    false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, dom_sym),
+                    true -> {
+                        let elem_val: u32 = |lowered_program|::args_at(program, pos);
+                        let elem_slot: u64 = (elem_val as u64) -| 1u64;
+                        let iv: |cverdict|::Interval = match elem_val > 0u32 && elem_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
+                            true -> |cverdict|::value_range_at(verdict, elem_slot),
+                            false -> |cverdict|::Interval { .. }
+                        };
+                        match iv.known && iv.minimum >= minimum && iv.maximum <= maximum && iv.minimum <= iv.maximum {
+                            true ->
+                                check_elem_intervals(
+                                    program,
+                                    arg_base,
+                                    offset + 1u64,
+                                    count,
+                                    minimum,
+                                    maximum,
+                                    machine_idx,
+                                    block_idx,
+                                    instruction_id,
+                                    dom_sym,
+                                    verdict
+                                ),
+                            false ->
+                                |cverdict|::record_refusal(
+                                    verdict,
+                                    |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                    machine_idx,
+                                    block_idx,
+                                    instruction_id,
+                                    dom_sym
+                                )
+                        }
+                    }
+                }
+            }
+        };
+    }
+}
+
+// SG-09: Verifies that `OP_ESTABLISH_ZEROED_STRUCTURAL` on a record type
+// satisfies every `Target::Record` `EmbedEquation` and `FieldBound` when all
+// fields evaluate to `0`. Fails closed on any non-zero constant residual,
+// symbolic non-self atom, or unknown relation tag.
+machine zeroed_structural_satisfies_invariants(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32
+) -> bool8 {
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, type_id);
+    let rec_sym: u32 = match kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+        true -> |lowered_types|::type_data_a(@facts.pool, type_id),
+        false -> 0u32
+    };
+    let eq_limit: u64 = match program.embed_equation_count <= program.embed_equations.length {
+        true -> program.embed_equation_count,
+        false -> program.embed_equations.length
+    };
+    let fb_limit: u64 = match program.field_bound_count <= program.field_bounds.length {
+        true -> program.field_bound_count,
+        false -> program.field_bounds.length
+    };
+    let satisfied: bool8 = match rec_sym == 0u32 {
+        true -> true,
+        false -> check_zero_embeds(program, rec_sym, 0u64, eq_limit) && check_zero_field_bounds(program, rec_sym, 0u64, fb_limit)
+    };
+    satisfied
+
+    machine check_zero_embeds(
+        program: @|lowered_program|::LoweredProgram,
+        rec_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.embed_equations.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::EmbedEquation = |lowered_program|::embed_equations_at(program, index);
+                let row_ok: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym {
+                    false -> true,
+                    true ->
+                        match row.guard_kind == |lowered_program|::EMBED_GUARD_ATOM_ZERO && row.guard_atom.kind == |lowered_program|::EMBED_ATOM_SELF {
+                            true -> true,
+                            false ->
+                                match row.guard_kind == |lowered_program|::EMBED_GUARD_NONE || row.guard_kind == |lowered_program|::EMBED_GUARD_ATOM_NONZERO {
+                                    true -> eval_zero_embed_row(program, row),
+                                    false -> false
+                                }
+                        }
+                };
+                match row_ok {
+                    true -> check_zero_embeds(program, rec_sym, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine eval_zero_embed_row(
+        program: @|lowered_program|::LoweredProgram,
+        row: |lowered_program|::EmbedEquation
+    ) -> bool8 {
+        let terms: @[|lowered_program|::EmbedMonomial] = |lowered_program|::equation_terms(program, row);
+        let outcome: bool8 = match terms.length != row.term_count {
+            true -> false,
+            false -> sum_zero_terms(terms, 0u64, 0i128, row.relation)
+        };
+        outcome
+
+        machine sum_zero_terms(
+            terms: @[|lowered_program|::EmbedMonomial],
+            cursor: u64,
+            acc: i128,
+            relation: u8
+        ) -> bool8
+            requires cursor <= terms.length
+            terminates by terms.length - cursor
+        {
+            let outcome: bool8 = match cursor == terms.length {
+                true ->
+                    match {
+                        relation == |lowered_program|::EMBED_REL_EQ -> acc == 0i128,
+                        relation == |lowered_program|::EMBED_REL_LE -> acc <= 0i128,
+                        relation == |lowered_program|::EMBED_REL_MOD_ZERO -> acc == 0i128,
+                        relation == |lowered_program|::EMBED_REL_NEQ -> acc != 0i128,
+                        _ -> false
+                    },
+                false -> {
+                    let term: |lowered_program|::EmbedMonomial = terms[cursor];
+                    let a_kind: u8 = term.first.kind;
+                    let b_kind: u8 = term.second.kind;
+                    let is_zero_self: bool8 = a_kind == |lowered_program|::EMBED_ATOM_SELF || b_kind == |lowered_program|::EMBED_ATOM_SELF;
+                    let is_const: bool8 = a_kind == |lowered_program|::EMBED_ATOM_NONE && b_kind == |lowered_program|::EMBED_ATOM_NONE;
+                    match {
+                        is_zero_self -> sum_zero_terms(terms, cursor + 1u64, acc, relation),
+                        is_const -> sum_zero_terms(terms, cursor + 1u64, acc +% (term.coeff as i128), relation),
+                        _ -> false
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine check_zero_field_bounds(
+        program: @|lowered_program|::LoweredProgram,
+        rec_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.field_bounds.length
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
+            true -> true,
+            false -> {
+                let row: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
+                let row_ok: bool8 = match row.owner == rec_sym {
+                    false -> true,
+                    true ->
+                        match !row.lower && !row.upper {
+                            true -> false,
+                            false -> {
+                                let ep: i128 = |lowered_program|::field_bound_endpoint_i128(row);
+                                let lo_ok: bool8 = !row.lower || 0i128 > ep || (!row.strict && 0i128 == ep);
+                                let hi_ok: bool8 = !row.upper || 0i128 < ep || (!row.strict && 0i128 == ep);
+                                lo_ok && hi_ok
+                            }
+                        }
+                };
+                match row_ok {
+                    true -> check_zero_field_bounds(program, rec_sym, index + 1u64, limit),
+                    false -> false
+                }
             }
         };
         outcome
