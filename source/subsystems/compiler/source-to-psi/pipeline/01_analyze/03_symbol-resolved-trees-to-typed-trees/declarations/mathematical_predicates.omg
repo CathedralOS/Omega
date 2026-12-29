@@ -964,6 +964,49 @@ public machine check_identity_term(
         outcome
     }
 
+    machine is_plain_symbol(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        symbol_slot: u64
+    ) -> bool8 {
+        symbol_slot < resolved.data_lifetime_count.length && symbol_slot < resolved.type_parameters.length && |symbols|::data_lifetime_count_get(
+            resolved,
+            symbol_slot
+        ) == 0 && |symbols|::type_parameters_get(resolved, symbol_slot).count == 0
+    }
+
+    // Unfold plain (non-generic, lifetime-free) `KIND_TYPE_ALIAS` chains via
+    // `alias_targets.named_symbol` / `named_declaration`, failing closed to `0`
+    // on alias cycles, broken targets, or unapplied parameterized aliases.
+    machine unfold_plain_carrier_symbol(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> u32 {
+        follow_plain(resolved, symbol, resolved.symbol_count)
+
+        machine follow_plain(
+            resolved: @|symbols|::ResolvedSyntaxSideTable,
+            current: u32,
+            remaining: u32
+        ) -> u32
+            terminates by remaining
+        {
+            let current_slot: u64 = slot_of(current);
+            let outcome: u32 = match {
+                remaining == 0u32 || current == 0u32 || current > resolved.symbol_count || current_slot >= resolved.symbol_kind.length -> 0u32,
+                |symbols|::symbol_kind_get(resolved, current_slot) != |symbols|::KIND_TYPE_ALIAS -> current,
+                !is_plain_symbol(resolved, current_slot) || current_slot >= resolved.alias_targets.length -> 0u32,
+                _ -> {
+                    let next_symbol: u32 = |symbols|::alias_targets_get(resolved, current_slot).named_symbol;
+                    match next_symbol == 0u32 {
+                        true -> 0u32,
+                        false -> follow_plain(resolved, next_symbol, remaining - 1u32)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine plain_identity_carrier(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -972,20 +1015,20 @@ public machine check_identity_term(
     ) -> u32
         requires static_slot < tables.expressions.static_arguments.length && static_slot < resolved.static_syms.length
     {
-        let carrier_symbol: u32 = |symbols|::static_syms_get(resolved, static_slot);
-        let symbol_slot: u64 = slot_of(carrier_symbol);
+        let raw_carrier_symbol: u32 = |symbols|::static_syms_get(resolved, static_slot);
+        let target_symbol: u32 = unfold_plain_carrier_symbol(resolved, raw_carrier_symbol);
+        let target_slot: u64 = slot_of(target_symbol);
         let outcome: u32 = match {
-            carrier_symbol == 0 || carrier_symbol > resolved.symbol_count || symbol_slot >= resolved.symbol_kind.length || symbol_slot >= typed.sym_types.length ->
+            target_symbol == 0u32 || target_symbol > resolved.symbol_count || target_slot >= resolved.symbol_kind.length || target_slot >= typed.sym_types.length ->
                 |side|::TYPE_NONE,
             _ -> {
-                let kind: u8 = |symbols|::symbol_kind_get(resolved, symbol_slot);
-                let plain_data: bool8 = kind == |symbols|::KIND_DATA && symbol_slot < resolved.data_lifetime_count.length && symbol_slot < resolved.type_parameters.length
-                    && |symbols|::data_lifetime_count_get(resolved, symbol_slot) == 0 && |symbols|::type_parameters_get(resolved, symbol_slot).count == 0;
+                let kind: u8 = |symbols|::symbol_kind_get(resolved, target_slot);
+                let plain_data: bool8 = kind == |symbols|::KIND_DATA && is_plain_symbol(resolved, target_slot);
                 match |exprs|::expr_static_arguments_get(@tables.expressions, static_slot) {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
                                 || kind == |symbols|::KIND_BUILTIN_TYPE) {
-                            true -> |side|::sym_types_get(typed, symbol_slot),
+                            true -> |side|::sym_types_get(typed, target_slot),
                             false -> |side|::TYPE_NONE
                         },
                     _ -> |side|::TYPE_NONE
@@ -1365,8 +1408,13 @@ public machine check_identity_term(
                 let ctor_kind: u8 = |symbols|::symbol_kind_get(resolved, ctor_slot);
                 let data_symbol: u32 = match {
                     ctor_kind == |symbols|::KIND_DATA -> constructor_symbol,
+                    ctor_kind == |symbols|::KIND_TYPE_ALIAS -> unfold_plain_carrier_symbol(resolved, constructor_symbol),
                     ctor_kind == |symbols|::KIND_VARIANT -> |symbols|::symbol_parent_get(resolved, ctor_slot),
                     _ -> 0u32
+                };
+                let field_owner_symbol: u32 = match ctor_kind == |symbols|::KIND_TYPE_ALIAS {
+                    true -> data_symbol,
+                    false -> constructor_symbol
                 };
                 let data_slot: u64 = slot_of(data_symbol);
                 match data_symbol > 0u32 && data_symbol <= resolved.symbol_count && data_slot < resolved.symbol_kind.length && data_slot < typed.sym_types.length
@@ -1377,7 +1425,7 @@ public machine check_identity_term(
                     ) {
                     true -> {
                         let field_span: |relocation|::PageHandleSpan = value.fields;
-                        let next_top: u64 = push_struct_fields(source, tables, resolved, constructor_symbol, field_span, 0u32, typed, work, base_top);
+                        let next_top: u64 = push_struct_fields(source, tables, resolved, field_owner_symbol, field_span, 0u32, typed, work, base_top);
                         match next_top <= work.length {
                             true -> {
                                 |side|::expr_types_set(typed, slot, |side|::sym_types_get(typed, data_slot));

@@ -108,10 +108,12 @@ use {syntax_trees_text}/types/types.omg as type_refs;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use declarations/mathematical_predicates.omg as predicates;
+use declarations/wc_s2p3b_test.omg as wc_s2p3b;
 use {domain_casts_and_queries}/owner_and_step_accounting.omg;
 
 public trait MathIdentityDefTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -2355,4 +2357,28 @@ public machine test_enum_case_const_generic_arg_typing_twins()
             };
         }
     };
+}
+
+public machine test_wc_s2p3b_b1_static_selection_twins()
+    satisfies MathIdentityDefTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |wc_s2p3b|::test_b1_static_selection_twins();
+}
+
+public machine test_wc_s2p3b_c4_type_alias_unfolding_twins()
+    satisfies MathIdentityDefTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |wc_s2p3b|::test_c4_type_alias_unfolding_twins();
+}
+
+public machine test_wc_s2p3b_b6_evidence_projection_int_twins()
+    satisfies MathIdentityDefTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |wc_s2p3b|::test_b6_evidence_projection_int_twins();
 }

@@ -141,40 +141,73 @@ machine operand(
 ) -> StaticValueOperand {
     let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
     let slot: u64 = index -| 1;
+    let depth_budget: u64 = (tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64) *| 2u64;
     let outcome: StaticValueOperand = match {
         offset >= arguments.count || arguments.start.arena_index == 0 || arguments.start.generation != tables.text.sources[0].generation ->
             StaticValueOperand::Absent,
         index == 0 || index >(tables.expressions.static_count as u64) -> StaticValueOperand::Absent,
         slot >= tables.expressions.static_arguments.length -> StaticValueOperand::Absent,
-        _ ->
-            match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
-                |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
-                    let reference: u64 = type_reference.arena_index as u64;
-                    match reference > 0 && reference <= tables.type_references.count && reference <= tables.type_references.nodes.length && type_reference.generation == arguments.start.generation {
-                        true ->
-                            match |refs|::tref_nodes_get(@tables.type_references, reference - 1) {
-                                |refs|::TypeReferenceNode::ConstExpression { expression } -> StaticValueOperand::Expression { handle: expression },
-                                |refs|::TypeReferenceNode::Unit -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Named { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Generic { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Reference { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::FixedArray { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Slice { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Callable { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::Constrained { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::SomeOpening { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::StaticSelection { .. } -> StaticValueOperand::Absent,
-                                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> StaticValueOperand::Absent
-                            },
-                        false -> StaticValueOperand::Absent
-                    }
-                },
-                |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> StaticValueOperand::ConstLiteral { value: value },
-                |exprs|::StaticMachineArgument::Name { .. } -> StaticValueOperand::Absent,
-                |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> StaticValueOperand::Absent
-            }
+        _ -> resolve_operand(tables, true, slot, arguments.start.generation, depth_budget)
     };
     outcome
+
+    machine resolve_operand(
+        tables: @|trees|::SyntaxTreeTables,
+        is_static: bool8,
+        entry_slot: u64,
+        expected_generation: u32,
+        depth_remaining: u64
+    ) -> StaticValueOperand
+        terminates by depth_remaining
+    {
+        let outcome: StaticValueOperand = match {
+            depth_remaining == 0u64 -> StaticValueOperand::Absent,
+            is_static ->
+                match entry_slot < (tables.expressions.static_count as u64) && entry_slot < tables.expressions.static_arguments.length {
+                    false -> StaticValueOperand::Absent,
+                    true ->
+                        match |exprs|::expr_static_arguments_get(@tables.expressions, entry_slot) {
+                            |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                match type_reference.arena_index != 0u32 && type_reference.generation == expected_generation {
+                                    true ->
+                                        resolve_operand(tables, false, (type_reference.arena_index - 1u32) as u64, expected_generation, depth_remaining - 1u64),
+                                    false -> StaticValueOperand::Absent
+                                },
+                            |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> StaticValueOperand::ConstLiteral { value: value },
+                            |exprs|::StaticMachineArgument::Name { .. } -> StaticValueOperand::Absent,
+                            |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> StaticValueOperand::Absent
+                        }
+                },
+            _ ->
+                match entry_slot < tables.type_references.count && entry_slot < tables.type_references.nodes.length {
+                    false -> StaticValueOperand::Absent,
+                    true ->
+                        match |refs|::tref_nodes_get(@tables.type_references, entry_slot) {
+                            |refs|::TypeReferenceNode::ConstExpression { expression } -> StaticValueOperand::Expression { handle: expression },
+                            |refs|::TypeReferenceNode::StaticSelection { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation == expected_generation {
+                                    true -> resolve_operand(tables, true, (selection.arena_index - 1u32) as u64, expected_generation, depth_remaining - 1u64),
+                                    false -> StaticValueOperand::Absent
+                                },
+                            |refs|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation == expected_generation {
+                                    true -> resolve_operand(tables, true, (selection.arena_index - 1u32) as u64, expected_generation, depth_remaining - 1u64),
+                                    false -> StaticValueOperand::Absent
+                                },
+                            |refs|::TypeReferenceNode::Unit -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Named { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Generic { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Reference { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::FixedArray { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Slice { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Callable { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::Constrained { .. } -> StaticValueOperand::Absent,
+                            |refs|::TypeReferenceNode::SomeOpening { .. } -> StaticValueOperand::Absent
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 public machine check(

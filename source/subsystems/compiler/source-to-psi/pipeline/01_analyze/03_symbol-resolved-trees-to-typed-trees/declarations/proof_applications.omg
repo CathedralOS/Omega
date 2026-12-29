@@ -8,6 +8,7 @@ use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/substitution.omg;
@@ -386,7 +387,9 @@ machine proof_application(
                                             false -> |typed_syntax_side_table|::TYPE_NONE
                                         }
                                     },
-                                    _ -> |typed_syntax_side_table|::TYPE_NONE
+                                    |exprs|::StaticMachineArgument::EvidenceProjection { member,.. } ->
+                                        bind_evidence_projection_int(tables, resolved, argument_slot, member, binder_type, typed),
+                                    |exprs|::StaticMachineArgument::TypeReference { .. } -> |typed_syntax_side_table|::TYPE_NONE
                                 },
                             _ -> |typed_syntax_side_table|::TYPE_NONE
                         };
@@ -530,6 +533,66 @@ machine proof_application(
         }
     }
 
+    machine bind_evidence_projection_int(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        argument_slot: u64,
+        member: |identifiers|::Identifier,
+        binder_type: u32,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u32
+        requires argument_slot < resolved.static_syms.length
+    {
+        let receiver_symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, argument_slot);
+        let receiver_sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, receiver_symbol);
+        let valid_storage: bool8 = receiver_sym_kind == |resolved_syntax_side_table|::KIND_LOCAL || receiver_sym_kind == |resolved_syntax_side_table|::KIND_PARAMETER
+            || receiver_sym_kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING || receiver_sym_kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM;
+        let outcome: u32 = match receiver_symbol != 0u32 && valid_storage && argument_slot < typed.static_fields.length {
+            false -> |typed_syntax_side_table|::TYPE_NONE,
+            true -> {
+                let receiver_type: u32 = |type_declarations|::get_sym_type(typed, receiver_symbol);
+                let receiver_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, receiver_type);
+                match receiver_kind == |typed_syntax_side_table|::TY_KIND_DATA || receiver_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                    false -> |typed_syntax_side_table|::TYPE_NONE,
+                    true -> {
+                        let raw_owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, receiver_type);
+                        let owner_symbol: u32 = |resolved_syntax_side_table|::named_declaration(resolved, raw_owner);
+                        let field_name: u32 = |queries|::lookup_identifier_name_id(@tables.spellings, @tables.expressions.path_text, resolved, member);
+                        let field_symbol: u32 = match owner_symbol != 0u32 && |type_declarations|::lookup_symbol_kind(resolved, owner_symbol) == |resolved_syntax_side_table|::KIND_DATA
+                                && field_name != 0u32 {
+                            true ->
+                                |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                    resolved,
+                                    owner_symbol,
+                                    field_name,
+                                    |resolved_syntax_side_table|::KIND_FIELD
+                                ),
+                            false -> 0u32
+                        };
+                        match field_symbol == 0u32 {
+                            true -> |typed_syntax_side_table|::TYPE_NONE,
+                            false -> {
+                                let existing_field_type: u32 = |typed_syntax_side_table|::applied_field_type(typed, receiver_type, field_symbol);
+                                let projected_type: u32 = match existing_field_type != |typed_syntax_side_table|::TYPE_NONE {
+                                    true -> existing_field_type,
+                                    false -> |substitution|::instantiate(resolved, receiver_type, |type_declarations|::get_sym_type(typed, field_symbol), typed)
+                                };
+                                match projected_type != |typed_syntax_side_table|::TYPE_NONE && (projected_type == binder_type || projected_type == |typed_syntax_side_table|::TYPE_UNTYPED_INT) {
+                                    true -> {
+                                        |typed_syntax_side_table|::static_fields_set(typed, argument_slot, field_symbol);
+                                        binder_type
+                                    },
+                                    false -> |typed_syntax_side_table|::TYPE_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
     machine plain_declaration(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         symbol: u32
@@ -544,6 +607,36 @@ machine proof_application(
             false -> false
         };
         outcome
+    }
+
+    machine unfold_plain_identity_target(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> u32 {
+        follow_plain(resolved, symbol, resolved.symbol_count)
+
+        machine follow_plain(
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            current: u32,
+            remaining: u32
+        ) -> u32
+            terminates by remaining
+        {
+            let current_slot: u64 = (current as u64) -| 1u64;
+            let outcome: u32 = match {
+                remaining == 0u32 || current == 0u32 || current > resolved.symbol_count || current_slot >= resolved.symbol_kind.length -> 0u32,
+                |type_declarations|::lookup_symbol_kind(resolved, current) != |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> current,
+                !plain_declaration(resolved, current) || current_slot >= resolved.alias_targets.length -> 0u32,
+                _ -> {
+                    let next_symbol: u32 = |resolved_syntax_side_table|::alias_targets_get(resolved, current_slot).named_symbol;
+                    match next_symbol == 0u32 {
+                        true -> 0u32,
+                        false -> follow_plain(resolved, next_symbol, remaining - 1u32)
+                    }
+                }
+            };
+            outcome
+        }
     }
 
     machine check_identity(
@@ -569,13 +662,14 @@ machine proof_application(
             _ -> {
                 // Plain data and builtin carriers live in Type 0. Do not
                 // erase a higher application to its base declaration.
-                let owner: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, argument - 1);
+                let raw_owner: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, argument - 1);
+                let owner: u32 = unfold_plain_identity_target(resolved, raw_owner);
                 let kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, owner);
                 let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && plain_declaration(resolved, owner);
                 let carrier: u32 = match |exprs|::expr_static_arguments_get(@tables.expressions, argument - 1) {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
-                                || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
+                        match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && owner != 0u32
+                                && (plain_data || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
                             true -> |type_declarations|::get_sym_type(typed, owner),
                             false -> |typed_syntax_side_table|::TYPE_NONE
                         },

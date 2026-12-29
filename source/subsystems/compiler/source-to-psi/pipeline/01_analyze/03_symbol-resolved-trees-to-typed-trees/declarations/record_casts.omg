@@ -354,31 +354,79 @@ public machine field_destination(
     outcome
 }
 
+data DestinationQualification [copy] {
+    destination_id: u64;
+    constraints: |spans|::PageHandleSpan;
+}
+
 machine qualification(
-    page: @|refs|::TypeReferenceTable,
-    index: u64
-) -> |spans|::PageHandleSpan {
-    let outcome: |spans|::PageHandleSpan = match index > 0u64 && index <= page.count && index <= page.nodes.length {
-        false -> |spans|::PageHandleSpan { .. },
-        true -> {
-            let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(page, index - 1u64);
-            match node {
-                |refs|::TypeReferenceNode::Constrained { constraints,.. } -> constraints,
-                |refs|::TypeReferenceNode::Unit -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::Callable { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::Named { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::StaticSelection { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::SomeOpening { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::Generic { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::Reference { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::Slice { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::ConstExpression { .. } -> |spans|::PageHandleSpan { .. },
-                |refs|::TypeReferenceNode::FixedArray { .. } -> |spans|::PageHandleSpan { .. }
-            }
-        }
-    };
-    outcome
+    tables: @|trees|::SyntaxTreeTables,
+    destination: |spans|::PageHandle
+) -> DestinationQualification {
+    let depth_budget: u64 = (tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64) *| 2u64;
+    resolve_qualification(tables, false, destination.arena_index as u64, destination.generation, depth_budget)
+
+    machine resolve_qualification(
+        tables: @|trees|::SyntaxTreeTables,
+        is_static: bool8,
+        index: u64,
+        expected_generation: u32,
+        depth_remaining: u64
+    ) -> DestinationQualification
+        terminates by depth_remaining
+    {
+        let empty: DestinationQualification = DestinationQualification {
+            destination_id: 0u64,
+            constraints: |spans|::PageHandleSpan { .. }
+        };
+        let outcome: DestinationQualification = match {
+            depth_remaining == 0u64 || index == 0u64 -> empty,
+            !is_static ->
+                match index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+                    false -> empty,
+                    true ->
+                        match |refs|::tref_nodes_get(@tables.type_references, index - 1u64) {
+                            |refs|::TypeReferenceNode::Constrained { constraints,.. } ->
+                                DestinationQualification { destination_id: index, constraints: constraints },
+                            |refs|::TypeReferenceNode::StaticSelection { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation != 0u32 && (expected_generation == 0u32 || selection.generation == expected_generation) {
+                                    true -> resolve_qualification(tables, true, selection.arena_index as u64, selection.generation, depth_remaining - 1u64),
+                                    false -> empty
+                                },
+                            |refs|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation != 0u32 && (expected_generation == 0u32 || selection.generation == expected_generation) {
+                                    true -> resolve_qualification(tables, true, selection.arena_index as u64, selection.generation, depth_remaining - 1u64),
+                                    false -> empty
+                                },
+                            |refs|::TypeReferenceNode::Unit -> empty,
+                            |refs|::TypeReferenceNode::Callable { .. } -> empty,
+                            |refs|::TypeReferenceNode::Named { .. } -> empty,
+                            |refs|::TypeReferenceNode::SomeOpening { .. } -> empty,
+                            |refs|::TypeReferenceNode::Generic { .. } -> empty,
+                            |refs|::TypeReferenceNode::Reference { .. } -> empty,
+                            |refs|::TypeReferenceNode::Slice { .. } -> empty,
+                            |refs|::TypeReferenceNode::ConstExpression { .. } -> empty,
+                            |refs|::TypeReferenceNode::FixedArray { .. } -> empty
+                        }
+                },
+            _ ->
+                match index <= (tables.expressions.static_count as u64) && index <= tables.expressions.static_arguments.length {
+                    false -> empty,
+                    true ->
+                        match |exprs|::expr_static_arguments_get(@tables.expressions, index - 1u64) {
+                            |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                match type_reference.arena_index != 0u32 && type_reference.generation == expected_generation {
+                                    true -> resolve_qualification(tables, false, type_reference.arena_index as u64, expected_generation, depth_remaining - 1u64),
+                                    false -> empty
+                                },
+                            |exprs|::StaticMachineArgument::Name { .. } -> empty,
+                            |exprs|::StaticMachineArgument::ConstLiteral { .. } -> empty,
+                            |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> empty
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 machine placeholder(
@@ -595,8 +643,9 @@ public machine account(
     reaches |virtual_memory|::OsPageMemory
 {
     let domains: u64 = resolved.domain_count;
-    let destination_id: u64 = destination.arena_index as u64;
-    let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination_id);
+    let resolved_destination: DestinationQualification = qualification(tables, destination);
+    let destination_id: u64 = resolved_destination.destination_id;
+    let constraints: |spans|::PageHandleSpan = resolved_destination.constraints;
     let count: u64 = constraints.count as u64;
     let first: u64 = constraints.start.arena_index as u64;
     let outcome: bool8 = match {

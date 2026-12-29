@@ -573,6 +573,159 @@ machine push_index_values(
     };
 }
 
+// Table-aware variant of `push_index_values` that unwraps `StaticSelection` and
+// `ConstructorCarrier` nodes through `tables.expressions.static_arguments` so
+// nested `ConstExpression` domain index arguments are queued for expression typing.
+data IndexConstUnwrap [copy] {
+    case None;
+    case Found(expression: |relocation|::PageHandle);
+    case NameArguments(arguments: |relocation|::PageHandleSpan, generation: u32);
+    case Invalid;
+}
+
+public machine push_index_values_in_tables(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |relocation|::PageHandleSpan,
+    remaining: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    terminates by remaining
+{
+    match remaining > 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let index: u64 = |type_declarations|::domain_argument(@tables.type_references, arguments, remaining - 1u32);
+            let depth_budget: u64 = (tables.type_references.count +| (tables.expressions.static_count as u64) +| 1u64) *| 2u64;
+            match index > 0u64 && index <= 4294967295u64 {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let root_handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                        arena_index: index as u32,
+                        generation: arguments.start.generation
+                    };
+                    match unwrap_index_node(tables, false, root_handle, arguments.start.generation, depth_budget) {
+                        IndexConstUnwrap::None -> {},
+                        IndexConstUnwrap::Found { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                        IndexConstUnwrap::NameArguments { arguments as static_args, generation } ->
+                            push_index_static_args_leaf(tables, static_args, generation, static_args.count, depth_budget, stack, typed),
+                        IndexConstUnwrap::Invalid ->
+                            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                    };
+                }
+            };
+            push_index_values_in_tables(tables, arguments, remaining - 1u32, stack, typed)
+        }
+    };
+
+    machine unwrap_index_node(
+        tables: @|trees|::SyntaxTreeTables,
+        is_static: bool8,
+        handle: |relocation|::PageHandle,
+        expected_generation: u32,
+        depth_remaining: u64
+    ) -> IndexConstUnwrap
+        terminates by depth_remaining
+    {
+        let idx: u64 = handle.arena_index as u64;
+        let outcome: IndexConstUnwrap = match {
+            depth_remaining == 0u64 || idx == 0u64 -> IndexConstUnwrap::Invalid,
+            !is_static ->
+                match idx > tables.type_references.count || idx > tables.type_references.nodes.length {
+                    true -> IndexConstUnwrap::Invalid,
+                    false ->
+                        match |types|::tref_nodes_get(@tables.type_references, idx - 1u64) {
+                            |types|::TypeReferenceNode::ConstExpression { expression } -> IndexConstUnwrap::Found { expression: expression },
+                            |types|::TypeReferenceNode::StaticSelection { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation != 0u32 && (expected_generation == 0u32 || selection.generation == expected_generation) {
+                                    true -> unwrap_index_node(tables, true, selection, selection.generation, depth_remaining - 1u64),
+                                    false -> IndexConstUnwrap::Invalid
+                                },
+                            |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                match selection.arena_index != 0u32 && selection.generation != 0u32 && (expected_generation == 0u32 || selection.generation == expected_generation) {
+                                    true -> unwrap_index_node(tables, true, selection, selection.generation, depth_remaining - 1u64),
+                                    false -> IndexConstUnwrap::Invalid
+                                },
+                            |types|::TypeReferenceNode::Unit -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Callable -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Constrained -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Named -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::SomeOpening -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Generic -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Reference -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::Slice -> IndexConstUnwrap::None,
+                            |types|::TypeReferenceNode::FixedArray -> IndexConstUnwrap::None
+                        }
+                },
+            _ ->
+                match handle.generation == 0u32 || (expected_generation != 0u32 && handle.generation != expected_generation) || idx >(tables.expressions.static_count as u64)
+                        || idx > tables.expressions.static_arguments.length {
+                    true -> IndexConstUnwrap::Invalid,
+                    false ->
+                        match |exprs|::expr_static_arguments_get(@tables.expressions, idx - 1u64) {
+                            |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                                match type_reference.arena_index != 0u32 && type_reference.generation == handle.generation {
+                                    true -> unwrap_index_node(tables, false, type_reference, handle.generation, depth_remaining - 1u64),
+                                    false -> IndexConstUnwrap::Invalid
+                                },
+                            |exprs|::StaticMachineArgument::Name { application,.. } ->
+                                match application.arguments.count > 0u32 {
+                                    true -> IndexConstUnwrap::NameArguments {
+                                            arguments: application.arguments,
+                                            generation: handle.generation
+                                        },
+                                    false ->
+                                        match application.member.arena_index != 0u32 {
+                                            true -> unwrap_index_node(tables, true, application.member, handle.generation, depth_remaining - 1u64),
+                                            false -> IndexConstUnwrap::None
+                                        }
+                                },
+                            |exprs|::StaticMachineArgument::ConstLiteral -> IndexConstUnwrap::None,
+                            |exprs|::StaticMachineArgument::EvidenceProjection -> IndexConstUnwrap::None
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine push_index_static_args_leaf(
+        tables: @|trees|::SyntaxTreeTables,
+        static_args: |relocation|::PageHandleSpan,
+        expected_generation: u32,
+        remaining_items: u32,
+        depth_budget: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by remaining_items
+    {
+        match remaining_items > 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let offset: u32 = remaining_items - 1u32;
+                let entry_index: u64 = (static_args.start.arena_index as u64) + (offset as u64);
+                match static_args.start.arena_index == 0u32 || static_args.start.generation != expected_generation || entry_index > 4294967295u64 {
+                    true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                    false -> {
+                        let item_handle: |relocation|::PageHandle = |relocation|::PageHandle {
+                            arena_index: entry_index as u32,
+                            generation: static_args.start.generation
+                        };
+                        match unwrap_index_node(tables, true, item_handle, expected_generation, depth_budget) {
+                            IndexConstUnwrap::None -> {},
+                            IndexConstUnwrap::Found { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                            IndexConstUnwrap::NameArguments { .. } -> {},
+                            IndexConstUnwrap::Invalid ->
+                                |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                        };
+                        push_index_static_args_leaf(tables, static_args, expected_generation, offset, depth_budget, stack, typed)
+                    }
+                }
+            }
+        };
+    }
+}
+
 machine push_dispatch_children(
     tables: @|trees|::SyntaxTreeTables,
     handle: |relocation|::PageHandle,
