@@ -1391,7 +1391,15 @@ fn run_dce_and_copy_prop(
                         && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
                         let destination_register = inst.operands[0].virtual_register;
-                        if !is_multi_def(destination_register)
+                        let is_edge_structural_observation =
+                            matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                                && matches!(
+                                    register_of(destination_register)
+                                        .map(|register| register.origin),
+                                    Some(VirtualRegisterOrigin::StructuralObservation { .. })
+                                );
+                        if !is_edge_structural_observation
+                            && !is_multi_def(destination_register)
                             && !is_fixed_entry(destination_register)
                         {
                             let key = (slot, byte_offset, 8u8);
@@ -1446,8 +1454,16 @@ fn run_dce_and_copy_prop(
                         && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
                         let destination_register = inst.operands[1].virtual_register;
-                        if let Some(&(slot, base_off)) =
-                            frame_slot_ptr.get(inst.operands[0].virtual_register.0)
+                        let is_edge_structural_observation =
+                            matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                                && matches!(
+                                    register_of(destination_register)
+                                        .map(|register| register.origin),
+                                    Some(VirtualRegisterOrigin::StructuralObservation { .. })
+                                );
+                        if !is_edge_structural_observation
+                            && let Some(&(slot, base_off)) =
+                                frame_slot_ptr.get(inst.operands[0].virtual_register.0)
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             if !is_multi_def(destination_register)

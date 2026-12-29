@@ -1065,3 +1065,205 @@ fn word_rotate_needs_complementary_shifts_and_a_proved_zero_high_half() {
         }
     }
 }
+
+#[test]
+fn dce_and_copy_prop_preserves_edge_transfer_structural_observation_load64() {
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
+        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
+        SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, OperationId, PlaceId};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let load64_key = keys.load64.expect("x86_64 load64");
+    let load64_row = env.constraint(load64_key).unwrap();
+    let frame_addr_key = keys.frame_address.expect("x86_64 frame_address");
+    let frame_addr_row = env.constraint(frame_addr_key).unwrap();
+    let copy_row = env.constraint(keys.copy_i64).unwrap();
+
+    let psi_edge = EdgeId::new(13).unwrap();
+    let place = PlaceId::new(5).unwrap();
+    let slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place,
+    };
+    let edge_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        edges: vec![psi_edge],
+        ..Default::default()
+    });
+
+    let mut load_plain = mk_inst(
+        1,
+        SelectedInstructionKind::Load64 { byte_offset: 0 },
+        load64_key,
+        load64_row,
+        &[0, 1],
+    );
+    load_plain.provenance = edge_prov.clone();
+    let mut load_obs = mk_inst(
+        2,
+        SelectedInstructionKind::Load64 { byte_offset: 0 },
+        load64_key,
+        load64_row,
+        &[0, 2],
+    );
+    load_obs.provenance = edge_prov.clone();
+    let copy_obs = mk_inst(
+        3,
+        SelectedInstructionKind::CopyI64,
+        keys.copy_i64,
+        copy_row,
+        &[2, 3],
+    );
+
+    let mut function = base_function(
+        Vec::new(),
+        vec![
+            plain_virtual_register(
+                VirtualRegisterId(0),
+                gpr_class,
+                i64_ty(),
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            plain_virtual_register(
+                VirtualRegisterId(1),
+                gpr_class,
+                i64_ty(),
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            plain_virtual_register(
+                VirtualRegisterId(2),
+                gpr_class,
+                i64_ty(),
+                VirtualRegisterOrigin::StructuralObservation {
+                    instruction: SelectedInstructionId(2),
+                    place,
+                    byte_offset: 0,
+                },
+            ),
+            plain_virtual_register(
+                VirtualRegisterId(3),
+                gpr_class,
+                i64_ty(),
+                VirtualRegisterOrigin::AbiTransport {
+                    instruction: SelectedInstructionId(3),
+                    place,
+                    byte_offset: 0,
+                },
+            ),
+        ],
+        vec![
+            mk_inst(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                frame_addr_key,
+                frame_addr_row,
+                &[0],
+            ),
+            load_plain,
+            load_obs,
+            copy_obs,
+        ],
+        SelectedInstructionId(90),
+        keys.return_unit,
+    );
+    let ret_term = function.blocks[0].terminator.clone();
+    let b0_insts = std::mem::take(&mut function.blocks[0].instructions);
+    function.blocks[0].origin = SelectedBlockOrigin::EdgeTransfer {
+        edge: psi_edge,
+        target: BlockId::new(2).unwrap(),
+    };
+    function.blocks[0].instructions = b0_insts;
+    function.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(89),
+            kind: SelectedInstructionKind::Jump,
+            constraint: keys.jump,
+            operands: Vec::new().into(),
+            implicit_uses: Vec::new().into(),
+            implicit_defs: Vec::new().into(),
+            clobbers: Vec::new().into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::EdgeTransferContinuation,
+            psi_edge: Some(psi_edge),
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    function.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: vec![mk_inst(
+            4,
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            copy_row,
+            &[3, 1],
+        )],
+        terminator: ret_term,
+    });
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    contracts.memory_accesses.push(SelectedMemoryAccess {
+        instruction: SelectedInstructionId(1),
+        origin: SelectedMemoryAccessOrigin::Edge(psi_edge),
+        place,
+        byte_offset: 0,
+        byte_count: 8,
+        role: SelectedMemoryAccessRole::ReadPlace,
+    });
+    contracts.memory_accesses.push(SelectedMemoryAccess {
+        instruction: SelectedInstructionId(2),
+        origin: SelectedMemoryAccessOrigin::Edge(psi_edge),
+        place,
+        byte_offset: 0,
+        byte_count: 8,
+        role: SelectedMemoryAccessRole::ReadPlace,
+    });
+
+    super::cleanup::dce_and_copy_prop(
+        &mut function,
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
+        |_| false,
+        |_| false,
+    );
+
+    assert!(
+        function.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| inst.id == SelectedInstructionId(2)),
+        "dce_and_copy_prop must preserve EdgeTransfer StructuralObservation Load64"
+    );
+    let copy_inst = function.blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| inst.id == SelectedInstructionId(3))
+        .expect("consumer of StructuralObservation must survive");
+    assert_eq!(
+        copy_inst.operands[0].virtual_register,
+        VirtualRegisterId(2),
+        "consumer must continue reading the StructuralObservation register"
+    );
+}

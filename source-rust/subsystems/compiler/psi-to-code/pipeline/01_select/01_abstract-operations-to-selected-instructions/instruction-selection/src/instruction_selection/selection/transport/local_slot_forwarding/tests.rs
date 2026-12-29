@@ -1744,3 +1744,160 @@ fn edge_transfer_forwards_edge_snapshot_load_and_elides_inlined_and_snapshot_sto
         "Edge provenance from forwarded/elided EdgeTransfer instructions must survive on Jump"
     );
 }
+
+#[test]
+fn edge_transfer_preserves_structural_observation_case_payload_load() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstructionProvenance,
+        SelectedInstructionProvenanceData, SelectedSuccessor, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId};
+
+    let psi_edge = EdgeId::new(11).unwrap();
+    let choice_place = PlaceId::new(9).unwrap();
+    let choice_slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(3).unwrap(),
+        place: choice_place,
+    };
+    let u13_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 13).unwrap());
+    let edge_prov = || {
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            edges: vec![psi_edge],
+            ..Default::default()
+        })
+    };
+
+    let store_payload = LOCAL.with_operands(
+        2,
+        SelectedInstructionKind::Store {
+            byte_offset: 2,
+            byte_size: 2,
+        },
+        vec![
+            op(0, 1, RegisterOperandAccess::Use),
+            op(1, 0, RegisterOperandAccess::Use),
+        ],
+    );
+    let mut load_payload = LOCAL.with_operands(
+        3,
+        SelectedInstructionKind::Load16 { byte_offset: 2 },
+        vec![
+            op(0, 1, RegisterOperandAccess::Use),
+            op(1, 2, RegisterOperandAccess::Def),
+        ],
+    );
+    load_payload.provenance = edge_prov();
+
+    let mut normalize_payload = LOCAL.with_operands(
+        4,
+        SelectedInstructionKind::case_payload_extension(
+            semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 13).unwrap(),
+            ),
+        )
+        .unwrap(),
+        vec![
+            op(0, 2, RegisterOperandAccess::Use),
+            op(1, 3, RegisterOperandAccess::Def),
+        ],
+    );
+    normalize_payload.provenance = edge_prov();
+
+    let b0_insts = vec![
+        LOCAL.unsigned(0, 112, 0),
+        LOCAL.local_address(1, choice_slot, 0, 1),
+        store_payload,
+        load_payload,
+        normalize_payload,
+    ];
+    let b1_insts = vec![LOCAL.wrap_add(5, 3, 0, 4)];
+    let virtual_registers = vec![
+        vreg(0, 0, u13_ty),
+        vreg(1, 1, u64_ty()),
+        VirtualRegister {
+            id: VirtualRegisterId(2),
+            scalar_type: u13_ty,
+            class: gpr_class(),
+            origin: VirtualRegisterOrigin::StructuralObservation {
+                instruction: SelectedInstructionId(3),
+                place: choice_place,
+                byte_offset: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: VirtualRegisterId(3),
+            scalar_type: u13_ty,
+            class: gpr_class(),
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(4),
+                place: choice_place,
+                byte_offset: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        vreg(4, 5, u13_ty),
+    ];
+    let mut func = make_view_function(b1_insts, virtual_registers, Vec::new(), 4);
+    let ret_term = func.blocks[0].terminator.clone();
+    let cont_insts = std::mem::take(&mut func.blocks[0].instructions);
+    func.blocks[0].origin = SelectedBlockOrigin::EdgeTransfer {
+        edge: psi_edge,
+        target: BlockId::new(2).unwrap(),
+    };
+    func.blocks[0].instructions = b0_insts;
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: LOCAL.with_operands(90, SelectedInstructionKind::Jump, Vec::new()),
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::EdgeTransferContinuation,
+            psi_edge: Some(psi_edge),
+            block: SelectedBlockId(1),
+            source_target: BlockId::new(2).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: cont_insts,
+        terminator: ret_term,
+    });
+    let contracts = std::sync::Arc::make_mut(&mut func.contracts);
+    contracts
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: choice_slot,
+            byte_size: 4,
+            alignment: 2,
+            reason: selected_instructions::StackSlotReason::NonRegisterAggregate(choice_place),
+        });
+
+    cleanup(&mut func);
+
+    assert!(
+        func.blocks[0]
+            .instructions
+            .iter()
+            .any(|inst| inst.id == SelectedInstructionId(3)
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Load16 { byte_offset: 2 }
+                )),
+        "EdgeTransfer must preserve StructuralObservation Load16 for case-payload normalization"
+    );
+    let norm = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| inst.id == SelectedInstructionId(4))
+        .expect("case-payload normalization instruction must survive");
+    assert_eq!(
+        norm.operands[0].virtual_register,
+        VirtualRegisterId(2),
+        "normalization input must keep the StructuralObservation register"
+    );
+}

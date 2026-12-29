@@ -1587,8 +1587,18 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
                     let has_obligation_access = ctx.inst_accesses.of(inst.id).iter().any(|&idx| {
                         is_obligation_memory_role(&ctx.function.memory_accesses[idx as usize].role)
                     });
+                    let is_edge_structural_observation =
+                        matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                            && matches!(
+                                ctx.function
+                                    .virtual_registers
+                                    .get(dst.0 as usize)
+                                    .map(|vreg| vreg.origin),
+                                Some(VirtualRegisterOrigin::StructuralObservation { .. })
+                            );
                     let can_forward = (inst.provenance.edges.is_empty()
                         || can_transfer_edges_to_term)
+                        && !is_edge_structural_observation
                         && !has_obligation_access
                         && (term_accepts_prov
                             || (inst.provenance.operations.is_empty()
