@@ -489,6 +489,82 @@ pub(super) fn ordinary_vector_leaf_copy_path(
     }
 }
 
+fn memory_backed_leaf_copy_admits_vector_source(
+    source: &NativeFunction<'_>,
+    source_place: PlaceId,
+    spec: VectorSsaSpec,
+    constraints: &SelectedConstraintKeys,
+    result: &terminal_psi::StructuralOperationResult,
+    byte_offset: u32,
+    byte_size: u32,
+    path: &operation_operands::structural_stores::StructuralCopyPath,
+) -> bool {
+    if byte_offset != 0 || byte_size != spec.total_bytes {
+        return false;
+    }
+    let has_packed_store = match spec.chunk_bytes {
+        16 => constraints.packed_store_128.is_some(),
+        32 => constraints.packed_store_256.is_some(),
+        64 => constraints.packed_store_512.is_some(),
+        _ => false,
+    };
+    if !has_packed_store {
+        return false;
+    }
+    let Ok(result_declaration) = source.geometry().declaration(result.structural_type) else {
+        return false;
+    };
+    if result_declaration.shape.is_view_descriptor()
+        || matches!(
+            result_declaration.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    {
+        return false;
+    }
+    let Some(root_type) =
+        crate::instruction_selection::selection::reference_input::root_type(source, source_place)
+    else {
+        return false;
+    };
+    let Ok(root_declaration) = source.geometry().declaration(root_type) else {
+        return false;
+    };
+    if root_declaration.shape.is_view_descriptor()
+        || matches!(
+            root_declaration.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    {
+        return false;
+    }
+    let operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments) = path else {
+        return false;
+    };
+    if segments.is_empty() {
+        return true;
+    }
+    if !segments
+        .iter()
+        .all(|segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(_)))
+    {
+        return false;
+    }
+    crate::instruction_selection::structural_inputs::structural_reference_input::leaf_copy_geometry(
+        root_type,
+        crate::instruction_selection::selection::arrival_parameter_input::parameter(
+            source,
+            source_place,
+        ),
+        segments,
+        result.structural_type,
+        source.geometry(),
+    )
+    .is_some_and(|geometry| {
+        geometry.readable && geometry.pointer_slots.is_empty() && geometry.byte_offset == 0
+    })
+}
+
 pub(super) fn element_view_stride(
     source: &NativeFunction<'_>,
     view_type: semantic_vocabulary::StructuralTypeId,
@@ -1029,32 +1105,50 @@ pub(super) fn instruction_admits_vector_place(
 
         LegalizedScalarInstructionKind::StructuralLeafCopy {
             result,
-            source: src,
+            source: source_place,
             byte_offset,
             shape,
             indices,
             path,
             ..
-        } => check(
-            result.place != place
-                && *src == place
-                && indices.is_empty()
-                && lookup(result.place).is_some_and(|(res_spec, res_kind)| {
-                    vector_slice_compatible(spec, res_spec, *byte_offset)
-                        && (shape.byte_size == res_spec.total_bytes
+        } => {
+            if result.place == place || *source_place != place || !indices.is_empty() {
+                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+            }
+            if let Some((result_spec, result_kind)) = lookup(result.place) {
+                return check(
+                    vector_slice_compatible(spec, result_spec, *byte_offset)
+                        && (shape.byte_size == result_spec.total_bytes
                             || (*byte_offset == 0
                                 && matches!(
-                                    res_kind,
+                                    result_kind,
                                     CandidateKind::SharedRefAlias {
-                                        source_place,
+                                        source_place: alias_source,
                                         byte_offset: 0,
                                         ..
-                                    } if source_place == place && res_spec == spec
+                                    } if alias_source == place && result_spec == spec
                                 )))
-                })
-                && ordinary_vector_leaf_copy_path(path),
-            VectorMemoryReason::UnsupportedConsumerInstruction,
-        ),
+                        && ordinary_vector_leaf_copy_path(path),
+                    VectorMemoryReason::UnsupportedConsumerInstruction,
+                );
+            }
+            // Memory-backed copy result (`result.place` is not promoted to vector SSA):
+            // `leaf_copy::copy` allocates a local slot and stores the source vector chunks
+            // directly via `emit_store_from_packed_vectors`.
+            check(
+                memory_backed_leaf_copy_admits_vector_source(
+                    source,
+                    place,
+                    spec,
+                    constraints,
+                    result,
+                    *byte_offset,
+                    shape.byte_size,
+                    path,
+                ),
+                VectorMemoryReason::UnsupportedConsumerInstruction,
+            )
+        }
 
         LegalizedScalarInstructionKind::StoreStructuralField {
             streaming,
