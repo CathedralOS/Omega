@@ -27,187 +27,72 @@ machine assert_true(
     }
 }
 
-public machine test_record_covered_ranges_and_fragments()
-    satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
-    let raw: [|structural_records_arrays_and_runs|::ByteRange; 4] = [
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 8u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 8u64, end: 12u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 16u64, end: 24u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 20u64, end: 40u64 }
-    ];
-    mutable output: [|structural_records_arrays_and_runs|::ByteRange; 4] = [
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 0u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 0u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 0u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 0u64 }
-    ];
-    let merged_length: u64 = |structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@raw[..], 24u64, @mutable output[..]);
-    assert_true(merged_length == 2u64);
-    assert_true(output[0u64].start == 0u64 && output[0u64].end == 12u64);
-    assert_true(output[1u64].start == 16u64 && output[1u64].end == 24u64);
-    assert_true(!|structural_records_arrays_and_runs|::is_whole_shape_covered(@output[..], merged_length, 24u64));
-
-    // Gap [12, 16) is uncovered: natural chunk at offset 12 is width 4 -> 1 uncovered zero chunk!
-    let uncovered: u64 = |structural_records_arrays_and_runs|::count_uncovered_zero_chunks(24u64, @output[..], merged_length);
-    assert_true(uncovered == 1u64);
-
-    // Full coverage [0, 24) yields 0 uncovered chunks.
-    let full_raw: [|structural_records_arrays_and_runs|::ByteRange; 2] = [
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 16u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 12u64, end: 24u64 }
-    ];
-    let full_length: u64 = |structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@full_raw[..], 24u64, @mutable output[..]);
-    assert_true(|structural_records_arrays_and_runs|::is_whole_shape_covered(@output[..], full_length, 24u64));
-    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(24u64, @output[..], full_length) == 0u64);
-
-    assert_true(|structural_records_arrays_and_runs|::can_establish_record_in_fragments(16u64, false, false, true, false, true, 2u64));
-    assert_true(!|structural_records_arrays_and_runs|::can_establish_record_in_fragments(24u64, false, false, true, false, true, 2u64));
-    assert_true(|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(0u64, 8u64, 16u64));
-    assert_true(|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(8u64, 4u64, 16u64));
-    assert_true(!|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(6u64, 4u64, 16u64));
+machine make_byte_range(
+    start_offset: u64,
+    end_offset: u64
+) -> |structural_records_arrays_and_runs|::ByteRange {
+    |structural_records_arrays_and_runs|::ByteRange { start: start_offset, end: end_offset }
 }
 
-public machine test_byte_slice_aliases()
-    satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
-    assert_true(|structural_records_arrays_and_runs|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
-    assert_true(!|structural_records_arrays_and_runs|::can_pool_byte_literal(true, 16u64, 16u64, 2u64, 4u64));
-
-    let contig: [|structural_records_arrays_and_runs|::ReadElementSpec; 4] = [
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 11u64 },
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 },
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 13u64 }
-    ];
-    let ok_alias: |structural_records_arrays_and_runs|::ByteSliceAliasResult = |structural_records_arrays_and_runs|::match_byte_slice_array_alias(@contig[..]);
-    assert_true(ok_alias.matched && ok_alias.sequence_id == 5u64 && ok_alias.base_offset == 10u64);
-
-    let reordered: [|structural_records_arrays_and_runs|::ReadElementSpec; 2] = [
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
-        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 }
-    ];
-    let bad_alias: |structural_records_arrays_and_runs|::ByteSliceAliasResult = |structural_records_arrays_and_runs|::match_byte_slice_array_alias(@reordered[..]);
-    assert_true(!bad_alias.matched);
+machine make_stack_location(
+    is_stack: bool8,
+    stack_byte_offset: u64,
+    byte_size: u64,
+    alignment: u64
+) -> |structural_records_arrays_and_runs|::StackLocationSpec {
+    |structural_records_arrays_and_runs|::StackLocationSpec {
+        is_stack: is_stack,
+        stack_byte_offset: stack_byte_offset,
+        byte_size: byte_size,
+        alignment: alignment
+    }
 }
 
-public machine test_wrapper_forwarding_and_outgoing_stack_span()
-    satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
-    assert_true(|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, false, true, false));
-    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(false, false, true, false));
-    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, true, true, false));
-    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, false, true, true));
-
-    let single_full: [|structural_records_arrays_and_runs|::ByteRange; 1] = [|structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 32u64 }];
-    let single_partial: [|structural_records_arrays_and_runs|::ByteRange; 1] = [|structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 16u64 }];
-    assert_true(|structural_records_arrays_and_runs|::is_single_range_fully_covering(@single_full[..], 32u64));
-    assert_true(!|structural_records_arrays_and_runs|::is_single_range_fully_covering(@single_partial[..], 32u64));
-
-    let stack_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 3] = [
-        |structural_records_arrays_and_runs|::StackLocationSpec {
-            is_stack: false,
-            stack_byte_offset: 0u64,
-            byte_size: 8u64,
-            alignment: 8u64
-        },
-        |structural_records_arrays_and_runs|::StackLocationSpec {
-            is_stack: true,
-            stack_byte_offset: 16u64,
-            byte_size: 8u64,
-            alignment: 8u64
-        },
-        |structural_records_arrays_and_runs|::StackLocationSpec {
-            is_stack: true,
-            stack_byte_offset: 8u64,
-            byte_size: 8u64,
-            alignment: 4u64
-        }
-    ];
-    let direct_span: |structural_records_arrays_and_runs|::OutgoingStackSpan = |structural_records_arrays_and_runs|::compute_outgoing_stack_span(
-        @stack_locations[..],
-        false,
-        0u64,
-        24u64,
-        4u64,
-        false
-    );
-    assert_true(direct_span.valid && direct_span.has_stack_locations && direct_span.stack_base == 8u64 && direct_span.byte_size == 16u64 && direct_span.alignment == 8u64);
-
-    // Microsoft x64 indirect argument raises alignment floor to 16.
-    let win64_indirect: |structural_records_arrays_and_runs|::OutgoingStackSpan = |structural_records_arrays_and_runs|::compute_outgoing_stack_span(
-        @stack_locations[..],
-        true,
-        32u64,
-        48u64,
-        8u64,
-        true
-    );
-    assert_true(win64_indirect.valid && win64_indirect.stack_base == 32u64 && win64_indirect.byte_size == 48u64 && win64_indirect.alignment == 16u64);
-
-    match |structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(128u64, 64u64, 16u64, true, true, true) {
-        |structural_records_arrays_and_runs|::StackChunkCopyKind::BulkCopyBytes -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(64u64, 64u64, 16u64, true, true, true) {
-        |structural_records_arrays_and_runs|::StackChunkCopyKind::Vector256Chunks -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(24u64, 64u64, 16u64, true, true, true) {
-        |structural_records_arrays_and_runs|::StackChunkCopyKind::Vector128Chunks -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(8u64, 64u64, 16u64, true, true, true) {
-        |structural_records_arrays_and_runs|::StackChunkCopyKind::ScalarWordChunks -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+machine chunk_copy_kind_tag(
+    kind: |structural_records_arrays_and_runs|::StackChunkCopyKind
+) -> u8 {
+    transition kind {
+        |structural_records_arrays_and_runs|::StackChunkCopyKind::BulkCopyBytes -> 1u8,
+        |structural_records_arrays_and_runs|::StackChunkCopyKind::Vector256Chunks -> 2u8,
+        |structural_records_arrays_and_runs|::StackChunkCopyKind::Vector128Chunks -> 3u8,
+        |structural_records_arrays_and_runs|::StackChunkCopyKind::ScalarWordChunks -> 4u8
+    }
 }
 
-public machine test_structural_runs_fail_closed_soundness()
-    satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap
-{
-    // 1. Unsorted or inverted ranges fail closed in merge_sorted_covered_ranges without mutating out.
-    let sentinel: |structural_records_arrays_and_runs|::ByteRange = |structural_records_arrays_and_runs|::ByteRange { start: 77u64, end: 88u64 };
-    mutable output: [|structural_records_arrays_and_runs|::ByteRange; 2] = [sentinel, sentinel];
-    let unsorted: [|structural_records_arrays_and_runs|::ByteRange; 2] = [
-        |structural_records_arrays_and_runs|::ByteRange { start: 8u64, end: 16u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 8u64 }
-    ];
-    assert_true(|structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@unsorted[..], 16u64, @mutable output[..]) == 0u64);
-    assert_true(output[0u64].start == 77u64);
+machine ra_inst_kind_tag(
+    kind: |records_and_arrays_lowering|::RaInstKind
+) -> u8 {
+    transition kind {
+        |records_and_arrays_lowering|::RaInstKind::ImageAddressByteLiteral -> 1u8,
+        |records_and_arrays_lowering|::RaInstKind::FrameAddress -> 2u8,
+        |records_and_arrays_lowering|::RaInstKind::AddressOffset -> 3u8,
+        |records_and_arrays_lowering|::RaInstKind::MaterializeI64 -> 4u8,
+        |records_and_arrays_lowering|::RaInstKind::PackedMaterializeZero256 -> 5u8,
+        |records_and_arrays_lowering|::RaInstKind::PackedMaterializeZero -> 6u8,
+        |records_and_arrays_lowering|::RaInstKind::PackedStore256 -> 7u8,
+        |records_and_arrays_lowering|::RaInstKind::PackedStore128 -> 8u8,
+        |records_and_arrays_lowering|::RaInstKind::Store -> 9u8,
+        |records_and_arrays_lowering|::RaInstKind::ZeroBytes -> 10u8,
+        |records_and_arrays_lowering|::RaInstKind::IncomingFloatTransfer -> 11u8,
+        |records_and_arrays_lowering|::RaInstKind::BitwiseAndI64 -> 12u8,
+        |records_and_arrays_lowering|::RaInstKind::WrappingShiftLeftI64 -> 13u8,
+        |records_and_arrays_lowering|::RaInstKind::BitwiseOrI64 -> 14u8,
+        |records_and_arrays_lowering|::RaInstKind::StoreWideToMemory -> 15u8,
+        |records_and_arrays_lowering|::RaInstKind::WriteFragmentedScalar -> 16u8,
+        |records_and_arrays_lowering|::RaInstKind::WriteEncodedScalar -> 17u8,
+        |records_and_arrays_lowering|::RaInstKind::CopyStructuralOperand -> 18u8
+    }
+}
 
-    let inverted: [|structural_records_arrays_and_runs|::ByteRange; 1] = [|structural_records_arrays_and_runs|::ByteRange { start: 12u64, end: 4u64 }];
-    assert_true(|structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@inverted[..], 16u64, @mutable output[..]) == 0u64);
-    assert_true(output[0u64].start == 77u64);
-
-    // 2. Unsorted/overlapping merged ranges fail closed in count_uncovered_zero_chunks by zeroing all chunks.
-    // 16 bytes -> 2 eight-byte natural chunks when merged is ignored.
-    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(16u64, @unsorted[..], 2u64) == 2u64);
-    let overlapping: [|structural_records_arrays_and_runs|::ByteRange; 2] = [
-        |structural_records_arrays_and_runs|::ByteRange { start: 0u64, end: 12u64 },
-        |structural_records_arrays_and_runs|::ByteRange { start: 8u64, end: 16u64 }
-    ];
-    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(16u64, @overlapping[..], 2u64) == 2u64);
-
-    // 3. Outgoing stack span rejects indirect u32 overflow and non-power-of-two / zero alignments.
-    let ok_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [|structural_records_arrays_and_runs|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 8u64 }];
-    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@ok_locations[..], true, 4294967290u64, 16u64, 8u64, false).valid);
-    let bad_align_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [|structural_records_arrays_and_runs|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 0u64 }];
-    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@bad_align_locations[..], false, 0u64, 8u64, 8u64, false).valid);
-    let non_pow2_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [|structural_records_arrays_and_runs|::StackLocationSpec { is_stack: true, stack_byte_offset: 0u64, byte_size: 8u64, alignment: 6u64 }];
-    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@non_pow2_locations[..], false, 0u64, 8u64, 8u64, false).valid);
+machine ra_status_tag(
+    status: |records_and_arrays_lowering|::RaStatus
+) -> u8 {
+    transition status {
+        |records_and_arrays_lowering|::RaStatus::Ok -> 1u8,
+        |records_and_arrays_lowering|::RaStatus::Invalid -> 2u8,
+        |records_and_arrays_lowering|::RaStatus::Custody -> 3u8,
+        |records_and_arrays_lowering|::RaStatus::CapacityExceeded -> 4u8
+    }
 }
 
 machine test_ra_keys(
@@ -243,6 +128,12 @@ machine test_ra_keys(
     }
 }
 
+machine make_x86_ra_state(
+    next_register: u32
+) -> |records_and_arrays_lowering|::RaState {
+    |records_and_arrays_lowering|::new_ra_state(|records_and_arrays_lowering|::ARCH_X86_64, test_ra_keys(), next_register)
+}
+
 machine scalar_field(
     offset: u32,
     bytes: u32,
@@ -272,121 +163,352 @@ machine scalar_field(
     }
 }
 
+machine make_record_establish_spec(
+    operation: u32,
+    result_place: u32,
+    byte_size: u32,
+    alignment: u32
+) -> |records_and_arrays_lowering|::RecordEstablishSpec {
+    |records_and_arrays_lowering|::RecordEstablishSpec {
+        operation: operation,
+        result_place: result_place,
+        byte_size: byte_size,
+        alignment: alignment,
+        has_claims: false,
+        has_qualifications: false,
+        is_unrestricted_or_affine: true,
+        is_view_descriptor: false,
+        is_immutable_result: false,
+        is_fragment_eligible: false,
+        result_is_vector128: false,
+        has_byte_literal: false,
+        literal_place_matches: false,
+        literal_bytes_len: 0u64,
+        literal_alignment: 0u64,
+        wrapper_source_immutable: false,
+        wrapper_source_shape_compatible: false,
+        wrapper_source_geometry_direct: false,
+        is_direct_indirect_return: false,
+        has_return_dest_place: false,
+        return_dest_place: 0u32
+    }
+}
+
+machine make_array_establish_spec(
+    operation: u32,
+    result_place: u32,
+    byte_size: u32,
+    element_byte_size: u32
+) -> |records_and_arrays_lowering|::StructuralArrayEstablishSpec {
+    |records_and_arrays_lowering|::StructuralArrayEstablishSpec {
+        operation: operation,
+        result_place: result_place,
+        byte_size: byte_size,
+        alignment: 8u32,
+        element_byte_size: element_byte_size,
+        has_live_length: false,
+        live_length: 0u64,
+        has_byte_literal: false,
+        literal_place_matches: false,
+        literal_bytes_len: 0u64,
+        literal_alignment: 0u64
+    }
+}
+
+machine make_transport_fragment(
+    place: u32,
+    byte_offset: u32,
+    byte_size: u32,
+    register: u32
+) -> |records_and_arrays_lowering|::RaTransportFragment {
+    |records_and_arrays_lowering|::RaTransportFragment {
+        place: place,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        register: register,
+        is_gpr_class: true
+    }
+}
+
+data RaLoweringHarness {
+    instructions: [|records_and_arrays_lowering|::RaInst; 128];
+    footprints: [|records_and_arrays_lowering|::RaFootprint; 128];
+    slots: [|records_and_arrays_lowering|::RaLocalSlot; 8];
+    pointers: [|records_and_arrays_lowering|::RaPlacePointer; 16];
+    fragments: [|records_and_arrays_lowering|::RaTransportFragment; 16];
+    fragment_scratch: [|structural_records_arrays_and_runs|::ByteRange; 20];
+    cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 40];
+    sorted_cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 40];
+    merged_scratch: [|structural_records_arrays_and_runs|::ByteRange; 40];
+    raw_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 128];
+    coal_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 128];
+}
+
+machine emit_record_with_harness(
+    lowering_state: @mutable |records_and_arrays_lowering|::RaState,
+    harness: @mutable RaLoweringHarness,
+    spec: |records_and_arrays_lowering|::RecordEstablishSpec,
+    fields: @[|records_and_arrays_lowering|::RaFieldSpec],
+    field_count: u64,
+    sorted_cov_limit: u64
+) -> |records_and_arrays_lowering|::RaStatus
+    requires field_count <= fields.length && sorted_cov_limit <= 40u64
+{
+    |records_and_arrays_lowering|::emit_record_establish_into(
+        lowering_state,
+        @mutable harness.instructions[..],
+        @mutable harness.footprints[..],
+        @mutable harness.slots[..],
+        @mutable harness.pointers[..],
+        @mutable harness.fragments[..],
+        spec,
+        fields,
+        field_count,
+        @mutable harness.fragment_scratch[..],
+        @mutable harness.cov_scratch[..],
+        @mutable harness.sorted_cov_scratch[0u64..sorted_cov_limit],
+        @mutable harness.merged_scratch[..],
+        @mutable harness.raw_chunks_scratch[..],
+        @mutable harness.coal_chunks_scratch[..]
+    )
+}
+
+machine emit_array_with_harness(
+    lowering_state: @mutable |records_and_arrays_lowering|::RaState,
+    harness: @mutable RaLoweringHarness,
+    fragments: @[|records_and_arrays_lowering|::RaTransportFragment],
+    spec: |records_and_arrays_lowering|::StructuralArrayEstablishSpec,
+    elements: @[|records_and_arrays_lowering|::StructuralArrayElementSpec],
+    element_count: u64,
+    fragment_scratch_limit: u64
+) -> |records_and_arrays_lowering|::RaStatus
+    requires element_count <= elements.length && fragment_scratch_limit <= 20u64
+{
+    |records_and_arrays_lowering|::emit_structural_array_establish_into(
+        lowering_state,
+        @mutable harness.instructions[..],
+        @mutable harness.footprints[..],
+        @mutable harness.slots[..],
+        @mutable harness.pointers[..],
+        fragments,
+        spec,
+        elements,
+        element_count,
+        @mutable harness.fragment_scratch[0u64..fragment_scratch_limit],
+        @mutable harness.cov_scratch[..],
+        @mutable harness.sorted_cov_scratch[..],
+        @mutable harness.merged_scratch[..],
+        @mutable harness.raw_chunks_scratch[..],
+        @mutable harness.coal_chunks_scratch[..]
+    )
+}
+
+machine emit_zero_uncovered_with_harness(
+    lowering_state: @mutable |records_and_arrays_lowering|::RaState,
+    harness: @mutable RaLoweringHarness,
+    operation: u32,
+    destination: u32,
+    byte_size: u32,
+    raw_limit: u64,
+    coal_limit: u64
+) -> |records_and_arrays_lowering|::RaStatus
+    requires raw_limit <= 128u64 && coal_limit <= 128u64
+{
+    let empty_covered: [|structural_records_arrays_and_runs|::ByteRange; 0] = [];
+    |records_and_arrays_lowering|::emit_zero_uncovered_storage_into(
+        lowering_state,
+        @mutable harness.instructions[..],
+        @mutable harness.footprints[..],
+        operation,
+        destination,
+        1u32,
+        byte_size,
+        @empty_covered[..],
+        0u64,
+        @mutable harness.sorted_cov_scratch[..],
+        @mutable harness.merged_scratch[..],
+        @mutable harness.raw_chunks_scratch[0u64..raw_limit],
+        @mutable harness.coal_chunks_scratch[0u64..coal_limit]
+    )
+}
+
+public machine test_record_covered_ranges_and_fragments()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    let raw: [|structural_records_arrays_and_runs|::ByteRange; 4] = [
+        make_byte_range(0u64, 8u64),
+        make_byte_range(8u64, 12u64),
+        make_byte_range(16u64, 24u64),
+        make_byte_range(20u64, 40u64)
+    ];
+    mutable output: [|structural_records_arrays_and_runs|::ByteRange; 4];
+    let merged_length: u64 = |structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@raw[..], 24u64, @mutable output[..]);
+    assert_true(merged_length == 2u64);
+    assert_true(output[0u64].start == 0u64 && output[0u64].end == 12u64);
+    assert_true(output[1u64].start == 16u64 && output[1u64].end == 24u64);
+    assert_true(!|structural_records_arrays_and_runs|::is_whole_shape_covered(@output[..], merged_length, 24u64));
+
+    // Gap [12, 16) is uncovered: natural chunk at offset 12 is width 4 -> 1 uncovered zero chunk!
+    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(24u64, @output[..], merged_length) == 1u64);
+
+    // Full coverage [0, 24) yields 0 uncovered chunks.
+    let full_raw: [|structural_records_arrays_and_runs|::ByteRange; 2] = [make_byte_range(0u64, 16u64), make_byte_range(12u64, 24u64)];
+    let full_length: u64 = |structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@full_raw[..], 24u64, @mutable output[..]);
+    assert_true(|structural_records_arrays_and_runs|::is_whole_shape_covered(@output[..], full_length, 24u64));
+    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(24u64, @output[..], full_length) == 0u64);
+
+    assert_true(|structural_records_arrays_and_runs|::can_establish_record_in_fragments(16u64, false, false, true, false, true, 2u64));
+    assert_true(!|structural_records_arrays_and_runs|::can_establish_record_in_fragments(24u64, false, false, true, false, true, 2u64));
+    assert_true(|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(0u64, 8u64, 16u64));
+    assert_true(|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(8u64, 4u64, 16u64));
+    assert_true(!|structural_records_arrays_and_runs|::fragment_field_fits_single_bucket(6u64, 4u64, 16u64));
+}
+
+public machine test_byte_slice_aliases()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    assert_true(|structural_records_arrays_and_runs|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
+    assert_true(!|structural_records_arrays_and_runs|::can_pool_byte_literal(true, 16u64, 16u64, 2u64, 4u64));
+
+    let contig: [|structural_records_arrays_and_runs|::ReadElementSpec; 4] = [
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 11u64 },
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 },
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 13u64 }
+    ];
+    let ok_alias: |structural_records_arrays_and_runs|::ByteSliceAliasResult = |structural_records_arrays_and_runs|::match_byte_slice_array_alias(@contig[..]);
+    assert_true(ok_alias.matched && ok_alias.sequence_id == 5u64 && ok_alias.base_offset == 10u64);
+
+    let reordered: [|structural_records_arrays_and_runs|::ReadElementSpec; 2] = [
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
+        |structural_records_arrays_and_runs|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 }
+    ];
+    assert_true(!|structural_records_arrays_and_runs|::match_byte_slice_array_alias(@reordered[..]).matched);
+}
+
+public machine test_wrapper_forwarding_and_outgoing_stack_span()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    assert_true(|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, false, true, false));
+    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(false, false, true, false));
+    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, true, true, false));
+    assert_true(!|structural_records_arrays_and_runs|::can_forward_wrapper_record_fragments(true, false, true, true));
+
+    let single_full: [|structural_records_arrays_and_runs|::ByteRange; 1] = [make_byte_range(0u64, 32u64)];
+    let single_partial: [|structural_records_arrays_and_runs|::ByteRange; 1] = [make_byte_range(0u64, 16u64)];
+    assert_true(|structural_records_arrays_and_runs|::is_single_range_fully_covering(@single_full[..], 32u64));
+    assert_true(!|structural_records_arrays_and_runs|::is_single_range_fully_covering(@single_partial[..], 32u64));
+
+    let stack_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 3] = [
+        make_stack_location(false, 0u64, 8u64, 8u64),
+        make_stack_location(true, 16u64, 8u64, 8u64),
+        make_stack_location(true, 8u64, 8u64, 4u64)
+    ];
+    let direct_span: |structural_records_arrays_and_runs|::OutgoingStackSpan = |structural_records_arrays_and_runs|::compute_outgoing_stack_span(
+        @stack_locations[..],
+        false,
+        0u64,
+        24u64,
+        4u64,
+        false
+    );
+    assert_true(direct_span.valid && direct_span.has_stack_locations && direct_span.stack_base == 8u64 && direct_span.byte_size == 16u64 && direct_span.alignment == 8u64);
+
+    // Microsoft x64 indirect argument raises alignment floor to 16.
+    let win64_indirect: |structural_records_arrays_and_runs|::OutgoingStackSpan = |structural_records_arrays_and_runs|::compute_outgoing_stack_span(
+        @stack_locations[..],
+        true,
+        32u64,
+        48u64,
+        8u64,
+        true
+    );
+    assert_true(win64_indirect.valid && win64_indirect.stack_base == 32u64 && win64_indirect.byte_size == 48u64 && win64_indirect.alignment == 16u64);
+
+    assert_true(chunk_copy_kind_tag(|structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(128u64, 64u64, 16u64, true, true, true)) == 1u8);
+    assert_true(chunk_copy_kind_tag(|structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(64u64, 64u64, 16u64, true, true, true)) == 2u8);
+    assert_true(chunk_copy_kind_tag(|structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(24u64, 64u64, 16u64, true, true, true)) == 3u8);
+    assert_true(chunk_copy_kind_tag(|structural_records_arrays_and_runs|::select_outgoing_stack_chunk_kind(8u64, 64u64, 16u64, true, true, true)) == 4u8);
+}
+
+public machine test_structural_runs_fail_closed_soundness()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    // 1. Unsorted or inverted ranges fail closed in merge_sorted_covered_ranges without mutating out.
+    let sentinel: |structural_records_arrays_and_runs|::ByteRange = make_byte_range(77u64, 88u64);
+    mutable output: [|structural_records_arrays_and_runs|::ByteRange; 2] = [sentinel, sentinel];
+    let unsorted: [|structural_records_arrays_and_runs|::ByteRange; 2] = [make_byte_range(8u64, 16u64), make_byte_range(0u64, 8u64)];
+    assert_true(|structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@unsorted[..], 16u64, @mutable output[..]) == 0u64);
+    assert_true(output[0u64].start == 77u64);
+
+    let inverted: [|structural_records_arrays_and_runs|::ByteRange; 1] = [make_byte_range(12u64, 4u64)];
+    assert_true(|structural_records_arrays_and_runs|::merge_sorted_covered_ranges(@inverted[..], 16u64, @mutable output[..]) == 0u64);
+    assert_true(output[0u64].start == 77u64);
+
+    // 2. Unsorted/overlapping merged ranges fail closed in count_uncovered_zero_chunks by zeroing all chunks.
+    // 16 bytes -> 2 eight-byte natural chunks when merged is ignored.
+    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(16u64, @unsorted[..], 2u64) == 2u64);
+    let overlapping: [|structural_records_arrays_and_runs|::ByteRange; 2] = [make_byte_range(0u64, 12u64), make_byte_range(8u64, 16u64)];
+    assert_true(|structural_records_arrays_and_runs|::count_uncovered_zero_chunks(16u64, @overlapping[..], 2u64) == 2u64);
+
+    // 3. Outgoing stack span rejects indirect u32 overflow and non-power-of-two / zero alignments.
+    let ok_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [make_stack_location(true, 0u64, 8u64, 8u64)];
+    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@ok_locations[..], true, 4294967290u64, 16u64, 8u64, false).valid);
+    let bad_align_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [make_stack_location(true, 0u64, 8u64, 0u64)];
+    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@bad_align_locations[..], false, 0u64, 8u64, 8u64, false).valid);
+    let non_pow2_locations: [|structural_records_arrays_and_runs|::StackLocationSpec; 1] = [make_stack_location(true, 0u64, 8u64, 6u64)];
+    assert_true(!|structural_records_arrays_and_runs|::compute_outgoing_stack_span(@non_pow2_locations[..], false, 0u64, 8u64, 8u64, false).valid);
+}
+
 public machine test_record_establish_all_five_paths()
     satisfies StructuralRecordsArraysAndRunsTests::run
     crashes? Trap
 {
-    mutable lowering_state: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        20u32
-    );
-    mutable instructions: [|records_and_arrays_lowering|::RaInst; 64];
-    mutable footprints: [|records_and_arrays_lowering|::RaFootprint; 32];
-    mutable slots: [|records_and_arrays_lowering|::RaLocalSlot; 8];
-    mutable pointers: [|records_and_arrays_lowering|::RaPlacePointer; 16];
-    mutable fragments: [|records_and_arrays_lowering|::RaTransportFragment; 16];
-    mutable fragment_scratch: [|structural_records_arrays_and_runs|::ByteRange; 16];
-    mutable cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable sorted_cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable merged_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable raw_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 64];
-    mutable coal_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 64];
-
+    mutable lowering_state: |records_and_arrays_lowering|::RaState = make_x86_ra_state(20u32);
+    mutable harness: RaLoweringHarness;
     let empty_fields: [|records_and_arrays_lowering|::RaFieldSpec; 1] = [scalar_field(0u32, 8u32, 5u32, true)];
 
     // Path 1: Pooled byte literal -> ImageAddressByteLiteral, 0 slots, pointer registered.
-    let s_lit: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
+    mutable literal_spec: |records_and_arrays_lowering|::RecordEstablishSpec = make_record_establish_spec(1u32, 10u32, 16u32, 8u32);
+    literal_spec.is_immutable_result = true;
+    literal_spec.has_byte_literal = true;
+    literal_spec.literal_place_matches = true;
+    literal_spec.literal_bytes_len = 16u64;
+    literal_spec.literal_alignment = 8u64;
+    let status_literal: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @mutable fragments[..],
-        |records_and_arrays_lowering|::RecordEstablishSpec {
-            operation: 1u32,
-            result_place: 10u32,
-            byte_size: 16u32,
-            alignment: 8u32,
-            has_claims: false,
-            has_qualifications: false,
-            is_unrestricted_or_affine: true,
-            is_view_descriptor: false,
-            is_immutable_result: true,
-            is_fragment_eligible: false,
-            result_is_vector128: false,
-            has_byte_literal: true,
-            literal_place_matches: true,
-            literal_bytes_len: 16u64,
-            literal_alignment: 8u64,
-            wrapper_source_immutable: false,
-            wrapper_source_shape_compatible: false,
-            wrapper_source_geometry_direct: false,
-            is_direct_indirect_return: false,
-            has_return_dest_place: false,
-            return_dest_place: 0u32
-        },
+        @mutable harness,
+        literal_spec,
         @empty_fields[..],
         0u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        32u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_lit) && lowering_state.inst_len == 1u64 && lowering_state.slot_len == 0u64 && lowering_state.pointer_len == 1u64);
-    assert_true(
-        match instructions[0u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::ImageAddressByteLiteral -> true,
-            _ -> false
-        }
-    );
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_literal) && lowering_state.inst_len == 1u64 && lowering_state.slot_len == 0u64
+        && lowering_state.pointer_len == 1u64);
+    assert_true(ra_inst_kind_tag(harness.instructions[0u64].kind) == 1u8);
 
     // Path 2: Immutable wrapper record reuses unique source pointer (place 10 -> place 11), 0 new insts!
     let wrap_fields: [|records_and_arrays_lowering|::RaFieldSpec; 1] = [|records_and_arrays_lowering|::RaFieldSpec { kind: |records_and_arrays_lowering|::RaFieldValueKind::Structural, byte_offset: 0u32, field_byte_size: 16u32, field_alignment: 8u32, value_id: 0u32, scalar_reg: 0u32, scalar_resolved: false, scalar_is_gpr_class: false, scalar_is_wide: false, wide_src_slot: 0u32, scalar_matches_expected: false, has_scalar_fragments: false, has_codec: false, codec_byte_size: 0u32, codec_is_canonical: false, register_shape_matches: false, src_place: 10u32, src_path_len: 0u32, src_is_owned: true }];
-    let s_wrap: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
+    mutable wrapper_spec: |records_and_arrays_lowering|::RecordEstablishSpec = make_record_establish_spec(2u32, 11u32, 16u32, 8u32);
+    wrapper_spec.is_immutable_result = true;
+    wrapper_spec.wrapper_source_immutable = true;
+    wrapper_spec.wrapper_source_shape_compatible = true;
+    wrapper_spec.wrapper_source_geometry_direct = true;
+    let status_wrapper: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @mutable fragments[..],
-        |records_and_arrays_lowering|::RecordEstablishSpec {
-            operation: 2u32,
-            result_place: 11u32,
-            byte_size: 16u32,
-            alignment: 8u32,
-            has_claims: false,
-            has_qualifications: false,
-            is_unrestricted_or_affine: true,
-            is_view_descriptor: false,
-            is_immutable_result: true,
-            is_fragment_eligible: false,
-            result_is_vector128: false,
-            has_byte_literal: false,
-            literal_place_matches: false,
-            literal_bytes_len: 0u64,
-            literal_alignment: 0u64,
-            wrapper_source_immutable: true,
-            wrapper_source_shape_compatible: true,
-            wrapper_source_geometry_direct: true,
-            is_direct_indirect_return: false,
-            has_return_dest_place: false,
-            return_dest_place: 0u32
-        },
+        @mutable harness,
+        wrapper_spec,
         @wrap_fields[..],
         1u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        32u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_wrap) && lowering_state.inst_len == 1u64 && lowering_state.pointer_len == 2u64
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_wrapper) && lowering_state.inst_len == 1u64 && lowering_state.pointer_len == 2u64
         && lowering_state.pending_provenance_count == 1u64);
-    assert_true(pointers[1u64].place == 11u32 && pointers[1u64].pointer_reg == pointers[0u64].pointer_reg);
+    assert_true(harness.pointers[1u64].place == 11u32 && harness.pointers[1u64].pointer_reg == harness.pointers[0u64].pointer_reg);
 
     // Path 3: Register-only 12-byte fragment record (u32 @ 0, u32 @ 4, f32 @ 8 non-GPR).
     // Produces 2 TransportFragments ([0,8] and [8,4]), 0 stack slots!
@@ -395,48 +517,20 @@ public machine test_record_establish_all_five_paths()
         scalar_field(4u32, 4u32, 6u32, true),
         scalar_field(8u32, 4u32, 7u32, false)
     ];
-    let s_frag: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
+    mutable fragment_spec: |records_and_arrays_lowering|::RecordEstablishSpec = make_record_establish_spec(3u32, 12u32, 12u32, 4u32);
+    fragment_spec.is_immutable_result = true;
+    fragment_spec.is_fragment_eligible = true;
+    let status_fragment: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @mutable fragments[..],
-        |records_and_arrays_lowering|::RecordEstablishSpec {
-            operation: 3u32,
-            result_place: 12u32,
-            byte_size: 12u32,
-            alignment: 4u32,
-            has_claims: false,
-            has_qualifications: false,
-            is_unrestricted_or_affine: true,
-            is_view_descriptor: false,
-            is_immutable_result: true,
-            is_fragment_eligible: true,
-            result_is_vector128: false,
-            has_byte_literal: false,
-            literal_place_matches: false,
-            literal_bytes_len: 0u64,
-            literal_alignment: 0u64,
-            wrapper_source_immutable: false,
-            wrapper_source_shape_compatible: false,
-            wrapper_source_geometry_direct: false,
-            is_direct_indirect_return: false,
-            has_return_dest_place: false,
-            return_dest_place: 0u32
-        },
+        @mutable harness,
+        fragment_spec,
         @fragment_fields[..],
         3u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        32u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_frag) && lowering_state.slot_len == 0u64 && lowering_state.fragment_len == 2u64);
-    assert_true(fragments[0u64].place == 12u32 && fragments[0u64].byte_offset == 0u32 && fragments[0u64].byte_size == 8u32);
-    assert_true(fragments[1u64].place == 12u32 && fragments[1u64].byte_offset == 8u32 && fragments[1u64].byte_size == 4u32);
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_fragment) && lowering_state.slot_len == 0u64 && lowering_state.fragment_len == 2u64);
+    assert_true(harness.fragments[0u64].place == 12u32 && harness.fragments[0u64].byte_offset == 0u32 && harness.fragments[0u64].byte_size == 8u32);
+    assert_true(harness.fragments[1u64].place == 12u32 && harness.fragments[1u64].byte_offset == 8u32 && harness.fragments[1u64].byte_size == 4u32);
 
     // Path 4: Direct indirect-return construction writes directly into st.result_pointer without allocating a slot!
     lowering_state.has_result_pointer = true;
@@ -446,49 +540,22 @@ public machine test_record_establish_all_five_paths()
         scalar_field(8u32, 8u32, 9u32, true)
     ];
     let instruction_before_dir: u64 = lowering_state.inst_len;
-    let s_dir: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
+    mutable direct_spec: |records_and_arrays_lowering|::RecordEstablishSpec = make_record_establish_spec(4u32, 13u32, 16u32, 8u32);
+    direct_spec.is_direct_indirect_return = true;
+    direct_spec.has_return_dest_place = true;
+    direct_spec.return_dest_place = 50u32;
+    let status_direct: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @mutable fragments[..],
-        |records_and_arrays_lowering|::RecordEstablishSpec {
-            operation: 4u32,
-            result_place: 13u32,
-            byte_size: 16u32,
-            alignment: 8u32,
-            has_claims: false,
-            has_qualifications: false,
-            is_unrestricted_or_affine: true,
-            is_view_descriptor: false,
-            is_immutable_result: false,
-            is_fragment_eligible: false,
-            result_is_vector128: false,
-            has_byte_literal: false,
-            literal_place_matches: false,
-            literal_bytes_len: 0u64,
-            literal_alignment: 0u64,
-            wrapper_source_immutable: false,
-            wrapper_source_shape_compatible: false,
-            wrapper_source_geometry_direct: false,
-            is_direct_indirect_return: true,
-            has_return_dest_place: true,
-            return_dest_place: 50u32
-        },
+        @mutable harness,
+        direct_spec,
         @dense16[..],
         2u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        32u64
     );
     // Dense 16B skips zeroing -> only 2 Store insts directly to result_pointer=99!
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_dir) && lowering_state.slot_len == 0u64 && lowering_state.inst_len >= instruction_before_dir
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_direct) && lowering_state.slot_len == 0u64 && lowering_state.inst_len >= instruction_before_dir
         && (lowering_state.inst_len - instruction_before_dir) == 2u64);
-    assert_true(pointers[2u64].place == 13u32 && pointers[2u64].pointer_reg == 99u32);
+    assert_true(harness.pointers[2u64].place == 13u32 && harness.pointers[2u64].pointer_reg == 99u32);
 
     // Path 5: Padded 24B record (u32 @ 0, 4B pad, u64 @ 8, u64 @ 16) allocates 1 slot,
     // zeroes ONLY chunk (0, 8), then stores 3 fields = FrameAddress + Mat(0) + Store(0,8) + 3 Stores = 6 insts!
@@ -498,46 +565,15 @@ public machine test_record_establish_all_five_paths()
         scalar_field(16u32, 8u32, 3u32, true)
     ];
     let instruction_before_pad: u64 = lowering_state.inst_len;
-    let s_pad: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
+    let status_padded: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @mutable fragments[..],
-        |records_and_arrays_lowering|::RecordEstablishSpec {
-            operation: 5u32,
-            result_place: 14u32,
-            byte_size: 24u32,
-            alignment: 8u32,
-            has_claims: false,
-            has_qualifications: false,
-            is_unrestricted_or_affine: true,
-            is_view_descriptor: false,
-            is_immutable_result: false,
-            is_fragment_eligible: false,
-            result_is_vector128: false,
-            has_byte_literal: false,
-            literal_place_matches: false,
-            literal_bytes_len: 0u64,
-            literal_alignment: 0u64,
-            wrapper_source_immutable: false,
-            wrapper_source_shape_compatible: false,
-            wrapper_source_geometry_direct: false,
-            is_direct_indirect_return: false,
-            has_return_dest_place: false,
-            return_dest_place: 0u32
-        },
+        @mutable harness,
+        make_record_establish_spec(5u32, 14u32, 24u32, 8u32),
         @padded24[..],
         3u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        32u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_pad) && lowering_state.slot_len == 1u64 && lowering_state.inst_len >= instruction_before_pad
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_padded) && lowering_state.slot_len == 1u64 && lowering_state.inst_len >= instruction_before_pad
         && (lowering_state.inst_len - instruction_before_pad) == 6u64);
 }
 
@@ -545,86 +581,50 @@ public machine test_structural_array_establish_and_whole_shape_check()
     satisfies StructuralRecordsArraysAndRunsTests::run
     crashes? Trap
 {
-    mutable lowering_state: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        30u32
-    );
-    mutable instructions: [|records_and_arrays_lowering|::RaInst; 32];
-    mutable footprints: [|records_and_arrays_lowering|::RaFootprint; 32];
-    mutable slots: [|records_and_arrays_lowering|::RaLocalSlot; 8];
-    mutable pointers: [|records_and_arrays_lowering|::RaPlacePointer; 8];
-    mutable fragments: [|records_and_arrays_lowering|::RaTransportFragment; 8];
-    mutable fragment_scratch: [|structural_records_arrays_and_runs|::ByteRange; 16];
-    mutable cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable sorted_cov_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable merged_scratch: [|structural_records_arrays_and_runs|::ByteRange; 32];
-    mutable raw_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 64];
-    mutable coal_chunks_scratch: [|records_and_arrays_lowering|::RaZeroChunk; 64];
+    mutable lowering_state: |records_and_arrays_lowering|::RaState = make_x86_ra_state(30u32);
+    mutable harness: RaLoweringHarness;
 
     // Seed place 1 with pointer, place 2 with 2 out-of-order fragments covering [0..16),
     // place 3 with gapped fragments [0..4) + [8..16).
-    pointers[0u64] = |records_and_arrays_lowering|::RaPlacePointer { place: 1u32, pointer_reg: 10u32 };
+    harness.pointers[0u64] = |records_and_arrays_lowering|::RaPlacePointer { place: 1u32, pointer_reg: 10u32 };
     lowering_state.pointer_len = 1u64;
-    fragments[0u64] = |records_and_arrays_lowering|::RaTransportFragment {
-        place: 2u32,
-        byte_offset: 8u32,
-        byte_size: 8u32,
-        register: 11u32,
-        is_gpr_class: true
-    };
-    fragments[1u64] = |records_and_arrays_lowering|::RaTransportFragment {
-        place: 2u32,
-        byte_offset: 0u32,
-        byte_size: 8u32,
-        register: 12u32,
-        is_gpr_class: true
-    };
-    fragments[2u64] = |records_and_arrays_lowering|::RaTransportFragment {
-        place: 3u32,
-        byte_offset: 0u32,
-        byte_size: 4u32,
-        register: 13u32,
-        is_gpr_class: true
-    };
-    fragments[3u64] = |records_and_arrays_lowering|::RaTransportFragment {
-        place: 3u32,
-        byte_offset: 8u32,
-        byte_size: 8u32,
-        register: 14u32,
-        is_gpr_class: true
-    };
+    let source_fragments: [|records_and_arrays_lowering|::RaTransportFragment; 4] = [
+        make_transport_fragment(2u32, 8u32, 8u32, 11u32),
+        make_transport_fragment(2u32, 0u32, 8u32, 12u32),
+        make_transport_fragment(3u32, 0u32, 4u32, 13u32),
+        make_transport_fragment(3u32, 8u32, 8u32, 14u32)
+    ];
     lowering_state.fragment_len = 4u64;
 
     assert_true(|records_and_arrays_lowering|::structural_operand_writes_whole_shape_into(
-        @pointers[..],
+        @harness.pointers[..],
         1u64,
-        @fragments[..],
+        @source_fragments[..],
         4u64,
         1u32,
         0u32,
         16u32,
-        @mutable fragment_scratch[..]
+        @mutable harness.fragment_scratch[..]
     ));
     assert_true(|records_and_arrays_lowering|::structural_operand_writes_whole_shape_into(
-        @pointers[..],
+        @harness.pointers[..],
         1u64,
-        @fragments[..],
+        @source_fragments[..],
         4u64,
         2u32,
         0u32,
         16u32,
-        @mutable fragment_scratch[..]
+        @mutable harness.fragment_scratch[..]
     ));
     assert_true(!|records_and_arrays_lowering|::structural_operand_writes_whole_shape_into(
-        @pointers[..],
+        @harness.pointers[..],
         1u64,
-        @fragments[..],
+        @source_fragments[..],
         4u64,
         3u32,
         0u32,
         16u32,
-        @mutable fragment_scratch[..]
+        @mutable harness.fragment_scratch[..]
     ));
 
     // Dense 2-element structural array with live_length=2 (8 + 16 + 16 = 40 bytes):
@@ -634,104 +634,42 @@ public machine test_structural_array_establish_and_whole_shape_check()
         |records_and_arrays_lowering|::StructuralArrayElementSpec { src_place: 1u32, src_path_len: 0u32, byte_offset: 8u32 },
         |records_and_arrays_lowering|::StructuralArrayElementSpec { src_place: 2u32, src_path_len: 0u32, byte_offset: 24u32 }
     ];
-    let sa_ok: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_structural_array_establish_into(
+    mutable dense_array_spec: |records_and_arrays_lowering|::StructuralArrayEstablishSpec = make_array_establish_spec(40u32, 20u32, 40u32, 16u32);
+    dense_array_spec.has_live_length = true;
+    dense_array_spec.live_length = 2u64;
+    let status_array_ok: |records_and_arrays_lowering|::RaStatus = emit_array_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @fragments[..],
-        |records_and_arrays_lowering|::StructuralArrayEstablishSpec {
-            operation: 40u32,
-            result_place: 20u32,
-            byte_size: 40u32,
-            alignment: 8u32,
-            element_byte_size: 16u32,
-            has_live_length: true,
-            live_length: 2u64,
-            has_byte_literal: false,
-            literal_place_matches: false,
-            literal_bytes_len: 0u64,
-            literal_alignment: 0u64
-        },
+        @mutable harness,
+        @source_fragments[..],
+        dense_array_spec,
         @elements[..],
         2u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        16u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(sa_ok));
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_array_ok));
     assert_true(lowering_state.inst_len == 5u64 && lowering_state.slot_len == 1u64 && lowering_state.pointer_len == 2u64);
-    assert_true(
-        match instructions[0u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::FrameAddress -> true,
-            _ -> false
-        }
-    );
-    assert_true(
-        match instructions[1u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::MaterializeI64 -> instructions[1u64].imm_u64 == 2u64,
-            _ -> false
-        }
-    );
-    assert_true(
-        match instructions[2u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::Store -> instructions[2u64].byte_offset == 0u32 && instructions[2u64].width_bytes == 8u8,
-            _ -> false
-        }
-    );
-    assert_true(
-        match instructions[3u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::CopyStructuralOperand -> instructions[3u64].byte_offset == 8u32,
-            _ -> false
-        }
-    );
-    assert_true(
-        match instructions[4u64].kind {
-            |records_and_arrays_lowering|::RaInstKind::CopyStructuralOperand -> instructions[4u64].byte_offset == 24u32,
-            _ -> false
-        }
-    );
+    assert_true(ra_inst_kind_tag(harness.instructions[0u64].kind) == 2u8);
+    assert_true(ra_inst_kind_tag(harness.instructions[1u64].kind) == 4u8 && harness.instructions[1u64].imm_u64 == 2u64);
+    assert_true(ra_inst_kind_tag(harness.instructions[2u64].kind) == 9u8 && harness.instructions[2u64].byte_offset == 0u32 && harness.instructions[2u64].width_bytes == 8u8);
+    assert_true(ra_inst_kind_tag(harness.instructions[3u64].kind) == 18u8 && harness.instructions[3u64].byte_offset == 8u32);
+    assert_true(ra_inst_kind_tag(harness.instructions[4u64].kind) == 18u8 && harness.instructions[4u64].byte_offset == 24u32);
 
     // Negative twin: pooled byte literal with mismatched byte length fails closed.
-    let sa_bad: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_structural_array_establish_into(
+    mutable bad_literal_spec: |records_and_arrays_lowering|::StructuralArrayEstablishSpec = make_array_establish_spec(41u32, 21u32, 40u32, 16u32);
+    bad_literal_spec.has_byte_literal = true;
+    bad_literal_spec.literal_place_matches = true;
+    bad_literal_spec.literal_bytes_len = 32u64;
+    bad_literal_spec.literal_alignment = 8u64;
+    let status_array_bad: |records_and_arrays_lowering|::RaStatus = emit_array_with_harness(
         @mutable lowering_state,
-        @mutable instructions[..],
-        @mutable footprints[..],
-        @mutable slots[..],
-        @mutable pointers[..],
-        @fragments[..],
-        |records_and_arrays_lowering|::StructuralArrayEstablishSpec {
-            operation: 41u32,
-            result_place: 21u32,
-            byte_size: 40u32,
-            alignment: 8u32,
-            element_byte_size: 16u32,
-            has_live_length: false,
-            live_length: 0u64,
-            has_byte_literal: true,
-            literal_place_matches: true,
-            literal_bytes_len: 32u64,
-            literal_alignment: 8u64
-        },
+        @mutable harness,
+        @source_fragments[..],
+        bad_literal_spec,
         @elements[..],
         2u64,
-        @mutable fragment_scratch[..],
-        @mutable cov_scratch[..],
-        @mutable sorted_cov_scratch[..],
-        @mutable merged_scratch[..],
-        @mutable raw_chunks_scratch[..],
-        @mutable coal_chunks_scratch[..]
+        16u64
     );
-    assert_true(
-        match sa_bad {
-            |records_and_arrays_lowering|::RaStatus::Custody -> true,
-            _ -> false
-        }
-    );
+    assert_true(ra_status_tag(status_array_bad) == 3u8);
 }
 
 public machine test_wired_records_arrays_and_runs_entrypoints()
@@ -754,14 +692,8 @@ machine init_20_reversed_fragments(
     match index < 20u64 {
         false -> {},
         true -> {
-            let rev: u64 = 19u64 - index;
-            fragments[index] = |records_and_arrays_lowering|::RaTransportFragment {
-                place: 9u32,
-                byte_offset: (rev * 4u64) as u32,
-                byte_size: 4u32,
-                register: (100u64 + index) as u32,
-                is_gpr_class: true
-            };
+            let reverse_slot: u64 = 19u64 - index;
+            fragments[index] = make_transport_fragment(9u32, (reverse_slot * 4u64) as u32, 4u32, (100u64 + index) as u32);
             init_20_reversed_fragments(fragments, index + 1u64)
         }
     };
@@ -803,15 +735,6 @@ machine init_40_array_elements(
     };
 }
 
-machine is_zero_bytes_kind(
-    kind: |records_and_arrays_lowering|::RaInstKind
-) -> bool8 {
-    transition kind {
-        |records_and_arrays_lowering|::RaInstKind::ZeroBytes -> true,
-        _ -> false
-    }
-}
-
 machine has_zero_bytes_inst(
     instructions: @[|records_and_arrays_lowering|::RaInst],
     byte_length: u64,
@@ -823,7 +746,7 @@ machine has_zero_bytes_inst(
     let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
-            match is_zero_bytes_kind(instructions[index].kind) {
+            match ra_inst_kind_tag(instructions[index].kind) == 10u8 {
                 true -> true,
                 false -> has_zero_bytes_inst(instructions, byte_length, index + 1u64)
             }
@@ -839,7 +762,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     let empty_pointers: [|records_and_arrays_lowering|::RaPlacePointer; 0] = [];
     mutable frags20: [|records_and_arrays_lowering|::RaTransportFragment; 20];
     init_20_reversed_fragments(@mutable frags20[..], 0u64);
-    mutable fragment_scratch20: [|structural_records_arrays_and_runs|::ByteRange; 20];
+    mutable harness: RaLoweringHarness;
     assert_true(|records_and_arrays_lowering|::structural_operand_writes_whole_shape_into(
         @empty_pointers[..],
         0u64,
@@ -848,7 +771,7 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
         9u32,
         0u32,
         80u32,
-        @mutable fragment_scratch20[..]
+        @mutable harness.fragment_scratch[..]
     ));
     // Negative twin: undersized 16-entry scratch returns false conservatively.
     assert_true(!|records_and_arrays_lowering|::structural_operand_writes_whole_shape_into(
@@ -859,186 +782,95 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
         9u32,
         0u32,
         80u32,
-        @mutable fragment_scratch20[0u64..16u64]
+        @mutable harness.fragment_scratch[0u64..16u64]
     ));
 
     // 2. 40-field fully-covered 320B record (> legacy 32 covered-range cap):
     //    _into proves full coverage and emits 0 ZeroBytes instructions (FrameAddress + 40 Stores = 41).
     mutable fields40: [|records_and_arrays_lowering|::RaFieldSpec; 40];
     init_40_scalar_record_fields(@mutable fields40[..], 0u64);
-    mutable cov40: [|structural_records_arrays_and_runs|::ByteRange; 40];
-    mutable sorted40: [|structural_records_arrays_and_runs|::ByteRange; 40];
-    mutable merged40: [|structural_records_arrays_and_runs|::ByteRange; 40];
-    mutable raw128: [|records_and_arrays_lowering|::RaZeroChunk; 128];
-    mutable coal128: [|records_and_arrays_lowering|::RaZeroChunk; 128];
+    let rec_spec: |records_and_arrays_lowering|::RecordEstablishSpec = make_record_establish_spec(50u32, 50u32, 320u32, 8u32);
 
-    mutable st_rec: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    mutable instructions_rec: [|records_and_arrays_lowering|::RaInst; 64];
-    mutable fps_rec: [|records_and_arrays_lowering|::RaFootprint; 64];
-    mutable slots_rec: [|records_and_arrays_lowering|::RaLocalSlot; 4];
-    mutable pointers_rec: [|records_and_arrays_lowering|::RaPlacePointer; 4];
-    mutable rec_fragments: [|records_and_arrays_lowering|::RaTransportFragment; 1];
-    let rec_spec: |records_and_arrays_lowering|::RecordEstablishSpec = |records_and_arrays_lowering|::RecordEstablishSpec {
-        operation: 50u32,
-        result_place: 50u32,
-        byte_size: 320u32,
-        alignment: 8u32,
-        has_claims: false,
-        has_qualifications: false,
-        is_unrestricted_or_affine: true,
-        is_view_descriptor: false,
-        is_immutable_result: false,
-        is_fragment_eligible: false,
-        result_is_vector128: false,
-        has_byte_literal: false,
-        literal_place_matches: false,
-        literal_bytes_len: 0u64,
-        literal_alignment: 0u64,
-        wrapper_source_immutable: false,
-        wrapper_source_shape_compatible: false,
-        wrapper_source_geometry_direct: false,
-        is_direct_indirect_return: false,
-        has_return_dest_place: false,
-        return_dest_place: 0u32
-    };
-    let s_rec: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
-        @mutable st_rec,
-        @mutable instructions_rec[..],
-        @mutable fps_rec[..],
-        @mutable slots_rec[..],
-        @mutable pointers_rec[..],
-        @mutable rec_fragments[..],
+    mutable state_record_ok: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    let status_record_ok: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
+        @mutable state_record_ok,
+        @mutable harness,
         rec_spec,
         @fields40[..],
         40u64,
-        @mutable fragment_scratch20[..],
-        @mutable cov40[..],
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[..]
+        40u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_rec) && st_rec.inst_len == 41u64 && !has_zero_bytes_inst(
-        @instructions_rec[..],
-        st_rec.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_record_ok) && state_record_ok.inst_len == 41u64 && !has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_record_ok.inst_len,
         0u64
     ));
 
     // Negative twin: undersized sorted_cov_scratch (32 < 40) falls back to bulk ZeroBytes.
-    mutable st_rec_short: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    let s_rec_short: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_record_establish_into(
-        @mutable st_rec_short,
-        @mutable instructions_rec[..],
-        @mutable fps_rec[..],
-        @mutable slots_rec[..],
-        @mutable pointers_rec[..],
-        @mutable rec_fragments[..],
+    mutable state_record_short: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    let status_record_short: |records_and_arrays_lowering|::RaStatus = emit_record_with_harness(
+        @mutable state_record_short,
+        @mutable harness,
         rec_spec,
         @fields40[..],
         40u64,
-        @mutable fragment_scratch20[..],
-        @mutable cov40[..],
-        @mutable sorted40[0u64..32u64],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[..]
+        32u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_rec_short) && st_rec_short.inst_len == 43u64 && has_zero_bytes_inst(
-        @instructions_rec[..],
-        st_rec_short.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_record_short) && state_record_short.inst_len == 43u64 && has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_record_short.inst_len,
         0u64
     ));
 
     // 3. 512-byte uncovered storage produces 64 raw 8B chunks (exceeding legacy `raw_len >= 64` cap)
     //    that coalesce into 16 32B AVX2 stores (<= INLINE_VECTOR_MAX_STORES):
     //    _into emits PackedMaterializeZero256 + 16 PackedStore256 = 17 insts (0 ZeroBytes).
-    let empty_cov: [|structural_records_arrays_and_runs|::ByteRange; 0] = [];
-    mutable st_z: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    mutable instructions_z: [|records_and_arrays_lowering|::RaInst; 128];
-    mutable fps_z: [|records_and_arrays_lowering|::RaFootprint; 128];
-    let s_z_ok: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_zero_uncovered_storage_into(
-        @mutable st_z,
-        @mutable instructions_z[..],
-        @mutable fps_z[..],
+    mutable state_zero_ok: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    let status_zero_ok: |records_and_arrays_lowering|::RaStatus = emit_zero_uncovered_with_harness(
+        @mutable state_zero_ok,
+        @mutable harness,
         60u32,
         60u32,
-        1u32,
         512u32,
-        @empty_cov[..],
-        0u64,
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[..]
+        128u64,
+        128u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_z_ok) && st_z.inst_len == 17u64 && !has_zero_bytes_inst(
-        @instructions_z[..],
-        st_z.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_zero_ok) && state_zero_ok.inst_len == 17u64 && !has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_zero_ok.inst_len,
         0u64
     ));
 
     // Negative twins: undersized raw (63 < 64) OR coal (15 < 16) scratch falls back safely to MaterializeI64 + ZeroBytes (2 insts).
-    mutable st_z_short_raw: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    let s_z_sr: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_zero_uncovered_storage_into(
-        @mutable st_z_short_raw,
-        @mutable instructions_z[..],
-        @mutable fps_z[..],
+    mutable state_zero_short_raw: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    let status_zero_short_raw: |records_and_arrays_lowering|::RaStatus = emit_zero_uncovered_with_harness(
+        @mutable state_zero_short_raw,
+        @mutable harness,
         61u32,
         61u32,
-        1u32,
         512u32,
-        @empty_cov[..],
-        0u64,
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[0u64..63u64],
-        @mutable coal128[..]
+        63u64,
+        128u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_z_sr) && st_z_short_raw.inst_len == 2u64 && has_zero_bytes_inst(
-        @instructions_z[..],
-        st_z_short_raw.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_zero_short_raw) && state_zero_short_raw.inst_len == 2u64 && has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_zero_short_raw.inst_len,
         0u64
     ));
 
-    mutable st_z_short_coal: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    let s_z_sc: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_zero_uncovered_storage_into(
-        @mutable st_z_short_coal,
-        @mutable instructions_z[..],
-        @mutable fps_z[..],
+    mutable state_zero_short_coal: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    let status_zero_short_coal: |records_and_arrays_lowering|::RaStatus = emit_zero_uncovered_with_harness(
+        @mutable state_zero_short_coal,
+        @mutable harness,
         62u32,
         62u32,
-        1u32,
         512u32,
-        @empty_cov[..],
-        0u64,
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[0u64..15u64]
+        128u64,
+        15u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_z_sc) && st_z_short_coal.inst_len == 2u64 && has_zero_bytes_inst(
-        @instructions_z[..],
-        st_z_short_coal.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_zero_short_coal) && state_zero_short_coal.inst_len == 2u64 && has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_zero_short_coal.inst_len,
         0u64
     ));
 
@@ -1046,75 +878,42 @@ public machine test_unbounded_records_arrays_and_zeroing_into()
     //    Emits FrameAddress + MatI64(40) + Store(0, 8) + 40 CopyStructuralOperand = 43 insts.
     mutable elems40: [|records_and_arrays_lowering|::StructuralArrayElementSpec; 40];
     init_40_array_elements(@mutable elems40[..], 0u64);
-    mutable st_arr: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    st_arr.fragment_len = 20u64;
-    let arr_spec: |records_and_arrays_lowering|::StructuralArrayEstablishSpec = |records_and_arrays_lowering|::StructuralArrayEstablishSpec {
-        operation: 70u32,
-        result_place: 70u32,
-        byte_size: 3208u32,
-        alignment: 8u32,
-        element_byte_size: 80u32,
-        has_live_length: true,
-        live_length: 40u64,
-        has_byte_literal: false,
-        literal_place_matches: false,
-        literal_bytes_len: 0u64,
-        literal_alignment: 0u64
-    };
-    let s_arr: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_structural_array_establish_into(
-        @mutable st_arr,
-        @mutable instructions_z[..],
-        @mutable fps_z[..],
-        @mutable slots_rec[..],
-        @mutable pointers_rec[..],
+    mutable arr_spec: |records_and_arrays_lowering|::StructuralArrayEstablishSpec = make_array_establish_spec(70u32, 70u32, 3208u32, 80u32);
+    arr_spec.has_live_length = true;
+    arr_spec.live_length = 40u64;
+
+    mutable state_array_ok: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    state_array_ok.fragment_len = 20u64;
+    let status_array_40: |records_and_arrays_lowering|::RaStatus = emit_array_with_harness(
+        @mutable state_array_ok,
+        @mutable harness,
         @frags20[..],
         arr_spec,
         @elems40[..],
         40u64,
-        @mutable fragment_scratch20[..],
-        @mutable cov40[..],
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[..]
+        20u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_arr) && st_arr.inst_len == 43u64 && !has_zero_bytes_inst(
-        @instructions_z[..],
-        st_arr.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_array_40) && state_array_ok.inst_len == 43u64 && !has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_array_ok.inst_len,
         0u64
     ));
 
     // Negative twin: undersized 16-entry frag_scratch cannot prove 20-fragment place 9 covers 80B -> emits ZeroBytes.
-    mutable st_arr_bad: |records_and_arrays_lowering|::RaState = |records_and_arrays_lowering|::new_ra_state(
-        |records_and_arrays_lowering|::ARCH_X86_64,
-        test_ra_keys(),
-        10u32
-    );
-    st_arr_bad.fragment_len = 20u64;
-    let s_arr_bad: |records_and_arrays_lowering|::RaStatus = |records_and_arrays_lowering|::emit_structural_array_establish_into(
-        @mutable st_arr_bad,
-        @mutable instructions_z[..],
-        @mutable fps_z[..],
-        @mutable slots_rec[..],
-        @mutable pointers_rec[..],
+    mutable state_array_bad: |records_and_arrays_lowering|::RaState = make_x86_ra_state(10u32);
+    state_array_bad.fragment_len = 20u64;
+    let status_array_40_bad: |records_and_arrays_lowering|::RaStatus = emit_array_with_harness(
+        @mutable state_array_bad,
+        @mutable harness,
         @frags20[..],
         arr_spec,
         @elems40[..],
         40u64,
-        @mutable fragment_scratch20[0u64..16u64],
-        @mutable cov40[..],
-        @mutable sorted40[..],
-        @mutable merged40[..],
-        @mutable raw128[..],
-        @mutable coal128[..]
+        16u64
     );
-    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(s_arr_bad) && st_arr_bad.inst_len <= 128u64 && has_zero_bytes_inst(
-        @instructions_z[..],
-        st_arr_bad.inst_len,
+    assert_true(|records_and_arrays_lowering|::ra_status_is_ok(status_array_40_bad) && state_array_bad.inst_len <= 128u64 && has_zero_bytes_inst(
+        @harness.instructions[..],
+        state_array_bad.inst_len,
         0u64
     ));
 }

@@ -31,6 +31,86 @@ machine assert_true(
     }
 }
 
+machine make_transfer_rule(
+    width_bits: u64,
+    alignment: u64,
+    op_bits: u16
+) -> |resource_profile|::TransferRule {
+    |resource_profile|::TransferRule {
+        width_bits: width_bits,
+        alignment: alignment,
+        op_bits: op_bits,
+        op_non_boolean: false
+    }
+}
+
+machine make_region_spec(
+    start: u64,
+    length: u64,
+    external_rules_start: u64,
+    external_rules_count: u64,
+    reach_start: u64,
+    reach_count: u64
+) -> |resource_profile|::RegionSpec {
+    |resource_profile|::RegionSpec {
+        start: start,
+        length: length,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 1u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: external_rules_start,
+        external_rules_count: external_rules_count,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 1u64,
+        reach_start: reach_start,
+        reach_count: reach_count
+    }
+}
+
+machine make_placement(
+    kind: u8,
+    byte_offset: u64
+) -> |image_transfer|::LayoutPlacementSpec
+    reaches none
+{
+    |image_transfer|::LayoutPlacementSpec {
+        kind: kind,
+        byte_offset: byte_offset,
+        container: 0u64,
+        container_width: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        bit_width: 0u64
+    }
+}
+
+machine make_bits_placement(
+    container: u64,
+    destination_lsb: u64,
+    source_lsb: u64
+) -> |image_transfer|::LayoutPlacementSpec {
+    |image_transfer|::LayoutPlacementSpec {
+        kind: |image_transfer|::PLACEMENT_BITS,
+        byte_offset: 0u64,
+        container: container,
+        container_width: 32u64,
+        destination_lsb: destination_lsb,
+        source_lsb: source_lsb,
+        bit_width: 16u64
+    }
+}
+
+machine plan_48_chunks(
+    placements: @[|image_transfer|::LayoutPlacementSpec],
+    sorted_offsets: @mutable [u32],
+    chunks_output: @mutable [|image_transfer|::ImageChunk]
+) -> |image_transfer|::AggregateChunksResult {
+    |image_transfer|::plan_aggregate_chunks(placements, 384u64, true, 48u64, 4u32, 4u32, true, 8u64, sorted_offsets, chunks_output)
+}
+
 public machine test_placement_outcome_decision_cases()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
@@ -62,8 +142,8 @@ public machine test_result_layout_derivation_and_refusals()
 {
     mutable view_spec: |lifecycle_model|::ViewLayoutSpec = mk_lc_view_layout();
     view_spec.rejected_reason_offset = 32u32;
-    let r_view: |lifecycle_model|::ResultLayoutResult = |lifecycle_model|::derive_result_layout(view_spec);
-    assert_true(r_view.ok && r_view.ready_owner.byte_offset == 8u32 && r_view.ready_owner.byte_size == 8u32);
+    let derived_view: |lifecycle_model|::ResultLayoutResult = |lifecycle_model|::derive_result_layout(view_spec);
+    assert_true(derived_view.ok && derived_view.ready_owner.byte_offset == 8u32 && derived_view.ready_owner.byte_size == 8u32);
     mutable bad_result: |lifecycle_model|::ViewLayoutSpec = view_spec;
     bad_result.view_ready_is_reading_borrow_ref = false;
     assert_true(!|lifecycle_model|::derive_result_layout(bad_result).ok);
@@ -73,7 +153,7 @@ public machine test_result_layout_derivation_and_refusals()
     bad_result = view_spec;
     bad_result.returned_field_count = 1u64;
     assert_true(!|lifecycle_model|::derive_result_layout(bad_result).ok);
-    assert_true(r_view.failure_tag_offset == 32u32 && r_view.range_left_offset == 40u32 && r_view.range_right_offset == 48u32);
+    assert_true(derived_view.failure_tag_offset == 32u32 && derived_view.range_left_offset == 40u32 && derived_view.range_right_offset == 48u32);
 
     mutable bad_incomp: |lifecycle_model|::ViewLayoutSpec = view_spec;
     bad_incomp.incompatible_field_count = 1u64;
@@ -164,94 +244,51 @@ public machine test_resource_profile_validation_invariants()
     crashes? Trap
 {
     let ext_rules: [|resource_profile|::TransferRule; 2] = [
-        |resource_profile|::TransferRule {
-            width_bits: 32u64,
-            alignment: 4u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        },
-        |resource_profile|::TransferRule {
-            width_bits: 64u64,
-            alignment: 8u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        }
+        make_transfer_rule(32u64, 4u64, 0u16),
+        make_transfer_rule(64u64, 8u64, 0u16)
     ];
-    let atom_rules: [|resource_profile|::TransferRule; 1] = [|resource_profile|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: |resource_profile|::ATOMIC_LOAD | |resource_profile|::ATOMIC_STORE | |resource_profile|::ATOMIC_FETCH_ADD, op_non_boolean: false }];
+    let atom_rules: [|resource_profile|::TransferRule; 1] = [make_transfer_rule(64u64, 8u64, |resource_profile|::ATOMIC_LOAD | |resource_profile|::ATOMIC_STORE | |resource_profile|::ATOMIC_FETCH_ADD)];
     let reach: [u64; 2] = [10u64, 20u64];
 
-    let first_register: |resource_profile|::RegionSpec = |resource_profile|::RegionSpec {
-        start: 0u64,
-        length: 64u64,
-        peer: 0u64,
-        stable: 3u64,
-        external: 1u64,
-        atomic: 1u64,
-        external_read: 1u64,
-        external_write: 1u64,
-        external_rules_start: 0u64,
-        external_rules_count: 2u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 1u64,
-        reach_start: 0u64,
-        reach_count: 2u64
-    };
-    let second_register: |resource_profile|::RegionSpec = |resource_profile|::RegionSpec {
-        start: 64u64,
-        length: 64u64,
-        peer: 1u64,
-        stable: 0u64,
-        external: 1u64,
-        atomic: 0u64,
-        external_read: 2u64,
-        external_write: 0u64,
-        external_rules_start: 0u64,
-        external_rules_count: 2u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 0u64,
-        reach_start: 1u64,
-        reach_count: 1u64
-    };
-    let valid_regions: [|resource_profile|::RegionSpec; 2] = [first_register, second_register];
+    let first_region: |resource_profile|::RegionSpec = make_region_spec(0u64, 64u64, 0u64, 2u64, 0u64, 2u64);
+    mutable second_region: |resource_profile|::RegionSpec = make_region_spec(64u64, 64u64, 0u64, 2u64, 1u64, 1u64);
+    second_region.peer = 1u64;
+    second_region.stable = 0u64;
+    second_region.atomic = 0u64;
+    second_region.external_read = 2u64;
+    second_region.external_write = 0u64;
+    second_region.atomic_rules_count = 0u64;
+
+    let valid_regions: [|resource_profile|::RegionSpec; 2] = [first_region, second_region];
     assert_true(|resource_profile|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
     // Exceeds available (120 < 128).
     assert_true(!|resource_profile|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 120u64));
 
     // Overlapping regions rejected.
-    mutable overlap_r1: |resource_profile|::RegionSpec = second_register;
-    overlap_r1.start = 60u64;
-    let overlap_regions: [|resource_profile|::RegionSpec; 2] = [first_register, overlap_r1];
+    mutable overlap_region: |resource_profile|::RegionSpec = second_region;
+    overlap_region.start = 60u64;
+    let overlap_regions: [|resource_profile|::RegionSpec; 2] = [first_region, overlap_region];
     assert_true(!|resource_profile|::validate_profile(@overlap_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
 
     // Hostile peer + stable forbidden.
-    mutable hostile_stable: |resource_profile|::RegionSpec = second_register;
+    mutable hostile_stable: |resource_profile|::RegionSpec = second_region;
     hostile_stable.stable = 1u64;
     let hostile_regions: [|resource_profile|::RegionSpec; 1] = [hostile_stable];
     assert_true(!|resource_profile|::validate_profile(@hostile_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
 
     // Duplicate transfer rule width rejected; non-pow2 alignment rejected; zero atomic ops rejected; zero reach service rejected.
     let dup_rules: [|resource_profile|::TransferRule; 2] = [
-        |resource_profile|::TransferRule {
-            width_bits: 32u64,
-            alignment: 4u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        },
-        |resource_profile|::TransferRule {
-            width_bits: 32u64,
-            alignment: 8u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        }
+        make_transfer_rule(32u64, 4u64, 0u16),
+        make_transfer_rule(32u64, 8u64, 0u16)
     ];
-    let r0_only: [|resource_profile|::RegionSpec; 1] = [first_register];
-    assert_true(!|resource_profile|::validate_profile(@r0_only[..], @dup_rules[..], @atom_rules[..], @reach[..], 128u64));
+    let first_only: [|resource_profile|::RegionSpec; 1] = [first_region];
+    assert_true(!|resource_profile|::validate_profile(@first_only[..], @dup_rules[..], @atom_rules[..], @reach[..], 128u64));
 
-    let bad_atom: [|resource_profile|::TransferRule; 1] = [|resource_profile|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
-    assert_true(!|resource_profile|::validate_profile(@r0_only[..], @ext_rules[..], @bad_atom[..], @reach[..], 128u64));
+    let bad_atom: [|resource_profile|::TransferRule; 1] = [make_transfer_rule(64u64, 8u64, 0u16)];
+    assert_true(!|resource_profile|::validate_profile(@first_only[..], @ext_rules[..], @bad_atom[..], @reach[..], 128u64));
 
     let bad_reach: [u64; 2] = [10u64, 0u64];
-    assert_true(!|resource_profile|::validate_profile(@r0_only[..], @ext_rules[..], @atom_rules[..], @bad_reach[..], 128u64));
+    assert_true(!|resource_profile|::validate_profile(@first_only[..], @ext_rules[..], @atom_rules[..], @bad_reach[..], 128u64));
 }
 
 public machine test_resource_profile_compatibility_and_alignment()
@@ -260,70 +297,20 @@ public machine test_resource_profile_compatibility_and_alignment()
 {
     // Two adjacent equivalent regions with permuted external rules and permuted reach IDs.
     let ext_rules: [|resource_profile|::TransferRule; 4] = [
-        |resource_profile|::TransferRule {
-            width_bits: 32u64,
-            alignment: 4u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        },
-        |resource_profile|::TransferRule {
-            width_bits: 64u64,
-            alignment: 16u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        },
-        |resource_profile|::TransferRule {
-            width_bits: 64u64,
-            alignment: 16u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        },
-        |resource_profile|::TransferRule {
-            width_bits: 32u64,
-            alignment: 4u64,
-            op_bits: 0u16,
-            op_non_boolean: false
-        }
+        make_transfer_rule(32u64, 4u64, 0u16),
+        make_transfer_rule(64u64, 16u64, 0u16),
+        make_transfer_rule(64u64, 16u64, 0u16),
+        make_transfer_rule(32u64, 4u64, 0u16)
     ];
-    let atom_rules: [|resource_profile|::TransferRule; 1] = [|resource_profile|::TransferRule { width_bits: 32u64, alignment: 4u64, op_bits: |resource_profile|::ATOMIC_LOAD | |resource_profile|::ATOMIC_COMPARE_EXCHANGE, op_non_boolean: false }];
+    let atom_rules: [|resource_profile|::TransferRule; 1] = [make_transfer_rule(32u64, 4u64, |resource_profile|::ATOMIC_LOAD | |resource_profile|::ATOMIC_COMPARE_EXCHANGE)];
     let reach: [u64; 4] = [7u64, 11u64, 11u64, 7u64];
-    let first_register: |resource_profile|::RegionSpec = |resource_profile|::RegionSpec {
-        start: 0u64,
-        length: 16u64,
-        peer: 0u64,
-        stable: 3u64,
-        external: 1u64,
-        atomic: 1u64,
-        external_read: 1u64,
-        external_write: 1u64,
-        external_rules_start: 0u64,
-        external_rules_count: 2u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 1u64,
-        reach_start: 0u64,
-        reach_count: 2u64
-    };
-    let second_register: |resource_profile|::RegionSpec = |resource_profile|::RegionSpec {
-        start: 16u64,
-        length: 16u64,
-        peer: 0u64,
-        stable: 3u64,
-        external: 1u64,
-        atomic: 1u64,
-        external_read: 1u64,
-        external_write: 1u64,
-        external_rules_start: 2u64,
-        external_rules_count: 2u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 1u64,
-        reach_start: 2u64,
-        reach_count: 2u64
-    };
-    assert_true(|resource_profile|::regions_equivalent(first_register, second_register, @ext_rules[..], @atom_rules[..], @reach[..]));
+    let first_region: |resource_profile|::RegionSpec = make_region_spec(0u64, 16u64, 0u64, 2u64, 0u64, 2u64);
+    let second_region: |resource_profile|::RegionSpec = make_region_spec(16u64, 16u64, 2u64, 2u64, 2u64, 2u64);
+    assert_true(|resource_profile|::regions_equivalent(first_region, second_region, @ext_rules[..], @atom_rules[..], @reach[..]));
 
     // External Take cannot fall back to stable; External Read can fall back when no matching width rule exists.
     let take_result: |resource_profile|::EffectiveAlignResult = |resource_profile|::effective_alignment(
-        first_register,
+        first_region,
         @ext_rules[..],
         @atom_rules[..],
         |resource_profile|::FIELD_ACCESS_EXTERNAL,
@@ -336,7 +323,7 @@ public machine test_resource_profile_compatibility_and_alignment()
     );
     assert_true(take_result.ok && take_result.alignment == 0u64);
     let read_fallback: |resource_profile|::EffectiveAlignResult = |resource_profile|::effective_alignment(
-        first_register,
+        first_region,
         @ext_rules[..],
         @atom_rules[..],
         |resource_profile|::FIELD_ACCESS_EXTERNAL,
@@ -350,19 +337,18 @@ public machine test_resource_profile_compatibility_and_alignment()
     assert_true(read_fallback.ok && read_fallback.alignment == 2u64);
 
     // Alignment congruence composition: offset 8 with align 16 => residue 8 mod 16; compatible with offset 0 align 8 (residue 0 mod 8 since 8 & 7 == 0).
-    let first_arg: |resource_profile|::AlignmentAcc = |resource_profile|::AlignmentAcc { compatible: true, modulus: 1u64, residue: 0u64 };
-    let second_arg: |resource_profile|::AlignmentAcc = |resource_profile|::combine_alignment(first_arg, 8u64, 0u64);
-    let a2: |resource_profile|::AlignmentAcc = |resource_profile|::combine_alignment(second_arg, 16u64, 8u64);
-    assert_true(a2.compatible && a2.modulus == 16u64 && a2.residue == 8u64);
+    let align_base: |resource_profile|::AlignmentAcc = |resource_profile|::AlignmentAcc { compatible: true, modulus: 1u64, residue: 0u64 };
+    let align_step1: |resource_profile|::AlignmentAcc = |resource_profile|::combine_alignment(align_base, 8u64, 0u64);
+    let align_step2: |resource_profile|::AlignmentAcc = |resource_profile|::combine_alignment(align_step1, 16u64, 8u64);
+    assert_true(align_step2.compatible && align_step2.modulus == 16u64 && align_step2.residue == 8u64);
     // Inconsistent constraint: offset 4 with align 8 => residue 4 mod 8 conflicts with residue 8 mod 16 (8 & 7 == 0 != 4).
-    let a3: |resource_profile|::AlignmentAcc = |resource_profile|::combine_alignment(a2, 8u64, 4u64);
-    assert_true(!a3.compatible);
+    assert_true(!|resource_profile|::combine_alignment(align_step2, 8u64, 4u64).compatible);
 
     // Assess a cell spanning r0 + r1 with a 64-bit external field at offset 12 (crosses r0/r1 seam, requires align 16 -> residue 4 mod 16)
     // and an atomic 32-bit field at offset 4.
-    let regions: [|resource_profile|::RegionSpec; 2] = [first_register, second_register];
+    let regions: [|resource_profile|::RegionSpec; 2] = [first_region, second_region];
     let req_svc: [u64; 1] = [11u64];
-    let fds: [|resource_profile|::FieldDescriptorSpec; 2] = [
+    let field_descriptors: [|resource_profile|::FieldDescriptorSpec; 2] = [
         |resource_profile|::FieldDescriptorSpec {
             container_byte_offset: 12u64,
             transfer_width_bits: 64u16,
@@ -384,7 +370,7 @@ public machine test_resource_profile_compatibility_and_alignment()
             atomic_ops_mask: |resource_profile|::ATOMIC_LOAD | |resource_profile|::ATOMIC_COMPARE_EXCHANGE
         }
     ];
-    let fregs: [|resource_profile|::FieldRegionSpec; 1] = [|resource_profile|::FieldRegionSpec { byte_offset: 20u64, byte_length: 8u64, byte_alignment: 4u64, observation: |resource_profile|::OBSERVATION_REPEATED, transfer_width_bits: 32u16, access_kind: |resource_profile|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |resource_profile|::EXT_READ_READ, external_write: false, atomic_ops_mask: 0u16 }];
+    let field_regions: [|resource_profile|::FieldRegionSpec; 1] = [|resource_profile|::FieldRegionSpec { byte_offset: 20u64, byte_length: 8u64, byte_alignment: 4u64, observation: |resource_profile|::OBSERVATION_REPEATED, transfer_width_bits: 32u16, access_kind: |resource_profile|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |resource_profile|::EXT_READ_READ, external_write: false, atomic_ops_mask: 0u16 }];
     let placement: |resource_profile|::PlacementSpec = |resource_profile|::PlacementSpec { layout_size_bytes: 32u64, layout_align: 4u64 };
     let outcome: |resource_profile|::CompatibilityResult = |resource_profile|::assess_profile(
         @regions[..],
@@ -392,8 +378,8 @@ public machine test_resource_profile_compatibility_and_alignment()
         @atom_rules[..],
         @reach[..],
         @req_svc[..],
-        @fds[..],
-        @fregs[..],
+        @field_descriptors[..],
+        @field_regions[..],
         placement,
         32u64
     );
@@ -407,8 +393,8 @@ public machine test_resource_profile_compatibility_and_alignment()
         @atom_rules[..],
         @reach[..],
         @missing_svc[..],
-        @fds[..],
-        @fregs[..],
+        @field_descriptors[..],
+        @field_regions[..],
         placement,
         32u64
     );
@@ -419,36 +405,20 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
 {
-    let at_single: [|image_transfer|::LayoutPlacementSpec; 1] = [|image_transfer|::LayoutPlacementSpec { kind: |image_transfer|::PLACEMENT_AT, byte_offset: 12u64, container: 0u64, container_width: 0u64, destination_lsb: 0u64, source_lsb: 0u64, bit_width: 0u64 }];
-    let c_at: |image_transfer|::ScalarImageCodecResult = |image_transfer|::validate_scalar_image_codec_placement(4u32, @at_single[..]);
-    assert_true(c_at.ok && c_at.codec_kind == |image_transfer|::CODEC_BYTES && c_at.byte_offset == 12u32 && c_at.byte_width == 4u32);
+    let at_single: [|image_transfer|::LayoutPlacementSpec; 1] = [make_placement(|image_transfer|::PLACEMENT_AT, 12u64)];
+    let codec_at: |image_transfer|::ScalarImageCodecResult = |image_transfer|::validate_scalar_image_codec_placement(4u32, @at_single[..]);
+    assert_true(codec_at.ok && codec_at.codec_kind == |image_transfer|::CODEC_BYTES && codec_at.byte_offset == 12u32 && codec_at.byte_width == 4u32);
     // Out-of-range scalar byte widths (0 or 9) fail closed.
     assert_true(!|image_transfer|::validate_scalar_image_codec_placement(0u32, @at_single[..]).ok);
     assert_true(!|image_transfer|::validate_scalar_image_codec_placement(9u32, @at_single[..]).ok);
 
     // Valid 2-fragment bit placement for a 4-byte (32-bit) scalar.
     let bits_ok: [|image_transfer|::LayoutPlacementSpec; 2] = [
-        |image_transfer|::LayoutPlacementSpec {
-            kind: |image_transfer|::PLACEMENT_BITS,
-            byte_offset: 0u64,
-            container: 0u64,
-            container_width: 32u64,
-            destination_lsb: 4u64,
-            source_lsb: 0u64,
-            bit_width: 16u64
-        },
-        |image_transfer|::LayoutPlacementSpec {
-            kind: |image_transfer|::PLACEMENT_BITS,
-            byte_offset: 0u64,
-            container: 4u64,
-            container_width: 32u64,
-            destination_lsb: 0u64,
-            source_lsb: 16u64,
-            bit_width: 16u64
-        }
+        make_bits_placement(0u64, 4u64, 0u64),
+        make_bits_placement(4u64, 0u64, 16u64)
     ];
-    let c_bits: |image_transfer|::ScalarImageCodecResult = |image_transfer|::validate_scalar_image_codec_placement(4u32, @bits_ok[..]);
-    assert_true(c_bits.ok && c_bits.codec_kind == |image_transfer|::CODEC_FRAGMENTS && c_bits.fragment_count == 2u64);
+    let codec_bits: |image_transfer|::ScalarImageCodecResult = |image_transfer|::validate_scalar_image_codec_placement(4u32, @bits_ok[..]);
+    assert_true(codec_bits.ok && codec_bits.codec_kind == |image_transfer|::CODEC_FRAGMENTS && codec_bits.fragment_count == 2u64);
 
     // Mixed At + Bits fails closed; bit slice exceeding carrier bits fails closed.
     let bits_mixed: [|image_transfer|::LayoutPlacementSpec; 2] = [at_single[0u64], bits_ok[1u64]];
@@ -456,30 +426,9 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
     assert_true(!|image_transfer|::validate_scalar_image_codec_placement(2u32, @bits_ok[..]).ok);
 
     // Aggregate chunks: non-array record at offset 12, 24 bytes.
-    mutable scratch_offs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable chunks: [|image_transfer|::ImageChunk; 4] = [
-        |image_transfer|::ImageChunk {
-            source_offset: 0u32,
-            destination_offset: 0u32,
-            byte_count: 0u32
-        },
-        |image_transfer|::ImageChunk {
-            source_offset: 0u32,
-            destination_offset: 0u32,
-            byte_count: 0u32
-        },
-        |image_transfer|::ImageChunk {
-            source_offset: 0u32,
-            destination_offset: 0u32,
-            byte_count: 0u32
-        },
-        |image_transfer|::ImageChunk {
-            source_offset: 0u32,
-            destination_offset: 0u32,
-            byte_count: 0u32
-        }
-    ];
-    let r_rec: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
+    mutable scratch_offs: [u32; 4];
+    mutable chunks: [|image_transfer|::ImageChunk; 4];
+    let rec_chunks: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
         @at_single[..],
         24u64,
         false,
@@ -491,10 +440,10 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
         @mutable scratch_offs[..],
         @mutable chunks[..]
     );
-    assert_true(r_rec.ok && r_rec.count == 1u64 && chunks[0u64].source_offset == 12u32 && chunks[0u64].destination_offset == 0u32 && chunks[0u64].byte_count == 24u32);
+    assert_true(rec_chunks.ok && rec_chunks.count == 1u64 && chunks[0u64].source_offset == 12u32 && chunks[0u64].destination_offset == 0u32 && chunks[0u64].byte_count == 24u32);
 
     // Fixed array of 3 elements (element_size=6, align=4 -> native_stride=8), authored dst_stride=16 (byte_count=48), single At offset 12.
-    let r_arr_strided: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
+    let strided_chunks: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
         @at_single[..],
         48u64,
         true,
@@ -506,42 +455,18 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
         @mutable scratch_offs[..],
         @mutable chunks[..]
     );
-    assert_true(r_arr_strided.ok && r_arr_strided.count == 3u64);
+    assert_true(strided_chunks.ok && strided_chunks.count == 3u64);
     assert_true(chunks[0u64].source_offset == 12u32 && chunks[0u64].destination_offset == 0u32 && chunks[0u64].byte_count == 6u32);
     assert_true(chunks[1u64].source_offset == 20u32 && chunks[1u64].destination_offset == 16u32 && chunks[1u64].byte_count == 6u32);
     assert_true(chunks[2u64].source_offset == 28u32 && chunks[2u64].destination_offset == 32u32 && chunks[2u64].byte_count == 6u32);
 
     // Fixed array with unsorted per-element At offsets -> sorted ascending.
     let per_element: [|image_transfer|::LayoutPlacementSpec; 3] = [
-        |image_transfer|::LayoutPlacementSpec {
-            kind: |image_transfer|::PLACEMENT_AT,
-            byte_offset: 40u64,
-            container: 0u64,
-            container_width: 0u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            bit_width: 0u64
-        },
-        |image_transfer|::LayoutPlacementSpec {
-            kind: |image_transfer|::PLACEMENT_AT,
-            byte_offset: 8u64,
-            container: 0u64,
-            container_width: 0u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            bit_width: 0u64
-        },
-        |image_transfer|::LayoutPlacementSpec {
-            kind: |image_transfer|::PLACEMENT_AT,
-            byte_offset: 24u64,
-            container: 0u64,
-            container_width: 0u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            bit_width: 0u64
-        }
+        make_placement(|image_transfer|::PLACEMENT_AT, 40u64),
+        make_placement(|image_transfer|::PLACEMENT_AT, 8u64),
+        make_placement(|image_transfer|::PLACEMENT_AT, 24u64)
     ];
-    let r_arr_per: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
+    let per_chunks: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
         @per_element[..],
         24u64,
         true,
@@ -553,11 +478,11 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
         @mutable scratch_offs[..],
         @mutable chunks[..]
     );
-    assert_true(r_arr_per.ok && r_arr_per.count == 3u64);
+    assert_true(per_chunks.ok && per_chunks.count == 3u64);
     assert_true(chunks[0u64].source_offset == 8u32 && chunks[1u64].source_offset == 24u32 && chunks[2u64].source_offset == 40u32);
 
     // Mismatched byte_count fails closed.
-    let r_bad_count: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
+    assert_true(!|image_transfer|::plan_aggregate_chunks(
         @per_element[..],
         20u64,
         true,
@@ -568,8 +493,7 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
         0u64,
         @mutable scratch_offs[..],
         @mutable chunks[..]
-    );
-    assert_true(!r_bad_count.ok);
+    ).ok);
 }
 
 machine mk_lc_state(
@@ -590,8 +514,8 @@ machine mk_lc_state(
 
 machine mk_lc_view_layout(
 ) -> |lifecycle_model|::ViewLayoutSpec {
-    let u64_f0: |lifecycle_model|::PackedField = |lifecycle_model|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 };
-    let u64_f1: |lifecycle_model|::PackedField = |lifecycle_model|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 16u32 };
+    let field_u64_offset8: |lifecycle_model|::PackedField = |lifecycle_model|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 };
+    let field_u64_offset16: |lifecycle_model|::PackedField = |lifecycle_model|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 16u32 };
     |lifecycle_model|::ViewLayoutSpec {
         outcome_is_two_case_sum: true,
         ready_field_count: 1u64,
@@ -600,7 +524,7 @@ machine mk_lc_view_layout(
         outcome_shape_bytes: 72u32,
         outcome_shape_align: 8u16,
         outcome_tag_offset: 0u32,
-        ready_owner_field: |lifecycle_model|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 },
+        ready_owner_field: field_u64_offset8,
         rejected_reason_offset: 48u32,
         returned_is_record: true,
         returned_field_count: 0u64,
@@ -608,11 +532,11 @@ machine mk_lc_view_layout(
         reason_tag_offset: 0u32,
         incompatible_field_count: 0u64,
         range_field_count: 2u64,
-        range_left: u64_f0,
-        range_right: u64_f1,
+        range_left: field_u64_offset8,
+        range_right: field_u64_offset16,
         alignment_field_count: 2u64,
-        alignment_left: u64_f0,
-        alignment_right: u64_f1
+        alignment_left: field_u64_offset8,
+        alignment_right: field_u64_offset16
     }
 }
 
@@ -653,8 +577,8 @@ public machine test_lifecycle_emit_view_lowering()
         result_place: 21u64,
         layout_spec: mk_lc_view_layout()
     };
-    let s_view: u8 = |access_lifecycles|::emit_view_lifecycle(@mutable emission_state, @mutable instructions[..], @mutable pointers[..], vspec);
-    assert_true(s_view == |access_lifecycles|::LC_OK && emission_state.ptr_len == 1u64 && pointers[0u64].place == 21u64 && emission_state.inst_len > 30u64);
+    let status_view: u8 = |access_lifecycles|::emit_view_lifecycle(@mutable emission_state, @mutable instructions[..], @mutable pointers[..], vspec);
+    assert_true(status_view == |access_lifecycles|::LC_OK && emission_state.ptr_len == 1u64 && pointers[0u64].place == 21u64 && emission_state.inst_len > 30u64);
 
     assert_true(instructions[0u64].place == 10u64 && instructions[1u64].place == 10u64 && instructions[4u64].place == 12u64);
     assert_true(instructions[3u64].byte_width == 200u32);
@@ -688,39 +612,21 @@ public machine test_layout_arithmetic_and_comparison_emission()
 {
     let ok_offset: |lifecycle_model|::OptU32 = |lifecycle_model|::checked_offset_u32(16u32, 8u64);
     assert_true(ok_offset.ok && ok_offset.value == 24u32);
-    let bad_offset: |lifecycle_model|::OptU32 = |lifecycle_model|::checked_offset_u32(4294967295u32, 1u64);
-    assert_true(!bad_offset.ok);
+    assert_true(!|lifecycle_model|::checked_offset_u32(4294967295u32, 1u64).ok);
 
     let ok_align: |lifecycle_model|::OptU32 = |image_transfer|::checked_align_up_u32(13u32, 8u32);
     assert_true(ok_align.ok && ok_align.value == 16u32);
-    let bad_align: |lifecycle_model|::OptU32 = |image_transfer|::checked_align_up_u32(13u32, 0u32);
-    assert_true(!bad_align.ok);
+    assert_true(!|image_transfer|::checked_align_up_u32(13u32, 0u32).ok);
 
     mutable emission_state: |access_lifecycles|::LifecycleEmitState;
     emission_state.next_vreg = 10u32;
     mutable instructions: [|access_lifecycles|::LifecycleInst; 4];
-    let no_keys_cmp: |access_lifecycles|::LcVregRes = |access_lifecycles|::emit_compare(
-        @mutable emission_state,
-        @mutable instructions[..],
-        1u64,
-        1u32,
-        2u32,
-        true
-    );
-    assert_true(no_keys_cmp.status == |access_lifecycles|::LC_ERR_CUSTODY);
+    assert_true(|access_lifecycles|::emit_compare(@mutable emission_state, @mutable instructions[..], 1u64, 1u32, 2u32, true).status == |access_lifecycles|::LC_ERR_CUSTODY);
     emission_state.keys.compare_i64 = 1u32;
     emission_state.keys.materialize_boolean = 2u32;
-    let ok_cmp: |access_lifecycles|::LcVregRes = |access_lifecycles|::emit_compare(@mutable emission_state, @mutable instructions[..], 1u64, 1u32, 2u32, true);
-    assert_true(ok_cmp.status == |access_lifecycles|::LC_OK && emission_state.inst_len == 2u64);
-    let bad_cmp: |access_lifecycles|::LcVregRes = |access_lifecycles|::emit_compare(
-        @mutable emission_state,
-        @mutable instructions[0u64..1u64],
-        1u64,
-        1u32,
-        2u32,
-        true
-    );
-    assert_true(bad_cmp.status == |access_lifecycles|::LC_ERR_CAPACITY);
+    assert_true(|access_lifecycles|::emit_compare(@mutable emission_state, @mutable instructions[..], 1u64, 1u32, 2u32, true).status == |access_lifecycles|::LC_OK
+        && emission_state.inst_len == 2u64);
+    assert_true(|access_lifecycles|::emit_compare(@mutable emission_state, @mutable instructions[0u64..1u64], 1u64, 1u32, 2u32, true).status == |access_lifecycles|::LC_ERR_CAPACITY);
 
     assert_true(|resource_profile|::is_power_of_two_u64(16u64));
     assert_true(!|resource_profile|::is_power_of_two_u64(0u64));
@@ -759,22 +665,10 @@ machine fill_adjacent_regions(
     match region_index == region_count {
         true -> {},
         false -> {
-            regions[region_index] = |resource_profile|::RegionSpec {
-                start: region_index * 16u64,
-                length: 16u64,
-                peer: 0u64,
-                stable: 3u64,
-                external: 1u64,
-                atomic: 0u64,
-                external_read: 1u64,
-                external_write: 1u64,
-                external_rules_start: 0u64,
-                external_rules_count: 1u64,
-                atomic_rules_start: 0u64,
-                atomic_rules_count: 0u64,
-                reach_start: 0u64,
-                reach_count: reach_count
-            };
+            mutable region: |resource_profile|::RegionSpec = make_region_spec(region_index * 16u64, 16u64, 0u64, 1u64, 0u64, reach_count);
+            region.atomic = 0u64;
+            region.atomic_rules_count = 0u64;
+            regions[region_index] = region;
             fill_adjacent_regions(regions, region_index + 1u64, region_count, reach_count)
         }
     };
@@ -786,7 +680,7 @@ public machine test_resource_profile_exceeds_32_regions_and_reach_services()
 {
     // 40 adjacent 16-byte regions (total 640 bytes, > legacy 32 regions),
     // each referencing all 40 nonzero reach services (> legacy 32 reach services).
-    let ext_rules: [|resource_profile|::TransferRule; 1] = [|resource_profile|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
+    let ext_rules: [|resource_profile|::TransferRule; 1] = [make_transfer_rule(64u64, 8u64, 0u16)];
     let empty_atom: [|resource_profile|::TransferRule; 0] = [];
     mutable reach_services: [u64; 40];
     fill_reach_services(@mutable reach_services[..], 0u64, 40u64);
@@ -840,102 +734,27 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
     // 1. 48 unsorted/reverse-interleaved PLACEMENT_AT offsets for a 48-element array
     //    (element_size=4, align=4, authored_stride=8, byte_count=384).
     fill_unsorted_placements(@mutable placements[..], 0u64);
-    let res_unsorted: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
-        @placements[..],
-        384u64,
-        true,
-        48u64,
-        4u32,
-        4u32,
-        true,
-        8u64,
-        @mutable sorted_offsets[..],
-        @mutable chunks_output[..]
-    );
+    let res_unsorted: |image_transfer|::AggregateChunksResult = plan_48_chunks(@placements[..], @mutable sorted_offsets[..], @mutable chunks_output[..]);
     assert_true(res_unsorted.ok && res_unsorted.count == 48u64);
     verify_48_chunks(@chunks_output[..], 0u64);
 
     // 2. Already-sorted fast path produces identical 48 chunks.
     fill_sorted_placements(@mutable placements[..], 0u64);
-    let res_sorted: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
-        @placements[..],
-        384u64,
-        true,
-        48u64,
-        4u32,
-        4u32,
-        true,
-        8u64,
-        @mutable sorted_offsets[..],
-        @mutable chunks_output[..]
-    );
+    let res_sorted: |image_transfer|::AggregateChunksResult = plan_48_chunks(@placements[..], @mutable sorted_offsets[..], @mutable chunks_output[..]);
     assert_true(res_sorted.ok && res_sorted.count == 48u64);
     verify_48_chunks(@chunks_output[..], 0u64);
 
     // 3. Negative twin 1: non-PLACEMENT_AT entry at index 47 fails closed.
     placements[47u64] = make_placement(|image_transfer|::PLACEMENT_BITS, 100u64);
-    let bad_kind: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
-        @placements[..],
-        384u64,
-        true,
-        48u64,
-        4u32,
-        4u32,
-        true,
-        8u64,
-        @mutable sorted_offsets[..],
-        @mutable chunks_output[..]
-    );
-    assert_true(!bad_kind.ok);
+    assert_true(!plan_48_chunks(@placements[..], @mutable sorted_offsets[..], @mutable chunks_output[..]).ok);
 
     // 4. Negative twin 2: offset overflowing u32 fails closed.
     placements[47u64] = make_placement(|image_transfer|::PLACEMENT_AT, |lifecycle_model|::U32_MAX_U64 + 1u64);
-    let bad_u32: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
-        @placements[..],
-        384u64,
-        true,
-        48u64,
-        4u32,
-        4u32,
-        true,
-        8u64,
-        @mutable sorted_offsets[..],
-        @mutable chunks_output[..]
-    );
-    assert_true(!bad_u32.ok);
+    assert_true(!plan_48_chunks(@placements[..], @mutable sorted_offsets[..], @mutable chunks_output[..]).ok);
 
     // 5. Negative twin 3: undersized sorted_offsets scratch (32 < 48) fails closed.
     placements[47u64] = make_placement(|image_transfer|::PLACEMENT_AT, 100u64 + 47u64 * 12u64);
-    let bad_capacity: |image_transfer|::AggregateChunksResult = |image_transfer|::plan_aggregate_chunks(
-        @placements[..],
-        384u64,
-        true,
-        48u64,
-        4u32,
-        4u32,
-        true,
-        8u64,
-        @mutable sorted_offsets[0u64..32u64],
-        @mutable chunks_output[..]
-    );
-    assert_true(!bad_capacity.ok);
-
-    machine make_placement(
-        kind: u8,
-        byte_offset: u64
-    ) -> |image_transfer|::LayoutPlacementSpec
-        reaches none
-    {
-        |image_transfer|::LayoutPlacementSpec {
-            kind: kind,
-            byte_offset: byte_offset,
-            container: 0u64,
-            container_width: 0u64,
-            destination_lsb: 0u64,
-            source_lsb: 0u64,
-            bit_width: 0u64
-        }
-    }
+    assert_true(!plan_48_chunks(@placements[..], @mutable sorted_offsets[0u64..32u64], @mutable chunks_output[..]).ok);
 
     machine fill_unsorted_placements(
         output: @mutable [|image_transfer|::LayoutPlacementSpec],
