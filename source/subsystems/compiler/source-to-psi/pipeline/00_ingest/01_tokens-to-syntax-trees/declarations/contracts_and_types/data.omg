@@ -663,26 +663,31 @@ machine parse_data_members_fast(
                                                         false -> |input|::skip_trivia_within(stream, a1, limit)
                                                     }
                                             };
-                                            let next_cursor: |input|::ParserCursor = |input|::ParserCursor {
-                                                source_id: cursor.source_id,
-                                                pos: after_position as u32,
-                                                end: limit as u32,
-                                                depth: cursor.depth,
-                                                constant_position: cursor.constant_position
-                                            };
-                                            parse_data_members_fast(
-                                                source,
-                                                stream,
-                                                limit,
-                                                next_cursor,
-                                                generation,
-                                                owner,
-                                                next_scope,
-                                                clauses,
-                                                storage,
-                                                stack,
-                                                remaining - 1u64
-                                            )
+                                            match after_position <= limit {
+                                                false -> DataResult::Incomplete,
+                                                true -> {
+                                                    let next_cursor: |input|::ParserCursor = |input|::ParserCursor {
+                                                        source_id: cursor.source_id,
+                                                        pos: after_position as u32,
+                                                        end: limit as u32,
+                                                        depth: cursor.depth,
+                                                        constant_position: cursor.constant_position
+                                                    };
+                                                    parse_data_members_fast(
+                                                        source,
+                                                        stream,
+                                                        limit,
+                                                        next_cursor,
+                                                        generation,
+                                                        owner,
+                                                        next_scope,
+                                                        clauses,
+                                                        storage,
+                                                        stack,
+                                                        remaining - 1u64
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

@@ -1145,6 +1145,12 @@ machine resolve_name_expression(
 }
 
 // Unified flat iterative worklist drainer for types, expressions, and statements.
+data RemovalDomain [copy] {
+    case Deferred;
+    case Matched(symbol: u32);
+    case Mismatch;
+}
+
 machine drain_worklist(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1192,7 +1198,7 @@ machine drain_worklist(
                                     },
                                     false -> {}
                                 };
-                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
+                                process_expr_item(source, tables, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved);
                             },
                             false ->
                                 match |primitives|::decode_resolve_work_kind(item.kind) {
@@ -1218,7 +1224,7 @@ machine drain_worklist(
                                             },
                                             false -> {}
                                         };
-                                        process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
+                                        process_expr_item(source, tables, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved);
                                     },
                                     |primitives|::ResolveWorkKind::StmtLike ->
                                         process_stmt_item(
@@ -1797,9 +1803,91 @@ machine drain_worklist(
         }
     }
 
+    // An overloaded removal must select the exact closed constraint on
+    // the operand. Recheck the written alias and leaf against its carrier.
+    machine removal_domain(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
+        cast: |exprs|::TableCastExpression,
+        scope: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> RemovalDomain {
+        let index: u64 = cast.value.arena_index as u64;
+        let binding: u32 = match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && cast.value.generation == tables.text.sources[0].generation {
+            false -> SYMBOL_NONE,
+            true ->
+                match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                    |exprs|::ExpressionNode::Name { members, extra } -> {
+                        let name: |identifiers|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
+                        let key: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved);
+                        |calls|::candidate(resolved, scope, name.source_span.source_id as u64, key).symbol
+                    },
+                    _ -> SYMBOL_NONE
+                }
+        };
+        let reference: |relocation|::PageHandle = match binding > 0 && binding <= resolved.symbol_count && (binding as u64) <= resolved.symbol_decl_index.length {
+            false -> |relocation|::PageHandle { .. },
+            true -> {
+                let row: u64 = (binding - 1) as u64;
+                let slot: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, row) as u64;
+                let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, row);
+                match {
+                    kind == KIND_PARAMETER && slot < parameters.used as u64 && slot < parameters.items.length ->
+                        |machines|::param_items_get(parameters, slot).type_reference,
+                    kind == KIND_LOCAL && slot < tables.statements.count as u64 && slot < tables.statements.statements.length ->
+                        match |flow|::stmt_statements_get(@tables.statements, slot) {
+                            |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length ->
+                                |flow|::stmt_local_data_get(@tables.statements, local_slot as u64).type_reference,
+                            _ -> |relocation|::PageHandle { .. }
+                        },
+                    _ -> |relocation|::PageHandle { .. }
+                }
+            }
+        };
+        let outer: u64 = reference.arena_index as u64;
+        let constrained: |relocation|::PageHandle = match outer > 0 && outer <= tables.type_references.count && outer <= tables.type_references.nodes.length
+                && reference.generation == tables.text.sources[0].generation {
+            true ->
+                match |types|::tref_nodes_get(@tables.type_references, outer - 1) {
+                    |types|::TypeReferenceNode::Reference { referee,.. } -> referee,
+                    _ -> reference
+                },
+            false -> |relocation|::PageHandle { .. }
+        };
+        let inner: u64 = constrained.arena_index as u64;
+        let outcome: RemovalDomain = match inner > 0 && inner <= tables.type_references.count && inner <= tables.type_references.nodes.length
+                && inner <= resolved.type_syms.length && constrained.generation == tables.text.sources[0].generation {
+            false -> RemovalDomain::Deferred,
+            true ->
+                match |types|::tref_nodes_get(@tables.type_references, inner - 1) {
+                    |types|::TypeReferenceNode::Constrained { base_type, constraints } if constraints.count == 1 -> {
+                        let bound: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, inner - 1);
+                        let base_slot: u64 = base_type.arena_index as u64;
+                        let base_structural: bool8 = base_slot > 0 && base_slot <= tables.type_references.count && base_slot <= tables.type_references.nodes.length
+                            && base_type.generation == tables.text.sources[0].generation && (|types|::tref_nodes_get(@tables.type_references, base_slot - 1) in |types|::TypeReferenceNode::FixedArray
+                            || |types|::tref_nodes_get(@tables.type_references, base_slot - 1) in |types|::TypeReferenceNode::Slice);
+                        match bound != SYMBOL_NONE && base_structural {
+                            false -> RemovalDomain::Deferred,
+                            true -> {
+                                let selected: u32 = |enqueue|::resolve_structural_domain(source, tables, base_type, cast.semantic_domain, resolved);
+                                match selected == bound {
+                                    true -> RemovalDomain::Matched { symbol: selected },
+                                    false -> RemovalDomain::Mismatch
+                                }
+                            }
+                        }
+                    },
+                    _ -> RemovalDomain::Deferred
+                }
+        };
+        outcome
+    }
+
     machine process_expr_item(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
+        parameters: @|machines|::ParameterPage,
         handle: |relocation|::PageHandle,
         scope_symbol: u32,
         role: u8,
@@ -2149,13 +2237,29 @@ machine drain_worklist(
                                     true -> {
                                         let is_string_base: bool8 = base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
                                             && |exprs|::expr_kind(@tables.expressions, base - 1) == |exprs|::EXPR_STRING;
-                                        let found_domain: u32 = match is_string_base {
+                                        let unique: u32 = match is_string_base {
                                             true -> |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved),
                                             false -> |declarations|::imported_domain(source, tables, expression.semantic_domain.name, resolved)
                                         };
+                                        let removal: RemovalDomain = match unique == SYMBOL_NONE && resolved.has_file_selection && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE
+                                                && expression.semantic_domain.name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING {
+                                            true -> removal_domain(source, tables, parameters, expression, scope_symbol, resolved),
+                                            false -> RemovalDomain::Deferred
+                                        };
+                                        let found_domain: u32 = match removal {
+                                            RemovalDomain::Matched { symbol } -> symbol,
+                                            RemovalDomain::Mismatch -> SYMBOL_NONE,
+                                            RemovalDomain::Deferred -> unique
+                                        };
                                         |resolved_syntax_side_table|::expr_syms_set(resolved, slot, found_domain);
+                                        let refused_removal: bool8 = removal in RemovalDomain::Mismatch;
                                         match !is_string_base && found_domain == SYMBOL_NONE && resolved.has_file_selection && expression.semantic_domain.name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING
-                                                && !|declarations|::has_visible_imported_domain(source, tables, expression.semantic_domain.name, resolved) {
+                                                && (refused_removal || !|declarations|::has_visible_imported_domain(
+                                                source,
+                                                tables,
+                                                expression.semantic_domain.name,
+                                                resolved
+                                            )) {
                                             true -> {
                                                 let qual_span: |relocation|::SyntaxSpan = expression.semantic_domain.name.qualifier.source_span.span;
                                                 |primitives|::record_refusal(

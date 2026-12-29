@@ -1624,12 +1624,13 @@ public machine constraint_carrier(
 // the declaring module. A nominal carrier keeps its own declaration scope.
 machine carrier_scope(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    declaring_scope: u32,
     slot: u64
 ) -> u32
     requires slot < |resolved_syntax_side_table|::MAX_SYMBOLS
 {
     let outcome: u32 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
-        true -> resolved.active_module,
+        true -> declaring_scope,
         false -> |resolved_syntax_side_table|::symbol_parent_get(resolved, slot)
     };
     outcome
@@ -1663,7 +1664,7 @@ machine attachment(
         true -> {
             let slot: u64 = (owner - 1) as u64;
             let owner_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, slot);
-            let owner_scope: u32 = carrier_scope(resolved, slot);
+            let owner_scope: u32 = carrier_scope(resolved, file.scope, slot);
             let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
             let publics: @[bool8] = |resolved_syntax_side_table|::symbol_is_public_slice(resolved);
             scan_attachment(domains, parents, publics, file, leaf, owner_name, owner_scope, remaining)
@@ -1759,7 +1760,7 @@ public machine attached_scoped_domain(
         let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
         let owner_slot: u64 = (owner - 1u32) as u64;
         let owner_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, owner_slot);
-        let owner_scope: u32 = carrier_scope(resolved, owner_slot);
+        let owner_scope: u32 = carrier_scope(resolved, resolved.active_module, owner_slot);
         scan_scoped_loop(resolved, domains, parents, owner_name, owner_scope, leaf, seg0, seg1, remaining)
 
         machine scan_scoped_loop(
@@ -2168,8 +2169,8 @@ public machine visible_symbol(
     outcome
 }
 
-// For a nominal carrier, a file prefix selects the declaring module,
-// not a new carrier. The optional middle segment names the same record.
+// A file prefix selects the domain's declaring module. An explicit
+// middle segment must name the carrier of the constrained type.
 // Type applications and carrier-generic domains keep their ordinary lookup.
 public machine domain_constraint(
     source: @[u8],
@@ -2185,7 +2186,8 @@ public machine domain_constraint(
     let carrier: u32 = match owner != 0 && owner <= resolved.symbol_count && (owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
         true -> {
             let slot: u64 = (owner - 1) as u64;
-            match |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_DATA {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
+            match kind == |resolved_syntax_side_table|::KIND_DATA || (count == 2 && kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE) {
                 true -> |resolved_syntax_side_table|::symbol_name_get(resolved, slot),
                 false -> 0
             }
@@ -2280,7 +2282,26 @@ public machine imported_domain(
                         false,
                         resolved
                     );
-                    let carrier: u32 = visible_symbol(resolved, file, carrier_name, |resolved_syntax_side_table|::NS_TYPE);
+                    // A builtin is not exported by the file. Only the domain is.
+                    let declared: u32 = imported_declaration(resolved, file, carrier_name, |resolved_syntax_side_table|::NS_TYPE);
+                    let carrier: u32 = match declared != 0 {
+                        true -> visible_symbol(resolved, file, carrier_name, |resolved_syntax_side_table|::NS_TYPE),
+                        false -> {
+                            let root: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
+                                resolved,
+                                |resolved_syntax_side_table|::ROOT_SYMBOL,
+                                carrier_name,
+                                |resolved_syntax_side_table|::NS_TYPE
+                            );
+                            match root > 0 && root <= resolved.symbol_count && (root as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                                    resolved,
+                                    (root - 1) as u64
+                                ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE {
+                                true -> root,
+                                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                            }
+                        }
+                    };
                     let leaf: u32 = identifier_name(
                         source,
                         @tables.type_references.generated_names,

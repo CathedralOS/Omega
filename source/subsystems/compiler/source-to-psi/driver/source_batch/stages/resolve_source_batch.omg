@@ -1553,7 +1553,7 @@ machine index_read_mask(
     summary: |packed|::FileSummary
 ) -> u16 {
     let outcome: u16 = match {
-        |packed|::lacks_kinds(summary, |packed|::KIND_MEASURE | |packed|::KIND_DATA | |packed|::KIND_CONFORMANCE | |packed|::KIND_CONST_GENERIC_PARAM) ->
+        |packed|::lacks_kinds(summary, |packed|::KIND_MEASURE | |packed|::KIND_DATA | |packed|::KIND_DOMAIN | |packed|::KIND_CONFORMANCE | |packed|::KIND_CONST_GENERIC_PARAM) ->
             |packed|::MASK_DECL_NO_REFS,
         |packed|::lacks_kinds(summary, |packed|::KIND_MEASURE) -> |packed|::MASK_NO_EXPR_NO_FLOW,
         _ -> |packed|::MASK_NO_FLOW
