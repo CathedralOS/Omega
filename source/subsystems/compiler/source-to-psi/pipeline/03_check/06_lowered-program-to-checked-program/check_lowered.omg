@@ -1561,7 +1561,7 @@ public machine verify_machines_with_external_proof_session(
                         mutable verified_count: u32 = 0u32;
                         mutable rec_seals: [|proof_ledger|::SealIndexEntry; 2];
                         mutable rec_count: u32 = 0u32;
-                        let hit: u8 = |proof_ledger|::verify_pass_one_candidate_with_external(
+                        let hit: u8 = |proof_ledger|::verify_pass_one_candidate(
                             pass_one,
                             slot as u32,
                             1u32,

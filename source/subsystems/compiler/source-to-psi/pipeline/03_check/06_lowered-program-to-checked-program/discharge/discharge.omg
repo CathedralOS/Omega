@@ -121,14 +121,14 @@ public machine discharge_should_use_premise_free_fast_path(
 
 public machine discharge_build_stdlib_index(
     expected_compiler: @[u8; 32],
-    entries: @mutable [|ledger|::StdlibMachineEntry],
+    entries: @mutable [|ledger|::ExternalMachineEntry],
     entry_count: u32
 ) -> u32 {
     |ledger|::build_stdlib_index(expected_compiler, entries, entry_count)
 }
 
 public machine discharge_lookup_stdlib_candidates(
-    stdlib_entries: @[|ledger|::StdlibMachineEntry],
+    stdlib_entries: @[|ledger|::ExternalMachineEntry],
     stdlib_count: u32,
     identity_hash: @[u8; 32]
 ) -> |ledger|::StdlibCandidateRange {

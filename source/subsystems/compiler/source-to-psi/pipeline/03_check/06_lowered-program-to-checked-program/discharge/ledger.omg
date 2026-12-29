@@ -142,7 +142,7 @@ public data SealIndexEntry [copy] {
     origin_kind: u8;
 }
 
-public data StdlibMachineEntry [copy] {
+public data ExternalMachineEntry [copy] {
     identity_hash: [u8; 32];
     abi_hash: [u8; 32];
     content_sha256: [u8; 32];
@@ -152,8 +152,6 @@ public data StdlibMachineEntry [copy] {
     stdlib_machine_id: u32;
     seal_count: u32;
 }
-
-public data ExternalMachineEntry = StdlibMachineEntry;
 
 public data StdlibCandidateRange [copy] {
     start: u32;
@@ -238,7 +236,7 @@ public data PassOneSession [copy] {
     dirty_count: u32;
     clean_count: u32;
     seal_count: u32;
-    stdlib_count: u32;
+    identity_count: u32;
     content_count: u32;
     has_stdlib: bool8;
     has_dependency: bool8;
@@ -1993,7 +1991,7 @@ public machine lookup_candidate_seal_in_ledger(
 //   row in ledger order (NO deduplication across packages or nested machines!).
 public machine build_stdlib_index(
     expected_compiler: @[u8; 32],
-    entries: @mutable [StdlibMachineEntry],
+    entries: @mutable [ExternalMachineEntry],
     entry_count: u32
 ) -> u32 {
     let limit: u64 = entry_count as u64;
@@ -2009,7 +2007,7 @@ public machine build_stdlib_index(
 
     machine compact_valid(
         expected_compiler: @[u8; 32],
-        entries: @mutable [StdlibMachineEntry],
+        entries: @mutable [ExternalMachineEntry],
         limit: u64,
         read_cursor: u64,
         write_cursor: u64
@@ -2021,7 +2019,7 @@ public machine build_stdlib_index(
         let final_len: u64 = match read_cursor == limit {
             true -> write_cursor,
             false -> {
-                let entry: StdlibMachineEntry = entries[read_cursor];
+                let entry: ExternalMachineEntry = entries[read_cursor];
                 let valid: bool8 = digest_equal(@entry.compiler_binary_identity, expected_compiler) && !digest_is_zero(@entry.source_digest) && !digest_is_zero(@entry.identity_hash)
                     && entry.seal_count > 0u32;
                 let next_write: u64 = match valid {
@@ -2038,7 +2036,7 @@ public machine build_stdlib_index(
     }
 
     machine stable_sort_by_identity(
-        entries: @mutable [StdlibMachineEntry],
+        entries: @mutable [ExternalMachineEntry],
         limit: u64,
         cursor: u64
     )
@@ -2055,7 +2053,7 @@ public machine build_stdlib_index(
     }
 
     machine sift_back_stable(
-        entries: @mutable [StdlibMachineEntry],
+        entries: @mutable [ExternalMachineEntry],
         position: u64
     )
         requires position < entries.length
@@ -2065,8 +2063,8 @@ public machine build_stdlib_index(
             false -> {},
             true -> {
                 let prev_slot: u64 = position - 1u64;
-                let left_entry: StdlibMachineEntry = entries[prev_slot];
-                let right_entry: StdlibMachineEntry = entries[position];
+                let left_entry: ExternalMachineEntry = entries[prev_slot];
+                let right_entry: ExternalMachineEntry = entries[position];
                 match digest_less(@right_entry.identity_hash, @left_entry.identity_hash) {
                     false -> {},
                     true -> {
@@ -2084,7 +2082,7 @@ public machine build_stdlib_index(
 // contiguous `[start, start + count)` range of ALL matching stdlib rows for
 // `identity_hash`. Rejects zero `identity_hash` fail-closed.
 public machine lookup_stdlib_candidates(
-    stdlib_entries: @[StdlibMachineEntry],
+    stdlib_entries: @[ExternalMachineEntry],
     stdlib_count: u32,
     identity_hash: @[u8; 32]
 ) -> StdlibCandidateRange {
@@ -2103,7 +2101,7 @@ public machine lookup_stdlib_candidates(
     outcome
 
     machine lower_bound(
-        entries: @[StdlibMachineEntry],
+        entries: @[ExternalMachineEntry],
         target: @[u8; 32],
         low: u64,
         high: u64
@@ -2116,7 +2114,7 @@ public machine lookup_stdlib_candidates(
             true -> low,
             false -> {
                 let mid: u64 = low + ((high - low) / 2u64);
-                let entry: StdlibMachineEntry = entries[mid];
+                let entry: ExternalMachineEntry = entries[mid];
                 match digest_less(@entry.identity_hash, target) {
                     true -> lower_bound(entries, target, mid + 1u64, high),
                     false -> lower_bound(entries, target, low, mid)
@@ -2127,7 +2125,7 @@ public machine lookup_stdlib_candidates(
     }
 
     machine upper_bound(
-        entries: @[StdlibMachineEntry],
+        entries: @[ExternalMachineEntry],
         target: @[u8; 32],
         low: u64,
         high: u64
@@ -2140,7 +2138,7 @@ public machine lookup_stdlib_candidates(
             true -> low,
             false -> {
                 let mid: u64 = low + ((high - low) / 2u64);
-                let entry: StdlibMachineEntry = entries[mid];
+                let entry: ExternalMachineEntry = entries[mid];
                 match digest_less(target, @entry.identity_hash) {
                     true -> upper_bound(entries, target, low, mid),
                     false -> upper_bound(entries, target, mid + 1u64, high)
@@ -2154,7 +2152,7 @@ public machine lookup_stdlib_candidates(
 // Convenience single-row lookup returning the first matching stdlib machine ID
 // for `current_key.identity_hash`, or `|graph|::INVALID` when absent/invalid.
 public machine lookup_stdlib_candidate(
-    stdlib_entries: @[StdlibMachineEntry],
+    stdlib_entries: @[ExternalMachineEntry],
     stdlib_count: u32,
     current_key: @MachineKey
 ) -> u32 {
@@ -2162,7 +2160,7 @@ public machine lookup_stdlib_candidate(
     let outcome: u32 = match range.count == 0u32 || (range.start as u64) >= stdlib_entries.length {
         true -> |graph|::INVALID,
         false -> {
-            let entry: StdlibMachineEntry = stdlib_entries[range.start as u64];
+            let entry: ExternalMachineEntry = stdlib_entries[range.start as u64];
             match !digest_is_zero(@entry.source_digest) && entry.seal_count > 0u32 {
                 true -> entry.stdlib_machine_id,
                 false -> |graph|::INVALID
@@ -2733,46 +2731,6 @@ public machine proof_session_pass_one_reuse_stats(
     }
 }
 
-public machine proof_session_prepare_pass_one(
-    session: @ProofSession,
-    machine_count: u32,
-    dirty_outcome: DirtyPropagationOutcome,
-    seal_count: u32
-) -> PassOneSession {
-    let ext_counts: ExternalIndexCounts = ExternalIndexCounts {
-        identity_count: session.identity_index_count,
-        content_count: session.content_index_count,
-        has_stdlib: session.has_stdlib,
-        has_dependency: session.has_dependency
-    };
-    prepare_pass_one_session_with_external(session.check_mode, session.record_output, machine_count, dirty_outcome, seal_count, ext_counts)
-}
-
-public machine proof_session_prepare_pass_two(
-    session: @ProofSession,
-    machine_count: u32,
-    pass1_seal_count: u32,
-    section4_seal_count: u32,
-    section4_verified: bool8,
-    external_seal_count: u32
-) -> PassTwoSession {
-    let ext_counts: ExternalIndexCounts = ExternalIndexCounts {
-        identity_count: session.identity_index_count,
-        content_count: session.content_index_count,
-        has_stdlib: session.has_stdlib,
-        has_dependency: session.has_dependency
-    };
-    prepare_pass_two_session_with_external(
-        session.check_mode,
-        machine_count,
-        pass1_seal_count,
-        section4_seal_count,
-        section4_verified,
-        external_seal_count,
-        ext_counts
-    )
-}
-
 // Reuses a machine only if it was not already pass-reused or rechecked, and
 // for external-only (stdlib or Mode A dependency) candidate machines only if at
 // least one certificate actually verified (`hits != 0`), preventing zero-hit
@@ -2853,82 +2811,23 @@ public machine summarize_stdlib_reuse(
     }
 }
 
-// Initializes a Pass 1 modular proof reuse session (`record_output = true`).
-// Floor-only / fresh-verify modes unconditionally disable reuse.
-public machine prepare_pass_one_session(
-    check_mode: u8,
-    machine_count: u32,
-    dirty_outcome: DirtyPropagationOutcome,
-    seal_count: u32,
-    stdlib_count: u32
-) -> PassOneSession {
-    let ext_counts: ExternalIndexCounts = ExternalIndexCounts {
-        identity_count: stdlib_count,
-        content_count: 0u32,
-        has_stdlib: stdlib_count > 0u32,
-        has_dependency: false
-    };
-    prepare_pass_one_session_with_external(check_mode, true, machine_count, dirty_outcome, seal_count, ext_counts)
-}
-
-// Initializes a read-only shipped-stdlib Pass 1 session (`record_output = false`),
-// mirroring Rust `ProofSession::for_stdlib_reuse`.
-public machine prepare_pass_one_session_stdlib_only(
-    check_mode: u8,
-    machine_count: u32,
-    seal_count: u32,
-    stdlib_count: u32
-) -> PassOneSession {
-    let all_dirty: DirtyPropagationOutcome = DirtyPropagationOutcome {
-        full_recheck: true,
-        dirty_count: machine_count,
-        clean_count: 0u32,
-        status: LEDGER_STATUS_OK
-    };
-    let ext_counts: ExternalIndexCounts = ExternalIndexCounts {
-        identity_count: stdlib_count,
-        content_count: 0u32,
-        has_stdlib: stdlib_count > 0u32,
-        has_dependency: false
-    };
-    prepare_pass_one_session_with_external(check_mode, false, machine_count, all_dirty, seal_count, ext_counts)
-}
-
-// Initializes a read-only Mode A user-package dependency Pass 1 session
-// (`record_output = false`), mirroring Rust `ProofSession::for_dependency_reuse`.
-public machine prepare_pass_one_session_dependency_only(
-    check_mode: u8,
-    machine_count: u32,
-    seal_count: u32,
-    external_counts: ExternalIndexCounts
-) -> PassOneSession {
-    let all_dirty: DirtyPropagationOutcome = DirtyPropagationOutcome {
-        full_recheck: true,
-        dirty_count: machine_count,
-        clean_count: 0u32,
-        status: LEDGER_STATUS_OK
-    };
-    prepare_pass_one_session_with_external(check_mode, false, machine_count, all_dirty, seal_count, external_counts)
-}
-
 // Initializes a Pass 1 session carrying both Mode B stdlib and Mode A
 // user-package dependency external indices (`identity_count` + `content_count`).
-public machine prepare_pass_one_session_with_external(
-    check_mode: u8,
-    record_output: bool8,
+public machine proof_session_prepare_pass_one(
+    session: @ProofSession,
     machine_count: u32,
     dirty_outcome: DirtyPropagationOutcome,
-    seal_count: u32,
-    external_counts: ExternalIndexCounts
+    seal_count: u32
 ) -> PassOneSession {
+    let check_mode: u8 = session.check_mode;
     let empty_counters: ReuseCounters = ReuseCounters { .. };
-    let has_external: bool8 = external_counts.identity_count > 0u32 || external_counts.content_count > 0u32;
+    let has_external: bool8 = proof_session_has_external_ledgers(session);
     let enabled: bool8 = check_mode == CHECK_MODE_STANDARD && ((!dirty_outcome.full_recheck && dirty_outcome.clean_count > 0u32 && seal_count > 0u32)
         || (has_external && seal_count > 0u32));
     PassOneSession {
         active: enabled,
         check_mode: check_mode,
-        record_output: record_output,
+        record_output: session.record_output,
         machine_count: machine_count,
         dirty_count: match check_mode == CHECK_MODE_STANDARD {
             true -> dirty_outcome.dirty_count,
@@ -2942,16 +2841,16 @@ public machine prepare_pass_one_session_with_external(
             true -> seal_count,
             false -> 0u32
         },
-        stdlib_count: match check_mode == CHECK_MODE_STANDARD {
-            true -> external_counts.identity_count,
+        identity_count: match check_mode == CHECK_MODE_STANDARD {
+            true -> session.identity_index_count,
             false -> 0u32
         },
         content_count: match check_mode == CHECK_MODE_STANDARD {
-            true -> external_counts.content_count,
+            true -> session.content_index_count,
             false -> 0u32
         },
-        has_stdlib: check_mode == CHECK_MODE_STANDARD && external_counts.has_stdlib,
-        has_dependency: check_mode == CHECK_MODE_STANDARD && external_counts.has_dependency,
+        has_stdlib: check_mode == CHECK_MODE_STANDARD && session.has_stdlib,
+        has_dependency: check_mode == CHECK_MODE_STANDARD && session.has_dependency,
         counters: empty_counters
     }
 }
@@ -3114,144 +3013,12 @@ public machine bind_candidate_seal(
     outcome
 }
 
-// Verifies a Pass 1 candidate seal (either from the prior program ledger for a
-// clean machine or rebound across every matching shipped stdlib candidate span,
-// trying the live obligation ordinal first and then shifted ordinals with exact
-// goal match) against live dominating hypotheses and the proof DAG kernel.
-public machine verify_pass_one_candidate(
-    session: @mutable PassOneSession,
-    machine_id: u32,
-    obligation_id: u32,
-    machine_is_dirty: bool8,
-    current_key: @MachineKey,
-    seals: @[SealIndexEntry],
-    stdlib_entries: @[StdlibMachineEntry],
-    cert_cells_pool: @[|graph|::Cell],
-    cert_assumptions_pool: @[u32],
-    cert_axioms_pool: @[u32],
-    dag_nodes_pool: @[|verification|::ProofDagNode],
-    live_cells: @[|graph|::Cell],
-    live_prop_count: u32,
-    live_rows: @[|knowledge|::IndexedRow],
-    live_row_count: u32,
-    point: |knowledge|::UsePoint,
-    doms: @[|knowledge|::DominanceInterval],
-    live_goal_prop: u32,
-    inversion_defs: @[|verification|::BooleanInversionDef],
-    inversion_count: u32,
-    evidence_mode: u8,
-    out_assumption_rows: @mutable [u32],
-    out_axiom_rows: @mutable [u32]
-) -> u8 {
-    mutable unused_verified: [u32; 1];
-    mutable unused_verified_count: u32 = 0u32;
-    mutable unused_recorded: [SealIndexEntry; 1];
-    mutable unused_recorded_count: u32 = 0u32;
-    verify_pass_one_candidate_recording(
-        session,
-        machine_id,
-        obligation_id,
-        machine_is_dirty,
-        current_key,
-        seals,
-        stdlib_entries,
-        cert_cells_pool,
-        cert_assumptions_pool,
-        cert_axioms_pool,
-        dag_nodes_pool,
-        live_cells,
-        live_prop_count,
-        live_rows,
-        live_row_count,
-        point,
-        doms,
-        live_goal_prop,
-        inversion_defs,
-        inversion_count,
-        evidence_mode,
-        out_assumption_rows,
-        out_axiom_rows,
-        @mutable unused_verified[..],
-        @mutable unused_verified_count,
-        @mutable unused_recorded[..],
-        @mutable unused_recorded_count,
-        false
-    )
-}
-
-// Full Pass 1 candidate verification with canonical output seal recording and
-// redundant premise-free certificate suppression when `record_output == true &&
-// evidence_mode == EVIDENCE_MODE_NONE` (keeps OFF and ON `.psi` bit-identical).
-public machine verify_pass_one_candidate_recording(
-    session: @mutable PassOneSession,
-    machine_id: u32,
-    obligation_id: u32,
-    machine_is_dirty: bool8,
-    current_key: @MachineKey,
-    seals: @[SealIndexEntry],
-    stdlib_entries: @[StdlibMachineEntry],
-    cert_cells_pool: @[|graph|::Cell],
-    cert_assumptions_pool: @[u32],
-    cert_axioms_pool: @[u32],
-    dag_nodes_pool: @[|verification|::ProofDagNode],
-    live_cells: @[|graph|::Cell],
-    live_prop_count: u32,
-    live_rows: @[|knowledge|::IndexedRow],
-    live_row_count: u32,
-    point: |knowledge|::UsePoint,
-    doms: @[|knowledge|::DominanceInterval],
-    live_goal_prop: u32,
-    inversion_defs: @[|verification|::BooleanInversionDef],
-    inversion_count: u32,
-    evidence_mode: u8,
-    out_assumption_rows: @mutable [u32],
-    out_axiom_rows: @mutable [u32],
-    verified_goal_props: @mutable [u32],
-    verified_goal_count: @mutable u32,
-    out_recorded_seals: @mutable [SealIndexEntry],
-    out_recorded_count: @mutable u32,
-    enable_output_capture: bool8
-) -> u8 {
-    let empty_content: [ExternalMachineEntry; 0] = [];
-    verify_pass_one_candidate_with_external(
-        session,
-        machine_id,
-        obligation_id,
-        machine_is_dirty,
-        current_key,
-        seals,
-        stdlib_entries,
-        @empty_content[..],
-        cert_cells_pool,
-        cert_assumptions_pool,
-        cert_axioms_pool,
-        dag_nodes_pool,
-        live_cells,
-        live_prop_count,
-        live_rows,
-        live_row_count,
-        point,
-        doms,
-        live_goal_prop,
-        inversion_defs,
-        inversion_count,
-        evidence_mode,
-        out_assumption_rows,
-        out_axiom_rows,
-        verified_goal_props,
-        verified_goal_count,
-        out_recorded_seals,
-        out_recorded_count,
-        enable_output_capture
-    )
-}
-
 // Full Pass 1 candidate verification supporting same-program clean prior seals,
 // Mode B shipped stdlib ledgers (`identity_hash`), AND Mode A user-package
 // dependency `.psi` ledgers (`identity_hash` + `(abi_hash, content_sha256)`
 // fallback) with full fail-closed proof-kernel re-verification and canonical
 // output recording.
-public machine verify_pass_one_candidate_with_external(
+public machine verify_pass_one_candidate(
     session: @mutable PassOneSession,
     machine_id: u32,
     obligation_id: u32,
@@ -3329,7 +3096,7 @@ public machine verify_pass_one_candidate_with_external(
                     }
                 },
                 false ->
-                    match session.stdlib_count > 0u32 || (session.has_dependency && session.content_count > 0u32) {
+                    match session.identity_count > 0u32 || (session.has_dependency && session.content_count > 0u32) {
                         false -> VERIFY_MISS,
                         true ->
                             verify_external_candidates(
@@ -3340,7 +3107,7 @@ public machine verify_pass_one_candidate_with_external(
                                 seals,
                                 session.seal_count,
                                 identity_entries,
-                                session.stdlib_count,
+                                session.identity_count,
                                 content_entries,
                                 session.content_count,
                                 session.has_dependency,
@@ -4090,38 +3857,18 @@ machine verify_seal_entry_direct(
 //   (`PSIOEVD\0` v3) post-opt seals for Pass 1-clean machines.
 // - Sets `record_output = false` so Pass 2 never overwrites Pass 1 ledger records.
 // - Disabled unconditionally in `FLOOR_ONLY` / `VERIFY_FRESH` modes.
-public machine prepare_pass_two_session(
-    check_mode: u8,
-    machine_count: u32,
-    pass1_seal_count: u32,
-    section4_seal_count: u32,
-    section4_verified: bool8
-) -> PassTwoSession {
-    prepare_pass_two_session_with_external(
-        check_mode,
-        machine_count,
-        pass1_seal_count,
-        section4_seal_count,
-        section4_verified,
-        0u32,
-        ExternalIndexCounts { .. }
-    )
-}
-
-// Initializes a Pass 2 session that additionally consults Mode B stdlib and
-// Mode A user-package dependency `.psi` ledgers via `identity_hash` +
-// `(abi_hash, content_sha256)` fallback (`#29866`).
-public machine prepare_pass_two_session_with_external(
-    check_mode: u8,
+// External ledgers also participate when their seals and indexes are present.
+public machine proof_session_prepare_pass_two(
+    session: @ProofSession,
     machine_count: u32,
     pass1_seal_count: u32,
     section4_seal_count: u32,
     section4_verified: bool8,
-    external_seal_count: u32,
-    external_counts: ExternalIndexCounts
+    external_seal_count: u32
 ) -> PassTwoSession {
+    let check_mode: u8 = session.check_mode;
     let empty_counters: ReuseCounters = ReuseCounters { .. };
-    let has_external: bool8 = (external_counts.identity_count > 0u32 || external_counts.content_count > 0u32) && external_seal_count > 0u32;
+    let has_external: bool8 = proof_session_has_external_ledgers(session) && external_seal_count > 0u32;
     let active: bool8 = check_mode == CHECK_MODE_STANDARD && (pass1_seal_count > 0u32 || (section4_verified && section4_seal_count > 0u32) || has_external);
     PassTwoSession {
         active: active,
@@ -4138,99 +3885,21 @@ public machine prepare_pass_two_session_with_external(
         },
         section4_verified: active && section4_verified,
         external_identity_count: match active && has_external {
-            true -> external_counts.identity_count,
+            true -> session.identity_index_count,
             false -> 0u32
         },
         external_content_count: match active && has_external {
-            true -> external_counts.content_count,
+            true -> session.content_index_count,
             false -> 0u32
         },
         external_seal_count: match active && has_external {
             true -> external_seal_count,
             false -> 0u32
         },
-        has_stdlib: active && external_counts.has_stdlib,
-        has_dependency: active && external_counts.has_dependency,
+        has_stdlib: active && session.has_stdlib,
+        has_dependency: active && session.has_dependency,
         counters: empty_counters
     }
-}
-
-// Pass 2 candidate verification cascade (`#29537` + `#29866`):
-// 1. Try direct replay from Pass 1 in-memory verified seals.
-// 2. If machine was clean in Pass 1 and Section 4 (`PSIOEVD\0` v3) is verified,
-//    try direct replay from Section 4 post-opt seals.
-// 3. If Pass 1 seal exists (authentic commitment + matching goal) but direct
-//    hypotheses shifted, run DAG-memoized `graft_live_subproofs` and verify
-//    through `verify_proof_dag`.
-public machine verify_pass_two_candidate(
-    session: @mutable PassTwoSession,
-    machine_id: u32,
-    obligation_id: u32,
-    machine_pass1_clean: bool8,
-    pass1_seals: @[SealIndexEntry],
-    section4_seals: @[SealIndexEntry],
-    cert_cells_pool: @[|graph|::Cell],
-    cert_assumptions_pool: @[u32],
-    cert_axioms_pool: @[u32],
-    dag_nodes_pool: @[|verification|::ProofDagNode],
-    live_cells: @[|graph|::Cell],
-    live_prop_count: u32,
-    live_rows: @[|knowledge|::IndexedRow],
-    live_row_count: u32,
-    point: |knowledge|::UsePoint,
-    doms: @[|knowledge|::DominanceInterval],
-    live_goal_prop: u32,
-    inversion_defs: @[|verification|::BooleanInversionDef],
-    inversion_count: u32,
-    predicate_bindings: @[|verification|::PredicateDenotationBinding],
-    predicate_binding_count: u32,
-    evidence_mode: u8,
-    out_assumption_rows: @mutable [u32],
-    out_axiom_rows: @mutable [u32],
-    graft_out_cells: @mutable [|graph|::Cell],
-    graft_out_nodes: @mutable [|verification|::ProofDagNode],
-    graft_memo: @mutable [u32]
-) -> u8 {
-    let empty_key: MachineKey = MachineKey {
-        abi_hash: zero_digest(),
-        content_sha256: zero_digest(),
-        identity_hash: zero_digest()
-    };
-    let empty_seals: [SealIndexEntry; 0] = [];
-    let empty_ext: [ExternalMachineEntry; 0] = [];
-    verify_pass_two_candidate_with_external(
-        session,
-        machine_id,
-        obligation_id,
-        machine_pass1_clean,
-        @empty_key,
-        pass1_seals,
-        section4_seals,
-        @empty_seals[..],
-        @empty_ext[..],
-        @empty_ext[..],
-        cert_cells_pool,
-        cert_assumptions_pool,
-        cert_axioms_pool,
-        dag_nodes_pool,
-        live_cells,
-        live_prop_count,
-        live_rows,
-        live_row_count,
-        point,
-        doms,
-        live_goal_prop,
-        inversion_defs,
-        inversion_count,
-        predicate_bindings,
-        predicate_binding_count,
-        evidence_mode,
-        out_assumption_rows,
-        out_axiom_rows,
-        graft_out_cells,
-        graft_out_nodes,
-        graft_memo
-    )
 }
 
 // Pass 2 candidate verification cascade with Mode B stdlib and Mode A
@@ -4240,7 +3909,7 @@ public machine verify_pass_two_candidate(
 // 3. External `.psi` ledgers (`identity_hash` + `(abi_hash, content_sha256)`
 //    fallback across all 3 ordinal phases with full proof-kernel verification).
 // 4. DAG-memoized `graft_live_subproofs` + `verify_proof_dag` on Pass 1 seals.
-public machine verify_pass_two_candidate_with_external(
+public machine verify_pass_two_candidate(
     session: @mutable PassTwoSession,
     machine_id: u32,
     obligation_id: u32,
@@ -4569,15 +4238,13 @@ public machine verify_pass_two_candidate_with_external(
 // Floor-only / fresh-verify modes unconditionally mark all machines dirty and
 // disable reuse without trusting prior proof artifacts.
 public machine plan_pass_one_from_psi_artifact(
-    check_mode: u8,
+    session: @ProofSession,
     prior_artifact: @[u8],
     prior_prefix: u64,
     prior_semantic: @[u8],
-    expected_compiler: [u8; 32],
     next_declarations_digest: [u8; 32],
     next_machines: @[MachineKey],
     seal_count: u32,
-    stdlib_count: u32,
     verdicts_out: @mutable [u8],
     out_dirty: @mutable [bool8],
     rows: @mutable [u8],
@@ -4606,21 +4273,21 @@ public machine plan_pass_one_from_psi_artifact(
         clean_count: 0u32,
         status: LEDGER_ERR_BAD_REVISION
     };
-    let outcome: PassOneSession = match check_mode != CHECK_MODE_STANDARD || count_u64 > verdicts_out.length || count_u64 > out_dirty.length {
+    let outcome: PassOneSession = match session.check_mode != CHECK_MODE_STANDARD || count_u64 > verdicts_out.length || count_u64 > out_dirty.length {
         true -> {
             let fill_limit: u64 = match count_u64 <= out_dirty.length {
                 true -> count_u64,
                 false -> out_dirty.length
             };
             mark_dirty_slice(out_dirty, fill_limit, 0u64);
-            prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
+            proof_session_prepare_pass_one(session, count_u32, full_dirty_outcome, 0u32)
         },
         false -> {
             let plan: |reuse|::AdmittedReuse = |reuse|::admit_prior_artifact(
                 prior_artifact,
                 prior_prefix,
                 prior_semantic,
-                expected_compiler,
+                session.compiler_binary_identity,
                 next_declarations_digest,
                 next_machines,
                 verdicts_out,
@@ -4643,7 +4310,7 @@ public machine plan_pass_one_from_psi_artifact(
             match !plan.valid || plan.reused_count > count_u64 {
                 true -> {
                     mark_dirty_slice(out_dirty, count_u64, 0u64);
-                    prepare_pass_one_session(check_mode, count_u32, full_dirty_outcome, 0u32, stdlib_count)
+                    proof_session_prepare_pass_one(session, count_u32, full_dirty_outcome, 0u32)
                 },
                 false -> {
                     let clean_u32: u32 = match plan.reused_count <= 4294967295u64 {
@@ -4657,7 +4324,7 @@ public machine plan_pass_one_from_psi_artifact(
                         clean_count: clean_u32,
                         status: LEDGER_STATUS_OK
                     };
-                    prepare_pass_one_session(check_mode, count_u32, prop_outcome, seal_count, stdlib_count)
+                    proof_session_prepare_pass_one(session, count_u32, prop_outcome, seal_count)
                 }
             }
         }

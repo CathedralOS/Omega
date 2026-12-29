@@ -441,94 +441,10 @@ data PassOneRecordingScratch {
 
 machine run_pass_one_candidate_check(
     session: @mutable |ledger|::PassOneSession,
-    machine_is_dirty: bool8,
-    current_key: @|ledger|::MachineKey,
-    seals: @[|ledger|::SealIndexEntry],
-    stdlib_entries: @[|ledger|::StdlibMachineEntry],
-    fixture: @ProofCertificateFixture,
-    goal_proposition: u32,
-    evidence_mode: u8,
-    scratch: @mutable PassOneRecordingScratch
-) -> u8
-    requires fixture.dominance_count <= 3u32
-{
-    let dominance_end: u64 = fixture.dominance_count as u64;
-    |ledger|::verify_pass_one_candidate(
-        session,
-        0u32,
-        7u32,
-        machine_is_dirty,
-        current_key,
-        seals,
-        stdlib_entries,
-        @fixture.cells[..],
-        @fixture.assumptions[..],
-        @fixture.axioms[..],
-        @fixture.dag[..],
-        @fixture.cells[..],
-        fixture.proposition_count,
-        @fixture.live_rows[..],
-        fixture.live_row_count,
-        fixture.use_point,
-        @fixture.dominance_intervals[0u64..dominance_end],
-        goal_proposition,
-        @scratch.empty_inversions[..],
-        0u32,
-        evidence_mode,
-        @mutable scratch.assumption_rows[..],
-        @mutable scratch.axiom_rows[..]
-    )
-}
-
-machine run_pass_one_stdlib_recording(
-    session: @mutable |ledger|::PassOneSession,
     machine_id: u32,
     obligation_id: u32,
-    current_key: @|ledger|::MachineKey,
-    seals: @[|ledger|::SealIndexEntry],
-    stdlib_entries: @[|ledger|::StdlibMachineEntry],
-    fixture: @ProofCertificateFixture,
-    goal_proposition: u32,
-    evidence_mode: u8,
-    scratch: @mutable PassOneRecordingScratch
-) -> u8
-    requires fixture.dominance_count <= 3u32
-{
-    let dominance_end: u64 = fixture.dominance_count as u64;
-    |ledger|::verify_pass_one_candidate_recording(
-        session,
-        machine_id,
-        obligation_id,
-        true,
-        current_key,
-        seals,
-        stdlib_entries,
-        @fixture.cells[..],
-        @fixture.assumptions[..],
-        @fixture.axioms[..],
-        @fixture.dag[..],
-        @fixture.cells[..],
-        fixture.proposition_count,
-        @fixture.live_rows[..],
-        fixture.live_row_count,
-        fixture.use_point,
-        @fixture.dominance_intervals[0u64..dominance_end],
-        goal_proposition,
-        @scratch.empty_inversions[..],
-        0u32,
-        evidence_mode,
-        @mutable scratch.assumption_rows[..],
-        @mutable scratch.axiom_rows[..],
-        @mutable scratch.verified_goals[..],
-        @mutable scratch.verified_goal_count,
-        @mutable scratch.recorded_seals[..],
-        @mutable scratch.recorded_seal_count,
-        true
-    )
-}
-
-machine run_pass_one_external_recording(
-    session: @mutable |ledger|::PassOneSession,
+    machine_is_dirty: bool8,
+    record: bool8,
     live_key: @|ledger|::MachineKey,
     dependency_seals: @[|ledger|::SealIndexEntry],
     identity_index: @[|ledger|::ExternalMachineEntry],
@@ -541,11 +457,11 @@ machine run_pass_one_external_recording(
     requires fixture.dominance_count <= 3u32
 {
     let dominance_end: u64 = fixture.dominance_count as u64;
-    |ledger|::verify_pass_one_candidate_with_external(
+    |ledger|::verify_pass_one_candidate(
         session,
-        0u32,
-        17u32,
-        true,
+        machine_id,
+        obligation_id,
+        machine_is_dirty,
         live_key,
         dependency_seals,
         identity_index,
@@ -570,7 +486,7 @@ machine run_pass_one_external_recording(
         @mutable scratch.verified_goal_count,
         @mutable scratch.recorded_seals[..],
         @mutable scratch.recorded_seal_count,
-        true
+        record
     )
 }
 
@@ -588,6 +504,7 @@ machine run_pass_two_candidate_check(
     session: @mutable |ledger|::PassTwoSession,
     obligation_id: u32,
     machine_pass_one_clean: bool8,
+    current_key: @|ledger|::MachineKey,
     pass_one_seals: @[|ledger|::SealIndexEntry],
     section_four_seals: @[|ledger|::SealIndexEntry],
     fixture: @ProofCertificateFixture,
@@ -598,13 +515,20 @@ machine run_pass_two_candidate_check(
     requires fixture.dominance_count <= 3u32
 {
     let dominance_end: u64 = fixture.dominance_count as u64;
+    let external_seals: [|ledger|::SealIndexEntry; 0] = [];
+    let identity_entries: [|ledger|::ExternalMachineEntry; 0] = [];
+    let content_entries: [|ledger|::ExternalMachineEntry; 0] = [];
     |ledger|::verify_pass_two_candidate(
         session,
         0u32,
         obligation_id,
         machine_pass_one_clean,
+        current_key,
         pass_one_seals,
         section_four_seals,
+        @external_seals[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture.cells[..],
         @fixture.assumptions[..],
         @fixture.axioms[..],
@@ -643,7 +567,7 @@ machine run_pass_two_external_check(
 {
     let empty_seals: [|ledger|::SealIndexEntry; 0] = [];
     let dominance_end: u64 = fixture.dominance_count as u64;
-    |ledger|::verify_pass_two_candidate_with_external(
+    |ledger|::verify_pass_two_candidate(
         session,
         0u32,
         17u32,
@@ -1073,7 +997,7 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     let stdlib_identity: [u8; 32] = |ledger|::compute_machine_identity_hash("omega::core::slice_get", "entry", false, @spec_zero);
     let current_key: |ledger|::MachineKey = make_machine_key(0x71u8, 0x72u8, stdlib_identity);
     let compiler_identity: [u8; 32] = fill_digest(0x70u8);
-    let stdlib_entries: [|ledger|::StdlibMachineEntry; 1] = [make_external_machine_entry(stdlib_identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x73u8), 0u32, 99u32, 1u32)];
+    let stdlib_entries: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(stdlib_identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x73u8), 0u32, 99u32, 1u32)];
 
     let clean_propagation: |ledger|::DirtyPropagationOutcome = |ledger|::DirtyPropagationOutcome {
         full_recheck: false,
@@ -1081,15 +1005,34 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
         clean_count: 1u32,
         status: |ledger|::LEDGER_STATUS_OK
     };
-    mutable session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, clean_propagation, 2u32, 1u32);
+    mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
+    mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
+    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_identity,
+        true,
+        @stdlib_entries[..],
+        1u32,
+        @mutable identity_entries[..],
+        @mutable content_entries[..]
+    );
+    assert_true(counts_entries.identity_count == 1u32 && counts_entries.content_count == 0u32);
+    let proof_entries: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, true),
+        counts_entries
+    );
+    mutable session: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_entries, 1u32, clean_propagation, 2u32);
     mutable scratch: PassOneRecordingScratch;
 
     let hit: u8 = run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_COLLECTION,
@@ -1101,10 +1044,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
 
     let stdlib_hit: u8 = run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
         true,
+        false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1115,10 +1062,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     // Negative 1: Wrong goal proposition fails closed.
     assert_true(run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_wrong,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1129,10 +1080,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     fixture.live_rows[1u64].flags = 0u8;
     assert_true(run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1144,10 +1099,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     fixture.live_rows[1u64].block = 2u32;
     assert_true(run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1159,10 +1118,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     seals[0u64].seal_digest[0u64] = seals[0u64].seal_digest[0u64] ^ 0xFFu8;
     assert_true(run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1174,10 +1137,14 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     seals[0u64].seal_digest = compute_fixture_seal_digest(@fixture, 0u32, 7u32, 7u32, prop_goal, 1u32, 1u32, 0u64, 3u32, 2u32);
     let corrupted_dag: u8 = run_pass_one_candidate_check(
         @mutable session,
+        0u32,
+        7u32,
+        false,
         false,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_goal,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1186,7 +1153,11 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
     assert_true(corrupted_dag == |ledger|::VERIFY_MISS && session.counters.rejected_dag_invalid >= 1u64);
 
     // Negative 6: Floor-only session disables all reuse.
-    let floor_session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_FLOOR_ONLY, 1u32, clean_propagation, 2u32, 1u32);
+    let floor_proof: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_FLOOR_ONLY, compiler_identity, true),
+        counts_entries
+    );
+    let floor_session: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@floor_proof, 1u32, clean_propagation, 2u32);
     assert_true(!floor_session.active && floor_session.clean_count == 0u32);
 
     // Negative 7: Zero identity fails closed.
@@ -1195,7 +1166,7 @@ public machine test_pass_one_reuse_stdlib_and_tamper_rejection()
         content_sha256: current_key.content_sha256,
         identity_hash: |ledger|::zero_digest()
     };
-    assert_true(|ledger|::lookup_stdlib_candidate(@stdlib_entries[..], 1u32, @zero_identity_key) == |translation|::INVALID);
+    assert_true(|ledger|::lookup_stdlib_candidate(@identity_entries[..], counts_entries.identity_count, @zero_identity_key) == |translation|::INVALID);
 }
 
 // 6. Pass 2 reuse cascade (`#29537`) + polarity grafting positive/negative twins.
@@ -1244,13 +1215,17 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
 
     let inversion_defs: [|verification|::BooleanInversionDef; 1] = [|verification|::BooleanInversionDef { negated_value: 10u32, inner_value: 20u32 }];
     mutable scratch: PassTwoGraftScratch;
-    mutable pass_two_session: |ledger|::PassTwoSession = |ledger|::prepare_pass_two_session(|ledger|::CHECK_MODE_STANDARD, 1u32, 1u32, 1u32, true);
+    let compiler_identity: [u8; 32] = fill_digest(0x70u8);
+    let current_key: |ledger|::MachineKey = make_machine_key(0x11u8, 0x12u8, fill_digest(0x13u8));
+    let proof_session: |ledger|::ProofSession = |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, true);
+    mutable pass_two_session: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@proof_session, 1u32, 1u32, 1u32, true, 0u32);
     assert_true(pass_two_session.active && !pass_two_session.record_output);
 
     let hit_pass_one: u8 = run_pass_two_candidate_check(
         @mutable pass_two_session,
         1u32,
         true,
+        @current_key,
         @pass_one_seals[..],
         @section_four_seals[..],
         @fixture,
@@ -1264,6 +1239,7 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
         @mutable pass_two_session,
         2u32,
         true,
+        @current_key,
         @pass_one_seals[..],
         @section_four_seals[..],
         @fixture,
@@ -1277,6 +1253,7 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
         @mutable pass_two_session,
         2u32,
         false,
+        @current_key,
         @pass_one_seals[..],
         @section_four_seals[..],
         @fixture,
@@ -1291,6 +1268,7 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
         @mutable pass_two_session,
         1u32,
         false,
+        @current_key,
         @pass_one_seals[..],
         @section_four_seals[..],
         @fixture,
@@ -1306,6 +1284,7 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
         @mutable pass_two_session,
         1u32,
         false,
+        @current_key,
         @pass_one_seals[..],
         @section_four_seals[..],
         @fixture,
@@ -1314,7 +1293,8 @@ public machine test_pass_two_reuse_and_polarity_grafting_twins()
         @mutable scratch
     ) == |ledger|::VERIFY_MISS);
 
-    let pass_two_floor: |ledger|::PassTwoSession = |ledger|::prepare_pass_two_session(|ledger|::CHECK_MODE_FLOOR_ONLY, 1u32, 1u32, 1u32, true);
+    let floor_proof: |ledger|::ProofSession = |ledger|::proof_session_new(|ledger|::CHECK_MODE_FLOOR_ONLY, compiler_identity, true);
+    let pass_two_floor: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@floor_proof, 1u32, 1u32, 1u32, true, 0u32);
     assert_true(!pass_two_floor.active);
 }
 
@@ -1381,43 +1361,75 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     let identity: [u8; 32] = |ledger|::compute_machine_identity_hash("entry", "root", false, @spec_zero);
     let current_key: |ledger|::MachineKey = make_machine_key(0x03u8, 0x04u8, identity);
 
-    mutable stdlib_one: [|ledger|::StdlibMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
-    let indexed_one: u32 = |discharge|::discharge_build_stdlib_index(@compiler_identity, @mutable stdlib_one[..], 1u32);
-    assert_true(indexed_one == 1u32);
+    let stdlib_one: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
+    mutable identity_one: [|ledger|::ExternalMachineEntry; 1];
+    mutable content_one: [|ledger|::ExternalMachineEntry; 1];
+    let counts_one: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_identity,
+        true,
+        @stdlib_one[..],
+        1u32,
+        @mutable identity_one[..],
+        @mutable content_one[..]
+    );
+    assert_true(counts_one.identity_count == 1u32 && counts_one.content_count == 0u32);
+    let proof_one: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, false),
+        counts_one
+    );
 
-    mutable stdlib_both: [|ledger|::StdlibMachineEntry; 2] = [
+    let stdlib_both: [|ledger|::ExternalMachineEntry; 2] = [
         stdlib_one[0u64],
         make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x03u8), 1u32, 0u32, 1u32)
     ];
-    let indexed_both: u32 = |discharge|::discharge_build_stdlib_index(@compiler_identity, @mutable stdlib_both[..], 2u32);
-    assert_true(indexed_both == 2u32);
-    let range_both: |ledger|::StdlibCandidateRange = |discharge|::discharge_lookup_stdlib_candidates(@stdlib_both[..], indexed_both, @identity);
+    mutable identity_both: [|ledger|::ExternalMachineEntry; 2];
+    mutable content_both: [|ledger|::ExternalMachineEntry; 2];
+    let counts_both: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_identity,
+        true,
+        @stdlib_both[..],
+        2u32,
+        @mutable identity_both[..],
+        @mutable content_both[..]
+    );
+    assert_true(counts_both.identity_count == 2u32 && counts_both.content_count == 0u32);
+    let proof_both: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, false),
+        counts_both
+    );
+    let range_both: |ledger|::StdlibCandidateRange = |discharge|::discharge_lookup_stdlib_candidates(@identity_both[..], counts_both.identity_count, @identity);
     assert_true(range_both.start == 0u32 && range_both.count == 2u32);
 
     let all_dirty: |ledger|::DirtyPropagationOutcome = make_all_dirty_outcome();
 
     // Case A: Only ledger 0 (requires unmet premise) -> both `1` and shifted `130` fail, `0` recorded.
-    mutable session_one: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, all_dirty, 2u32, indexed_one);
+    mutable session_one: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_one, 1u32, all_dirty, 2u32);
     mutable scratch_one: PassOneRecordingScratch;
-    let miss_exact: u8 = run_pass_one_stdlib_recording(
+    let miss_exact: u8 = run_pass_one_candidate_check(
         @mutable session_one,
         7u32,
         1u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_one[..],
+        @identity_one[..],
+        @content_one[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
         @mutable scratch_one
     );
-    let miss_shifted: u8 = run_pass_one_stdlib_recording(
+    let miss_shifted: u8 = run_pass_one_candidate_check(
         @mutable session_one,
         7u32,
         130u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_one[..],
+        @identity_one[..],
+        @content_one[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
@@ -1426,15 +1438,18 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     assert_true(miss_exact == |ledger|::VERIFY_MISS && miss_shifted == |ledger|::VERIFY_MISS && scratch_one.recorded_seal_count == 0u32);
 
     // Case B: Both `[ledger 0, ledger 1]` -> wrong goal `Falsehood` rejected; live `1` and shifted `130` succeed!
-    mutable session_both: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, all_dirty, 2u32, indexed_both);
+    mutable session_both: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_both, 1u32, all_dirty, 2u32);
     mutable scratch_both: PassOneRecordingScratch;
-    let wrong_goal_miss: u8 = run_pass_one_stdlib_recording(
+    let wrong_goal_miss: u8 = run_pass_one_candidate_check(
         @mutable session_both,
         7u32,
         130u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_both[..],
+        @identity_both[..],
+        @content_both[..],
         @fixture,
         prop_false,
         |goals|::EVIDENCE_MODE_RETAINED,
@@ -1442,25 +1457,31 @@ public machine test_stdlib_lookup_checks_each_matching_machine_at_live_and_shift
     );
     assert_true(wrong_goal_miss == |ledger|::VERIFY_MISS && scratch_both.recorded_seal_count == 0u32);
 
-    let hit_exact: u8 = run_pass_one_stdlib_recording(
+    let hit_exact: u8 = run_pass_one_candidate_check(
         @mutable session_both,
         7u32,
         1u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_both[..],
+        @identity_both[..],
+        @content_both[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
         @mutable scratch_both
     );
-    let hit_shifted: u8 = run_pass_one_stdlib_recording(
+    let hit_shifted: u8 = run_pass_one_candidate_check(
         @mutable session_both,
         7u32,
         130u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_both[..],
+        @identity_both[..],
+        @content_both[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
@@ -1500,33 +1521,52 @@ public machine test_stdlib_rejects_unrelated_evidence_identity_before_rebinding(
     let spec_zero: [u8; 32] = |ledger|::zero_digest();
     let identity: [u8; 32] = |ledger|::compute_machine_identity_hash("entry", "root", false, @spec_zero);
     let current_key: |ledger|::MachineKey = make_machine_key(0x03u8, 0x04u8, identity);
-    mutable stdlib_entries: [|ledger|::StdlibMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
-    let indexed: u32 = |discharge|::discharge_build_stdlib_index(@compiler_identity, @mutable stdlib_entries[..], 1u32);
-    assert_true(indexed == 1u32);
+    let stdlib_entries: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x02u8), 0u32, 0u32, 1u32)];
+    mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
+    mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
+    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_identity,
+        true,
+        @stdlib_entries[..],
+        1u32,
+        @mutable identity_entries[..],
+        @mutable content_entries[..]
+    );
+    assert_true(counts_entries.identity_count == 1u32 && counts_entries.content_count == 0u32);
+    let proof_entries: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, false),
+        counts_entries
+    );
 
-    mutable session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, make_all_dirty_outcome(), 1u32, indexed);
+    mutable session: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_entries, 1u32, make_all_dirty_outcome(), 1u32);
     mutable scratch: PassOneRecordingScratch;
 
     // Rejected at live obligation 1 (both None and Retained).
-    assert_true(run_pass_one_stdlib_recording(
+    assert_true(run_pass_one_candidate_check(
         @mutable session,
         0u32,
         1u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_NONE,
         @mutable scratch
     ) == |ledger|::VERIFY_MISS);
-    assert_true(run_pass_one_stdlib_recording(
+    assert_true(run_pass_one_candidate_check(
         @mutable session,
         0u32,
         1u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
@@ -1534,25 +1574,31 @@ public machine test_stdlib_rejects_unrelated_evidence_identity_before_rebinding(
     ) == |ledger|::VERIFY_MISS);
 
     // Rejected at live obligation 130 too (must refuse BEFORE rebinding!).
-    assert_true(run_pass_one_stdlib_recording(
+    assert_true(run_pass_one_candidate_check(
         @mutable session,
         0u32,
         130u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_NONE,
         @mutable scratch
     ) == |ledger|::VERIFY_MISS);
-    assert_true(run_pass_one_stdlib_recording(
+    assert_true(run_pass_one_candidate_check(
         @mutable session,
         0u32,
         130u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_RETAINED,
@@ -1572,7 +1618,7 @@ public machine test_stdlib_index_filtering_same_ledger_duplicates_and_reuse_acco
     let shared_identity: [u8; 32] = fill_digest(0x22u8);
     let source_valid: [u8; 32] = fill_digest(0x55u8);
 
-    mutable entries: [|ledger|::StdlibMachineEntry; 6] = [
+    mutable entries: [|ledger|::ExternalMachineEntry; 6] = [
         // Kept #1: ledger 0, slot 4 (nested machine A)
         make_external_machine_entry(shared_identity, fill_digest(0x10u8), fill_digest(0x11u8), compiler_valid, source_valid, 0u32, 4u32, 2u32),
         // Dropped: mismatched compiler
@@ -1644,31 +1690,51 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     let spec_zero: [u8; 32] = |ledger|::zero_digest();
     let identity: [u8; 32] = |ledger|::compute_machine_identity_hash("core::truth_pair", "entry", false, @spec_zero);
     let current_key: |ledger|::MachineKey = make_machine_key(0x62u8, 0x63u8, identity);
-    mutable stdlib_entries: [|ledger|::StdlibMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x64u8), 0u32, 0u32, 1u32)];
-    let indexed: u32 = |discharge|::discharge_build_stdlib_index(@compiler_identity, @mutable stdlib_entries[..], 1u32);
-    mutable session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session(|ledger|::CHECK_MODE_STANDARD, 1u32, make_all_dirty_outcome(), 1u32, indexed);
+    let stdlib_entries: [|ledger|::ExternalMachineEntry; 1] = [make_external_machine_entry(identity, current_key.abi_hash, current_key.content_sha256, compiler_identity, fill_digest(0x64u8), 0u32, 0u32, 1u32)];
+    mutable identity_entries: [|ledger|::ExternalMachineEntry; 1];
+    mutable content_entries: [|ledger|::ExternalMachineEntry; 1];
+    let counts_entries: |ledger|::ExternalIndexCounts = |discharge|::discharge_build_external_indices(
+        @compiler_identity,
+        true,
+        @stdlib_entries[..],
+        1u32,
+        @mutable identity_entries[..],
+        @mutable content_entries[..]
+    );
+    assert_true(counts_entries.identity_count == 1u32 && counts_entries.content_count == 0u32);
+    let proof_entries: |ledger|::ProofSession = |ledger|::proof_session_with_stdlib_index(
+        |ledger|::proof_session_new(|ledger|::CHECK_MODE_STANDARD, compiler_identity, false),
+        counts_entries
+    );
+    mutable session: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_entries, 1u32, make_all_dirty_outcome(), 1u32);
     mutable scratch: PassOneRecordingScratch;
 
     // Recording in EVIDENCE_MODE_NONE: first obligation records 1 cert, second suppresses duplicate!
-    let first_hit: u8 = run_pass_one_stdlib_recording(
+    let first_hit: u8 = run_pass_one_candidate_check(
         @mutable session,
         5u32,
         1u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_NONE,
         @mutable scratch
     );
-    let second_hit: u8 = run_pass_one_stdlib_recording(
+    let second_hit: u8 = run_pass_one_candidate_check(
         @mutable session,
         5u32,
         2u32,
+        true,
+        true,
         @current_key,
         @seals[..],
-        @stdlib_entries[..],
+        @identity_entries[..],
+        @content_entries[..],
         @fixture,
         prop_truth,
         |goals|::EVIDENCE_MODE_NONE,
@@ -1678,7 +1744,8 @@ public machine test_premise_free_redundant_certificate_suppression_when_recordin
     assert_true(scratch.recorded_seal_count == 1u32 && session.counters.suppressed_redundant == 1u64);
 
     // Read-only stdlib-only session sets `record_output == false`.
-    let readonly_session: |ledger|::PassOneSession = |ledger|::prepare_pass_one_session_stdlib_only(|ledger|::CHECK_MODE_STANDARD, 1u32, 1u32, indexed);
+    let readonly_proof: |ledger|::ProofSession = |ledger|::proof_session_for_stdlib_reuse(|ledger|::CHECK_MODE_STANDARD, compiler_identity, counts_entries);
+    let readonly_session: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@readonly_proof, 1u32, make_all_dirty_outcome(), 1u32);
     assert_true(readonly_session.active && !readonly_session.record_output);
 }
 
@@ -1770,7 +1837,7 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
         make_external_machine_entry(fill_digest(0xCCu8), fill_digest(0xAAu8), fill_digest(0xBBu8), compiler_valid, |ledger|::zero_digest(), 0u32, 1u32, 0u32),
         make_external_machine_entry(identity, fill_digest(0x11u8), fill_digest(0x22u8), compiler_valid, |ledger|::zero_digest(), 0u32, 2u32, 1u32)
     ];
-    mutable strict_stdlib_copy: [|ledger|::StdlibMachineEntry; 2] = by_identity_raw;
+    mutable strict_stdlib_copy: [|ledger|::ExternalMachineEntry; 2] = by_identity_raw;
     assert_true(|discharge|::discharge_build_stdlib_index(@compiler_valid, @mutable strict_stdlib_copy[..], 2u32) == 0u32);
 
     // Build Mode A identity index (different roster size = 2, machine_id = 2 -> live 0, obligation 9 -> live 17).
@@ -1845,8 +1912,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     );
     assert_true(|ledger|::proof_session_has_dependency_ledgers(@proof_session_identity) && proof_session_identity.record_output);
     mutable pass_one_identity: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@proof_session_identity, 1u32, all_dirty, 1u32);
-    let hit_identity: u8 = run_pass_one_external_recording(
+    let hit_identity: u8 = run_pass_one_candidate_check(
         @mutable pass_one_identity,
+        0u32,
+        17u32,
+        true,
+        true,
         @live_key,
         @dependency_seals[..],
         @identity_index_first[..],
@@ -1921,8 +1992,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     assert_true(|ledger|::proof_session_has_dependency_ledgers(@readonly_session_content) && !readonly_session_content.record_output);
     mutable pass_one_content: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@readonly_session_content, 1u32, all_dirty, 1u32);
     mutable readonly_scratch: PassOneRecordingScratch;
-    let hit_content: u8 = run_pass_one_external_recording(
+    let hit_content: u8 = run_pass_one_candidate_check(
         @mutable pass_one_content,
+        0u32,
+        17u32,
+        true,
+        true,
         @live_key,
         @dependency_seals[..],
         @identity_index_second[..],
@@ -1964,8 +2039,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
 
     // 8. Negative twin: Stale valid Mode A dependency `.psi` with broken `ensures`
     //    (`left < right` instead of `left <= right`) MUST fail closed in BOTH Pass 1 and Pass 2!
-    let stale_pass_one: u8 = run_pass_one_external_recording(
+    let stale_pass_one: u8 = run_pass_one_candidate_check(
         @mutable pass_one_identity,
+        0u32,
+        17u32,
+        true,
+        true,
         @live_key,
         @dependency_seals[..],
         @identity_index_first[..],
@@ -1991,8 +2070,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
 
     // 9. Negative twin: Tampered Mode A seal commitment fails closed!
     dependency_seals[0u64].seal_digest[0u64] = dependency_seals[0u64].seal_digest[0u64] ^ 0x01u8;
-    let tampered_pass_one: u8 = run_pass_one_external_recording(
+    let tampered_pass_one: u8 = run_pass_one_candidate_check(
         @mutable pass_one_identity,
+        0u32,
+        17u32,
+        true,
+        true,
         @live_key,
         @dependency_seals[..],
         @identity_index_first[..],
@@ -2007,8 +2090,12 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     // 10. Negative twin: Forged `evidence_identity != obligation_id` on shifted Mode A seal fails closed!
     dependency_seals[0u64].evidence_identity = 17u32;
     dependency_seals[0u64].seal_digest = forged_dependency_digest;
-    let forged_pass_one: u8 = run_pass_one_external_recording(
+    let forged_pass_one: u8 = run_pass_one_candidate_check(
         @mutable pass_one_identity,
+        0u32,
+        17u32,
+        true,
+        true,
         @live_key,
         @dependency_seals[..],
         @identity_index_first[..],
