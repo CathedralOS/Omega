@@ -431,7 +431,25 @@ machine can_zero_element_type(
             true,
         kind == |lowered_types|::TY_KIND_ATOMIC -> can_zero_element_type(program, facts, |lowered_types|::type_data_a(@facts.pool, ty), depth - 1u32),
         kind == |lowered_types|::TY_KIND_DATA -> |lowered_program|::can_zero_record(program, |lowered_types|::type_data_a(@facts.pool, ty)),
-        kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> |lowered_program|::can_zero_application(program, |lowered_types|::type_data_a(@facts.pool, ty), ty),
+        kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+            let app_owner: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+            let direct: bool8 = |lowered_program|::can_zero_application(program, app_owner, ty);
+            let arg_start: u64 = |lowered_types|::type_data_b(@facts.pool, ty) as u64;
+            let layout_storage_ok: bool8 = !direct && ty > 0u32 && app_owner != 0u32 && |lowered_program|::record_for(program, app_owner) in |lowered_program|::SourceRecord::Absent
+                && |lowered_program|::zeroable_application_at(program, (ty as u64) - 1u64) == app_owner && |lowered_types|::type_data_c(@facts.pool, ty) == 2u32
+                && arg_start < facts.pool.args.length && arg_start < (facts.pool.args_count as u64);
+            match {
+                direct -> true,
+                layout_storage_ok -> {
+                    let carrier: u32 = |lowered_types|::pool_arg_at(@facts.pool, arg_start);
+                    match carrier != |lowered_types|::TYPE_NONE && carrier != ty {
+                        true -> can_zero_element_type(program, facts, carrier, depth - 1u32),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        },
         kind == |lowered_types|::TY_KIND_ARRAY -> {
             match |lowered_types|::array_length(@facts.pool, ty) in |lowered_types|::FixedArrayLength::Literal {
                 true -> can_zero_element_type(program, facts, |lowered_types|::type_data_a(@facts.pool, ty), depth - 1u32),

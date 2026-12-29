@@ -293,6 +293,7 @@ machine apply_post(
 // fact is an obligation for which this checker has no proof.
 machine upper_param_arg_range(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     callee: |lowered_program|::LoweredMachine,
     param_local: u32,
     is_length: bool8,
@@ -304,6 +305,8 @@ machine upper_param_arg_range(
     let pstart: u64 = callee.param_start as u64;
     let parameter_offset: u64 = (up_local -| pstart) -| 1u64;
     let argument_position: u64 = (inst.arg_b as u64) +| parameter_offset;
+    let is_signed: bool8 = !is_length && |scalar_facts|::int_type_is_signed(facts, callee.return_type);
+    let carrier: |cverdict|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, callee.return_type), is_signed);
     let outcome: |cverdict|::Interval = match param_local == 0u32 || up_local <= pstart || parameter_offset >= (callee.param_count as u64) || argument_position >= (program.arg_count as u64)
             || argument_position >= program.args.length {
         true -> |cverdict|::Interval { .. },
@@ -319,9 +322,16 @@ machine upper_param_arg_range(
                         !is_length && argument_slot < |cverdict|::MAX_CHECKED_VALUES -> |cverdict|::value_range_at(verdict, argument_slot),
                         _ -> |cverdict|::Interval { .. }
                     };
-                    match interval.known && interval.maximum >= 0i128 {
-                        true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: interval.maximum },
-                        false -> |cverdict|::Interval { .. }
+                    match {
+                        is_signed && carrier.known && interval.known && interval.maximum >= carrier.minimum ->
+                            |cverdict|::Interval {
+                                known: true,
+                                minimum: carrier.minimum,
+                                maximum: interval.maximum
+                            },
+                        !is_signed && interval.known && interval.maximum >= 0i128 ->
+                            |cverdict|::Interval { known: true, minimum: 0i128, maximum: interval.maximum },
+                        _ -> |cverdict|::Interval { .. }
                     }
                 }
             }
@@ -332,19 +342,18 @@ machine upper_param_arg_range(
 
 machine call_result_upper_param_range(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     callee: |lowered_program|::LoweredMachine,
     callee_slot: u64,
     inst: |lowered_program|::LoweredInst,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> |cverdict|::Interval {
-    let primary: |cverdict|::Interval = match callee_slot < program.machine_meta.length && callee_slot < program.machine_meta.length && |lowered_program|::result_upper_param_at(
-            program,
-            callee_slot
-        ) != 0u32 {
+    let primary: |cverdict|::Interval = match callee_slot < program.machine_meta.length && |lowered_program|::result_upper_param_at(program, callee_slot) != 0u32 {
         true ->
             upper_param_arg_range(
                 program,
+                facts,
                 callee,
                 |lowered_program|::result_upper_param_at(program, callee_slot),
                 |lowered_program|::result_upper_param_is_length_at(program, callee_slot),
@@ -358,10 +367,11 @@ machine call_result_upper_param_range(
         true -> program.result_upper_bound_count,
         false -> |lowered_program|::MAX_RESULT_UPPER_BOUNDS
     };
-    scan_ranges(program, callee, callee_slot, inst, workspace, verdict, 0u64, limit, primary)
+    scan_ranges(program, facts, callee, callee_slot, inst, workspace, verdict, 0u64, limit, primary)
 
     machine scan_ranges(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         callee: |lowered_program|::LoweredMachine,
         callee_slot: u64,
         inst: |lowered_program|::LoweredInst,
@@ -381,12 +391,26 @@ machine call_result_upper_param_range(
                 let next_acc: |cverdict|::Interval = match row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 {
                     false -> acc,
                     true -> {
-                        let raw_iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
+                        let raw_iv: |cverdict|::Interval = upper_param_arg_range(
+                            program,
+                            facts,
+                            callee,
+                            row.param_local,
+                            row.is_length,
+                            inst,
+                            workspace,
+                            verdict
+                        );
+                        let is_signed: bool8 = !row.is_length && |scalar_facts|::int_type_is_signed(facts, callee.return_type);
                         let interval: |cverdict|::Interval = match {
-                            row.offset == 0u64 && row.strict && raw_iv.known && raw_iv.maximum >= 1i128 ->
-                                |cverdict|::Interval { known: true, minimum: 0i128, maximum: raw_iv.maximum - 1i128 },
-                            row.offset == 0u64 -> raw_iv,
-                            raw_iv.known && raw_iv.maximum >= 0i128 && raw_iv.maximum <= 18446744073709551615i128 - (row.offset as i128) ->
+                            row.offset == 0u64 && row.strict && raw_iv.known && raw_iv.maximum > raw_iv.minimum ->
+                                |cverdict|::Interval {
+                                    known: true,
+                                    minimum: raw_iv.minimum,
+                                    maximum: raw_iv.maximum - 1i128
+                                },
+                            row.offset == 0u64 && !row.strict -> raw_iv,
+                            !is_signed && row.offset > 0u64 && raw_iv.known && raw_iv.maximum >= 0i128 && raw_iv.maximum <= 18446744073709551615i128 - (row.offset as i128) ->
                                 |cverdict|::Interval {
                                     known: true,
                                     minimum: 0i128,
@@ -401,7 +425,7 @@ machine call_result_upper_param_range(
                         }
                     }
                 };
-                scan_ranges(program, callee, callee_slot, inst, workspace, verdict, index + 1u64, limit, next_acc)
+                scan_ranges(program, facts, callee, callee_slot, inst, workspace, verdict, index + 1u64, limit, next_acc)
             }
         };
         outcome
@@ -571,6 +595,7 @@ machine call_bound_param_min(
 
 machine call_result_lower_param_range(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     callee: |lowered_program|::LoweredMachine,
     callee_slot: u64,
     inst: |lowered_program|::LoweredInst,
@@ -580,10 +605,11 @@ machine call_result_lower_param_range(
         true -> program.result_lower_bound_count,
         false -> program.result_lower_bounds.length
     };
-    scan(program, callee, callee_slot, inst, verdict, 0u64, limit, |cverdict|::Interval { .. })
+    scan(program, facts, callee, callee_slot, inst, verdict, 0u64, limit, |cverdict|::Interval { .. })
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         callee: |lowered_program|::LoweredMachine,
         callee_slot: u64,
         inst: |lowered_program|::LoweredInst,
@@ -602,6 +628,8 @@ machine call_result_lower_param_range(
                 let bound: |lowered_program|::ResultLowerBound = |lowered_program|::result_lower_bounds_at(program, found);
                 let parameter_local: u32 = bound.param_local;
                 let parameter_start: u32 = callee.param_start;
+                let is_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, callee.return_type);
+                let carrier: |cverdict|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, callee.return_type), is_signed);
                 let next_acc: |cverdict|::Interval = match parameter_local == 0u32 || bound.allow_zero_param || parameter_local <= parameter_start
                         || (parameter_local - parameter_start - 1u32) >= callee.param_count {
                     true -> acc,
@@ -616,14 +644,28 @@ machine call_result_lower_param_range(
                                     true -> acc,
                                     false -> {
                                         let argument_slot_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, argument_slot);
-                                        match argument_slot_interval.known && argument_slot_interval.minimum >= 0i128 && (!acc.known || argument_slot_interval.minimum > acc.minimum) {
+                                        let carrier_max: i128 = match carrier.known {
+                                            true -> carrier.maximum,
+                                            false -> 18446744073709551615i128
+                                        };
+                                        let in_domain: bool8 = argument_slot_interval.known && match is_signed {
                                             true ->
-                                                |cverdict|::Interval {
-                                                    known: true,
-                                                    minimum: argument_slot_interval.minimum,
-                                                    maximum: 18446744073709551615i128
-                                                },
-                                            false -> acc
+                                                carrier.known && argument_slot_interval.minimum >= carrier.minimum && argument_slot_interval.minimum <= carrier.maximum,
+                                            false -> argument_slot_interval.minimum >= 0i128 && argument_slot_interval.minimum <= carrier_max
+                                        };
+                                        let strict_ok: bool8 = !bound.strict || (argument_slot_interval.minimum < carrier_max && argument_slot_interval.minimum < 18446744073709551615i128);
+                                        match in_domain && strict_ok {
+                                            false -> acc,
+                                            true -> {
+                                                let candidate_min: i128 = match bound.strict && argument_slot_interval.minimum < 18446744073709551615i128 {
+                                                    true -> argument_slot_interval.minimum + 1i128,
+                                                    false -> argument_slot_interval.minimum
+                                                };
+                                                match !acc.known || candidate_min > acc.minimum {
+                                                    true -> |cverdict|::Interval { known: true, minimum: candidate_min, maximum: carrier_max },
+                                                    false -> acc
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -631,7 +673,7 @@ machine call_result_lower_param_range(
                         }
                     }
                 };
-                scan(program, callee, callee_slot, inst, verdict, found + 1u64, limit, next_acc)
+                scan(program, facts, callee, callee_slot, inst, verdict, found + 1u64, limit, next_acc)
             }
         };
         outcome
@@ -1822,7 +1864,8 @@ machine proves_upper_param_bound(
         true -> false,
         false -> {
             let first_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, value - 1u64);
-            let is_zero: bool8 = first_interval.known && first_interval.minimum == 0i128 && first_interval.maximum == 0i128;
+            let is_signed_return: bool8 = |scalar_facts|::int_type_is_signed(facts, |lowered_program|::machines_at(program, owner).return_type);
+            let is_zero: bool8 = !is_signed_return && first_interval.known && first_interval.minimum == 0i128 && first_interval.maximum == 0i128;
             let value_local: u32 = stable_or_param_local(program, value_id);
             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
             let win_sub_u: WindowSubOffset = match_window_sub_offset(program, verdict, value_id);
@@ -1926,7 +1969,7 @@ machine proves_upper_param_bound(
                                 type_id
                             ) && |scalar_facts|::int_type_bit_width(facts, type_id) <= 64u32;
                             let second_interval: |cverdict|::Interval = |cverdict|::value_range_at(verdict, uid - 1u64);
-                            let is_zero: bool8 = second_interval.known && second_interval.minimum == 0i128 && second_interval.maximum == 0i128;
+                            let is_zero: bool8 = is_unsigned && second_interval.known && second_interval.minimum == 0i128 && second_interval.maximum == 0i128;
                             let leaf_hit: bool8 = match is_length {
                                 true ->
                                     row.op == |lowered_program|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(program, facts, row.arg_a) == param_local,

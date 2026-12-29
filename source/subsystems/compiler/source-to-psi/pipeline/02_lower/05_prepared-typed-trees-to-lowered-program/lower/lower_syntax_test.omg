@@ -1,6 +1,7 @@
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use lower/membership_policy_checks.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as linear_bounds;
+use read/proofs/parameter_bounds/result_bounds.omg;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/match_rows.omg as coverage_rows;
 use read/coverage/parameter_order.omg as order;
@@ -15242,4 +15243,639 @@ public machine test_const_float_and_deferred_call_lowering_twins()
         };
         outcome
     }
+}
+
+public machine test_increasing_to_and_ranged_bounded_distance_progress_twins()
+    satisfies MeasureAndReachTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "step", 0, 0, 4);
+    let bytes_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "bytes", 0, 0, 5);
+    let pos_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "position", 1, 6, 14);
+    let slice_u8_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_SLICE, |typed_syntax_side_table|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_ty: u32 = |support|::intern_reference_type(@mutable typed, slice_u8_ty, |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
+
+    // Expressions (1-based arena_index):
+    // 1 (slot 0): Name `position` (u64)
+    // 2 (slot 1): Integer 8
+    // 3 (slot 2): Name `bytes` (@mutable [u8])
+    // 4 (slot 3): Member `bytes.length` (u64, member_field == 0)
+    // 5 (slot 4): Integer 0
+    |support|::set_name_node(@mutable tables.expressions, 0u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, pos_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let int_eight: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 8u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 1u64, |expression_values|::ExpressionNode::Integer { slot: int_eight });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |support|::set_name_node(@mutable tables.expressions, 2u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, bytes_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, mut_slice_ty);
+
+    let len_member: u32 = |expression_values|::store_member(
+        @mutable tables.expressions,
+        |expression_values|::TableMemberExpression { receiver: |support|::make_handle(2u64), .. }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 3u64, |expression_values|::ExpressionNode::Member { slot: len_member });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 3u64, 0u32);
+
+    let int_zero: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 0u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 4u64, |expression_values|::ExpressionNode::Integer { slot: int_zero });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // Ranking operand entries (1-based PageHandleSpan indexing):
+    // entry 1 (slot 0) = expr 1 (position)
+    // entry 2 (slot 1) = expr 4 (bytes.length)
+    // entry 3 (slot 2) = expr 2 (literal 8)
+    // entry 4 (slot 3) = expr 5 (literal 0)
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 0u64, |support|::make_handle(0u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 1u64, |support|::make_handle(3u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 2u64, |support|::make_handle(1u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 3u64, |support|::make_handle(4u64));
+    tables.expressions.handle_count = 4u32;
+    tables.expressions.count = 5u64;
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::require_ok(|lowered_program|::append_local(@mutable program, bytes_sym, mut_slice_ty, true, false) == 1u32);
+    |support|::require_ok(|lowered_program|::append_local(@mutable program, pos_sym, |typed_syntax_side_table|::TYPE_U64, true, false) == 2u32);
+
+    // Positive A: `terminates by position -> Nat::IncreasingTo(8)` lowers fixed-limit bounded distance.
+    mutable decl_inc: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
+        ranking_subjects: |support|::make_span(0u64, 1u64),
+        ranking_view: |support|::make_span(0u64, 2u64),
+        ranking_view_arguments: |support|::make_span(2u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_inc, @mutable program, 0u32, 0u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 0u64).rank_count == 1u32);
+    let inc_row: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, 0u64);
+    |support|::require_ok(inc_row.rank_local == 2u32 && inc_row.bounded_distance && inc_row.fixed_limit == 8u64 && inc_row.rank_upper_local == 0u32
+        && inc_row.rank_scale == 1u64 && inc_row.rank_offset == 0u64);
+
+    // Positive B: `terminates by (position, bytes.length) -> Nat::BoundedDistance in 0..=bytes.length`.
+    mutable decl_bd: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
+        ranking_subjects: |support|::make_span(0u64, 2u64),
+        ranking_view: |support|::make_span(0u64, 2u64),
+        ranking_range: |support|::make_handle(0u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_bd, @mutable program, 0u32, 1u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 1u64).rank_count == 1u32);
+    let bd_start: u64 = |lowered_program|::progress_at(@program, 1u64).rank_start as u64;
+    let bd_row: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, bd_start);
+    |support|::require_ok(bd_row.rank_local == 2u32 && bd_row.bounded_distance && bd_row.rank_upper_local == 1u32 && bd_row.rank_upper_is_length
+        && bd_row.fixed_limit == 0u64);
+
+    // Negative twin C: `Nat::IncreasingTo(0)` (zero literal bound) fails closed with rank_count == 0.
+    decl_inc.ranking_view_arguments = |support|::make_span(3u64, 1u64);
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_inc, @mutable program, 0u32, 2u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 2u64).rank_count == 0u32);
+
+    // Negative twin D: invalid 2-argument view fails closed with rank_count == 0.
+    decl_inc.ranking_view_arguments = |support|::make_span(2u64, 2u64);
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_inc, @mutable program, 0u32, 3u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 3u64).rank_count == 0u32);
+
+    // Negative twin E: tuple ranking with explicit range (`ranking_view.count == 0`) fails closed.
+    mutable decl_tuple_range: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
+        ranking_subjects: |support|::make_span(0u64, 2u64),
+        ranking_range: |support|::make_handle(0u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_tuple_range, @mutable program, 0u32, 4u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 4u64).rank_count == 0u32);
+
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_atomic_and_layout_storage_zero_lowering_twins()
+    satisfies SpecializedZeroLocalTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |syntax_lowerer|::init_lowered_program(@mutable program);
+
+    // Symbols:
+    // 1: builtin u64, 2: builtin AtomicU32, 3: data Payload { first: u64 },
+    // 4: data NonZero { x: u64 } (not zeroable), 5: data LayoutStorage (LAYOUT_STORAGE),
+    // 6: data FakeStorage (unauthenticated boundary opaque), 7: conformance Policy
+    let sym_u64: u32 = |support|::declare_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_BUILTIN_TYPE, 0u32, "u64", true, 0u32, 0u64, 3u64);
+    let sym_atomic_u32: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        0u32,
+        "AtomicU32",
+        true,
+        0u32,
+        4u64,
+        13u64
+    );
+    let sym_payload: u32 = |support|::declare_data(@mutable resolved, "Payload", 0u32, 14u64, 21u64);
+    let sym_payload_first: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        sym_payload,
+        "first",
+        true,
+        0u32,
+        22u64,
+        27u64
+    );
+    let sym_nonzero: u32 = |support|::declare_data(@mutable resolved, "NonZero", 1u32, 28u64, 35u64);
+    let sym_layout_storage: u32 = |support|::declare_data(@mutable resolved, "LayoutStorage", 2u32, 36u64, 49u64);
+    let sym_fake_storage: u32 = |support|::declare_data(@mutable resolved, "FakeStorage", 3u32, 50u64, 61u64);
+    let sym_policy: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        0u32,
+        "Policy",
+        true,
+        0u32,
+        62u64,
+        68u64
+    );
+    |resolved_syntax_side_table|::layout_types_set(@mutable resolved, (sym_layout_storage -| 1u32) as u64, |resolved_syntax_side_table|::LAYOUT_STORAGE);
+
+    let atomic_u32_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_ATOMIC, |typed_syntax_side_table|::TYPE_U32, 0u32, 0u32);
+    let shared_u32_ty: u32 = |support|::intern_reference_type(@mutable typed, |typed_syntax_side_table|::TYPE_U32, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    let atomic_ref_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_ATOMIC, shared_u32_ty, 0u32, 0u32);
+    let payload_ty: u32 = |support|::intern_data_type(@mutable typed, sym_payload);
+    let nonzero_ty: u32 = |support|::intern_data_type(@mutable typed, sym_nonzero);
+    let policy_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION, sym_policy, 0u32, payload_ty);
+
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 0u64, payload_ty);
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 1u64, policy_ty);
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 2u64, nonzero_ty);
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 3u64, policy_ty);
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 4u64, payload_ty);
+    |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, 5u64, policy_ty);
+    typed.pool.args_count = 6u32;
+    let ls_ok_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, sym_layout_storage, 0u32, 2u32);
+    let ls_bad_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, sym_layout_storage, 2u32, 2u32);
+    let fake_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, sym_fake_storage, 4u32, 2u32);
+
+    // Type references (1-based):
+    // 1 (slot 0): Named u64
+    // 2 (slot 1): Named AtomicU32
+    // 3 (slot 2): Named AtomicU32 with malformed ref inner type
+    // 4 (slot 3): Named Payload
+    // 5 (slot 4): Named Policy
+    // 6 (slot 5): Generic LayoutStorage<Payload, Policy>
+    // 7 (slot 6): Generic LayoutStorage<NonZero, Policy>
+    // 8 (slot 7): Generic FakeStorage<Payload, Policy>
+    // 9 (slot 8): Named NonZero
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        0u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, sym_u64);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, sym_atomic_u32);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 1u64, atomic_u32_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 2u64, sym_atomic_u32);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 2u64, atomic_ref_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 3u64, sym_payload);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 3u64, payload_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 4u64, sym_policy);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 4u64, policy_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        8u64,
+        |type_references|::TypeReferenceNode::Named { name: |type_references|::StaticName { .. } }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 8u64, sym_nonzero);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 8u64, nonzero_ty);
+
+    // Type argument lists: [Payload, Policy] at slots 0..2, [NonZero, Policy] at slots 2..4
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 0u64, |support|::make_handle(3u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 1u64, |support|::make_handle(4u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 2u64, |support|::make_handle(8u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, 3u64, |support|::make_handle(4u64));
+    tables.type_references.argument_count = 4u64;
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        5u64,
+        |type_references|::TypeReferenceNode::Generic { arguments: |support|::make_span(0u64, 2u64), .. }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 5u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 5u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        6u64,
+        |type_references|::TypeReferenceNode::Generic { arguments: |support|::make_span(2u64, 2u64), .. }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 6u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 6u64, ls_bad_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        7u64,
+        |type_references|::TypeReferenceNode::Generic { arguments: |support|::make_span(0u64, 2u64), .. }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 7u64, sym_fake_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 7u64, fake_ty);
+    tables.type_references.count = 9u64;
+
+    // DataMember 0: `first: u64` on Payload; DataMember 1: `counter: AtomicU32` on Payload
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        0u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(0u64), .. }
+        }
+    );
+    |syntax_trees|::tables_data_members_set(
+        @mutable tables,
+        1u64,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { type_reference: |support|::make_handle(1u64), .. }
+        }
+    );
+    tables.data_member_count = 2u64;
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (sym_payload_first -| 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+    |prepared_syntax_side_table|::sym_field_count_set(@mutable prepared, (sym_payload -| 1u32) as u64, 1u32);
+    |prepared_syntax_side_table|::sym_field_offset_set(@mutable prepared, (sym_payload_first -| 1u32) as u64, 0u32);
+
+    // Register LayoutStorage BEFORE Payload (matching stdlib-before-user order!) to verify fixed-point closure.
+    mutable ls_def: |declarations|::DataDefinition = |declarations|::DataDefinition { supply_mode: |semantics|::SUPPLY_BOUNDARY_OPAQUE, .. };
+    ls_def.generics.type_parameters.count = 2u32;
+    |storage|::lower(@tables, @resolved, @typed, @prepared, ls_def, sym_layout_storage, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, ls_def, sym_layout_storage, 0u64, @mutable program);
+
+    // Register unauthenticated FakeStorage (must remain non-zeroable).
+    |storage|::lower(@tables, @resolved, @typed, @prepared, ls_def, sym_fake_storage, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, ls_def, sym_fake_storage, 0u64, @mutable program);
+
+    // Register zeroable Payload with a u64 field and verify AtomicU32 field plain_storage passes.
+    mutable payload_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |storage|::lower(@tables, @resolved, @typed, @prepared, payload_def, sym_payload, @mutable program);
+    |storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, payload_def, sym_payload, 0u64, @mutable program);
+
+    mutable atomic_record_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+        members: |support|::make_span(1u64, 1u64),
+        ..
+    };
+    |support|::require_ok(|storage|::plain_storage(@tables, @resolved, @typed, atomic_record_def, true, 0u32));
+
+    |storage|::close_records(@typed, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+
+    // Positive A: TY_KIND_ATOMIC(u32) is zeroable and declared_zero emits OP_ESTABLISH_ZEROED_STRUCTURAL.
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(1u64),
+        atomic_u32_ty,
+        atomic_u32_ty,
+        8u64
+    ));
+    // Negative A2: malformed TY_KIND_ATOMIC(&u32) fails closed.
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(2u64),
+        atomic_ref_ty,
+        atomic_ref_ty,
+        8u64
+    ));
+
+    // Positive B: LayoutStorage<Payload, Policy> is zeroable while keeping record_for == Absent.
+    |support|::require_ok(|lowered_program|::record_for(@program, sym_layout_storage) in |lowered_program|::SourceRecord::Absent);
+    |support|::require_ok(|lowered_program|::zeroable_application_at(@program, (ls_ok_ty as u64) -| 1u64) == sym_layout_storage);
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(5u64), ls_ok_ty, ls_ok_ty, 8u64));
+
+    // Negative twin C: LayoutStorage<NonZero, Policy> (non-zeroable carrier) fails closed.
+    |support|::require_ok(|lowered_program|::zeroable_application_at(@program, (ls_bad_ty as u64) -| 1u64) == 0u32);
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(6u64),
+        ls_bad_ty,
+        ls_bad_ty,
+        8u64
+    ));
+
+    // Negative twin D: unauthenticated FakeStorage<Payload, Policy> fails closed.
+    |support|::require_ok(|lowered_program|::zeroable_application_at(@program, (fake_ty as u64) -| 1u64) == 0u32);
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(7u64), fake_ty, fake_ty, 8u64));
+
+    |machine_declarations|::clause_page_release(move clauses);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_signed_result_bounds_and_guarded_equality_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |syntax_lowerer|::init_lowered_program(@mutable program);
+
+    let fn_sym: u32 = |support|::declare_machine(@mutable resolved, "min_i32", 0u32, 0u64, 7u64);
+    let left_sym: u32 = |support|::declare_parameter(@mutable resolved, fn_sym, "left", 0u32, 8u64, 12u64);
+    let right_sym: u32 = |support|::declare_parameter(@mutable resolved, fn_sym, "right", 1u32, 13u64, 18u64);
+    |resolved_syntax_side_table|::scalar_guarantee_owner_set(@mutable resolved, 0u64, fn_sym);
+
+    |support|::require_ok(|lowered_program|::append_local(@mutable program, left_sym, |typed_syntax_side_table|::TYPE_I32, true, false) == 1u32);
+    |support|::require_ok(|lowered_program|::append_local(@mutable program, right_sym, |typed_syntax_side_table|::TYPE_I32, true, false) == 2u32);
+    |support|::require_ok(|lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: fn_sym,
+            param_start: 0u32,
+            param_count: 2u32,
+            return_type: |typed_syntax_side_table|::TYPE_I32,
+            ..
+        }
+    ) == 1u32);
+
+    // Expressions:
+    // 0: result (i32, result_owner = fn_sym)
+    // 1: left (i32)
+    // 2: right (i32)
+    // 3: result <= left
+    // 4: result >= left
+    // 5: left < right
+    // 6: result == left
+    // 7: (left < right && result == left)
+    // 8: left >= right
+    // 9: result == right
+    // 10: (left >= right && result == right)
+    // 11: ((left < right && result == left) || (left >= right && result == right))
+    // 12: unresolved_name (i32, result_owner = 0)
+    // 13: unresolved_name == left
+    // 14: (left < right && unresolved_name == left)
+    // 15: result == left (standalone eq on signed i32 -> must fail closed in upper_param)
+    |support|::set_name_node(@mutable tables.expressions, 0u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::result_owner_set(@mutable resolved, 0u64, fn_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_I32);
+
+    |support|::set_name_node(@mutable tables.expressions, 1u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, left_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_I32);
+
+    |support|::set_name_node(@mutable tables.expressions, 2u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, right_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_I32);
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        3u64,
+        |expression_values|::BinaryOperator::LessOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        4u64,
+        |expression_values|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        5u64,
+        |expression_values|::BinaryOperator::Less,
+        |support|::make_handle(1u64),
+        |support|::make_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        6u64,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        7u64,
+        |expression_values|::BinaryOperator::And,
+        |support|::make_handle(5u64),
+        |support|::make_handle(6u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        8u64,
+        |expression_values|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(1u64),
+        |support|::make_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        9u64,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(2u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        10u64,
+        |expression_values|::BinaryOperator::And,
+        |support|::make_handle(8u64),
+        |support|::make_handle(9u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        11u64,
+        |expression_values|::BinaryOperator::Or,
+        |support|::make_handle(7u64),
+        |support|::make_handle(10u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+
+    |support|::set_name_node(@mutable tables.expressions, 12u64, |support|::make_span(0u64, 1u64));
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 12u64, |typed_syntax_side_table|::TYPE_I32);
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        13u64,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_handle(12u64),
+        |support|::make_handle(1u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        14u64,
+        |expression_values|::BinaryOperator::And,
+        |support|::make_handle(5u64),
+        |support|::make_handle(13u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    |support|::set_binary_expression(
+        @mutable tables,
+        @mutable typed,
+        15u64,
+        |expression_values|::BinaryOperator::Or,
+        |support|::make_handle(14u64),
+        |support|::make_handle(10u64),
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
+    tables.expressions.count = 16u64;
+
+    // Clauses 0..3: `result <= left`, `result >= left`, guarded equality disjunction.
+    |machine_declarations|::clause_facts_set(@mutable clauses, 0u64, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(3u64) });
+    |machine_declarations|::clause_facts_set(@mutable clauses, 1u64, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(4u64) });
+    |machine_declarations|::clause_facts_set(@mutable clauses, 2u64, |machine_declarations|::ProofFact::Expression { value: |support|::make_handle(11u64) });
+    clauses.fact_count = 3u32;
+
+    |typed_syntax_side_table|::fact_values_set(@mutable typed, 0u64, |support|::make_handle(3u64));
+    |typed_syntax_side_table|::fact_values_set(@mutable typed, 1u64, |support|::make_handle(4u64));
+    |typed_syntax_side_table|::fact_values_set(@mutable typed, 2u64, |support|::make_handle(11u64));
+
+    let post_target: |parameter_bounds|::Target = |parameter_bounds|::Target::Machine { machine_index: 0u64, postcondition: true };
+    |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0u64, 3u64), post_target, @mutable program);
+
+    // Positive A: signed i32 `result <= left`, `result >= left`, and 2-arm guarded equality all retained with zero residual!
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64));
+    |support|::require_ok(program.result_upper_bound_count == 1u64 && |lowered_program|::result_upper_bounds_at(@program, 0u64).param_local == 1u32);
+    |support|::require_ok(program.result_lower_bound_count == 1u64 && |lowered_program|::result_lower_bounds_at(@program, 0u64).param_local == 1u32);
+    |support|::require_ok(program.result_guarded_equality_count == 1u64);
+    match program.result_guarded_equalities.length > 0u64 {
+        true -> {
+            let eq_row: |lowered_program|::ResultGuardedEquality = |lowered_program|::result_guarded_equalities_at(@program, 0u64);
+            |support|::require_ok(eq_row.arm_count == 2u8 && eq_row.result_params[0] == 1u32 && eq_row.result_params[1] == 2u32);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin B: unauthenticated `unresolved_name` (result_owner == 0) fails closed in guarded equality.
+    |support|::require_ok(!|linear_bounds|::retain_result_guarded_equality_disjunction(@tables, @resolved, @typed, 0u64, 15u64, @mutable program));
+
+    // Negative twin C: standalone `result == left` on signed i32 fails closed in retain_result_upper_param,
+    // and `allow_zero` (result == 0 || result >= left) fails closed in retain_result_lower_param on signed i32.
+    let gen: u32 = tables.text.sources[0].generation;
+    let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, 0u64);
+    |support|::require_ok(!|result_bounds|::retain_result_upper_param(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        machine_row,
+        0u64,
+        gen,
+        |expression_values|::BinaryOperator::Equal,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        @mutable program
+    ));
+    |support|::require_ok(!|result_bounds|::retain_result_lower_param(
+        @tables,
+        @resolved,
+        @typed,
+        machine_row,
+        0u64,
+        gen,
+        |expression_values|::BinaryOperator::GreaterOrEqual,
+        |support|::make_handle(0u64),
+        |support|::make_handle(1u64),
+        true,
+        @mutable program
+    ));
+    |support|::require_ok(program.result_upper_bound_count == 1u64 && program.result_lower_bound_count == 1u64);
+
+    |machine_declarations|::clause_page_release(move clauses);
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }

@@ -2505,7 +2505,8 @@ machine emit_literal(
         program: @mutable |lowered_program|::LoweredProgram
     ) -> u32 {
         let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, ty);
-        transition kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+        transition kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC {
             true -> |lowered_program|::append_inst(program, block, |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
             false -> scalar_zero(typed, ty, block, program)
         }
@@ -2527,7 +2528,7 @@ machine declared_zero(
     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, ty);
     let outcome: u32 = match {
         !can_zero_declaration(tables, resolved, typed, program, reference, declared, ty, tables.type_references.count) -> |lowered_program|::VALUE_NONE,
-        kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
+        kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
             |lowered_program|::append_inst(program, block, |lowered_program|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
         _ -> scalar_zero(typed, ty, block, program)
     };
@@ -3598,6 +3599,20 @@ machine initialize_local(
 // A constrained element can have the same type ID as its carrier. Walk
 // the declared type alongside its specialization through every array layer.
 // At the parameter itself, require a proved default for its selected image.
+machine can_zero_layout_storage_application(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    owner: u32,
+    ty: u32
+) -> bool8 {
+    ty > 0u32 && owner != 0u32 && |typed_syntax_side_table|::layout_argument(resolved, @typed.pool, ty, |resolved_syntax_side_table|::LAYOUT_STORAGE) != |typed_syntax_side_table|::TYPE_NONE
+        && |lowered_program|::record_for(program, owner) in |lowered_program|::SourceRecord::Absent && |lowered_program|::zeroable_application_at(
+        program,
+        (ty as u64) - 1u64
+    ) == owner
+}
+
 machine can_zero_declaration(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3635,7 +3650,20 @@ machine can_zero_declaration(
                         kind == |typed_syntax_side_table|::TY_KIND_DATA ->
                             |resolved_syntax_side_table|::named_declaration(resolved, symbol) == owner && |lowered_program|::can_zero_record(program, owner),
                         kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
-                            symbol == owner && |lowered_program|::can_zero_application(program, owner, ty),
+                            symbol == owner && (|lowered_program|::can_zero_application(program, owner, ty) || can_zero_layout_storage_application(
+                                resolved,
+                                typed,
+                                program,
+                                owner,
+                                ty
+                            )),
+                        kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
+                            can_zero_named_scalar(resolved, typed, name, symbol, ty) && |record_storage|::zero_available(
+                                @typed.pool,
+                                program,
+                                ty,
+                                typed.pool.count
+                            ),
                         kind == |typed_syntax_side_table|::TY_KIND_BOOL || |typed_syntax_side_table|::is_numeric_type(@typed.pool, ty) ->
                             can_zero_named_scalar(resolved, typed, name, symbol, ty),
                         _ -> false
@@ -3644,7 +3672,11 @@ machine can_zero_declaration(
                 |references|::TypeReferenceNode::Constrained { .. } -> declared == ty && kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER,
                 |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                     |typed_syntax_side_table|::closed_boolean_application(resolved, typed, index, arguments.count, lifetime_arguments.count) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
-                        && |record_storage|::plain_default_arguments(tables, resolved, arguments) && |lowered_program|::can_zero_application(program, owner, ty)),
+                        && |record_storage|::plain_default_arguments(tables, resolved, arguments) && (|lowered_program|::can_zero_application(
+                        program,
+                        owner,
+                        ty
+                    ) || can_zero_layout_storage_application(resolved, typed, program, owner, ty))),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                     let extent_ok: bool8 = |record_storage|::matches_extent(length, |typed_syntax_side_table|::array_length(@typed.pool, ty));
                     match |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_ARRAY && kind == |typed_syntax_side_table|::TY_KIND_ARRAY
@@ -4705,7 +4737,7 @@ machine finish_lower_expr(
                                     let zero_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, expression_type);
                                     match {
                                         zero_scalar != |lowered_program|::VALUE_NONE -> zero_scalar,
-                                        (zero_kind == |typed_syntax_side_table|::TY_KIND_DATA || zero_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || zero_kind == |typed_syntax_side_table|::TY_KIND_ARRAY) && !|record_storage|::uninhabited(@typed.pool, program, expression_type) ->
+                                        (zero_kind == |typed_syntax_side_table|::TY_KIND_DATA || zero_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || zero_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || zero_kind == |typed_syntax_side_table|::TY_KIND_ATOMIC) && !|record_storage|::uninhabited(@typed.pool, program, expression_type) ->
                                             |lowered_program|::append_inst(
                                                 program,
                                                 block_id,
