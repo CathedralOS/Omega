@@ -4,6 +4,7 @@ use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expande
 use {psi_artifact_wire}/codecs/sections/structure/machine_columns.omg as rows;
 use {wire}/record_views.omg as views;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_packed_tables}/packed.omg;
 use compact_module_test.omg as compact;
 use codec_test.omg as fixture;
 
@@ -58,6 +59,9 @@ public machine test_machine_columns(
     let names: @[u8] = "\x02\0\0\0\0\0\0\0\x04\0\0\0main";
     let entry: @[u8] = "\x01\x01\x01\0\0\0\0\0\0\0";
     let proof_lists: @[u8] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable pack_dictionary: [u32; 2048];
+    mutable pack_model: [u32; |packed|::MODEL_SLOTS];
+    mutable pack_stream: [u8; 4096];
     let written: u64 = |compact|::write(
         names,
         entry,
@@ -67,9 +71,9 @@ public machine test_machine_columns(
         @mutable buffers.scratch.pub_bytes[..],
         @mutable buffers.scratch.evidence_bytes[..],
         @mutable buffers.input.name_pool[..],
-        @mutable buffers.scratch.machine_id_idx[..],
-        @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+        @mutable pack_dictionary[..],
+        @mutable pack_model[..],
+        @mutable pack_stream[..]
     );
     check(written > 0 && written <= buffers.input.name_pool.length);
     let packed: @[u8] = @buffers.input.name_pool[..written];
