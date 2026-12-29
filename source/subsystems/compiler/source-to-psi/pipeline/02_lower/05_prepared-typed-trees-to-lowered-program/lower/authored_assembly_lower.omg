@@ -4,7 +4,10 @@
 // / `OP_DESCRIPTOR_OP` (66) instructions.
 //
 // Authority requirements (`MachineControl`, `PortIo`, `InterruptControl`) are
-// checked strictly against the enclosing machine's declared `service_reaches`;
+// checked strictly against authentic bundled `core/hardware/assembly.omg`
+// (`BF_CORE_ASSEMBLY` / `core_vocabulary` / compiler-seeded prelude
+// `MachineControl`) trait identities in the enclosing machine's declared
+// `service_reaches`; user-defined same-name traits are refused fail-closed;
 // every operand count, carrier type, mutability, label, adjacency, and target
 // constraint fails closed on mismatch.
 use {system}/virtual_memory/virtual_memory.omg;
@@ -17,6 +20,8 @@ use {syntax_trees_text}/types/types.omg as references;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {compiler_foundation}/language-core/bundled_files.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg;
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
@@ -503,17 +508,104 @@ public machine graph_needs_cfg_blocks(
     }
 }
 
+// Verifies that `owner` is an authentic bundled-library hardware authority
+// boundary trait (`PortIo`, `MachineControl`, or `InterruptControl` from
+// `core/hardware/assembly.omg`, or the compiler-seeded prelude `MachineControl`).
+// Plain user-defined same-name `boundary trait` declarations fail closed.
+public machine is_authentic_hw_service_trait(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    expected_vocab_tag: u8
+) -> bool8 {
+    let slot: u64 = (owner as u64) -| 1u64;
+    let is_boundary_trait: bool8 = owner > 0u32 && owner <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_is_boundary_trait.length
+        && slot < resolved.symbol_name.length && slot < resolved.symbol_parent.length && |resolved_table|::symbol_kind_get(resolved, slot) == |resolved_table|::KIND_TRAIT
+        && |resolved_table|::symbol_is_boundary_trait_get(resolved, slot);
+    let outcome: bool8 = match !is_boundary_trait {
+        true -> false,
+        false -> {
+            let vocab: |core_vocabulary|::CoreVocabularyResult = |resolved_table|::symbol_vocabulary(resolved, owner);
+            let via_vocab: bool8 = vocab.found && vocab.vocab.tag == expected_vocab_tag;
+            let via_bundled_module: bool8 = match via_vocab {
+                true -> true,
+                false -> matches_bundled_assembly_module(resolved, slot, expected_vocab_tag)
+            };
+            match via_bundled_module {
+                true -> true,
+                false -> matches_seeded_prelude_machine_control(resolved, slot, expected_vocab_tag)
+            }
+        }
+    };
+    outcome
+
+    machine matches_bundled_assembly_module(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        trait_slot: u64,
+        expected_vocab_tag: u8
+    ) -> bool8
+        requires trait_slot < resolved.symbol_parent.length && trait_slot < resolved.symbol_name.length
+    {
+        let parent_sym: u32 = |resolved_table|::symbol_parent_get(resolved, trait_slot);
+        let parent_slot: u64 = (parent_sym as u64) -| 1u64;
+        let parent_is_core_assembly: bool8 = parent_sym > |resolved_table|::ROOT_SYMBOL && parent_sym <= resolved.symbol_count && parent_slot < resolved.symbol_kind.length
+            && parent_slot < resolved.symbol_name.length && parent_slot < resolved.symbol_parent.length && parent_slot < resolved.module_intrinsic_file.length
+            && |resolved_table|::symbol_kind_get(resolved, parent_slot) == |resolved_table|::KIND_MODULE && |resolved_table|::symbol_name_get(
+            resolved,
+            parent_slot
+        ) == 0u32 && |resolved_table|::symbol_parent_get(resolved, parent_slot) == |resolved_table|::SYMBOL_NONE && |resolved_table|::module_intrinsic_file_get(
+            resolved,
+            parent_slot
+        ) == |bundled_files|::BF_CORE_ASSEMBLY;
+        let name_id: u32 = |resolved_table|::symbol_name_get(resolved, trait_slot);
+        let name_slot: u64 = (name_id as u64) -| 1u64;
+        let matched: bool8 = match !parent_is_core_assembly || name_id == 0u32 || name_id > resolved.names.count || name_slot >= resolved.names.starts.length
+                || name_slot >= resolved.names.lengths.length {
+            true -> false,
+            false -> {
+                let start: u64 = |resolved_table|::name_starts_get(@resolved.names, name_slot) as u64;
+                let end: u64 = start + (|resolved_table|::name_lengths_get(@resolved.names, name_slot) as u64);
+                match end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
+                    false -> false,
+                    true -> {
+                        let classified: |core_vocabulary|::CoreVocabularyResult = |core_vocabulary|::core_vocabulary_classify_bundled(
+                            |bundled_files|::BF_CORE_ASSEMBLY,
+                            @|resolved_table|::name_bytes_slice(@resolved.names)[start..end]
+                        );
+                        classified.found && classified.vocab.tag == expected_vocab_tag
+                    }
+                }
+            }
+        };
+        matched
+    }
+
+    machine matches_seeded_prelude_machine_control(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        trait_slot: u64,
+        expected_vocab_tag: u8
+    ) -> bool8
+        requires trait_slot < resolved.symbol_parent.length && trait_slot < resolved.symbol_name.length
+    {
+        expected_vocab_tag == |core_vocabulary|::CV_MACHINE_CONTROL_SERVICE && |resolved_table|::has_intact_builtin_seed(resolved) && trait_slot == (resolved.seeded_boundary_trait_slot as u64)
+            && |resolved_table|::symbol_parent_get(resolved, trait_slot) == |resolved_table|::ROOT_SYMBOL && |resolved_table|::name_equals(
+            @resolved.names,
+            |resolved_table|::symbol_name_get(resolved, trait_slot),
+            "MachineControl"
+        )
+    }
+}
+
 machine find_reached_service(
     type_refs: @|references|::TypeReferenceTable,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     reaches_span: |relocation|::PageHandleSpan,
-    expected_name: @[u8]
+    expected_vocab_tag: u8
 ) -> u32 {
     let first: u64 = reaches_span.start.arena_index as u64;
     let count: u64 = reaches_span.count as u64;
     transition count == 0u64 || first == 0u64 || type_refs.argument_count > type_refs.arguments.length {
         true -> 0u32,
-        false -> scan(type_refs, resolved, first - 1u64, count, expected_name)
+        false -> scan(type_refs, resolved, first - 1u64, count, expected_vocab_tag)
     }
 
     machine scan(
@@ -521,7 +613,7 @@ machine find_reached_service(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         index: u64,
         remaining: u64,
-        expected_name: @[u8]
+        expected_vocab_tag: u8
     ) -> u32
         terminates by remaining
     {
@@ -533,14 +625,7 @@ machine find_reached_service(
                     false -> 0u32,
                     true -> {
                         let owner: u32 = |resolved_table|::type_syms_get(resolved, handle - 1u64);
-                        let slot: u64 = (owner as u64) -| 1u64;
-                        match owner > 0u32 && owner <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_is_boundary_trait.length
-                                && slot < resolved.symbol_name.length && |resolved_table|::symbol_kind_get(resolved, slot) == |resolved_table|::KIND_TRAIT
-                                && |resolved_table|::symbol_is_boundary_trait_get(resolved, slot) && |resolved_table|::name_equals(
-                                @resolved.names,
-                                |resolved_table|::symbol_name_get(resolved, slot),
-                                expected_name
-                            ) {
+                        match is_authentic_hw_service_trait(resolved, owner, expected_vocab_tag) {
                             true -> owner,
                             false -> 0u32
                         }
@@ -548,7 +633,7 @@ machine find_reached_service(
                 };
                 match matched != 0u32 {
                     true -> matched,
-                    false -> scan(type_refs, resolved, index + 1u64, remaining - 1u64, expected_name)
+                    false -> scan(type_refs, resolved, index + 1u64, remaining - 1u64, expected_vocab_tag)
                 }
             }
         };
@@ -556,12 +641,12 @@ machine find_reached_service(
     }
 }
 
-data AuthorityResolution [copy] {
+public data AuthorityResolution [copy] {
     ok: bool8;
     service_sym: u32;
 }
 
-machine resolve_authority(
+public machine resolve_authority(
     type_refs: @|references|::TypeReferenceTable,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     reaches_span: |relocation|::PageHandleSpan,
@@ -570,16 +655,16 @@ machine resolve_authority(
     let outcome: AuthorityResolution = match {
         required_authority == |inline_asm|::ASM_AUTHORITY_NONE -> AuthorityResolution { ok: true, service_sym: 0u32 },
         required_authority == |inline_asm|::ASM_AUTHORITY_PORT_IO -> {
-            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "PortIo");
+            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, |core_vocabulary|::CV_PORT_IO_SERVICE);
             AuthorityResolution { ok: sym != 0u32, service_sym: sym }
         },
         required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_OWNER -> {
-            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "MachineControl");
+            let sym: u32 = find_reached_service(type_refs, resolved, reaches_span, |core_vocabulary|::CV_MACHINE_CONTROL_SERVICE);
             AuthorityResolution { ok: sym != 0u32, service_sym: sym }
         },
         required_authority == |inline_asm|::ASM_AUTHORITY_MACHINE_AND_INTERRUPT_CONTROL || required_authority == |inline_asm|::ASM_AUTHORITY_IDT_CONTROL -> {
-            let machine_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "MachineControl");
-            let interrupt_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, "InterruptControl");
+            let machine_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, |core_vocabulary|::CV_MACHINE_CONTROL_SERVICE);
+            let interrupt_sym: u32 = find_reached_service(type_refs, resolved, reaches_span, |core_vocabulary|::CV_INTERRUPT_CONTROL_SERVICE);
             AuthorityResolution {
                 ok: machine_sym != 0u32 && interrupt_sym != 0u32,
                 service_sym: machine_sym

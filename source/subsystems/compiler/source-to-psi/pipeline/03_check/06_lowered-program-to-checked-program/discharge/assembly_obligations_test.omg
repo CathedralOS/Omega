@@ -1,0 +1,358 @@
+// Positive and fail-closed negative twin tests for Stage 06 architectural
+// assembly obligations (`CR3`, `MSR`, `FXSAVE`/`FXRSTOR` 16-byte alignment,
+// `iretq`/`sysretq` frames, dominating MSR configuration) and
+// `OP_PACKED_OPERATION` CPU feature guards (`cpu_guards`).
+
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
+use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+use assembly_obligations.omg as asm_obl;
+
+public trait AssemblyObligationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cr3_alignment_physical_width_and_read_facts_twins()
+    satisfies AssemblyObligationsTests::run
+    crashes? Trap
+{
+    // Positive 1: page-aligned CR3 within 52-bit physical space (0x0, 0x1000, max 52b page).
+    require_true(|asm_obl|::check_cr3_root_address(true, 0u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_cr3_root_address(true, 0x00123000u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_cr3_root_address(true, |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS).status == |asm_obl|::ASM_OBL_OK);
+
+    // Positive 2: symbolic CR3 discharge from `read_cr3` post-facts.
+    let read_facts: |asm_obl|::Cr3ReadFacts = |asm_obl|::cr3_read_post_facts(7u32);
+    let bit_facts: [|asm_obl|::SymbolicBitAndFact; 1] = [|asm_obl|::SymbolicBitAndFact { value_id: read_facts.value_id, mask: read_facts.alignment_mask, expected: read_facts.alignment_expected }];
+    let bound_facts: [|asm_obl|::SymbolicUpperBoundFact; 1] = [|asm_obl|::SymbolicUpperBoundFact { value_id: read_facts.value_id, upper_bound: read_facts.max_physical_address }];
+    require_true(|asm_obl|::discharge_cr3_from_facts(7u32, @bit_facts[..], @bound_facts[..]).status == |asm_obl|::ASM_OBL_OK);
+
+    // Negative twin 1: unaligned CR3 (low 12 bits non-zero) fails closed.
+    require_true(|asm_obl|::check_cr3_root_address(true, 0x1001u64).status == |asm_obl|::ASM_OBL_ERR_CR3_UNALIGNED);
+    require_true(|asm_obl|::check_cr3_root_address(true, 0x0fffu64).status == |asm_obl|::ASM_OBL_ERR_CR3_UNALIGNED);
+
+    // Negative twin 2: aligned CR3 exceeding 52-bit physical address space fails closed.
+    require_true(|asm_obl|::check_cr3_root_address(true, 0x0010000000000000u64).status == |asm_obl|::ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH);
+    require_true(|asm_obl|::check_cr3_root_address(true, 0xffff800000000000u64).status == |asm_obl|::ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH);
+
+    // Negative twin 3: unknown CR3 value fails closed.
+    require_true(|asm_obl|::check_cr3_root_address(false, 0x1000u64).status == |asm_obl|::ASM_OBL_ERR_VALUE_UNKNOWN);
+
+    // Negative twin 4: symbolic CR3 missing alignment or exceeding 52-bit bound fails closed.
+    let weak_bit_facts: [|asm_obl|::SymbolicBitAndFact; 1] = [|asm_obl|::SymbolicBitAndFact { value_id: 7u32, mask: 0xffu64, expected: 0u64 }];
+    let too_wide_bounds: [|asm_obl|::SymbolicUpperBoundFact; 1] = [|asm_obl|::SymbolicUpperBoundFact { value_id: 7u32, upper_bound: 0x0010000000000000u64 }];
+    require_true(|asm_obl|::discharge_cr3_from_facts(7u32, @weak_bit_facts[..], @bound_facts[..]).status == |asm_obl|::ASM_OBL_ERR_CR3_UNALIGNED);
+    require_true(|asm_obl|::discharge_cr3_from_facts(7u32, @bit_facts[..], @too_wide_bounds[..]).status == |asm_obl|::ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH);
+    require_true(|asm_obl|::discharge_cr3_from_facts(8u32, @bit_facts[..], @bound_facts[..]).status == |asm_obl|::ASM_OBL_ERR_CR3_UNALIGNED);
+}
+
+public machine test_canonical_msr_star_lstar_and_dominance_twins()
+    satisfies AssemblyObligationsTests::run
+    crashes? Trap
+{
+    // Valid STAR: kernel CS = 0x0008 (bits 47..32), sysret base = 0x0010 (bits 63..48).
+    let valid_star: u64 = 0x0010000800000000u64;
+    let valid_lstar: u64 = 0xffffffff80001000u64;
+    let valid_user_addr: u64 = 0x00007fffffff0000u64;
+    let non_canonical_addr: u64 = 0x0000800000000000u64;
+
+    // Positive 1: valid STAR, LSTAR (numeric & SealedEntry), CSTAR/FS_BASE/GS_BASE/KERNEL_GS_BASE, FMASK.
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, true, valid_star, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_LSTAR, true, valid_lstar, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_LSTAR, false, 0u64, true).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_GS_BASE, true, valid_lstar, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_KERNEL_GS_BASE, true, valid_user_addr, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_FS_BASE, true, 0u64, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_CSTAR, true, valid_lstar, false).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_FMASK, true, 0x00000700u64, false).status == |asm_obl|::ASM_OBL_OK);
+
+    // Negative twin 1: invalid STAR (null kernel CS, Ring-3 kernel CS, LDT TI=1, or wrapping sysret base > 0xffef).
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, true, 0x0010000000000000u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_STAR_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, true, 0x0010000b00000000u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_STAR_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, true, 0x0014000800000000u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_STAR_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, true, 0xfff0000800000000u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_STAR_MSR);
+
+    // Negative twin 2: zero or non-canonical LSTAR, non-canonical GS_BASE/KERNEL_GS_BASE, upper-bits FMASK, sealed entry to STAR.
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_LSTAR, true, 0u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_LSTAR_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_LSTAR, true, non_canonical_addr, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_LSTAR_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_GS_BASE, true, non_canonical_addr, false).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_ADDRESS);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_KERNEL_GS_BASE, true, 0xffff7fffffffffffu64, false).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_ADDRESS);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_FMASK, true, 0x0000000100000200u64, false).status == |asm_obl|::ASM_OBL_ERR_INVALID_FMASK_MSR);
+    require_true(|asm_obl|::check_msr_write_value(true, |asm_obl|::X86_MSR_IA32_STAR, false, 0u64, true).status == |asm_obl|::ASM_OBL_ERR_MSR_SEALED_ENTRY_INDEX);
+
+    // Positive 2: dominating equality chain resolves MSR index value to IA32_LSTAR.
+    let equalities: [|asm_obl|::ValueEqualityEdge; 2] = [
+        |asm_obl|::ValueEqualityEdge {
+            left_value: 10u32,
+            right_is_const: false,
+            right_value_or_const: 20u32
+        },
+        |asm_obl|::ValueEqualityEdge {
+            left_value: 20u32,
+            right_is_const: true,
+            right_value_or_const: |asm_obl|::X86_MSR_IA32_LSTAR
+        }
+    ];
+    mutable visited: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let resolved_idx: |asm_obl|::KnownU32Result = |asm_obl|::resolve_known_u32_constant(10u32, @equalities[..], @mutable visited[..]);
+    require_true(resolved_idx.found && !resolved_idx.incomplete && resolved_idx.value == |asm_obl|::X86_MSR_IA32_LSTAR);
+
+    // Negative twin 3: unresolved value or tiny visited buffer fails closed.
+    mutable tiny_visited: [u32; 1] = [0u32];
+    let truncated_idx: |asm_obl|::KnownU32Result = |asm_obl|::resolve_known_u32_constant(10u32, @equalities[..], @mutable tiny_visited[..]);
+    require_true(!truncated_idx.found && truncated_idx.incomplete);
+
+    // Positive 3: dominating STAR + SealedEntry LSTAR writes before sysretq succeed.
+    let sysret_point: |asm_obl|::ProgramPointDom = |asm_obl|::ProgramPointDom {
+        dom_tin: 5u32,
+        dom_tout: 6u32,
+        block_id: 2u32,
+        block_pos: 10u32
+    };
+    let clean_writes: [|asm_obl|::MsrWriteSite; 2] = [
+        |asm_obl|::MsrWriteSite {
+            site_id: 101u32,
+            dom_tin: 1u32,
+            dom_tout: 10u32,
+            block_id: 1u32,
+            block_pos: 1u32,
+            index_known: true,
+            msr_index: |asm_obl|::X86_MSR_IA32_STAR,
+            value_known: true,
+            value: valid_star,
+            is_sealed_entry: false
+        },
+        |asm_obl|::MsrWriteSite {
+            site_id: 102u32,
+            dom_tin: 1u32,
+            dom_tout: 10u32,
+            block_id: 1u32,
+            block_pos: 2u32,
+            index_known: true,
+            msr_index: |asm_obl|::X86_MSR_IA32_LSTAR,
+            value_known: false,
+            value: 0u64,
+            is_sealed_entry: true
+        }
+    ];
+    require_true(|asm_obl|::check_sysret_msr_dominance(|asm_obl|::X86_MSR_IA32_STAR, sysret_point, @clean_writes[..]).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_sysret_msr_dominance(|asm_obl|::X86_MSR_IA32_LSTAR, sysret_point, @clean_writes[..]).status == |asm_obl|::ASM_OBL_OK);
+
+    // Negative twin 4: side-path clobber with unknown MSR index invalidates dominating STAR write!
+    let clobbered_writes: [|asm_obl|::MsrWriteSite; 2] = [
+        clean_writes[0u64],
+        |asm_obl|::MsrWriteSite {
+            site_id: 103u32,
+            dom_tin: 2u32,
+            dom_tout: 4u32,
+            block_id: 3u32,
+            block_pos: 1u32,
+            index_known: false,
+            msr_index: 0u32,
+            value_known: true,
+            value: 0u64,
+            is_sealed_entry: false
+        }
+    ];
+    require_true(|asm_obl|::check_sysret_msr_dominance(|asm_obl|::X86_MSR_IA32_STAR, sysret_point, @clobbered_writes[..]).status == |asm_obl|::ASM_OBL_ERR_MSR_CLOBBERED);
+
+    // Negative twin 5: no dominating write for LSTAR fails closed.
+    let star_only: [|asm_obl|::MsrWriteSite; 1] = [clean_writes[0u64]];
+    require_true(|asm_obl|::check_sysret_msr_dominance(|asm_obl|::X86_MSR_IA32_LSTAR, sysret_point, @star_only[..]).status == |asm_obl|::ASM_OBL_ERR_MSR_NO_DOMINATING_WRITE);
+}
+
+public machine test_fx_alignment_iret_sysret_and_dispatcher_twins()
+    satisfies AssemblyObligationsTests::run
+    crashes? Trap
+{
+    // Positive 1: 16-byte aligned 512-byte FX buffer (via storage alignment or known address).
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, true, 16u64, false, 0u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, true, 64u64, false, 0u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, false, 0u64, true, 0x400010u64).status == |asm_obl|::ASM_OBL_OK);
+
+    // Negative twin 1: FX buffer < 512 bytes, alignment < 16 bytes, unaligned address, or unknown alignment fail closed.
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(256u64, true, 16u64, false, 0u64).status == |asm_obl|::ASM_OBL_ERR_FX_BUFFER_TOO_SMALL);
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, true, 8u64, false, 0u64).status == |asm_obl|::ASM_OBL_ERR_FX_BUFFER_UNALIGNED);
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, false, 0u64, true, 0x400008u64).status == |asm_obl|::ASM_OBL_ERR_FX_BUFFER_UNALIGNED);
+    require_true(|asm_obl|::check_fx_state_buffer_alignment(512u64, false, 0u64, false, 0u64).status == |asm_obl|::ASM_OBL_ERR_FX_BUFFER_UNALIGNED);
+
+    // Positive 2: Ring-0 IRET frame (kernel canonical RIP/RSP, CS=0x08, SS=0x10, safe RFLAGS=0x202)
+    // and Ring-3 IRET frame (user canonical lower RIP/RSP, CS=0x1b, SS=0x23, safe RFLAGS=0x202).
+    require_true(|asm_obl|::check_iret_frame(true, 0xffffffff80002000u64, 0x08u64, 0x202u64, 0xffffffff80010000u64, 0x10u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_iret_frame(true, 0x0000000000401000u64, 0x1bu64, 0x202u64, 0x00007fffffffe000u64, 0x23u64).status == |asm_obl|::ASM_OBL_OK);
+
+    // Negative twin 2: Ring-3 IRET targeting kernel upper address fails closed on selectors!
+    require_true(|asm_obl|::check_iret_frame(true, 0xffffffff80002000u64, 0x1bu64, 0x202u64, 0x00007fffffffe000u64, 0x23u64).status == |asm_obl|::ASM_OBL_ERR_INVALID_IRET_SELECTORS);
+    // Negative twin 3: RFLAGS missing reserved bit 1 or setting unsafe IOPL/NT/VM fails closed!
+    require_true(|asm_obl|::check_safe_trap_rflags(true, 0x200u64).status == |asm_obl|::ASM_OBL_ERR_UNSAFE_TRAP_RFLAGS);
+    require_true(|asm_obl|::check_safe_trap_rflags(true, 0x3202u64).status == |asm_obl|::ASM_OBL_ERR_UNSAFE_TRAP_RFLAGS);
+
+    // Positive 3 & Negative twin 4: SYSRET full-context frame requires lower canonical user RIP and RSP.
+    require_true(|asm_obl|::check_sysret_frame(true, 0x0000000000402000u64, 0x202u64, true, 0x00007fffffffd000u64).status == |asm_obl|::ASM_OBL_OK);
+    require_true(|asm_obl|::check_sysret_frame(true, 0xffffffff80002000u64, 0x202u64, true, 0x00007fffffffd000u64).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS);
+    require_true(|asm_obl|::check_sysret_frame(true, 0x0000000000402000u64, 0x202u64, true, 0xffffffff80010000u64).status == |asm_obl|::ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS);
+
+    // Unified dispatcher checks (positive + site mismatch + wrong operand count fail-closed).
+    let pt: |asm_obl|::ProgramPointDom = |asm_obl|::ProgramPointDom { .. };
+    let empty_writes: [|asm_obl|::MsrWriteSite; 1] = [|asm_obl|::MsrWriteSite { .. }];
+    let fx_ok_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
+        site_kind: |asm_obl|::ASM_SITE_OPERATION,
+        check_kind: |asm_obl|::ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT,
+        arg0: 0x1000u64,
+        arg1: 512u64,
+        values_known: true,
+        has_storage_alignment: true,
+        storage_alignment: 16u64,
+        ..
+    };
+    require_true(|asm_obl|::check_assembly_obligation(fx_ok_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_OK);
+
+    let bad_site_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
+        site_kind: |asm_obl|::ASM_SITE_OPERATION,
+        check_kind: |asm_obl|::ASM_CHECK_IRET_SELECTORS,
+        ..
+    };
+    require_true(|asm_obl|::check_assembly_obligation(bad_site_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_ERR_SITE_MISMATCH);
+
+    let bad_opcount_query: |asm_obl|::AsmObligationQuery = |asm_obl|::AsmObligationQuery {
+        site_kind: |asm_obl|::ASM_SITE_BLOCK,
+        check_kind: |asm_obl|::ASM_CHECK_IRET_CANONICAL_RIP,
+        priv_exit_kind: |asm_obl|::ASM_PRIV_EXIT_IRET,
+        operand_count: 4u8,
+        values_known: true,
+        arg0: 0x1000u64,
+        ..
+    };
+    require_true(|asm_obl|::check_assembly_obligation(bad_opcount_query, pt, @empty_writes[0..0]).status == |asm_obl|::ASM_OBL_ERR_OPERAND_COUNT);
+}
+
+public machine test_packed_op_cpu_guards_and_vector_control_invalidation_twins()
+    satisfies AssemblyObligationsTests::run
+    crashes? Trap
+{
+    let x86_baseline: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::x86_feature_set_empty()
+    );
+    let arm_baseline: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_aarch64(
+        |cpu_features|::aarch64_feature_set_baseline_aarch64(),
+        |cpu_features|::aarch64_feature_set_empty()
+    );
+
+    // PACKED_FMA_F32X8 requires AVX + FMA3 on x86_64 (and NEON on aarch64).
+    let avx_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_AVX);
+    let avx2_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_AVX2);
+    let fma3_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_FMA3);
+    let sse41_bit: u32 = |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_SSE4_1);
+    let dotprod_bit: u32 = |cpu_features|::aarch64_feature_bit(|cpu_features|::AARCH64_FEATURE_DOT_PROD);
+
+    // Positive 1: PACKED_ADD_F32X8 under `CpuSupports(Avx2)` succeeds via ISA implication (`AVX2 -> AVX`)!
+    let add_f32x8_avx2: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(|packed_intrinsics|::PACKED_ADD_F32X8, x86_baseline, avx2_bit, false);
+    require_true(add_f32x8_avx2.status == |asm_obl|::CPU_GUARD_OK && add_f32x8_avx2.missing_bits == 0u32);
+
+    // Positive 2: PACKED_FMA_F32X8 requires AVX2 + FMA3 on x86_64 -> succeeds under `CpuSupports(Avx2 | Fma3)`!
+    let fma_f32x8_ok: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_FMA_F32X8,
+        x86_baseline,
+        avx2_bit | fma3_bit,
+        false
+    );
+    require_true(fma_f32x8_ok.status == |asm_obl|::CPU_GUARD_OK);
+
+    // Negative twin: PACKED_FMA_F32X8 under only `AVX | FMA3` (missing `AVX2`) fails closed!
+    let fma_f32x8_no_avx2: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_FMA_F32X8,
+        x86_baseline,
+        avx_bit | fma3_bit,
+        false
+    );
+    require_true(fma_f32x8_no_avx2.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD && (fma_f32x8_no_avx2.missing_bits & avx2_bit) != 0u32);
+
+    // Positive 3: PACKED_UDOT_U8X16_TO_U32X4 on AArch64 under `CpuSupports(DotProd)` succeeds!
+    let udot_arm_ok: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_UDOT_U8X16_TO_U32X4,
+        arm_baseline,
+        dotprod_bit,
+        false
+    );
+    require_true(udot_arm_ok.status == |asm_obl|::CPU_GUARD_OK);
+
+    // Positive 4: baseline SSE2 packed op (`PACKED_WRAPPING_ADD_U8X16`) succeeds with no runtime guard!
+    let sse2_ok: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(|packed_intrinsics|::PACKED_WRAPPING_ADD_U8X16, x86_baseline, 0u32, false);
+    require_true(sse2_ok.status == |asm_obl|::CPU_GUARD_OK);
+
+    // Positive 5: missing runtime feature with explicit Trap coverage succeeds via `CPU_GUARD_OK_VIA_TRAP`.
+    let trap_ok: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(|packed_intrinsics|::PACKED_ADD_F32X8, x86_baseline, 0u32, true);
+    require_true(trap_ok.status == |asm_obl|::CPU_GUARD_OK_VIA_TRAP && trap_ok.missing_bits != 0u32);
+
+    // Negative twin 1: unguarded AVX/FMA3 op without trap coverage fails closed!
+    let unguarded: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(|packed_intrinsics|::PACKED_ADD_F32X8, x86_baseline, 0u32, false);
+    require_true(unguarded.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD && (unguarded.missing_bits & avx_bit) != 0u32);
+
+    // Negative twin 2: mismatched feature guard (SSE4.1 does NOT imply AVX; AVX alone does NOT satisfy FMA3)!
+    let mismatched_sse41: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_ADD_F32X8,
+        x86_baseline,
+        sse41_bit,
+        false
+    );
+    require_true(mismatched_sse41.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD);
+
+    let missing_fma3: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(|packed_intrinsics|::PACKED_FMA_F32X8, x86_baseline, avx2_bit, false);
+    require_true(missing_fma3.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD && (missing_fma3.missing_bits & fma3_bit) != 0u32);
+
+    // Negative twin 3: CR0/CR4/XCR0 write invalidates prior `CpuSupports(Avx2)` guard -> fails closed!
+    let after_cr4_write: u32 = |asm_obl|::invalidate_cpu_supports_after_vector_control_write(avx2_bit, true);
+    let post_cr4_verdict: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_ADD_F32X8,
+        x86_baseline,
+        after_cr4_write,
+        false
+    );
+    require_true(after_cr4_write == 0u32 && post_cr4_verdict.status == |asm_obl|::CPU_GUARD_ERR_MISSING_GUARD);
+
+    // Negative twin 4: target-disabled AVX feature fails closed EVEN when `trap_covered = true`!
+    let x86_avx_disabled: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::target_cpu_policies_x86_64(
+        |cpu_features|::x86_feature_set_baseline_x86_64(),
+        |cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX)
+    );
+    let disabled_trap_fail: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_ADD_F32X8,
+        x86_avx_disabled,
+        0u32,
+        true
+    );
+    require_true(disabled_trap_fail.status == |asm_obl|::CPU_GUARD_ERR_DISABLED_FEATURE && (disabled_trap_fail.disabled_bits & avx_bit) != 0u32);
+
+    // Negative twin 5: out-of-range primitive ID and unknown architecture fail closed!
+    let bad_prim: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(9999u16, x86_baseline, avx2_bit, true);
+    require_true(bad_prim.status == |asm_obl|::CPU_GUARD_ERR_UNKNOWN_PRIMITIVE);
+
+    let bad_arch_policies: |cpu_features|::TargetCpuFeaturePolicies = |cpu_features|::TargetCpuFeaturePolicies {
+        architecture: 99u8,
+        guaranteed_bits: 0xffffffffu32,
+        disabled_bits: 0u32
+    };
+    let bad_arch: |asm_obl|::CpuGuardVerdict = |asm_obl|::check_packed_op_cpu_guard(
+        |packed_intrinsics|::PACKED_WRAPPING_ADD_U8X16,
+        bad_arch_policies,
+        0xffffffffu32,
+        true
+    );
+    require_true(bad_arch.status == |asm_obl|::CPU_GUARD_ERR_UNKNOWN_ARCH);
+}

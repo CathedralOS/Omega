@@ -1043,3 +1043,90 @@ public machine validate_fx_control_pooled(
     };
     outcome
 }
+
+// =========================================================================
+// Stage 06 lowered-IR instruction & terminator classification adapters
+// (1:1 with Rust `effects/fx_control.rs`, ready for `check_instruction.omg`)
+// =========================================================================
+
+public const FX_WIRE_OP_FX_STATE: u8 = 154u8;
+public const FX_SUB_SAVE: u8 = 0u8;
+public const FX_SUB_RESTORE: u8 = 1u8;
+public const FX_REG_TAG_PROCESSOR_HALT: u16 = 0x0400u16;
+
+public const FX_LOWERED_OP_CALL: u8 = 33u8;
+public const FX_LOWERED_OP_FLOAT: u8 = 60u8;
+public const FX_LOWERED_OP_REGISTER_ACCESS: u8 = 65u8;
+public const FX_LOWERED_OP_DESCRIPTOR_OP: u8 = 66u8;
+public const FX_LOWERED_OP_PACKED: u8 = 67u8;
+
+public const FX_LOWERED_TERM_RETURN: u8 = 1u8;
+public const FX_LOWERED_TERM_JUMP: u8 = 2u8;
+public const FX_LOWERED_TERM_BRANCH: u8 = 3u8;
+public const FX_LOWERED_TERM_TAIL_CALL: u8 = 4u8;
+public const FX_LOWERED_TERM_CRASH: u8 = 5u8;
+
+public const FX_OP_UNKNOWN: u8 = 255u8;
+public const FX_TERM_UNKNOWN: u8 = 255u8;
+
+public const FX_CANONICAL_X87_FCW: u16 = 0x037fu16;
+public const FX_CANONICAL_MXCSR: u32 = 0x00001f80u32;
+public const FX_MXCSR_CONTROL_MASK: u32 = 0xffffffc0u32;
+
+// Classifies a Stage 05 lowered instruction into an `FX_OP_*` event for
+// `validate_fx_control` / `validate_fx_control_pooled`.
+// Fails closed (`FX_OP_UNKNOWN`) on unrecognized `WIRE_OP_FX_STATE` sub-kinds.
+public machine classify_fx_operation(
+    lowered_op: u8,
+    descriptor_wire_op: u8,
+    descriptor_sub_kind: u8,
+    register_access_tag: u16,
+    result_is_float: bool8,
+    packed_is_float: bool8,
+    writes_storage: bool8
+) -> u8 {
+    transition {
+        lowered_op == FX_LOWERED_OP_DESCRIPTOR_OP && descriptor_wire_op == FX_WIRE_OP_FX_STATE && descriptor_sub_kind == FX_SUB_SAVE -> FX_OP_FXSAVE,
+        lowered_op == FX_LOWERED_OP_DESCRIPTOR_OP && descriptor_wire_op == FX_WIRE_OP_FX_STATE && descriptor_sub_kind == FX_SUB_RESTORE -> FX_OP_FXRSTOR,
+        lowered_op == FX_LOWERED_OP_DESCRIPTOR_OP && descriptor_wire_op == FX_WIRE_OP_FX_STATE -> FX_OP_UNKNOWN,
+        lowered_op == FX_LOWERED_OP_REGISTER_ACCESS && register_access_tag == FX_REG_TAG_PROCESSOR_HALT -> FX_OP_HALT,
+        result_is_float || lowered_op == FX_LOWERED_OP_FLOAT || lowered_op == FX_LOWERED_OP_CALL || (lowered_op == FX_LOWERED_OP_PACKED && packed_is_float) ->
+            FX_OP_FLOAT_OR_CALL,
+        writes_storage -> FX_OP_WRITE_STORAGE,
+        _ -> FX_OP_OTHER
+    }
+}
+
+// Classifies a Stage 05 lowered block terminator into `FX_TERM_*`.
+// Ordinary `Return` and `TailCall` both require canonical FX control state;
+// `Crash` and hardware `PrivilegeExit` do not return to ordinary checked code.
+// Unknown terminators return `FX_TERM_UNKNOWN` (failing closed with `FX_ERR_ANALYSIS_INCOMPLETE`).
+public machine classify_fx_terminator(
+    lowered_term_kind: u8,
+    is_privilege_exit: bool8
+) -> u8 {
+    transition {
+        is_privilege_exit -> FX_TERM_NON_RETURN,
+        lowered_term_kind == FX_LOWERED_TERM_RETURN || lowered_term_kind == FX_LOWERED_TERM_TAIL_CALL -> FX_TERM_RETURN,
+        lowered_term_kind == FX_LOWERED_TERM_CRASH -> FX_TERM_NON_RETURN,
+        lowered_term_kind == FX_LOWERED_TERM_JUMP || lowered_term_kind == FX_LOWERED_TERM_BRANCH -> FX_TERM_BRANCH,
+        _ -> FX_TERM_UNKNOWN
+    }
+}
+
+// Checks whether a 512-byte FXSAVE image header (`bytes[0..28]`) carries
+// canonical x87 FCW (`0x037f`) and MXCSR control bits (`0x1f80`).
+// Fails closed on slices shorter than 28 bytes.
+public machine is_canonical_fxsave_control_bytes(
+    bytes: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match bytes.length < 28u64 {
+        true -> false,
+        false -> {
+            let fcw: u16 = (bytes[0u64] as u16) | ((bytes[1u64] as u16) << 8u16);
+            let mxcsr: u32 = (bytes[24u64] as u32) | ((bytes[25u64] as u32) << 8u32) | ((bytes[26u64] as u32) << 16u32) | ((bytes[27u64] as u32) << 24u32);
+            fcw == FX_CANONICAL_X87_FCW && (mxcsr & FX_MXCSR_CONTROL_MASK) == FX_CANONICAL_MXCSR
+        }
+    };
+    outcome
+}
