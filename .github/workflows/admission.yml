@@ -190,6 +190,92 @@ jobs:
               print("::error::Silent performance fallbacks are errors (AGENTS.md). Pad SIMD lanes, fix the owning stage, or fail closed.")
               sys.exit(1)
           PY
+      - name: Check PR diff for alpha_main.omg bootstrap subset regressions
+        if: github.event_name == 'pull_request' && github.event.action != 'edited'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr = os.environ["PR_NUMBER"]
+          out = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/pulls/{pr}/files"],
+              text=True,
+          )
+          files = []
+          dec = json.JSONDecoder()
+          pos = 0
+          while pos < len(out):
+              while pos < len(out) and out[pos].isspace():
+                  pos += 1
+              if pos >= len(out):
+                  break
+              chunk, pos = dec.raw_decode(out, pos)
+              files.extend(chunk)
+
+          asm_re = re.compile(r"^\s*(?:public\s+)?asm(?:\s*\[[^\]]*\])?\s+machine\b")
+          where_re = re.compile(r"^\s*where\s+[A-Za-z_][A-Za-z0-9_]*\s*(?::|==)")
+          hosted_imports = (
+              "{system}/thread/",
+              "{system}/wait_wake/",
+              "{system}/network/",
+              "{system}/audio/",
+              "{system}/window/",
+              "{system}/input/",
+              "{system}/loader/",
+              "{system}/console_process/",
+              "{system}/process_list/",
+              "{omega}/language/core/concurrency/",
+              "{omega}/language/core/process/program_launch",
+              "{worker_host}/",
+              "{bounded_process}/",
+          )
+          string_re = re.compile(r'"(?:\\.|[^"\\])*"')
+          block_comment_re = re.compile(r"/\*.*?\*/")
+          failed = False
+
+          for entry in files:
+              name = entry.get("filename", "")
+              if not name.endswith(".omg"):
+                  continue
+              lower = name.lower()
+              if "test" in lower or name.endswith("/build.omg") or name.endswith("/product.omg"):
+                  continue
+              in_alpha_surface = (
+                  name == "source/application/alpha_main.omg"
+                  or name.startswith("source/application/execution/alpha_entry/")
+                  or name.startswith("source/subsystems/compiler/")
+              )
+              if not in_alpha_surface:
+                  continue
+              patch = entry.get("patch") or ""
+              for line in patch.splitlines():
+                  if not line.startswith("+") or line.startswith("+++"):
+                      continue
+                  content = line[1:]
+                  stripped = string_re.sub('""', content)
+                  stripped = block_comment_re.sub("", stripped)
+                  stripped = stripped.split("//", 1)[0]
+                  if asm_re.match(stripped):
+                      print(f"::error file={name}::New `asm machine` in compiler/alpha_entry breaks Omega-in-Epsilon bootstrap subset: {content}")
+                      failed = True
+                  if where_re.match(stripped):
+                      print(f"::error file={name}::`where` clause in compiler/alpha_entry is outside the Omega-in-Epsilon bootstrap subset: {content}")
+                      failed = True
+                  if stripped.lstrip().startswith("use "):
+                      for banned in hosted_imports:
+                          if banned in stripped:
+                              print(f"::error file={name}::Hosted-only import `{banned}` breaks freestanding alpha_main.omg closure: {content}")
+                              failed = True
+
+          if failed:
+              print("::error::Run `python3 tools/bootstrap/check_alpha_subset.py` locally. Keep source/application/alpha_main.omg and source/subsystems/compiler/ inside the Omega-in-Epsilon subset (bootstrap/omega/SUBSET.md).")
+              sys.exit(1)
+          PY
       - name: Verify shared specification and Wasm target library paths on main
         if: github.event_name == 'push'
         env:
