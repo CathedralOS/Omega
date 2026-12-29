@@ -114,7 +114,7 @@ machine find_service(
     }
 }
 
-machine service(
+public machine service(
     resolved: @|symbols|::Publication,
     owner: u32,
     receiver: u32,
@@ -127,7 +127,10 @@ machine service(
         owner == 0 || (owner as u64) > resolved.symbol_flags.length -> 0,
         |symbols|::symbol_flag_at(resolved, (owner - 1) as u64, |symbols|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT) -> 0,
         existing != 0 -> existing,
-        index >= catalog.owners.length || index >= catalog.owner_receivers.length || index >= input.services.length -> 0,
+        index >= catalog.owners.length || index >= catalog.owner_receivers.length || index >= input.services.length -> {
+            input.exhausted = true;
+            0
+        },
         _ -> {
             let name: |storage|::Name = service_name(resolved, owner, catalog.package_key, input);
             match name.len > 0 {
@@ -941,7 +944,11 @@ machine bind_process_exit(
                 false -> |storage|::push_name(resolved, member, "::", input)
             };
             match {
-                head.len == 0 || leaf.len == 0 || slot >= input.boundary_machines.length -> false,
+                slot >= input.boundary_machines.length -> {
+                    input.exhausted = true;
+                    false
+                },
+                head.len == 0 || leaf.len == 0 -> false,
                 primitive && catalog.exit_primitive != 0 || !primitive && catalog.exit_requirement != 0 -> false,
                 !|identities|::encode_toolchain_callable(input, slot, head.start, head.len, revision, |scalar|::signed_type(32)) -> false,
                 _ -> {
@@ -1267,7 +1274,10 @@ machine append_services(
     let outcome: bool8 = match {
         at == selected.length -> true,
         !selected[at] -> append_services(selected, root, input, at + 1),
-        index >= input.machine_service_ids.length || (root && inner_index >= input.root_service_reach_concrete.length) -> false,
+        index >= input.machine_service_ids.length || (root && inner_index >= input.root_service_reach_concrete.length) -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.machine_service_ids[index] = at + 1;
             input.machine_service_id_count = index + 1;
@@ -1297,7 +1307,10 @@ machine publish_parents(
     let applied: bool8 = slot < catalog.owner_receivers.length && catalog.owner_receivers[slot] != 0u32;
     let outcome: bool8 = match {
         program.service_closure_count == 0 || slot == input.service_count -> true,
-        slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> false,
+        slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> {
+            input.exhausted = true;
+            false
+        },
         applied -> {
             let owner: u64 = catalog.owners[slot] as u64;
             let row: u64 = lookup(|lowered_program|::service_closures_slice(program), owner, program.service_closure_count);
@@ -1418,7 +1431,10 @@ machine mark_and_append_services(
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    input.exhausted = true;
+                    false
+                },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
                     mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
                     let ok: bool8 = match !mark_services(
@@ -1475,13 +1491,22 @@ machine mark_and_append_parents(
                         true -> input.service_count,
                         false -> selected.length
                     };
-                    append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0)
+                    match append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
+                        true -> true,
+                        false -> {
+                            input.exhausted = true;
+                            false
+                        }
+                    }
                 }
             }
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    input.exhausted = true;
+                    false
+                },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
                     mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
                     let ok: bool8 = match {
@@ -1495,7 +1520,13 @@ machine mark_and_append_parents(
                                 true -> input.service_count,
                                 false -> sl.length
                             };
-                            append_marked(@sl[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0)
+                            match append_marked(@sl[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
+                                true -> true,
+                                false -> {
+                                    input.exhausted = true;
+                                    false
+                                }
+                            }
                         }
                     };
                     |dynamic_buffer|::release::<bool8>(move selected_buf);
@@ -1529,7 +1560,10 @@ machine mark_and_append_boundary_services(
                         false -> selected.length
                     };
                     match !append_marked(@selected[..service_limit], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) {
-                        true -> false,
+                        true -> {
+                            input.exhausted = true;
+                            false
+                        },
                         false -> input.boundary_service_id_count -| first == count
                     }
                 }
@@ -1537,7 +1571,10 @@ machine mark_and_append_boundary_services(
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<bool8>(need) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    input.exhausted = true;
+                    false
+                },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
                     mutable selected_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
                     let ok: bool8 = match !mark_services(
@@ -1557,7 +1594,10 @@ machine mark_and_append_boundary_services(
                                 false -> sl.length
                             };
                             match !append_marked(@sl[..service_limit], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) {
-                                true -> false,
+                                true -> {
+                                    input.exhausted = true;
+                                    false
+                                },
                                 false -> input.boundary_service_id_count -| first == count
                             }
                         }

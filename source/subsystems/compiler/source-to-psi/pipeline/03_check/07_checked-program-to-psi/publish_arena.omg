@@ -4155,7 +4155,7 @@ public machine sizing_for_program(
     InputSizing {
         machines: machines,
         blocks: blocks,
-        block_params: max_u64(state.blocks_param_count +| (wave_blocks *| 2u64) +| 128u64, 512u64),
+        block_params: clamp_shift(max_u64(state.blocks_param_count +| (wave_blocks *| 2u64) +| 128u64, 512u64), scale_shift),
         params: params,
         ops: ops,
         args: clamp_shift(max_u64(state.arg_count +| (wave_insts *| 4u64) +| 512u64, 2048u64), scale_shift),
@@ -4430,7 +4430,7 @@ machine ensure_body_b(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedStructOpResult>(@mutable group.struct_op_results, sz.splaces) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedStructOp>(
+    |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedStructOpResult>(@mutable group.struct_op_results, sz.struct_ops) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedStructOp>(
         @mutable group.struct_ops,
         sz.struct_ops
     ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedBlockExt>(@mutable group.block_exts, sz.block_exts) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedCaseSucc>(

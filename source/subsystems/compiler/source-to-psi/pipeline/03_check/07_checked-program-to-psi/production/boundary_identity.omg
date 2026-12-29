@@ -505,7 +505,10 @@ public machine encode_toolchain_storage(
             application.writer = |encoding|::start();
             atom(@mutable application, "name", text(@declaration));
             let outcome: bool8 = match declaration.writer.ok && application.writer.ok {
-                false -> false,
+                false -> {
+                    input.exhausted = true;
+                    false
+                },
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
@@ -533,7 +536,10 @@ public machine encode_local_storage(
             append(@mutable application, @input.name_pool[first..end]);
             append(@mutable application, ")");
             let outcome: bool8 = match application.writer.ok {
-                false -> false,
+                false -> {
+                    input.exhausted = true;
+                    false
+                },
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
@@ -573,7 +579,10 @@ machine package_application(
             mutable application: Text = create_text(input.name_pool.length -| first);
             write_application(@mutable application, service, text(@declaration));
             let outcome: bool8 = match declaration.writer.ok && application.writer.ok {
-                false -> false,
+                false -> {
+                    input.exhausted = true;
+                    false
+                },
                 true -> {
                     input.name_len = first;
                     |codec|::push_name_bytes(input, text(@application)) == first
@@ -631,11 +640,17 @@ public machine encode_toolchain_callable_with_result(
             mutable callable: Text = create_text(limit);
             write_callable(@mutable callable, text(@path), text(@params));
             let result: bool8 = match {
-                !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok -> false,
+                !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok -> {
+                    input.exhausted = true;
+                    false
+                },
                 !writer.ok || writer.length == 0 || writer.length > coordinate.length -> false,
                 !result_writer.ok || result_writer.length == 0 || result_writer.length > result_coordinate.length -> false,
-                spec.param_order_count != spec.scalar_param_count || order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order ->
-                    false,
+                spec.param_order_count != spec.scalar_param_count -> false,
+                order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order -> {
+                    input.exhausted = true;
+                    false
+                },
                 _ -> {
                     let owner_start: u64 = |codec|::push_name_bytes(input, text(@owner));
                     let name_start: u64 = |codec|::push_name_bytes(input, text(@callable));
@@ -734,11 +749,17 @@ public machine encode_toolchain_callable_with_structural_result(
                     mutable result_text: Text = create_text(limit);
                     write_structural_result(@mutable result_text, record.has_type_coordinate, @input.name_pool[record_first..record_limit]);
                     let result: bool8 = match {
-                        !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok || !result_text.writer.ok || result_text.writer.length == 0u64 ->
-                            false,
+                        !owner.writer.ok || !path.writer.ok || !params.writer.ok || !callable.writer.ok || !result_text.writer.ok -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        result_text.writer.length == 0u64 -> false,
                         !writer.ok || writer.length == 0 || writer.length > coordinate.length -> false,
-                        spec.param_order_count != spec.scalar_param_count || order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order ->
-                            false,
+                        spec.param_order_count != spec.scalar_param_count -> false,
+                        order > input.boundary_parameter_types.length || spec.param_order_count > input.boundary_parameter_types.length - order -> {
+                            input.exhausted = true;
+                            false
+                        },
                         _ -> {
                             let owner_start: u64 = |codec|::push_name_bytes(input, text(@owner));
                             let name_start: u64 = |codec|::push_name_bytes(input, text(@callable));
@@ -844,7 +865,10 @@ public machine encode_requirement(
             callable.writer = |encoding|::start();
             write_callable(@mutable callable, text(@path), text(@params));
             let outcome: u64 = match owner.writer.ok && path.writer.ok && params.writer.ok && callable.writer.ok {
-                false -> invalid,
+                false -> {
+                    input.exhausted = true;
+                    invalid
+                },
                 true -> {
                     input.name_len = first;
                     match |codec|::push_name_bytes(input, text(@owner)) == first {
@@ -989,7 +1013,10 @@ public machine append_application(
                             );
                             let outcome: u64 = match encode_succeeded {
                                 true -> |codec|::push_name_bytes(input, text(@encoded)),
-                                false -> invalid
+                                false -> {
+                                    input.exhausted = true;
+                                    invalid
+                                }
                             };
                             release_text(move encoded);
                             outcome
@@ -1188,6 +1215,12 @@ public machine attach_native_specialization(
             closed_params.writer.ok,
             closed_callable.writer.ok
         );
+        match init_ok && collected_ok && !all_ok {
+            true -> {
+                input.exhausted = true;
+            },
+            false -> {}
+        };
         let saved: bool8 = commit_specialization(
             all_ok,
             slot,
@@ -1331,9 +1364,13 @@ public machine attach_native_specialization(
                 let unsigned_ok: bool8 = carrier == |types|::TYPE_U8 || carrier == |types|::TYPE_U16 || carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64
                     || carrier == |types|::TYPE_UNTYPED_INT;
                 let dest_slot: u64 = operands_first +| index;
-                match |types|::type_kind(@typed.pool, arg_ty) == |types|::TY_KIND_CONST_INTEGER && unsigned_ok && dest_slot < input.interfaces.calling.operands.length {
-                    false -> false,
-                    true -> {
+                match {
+                    |types|::type_kind(@typed.pool, arg_ty) != |types|::TY_KIND_CONST_INTEGER || !unsigned_ok -> false,
+                    dest_slot >= input.interfaces.calling.operands.length -> {
+                        input.exhausted = true;
+                        false
+                    },
+                    _ -> {
                         let lo: u64 = |types|::type_data_b(@typed.pool, arg_ty) as u64;
                         let hi: u64 = |types|::type_data_c(@typed.pool, arg_ty) as u64;
                         let value: u64 = lo | (hi << 32u64);
