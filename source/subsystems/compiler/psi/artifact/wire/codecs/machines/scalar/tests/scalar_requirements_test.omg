@@ -17,6 +17,7 @@ use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 
 public trait ScalarRequirementsTests {
     machine run()
@@ -1308,5 +1309,189 @@ public machine test_ieee_guard_retains_operand_versions_and_branch_polarity()
         blocks[1] = |support|::return_unit_block(2, 2, 0, 3);
         blocks[2] = |support|::return_unit_block(3, 2, 0, 4);
         |evidence|::guarded_comparison(@rows, @blocks[..], @parameters[..0], @caller, operations, arguments, @parameters[..], block, goal)
+    }
+}
+
+public machine test_ieee_closed_binary32_and_binary64_bit_semantics()
+    satisfies ScalarRequirementsTests::run
+    crashes? Trap
+{
+    // Binary32 bit patterns in strict IEEE-754 order (excluding NaN).
+    let binary32_neg_inf: u64 = 4286578688u64;
+    let binary32_neg_two: u64 = 3221225472u64;
+    let binary32_neg_one: u64 = 3212836864u64;
+    let binary32_neg_min_normal: u64 = 2155872256u64;
+    let binary32_neg_max_subnormal: u64 = 2155872255u64;
+    let binary32_neg_min_subnormal: u64 = 2147483649u64;
+    let binary32_neg_zero: u64 = 2147483648u64;
+    let binary32_pos_zero: u64 = 0u64;
+    let binary32_pos_min_subnormal: u64 = 1u64;
+    let binary32_pos_max_subnormal: u64 = 8388607u64;
+    let binary32_pos_min_normal: u64 = 8388608u64;
+    let binary32_pos_one: u64 = 1065353216u64;
+    let binary32_pos_two: u64 = 1073741824u64;
+    let binary32_pos_inf: u64 = 2139095040u64;
+    let binary32_quiet_nan: u64 = 2143289344u64;
+    let binary32_signaling_nan: u64 = 2139095041u64;
+    let binary32_negative_nan: u64 = 4294967295u64;
+    let binary32_overflow_bits: u64 = 4294967296u64;
+
+    // Signed zero equivalence for binary32.
+    assert_ordered_pair(32u16, binary32_pos_zero, binary32_pos_zero, true, false, true);
+    assert_ordered_pair(32u16, binary32_pos_zero, binary32_neg_zero, true, false, true);
+    assert_ordered_pair(32u16, binary32_neg_zero, binary32_pos_zero, true, false, true);
+    assert_ordered_pair(32u16, binary32_neg_zero, binary32_neg_zero, true, false, true);
+
+    // NaN unordered semantics for binary32 (quiet, signaling, negative).
+    assert_ordered_pair(32u16, binary32_quiet_nan, binary32_quiet_nan, false, false, false);
+    assert_ordered_pair(32u16, binary32_quiet_nan, binary32_pos_zero, false, false, false);
+    assert_ordered_pair(32u16, binary32_pos_zero, binary32_signaling_nan, false, false, false);
+    assert_ordered_pair(32u16, binary32_negative_nan, binary32_negative_nan, false, false, false);
+    assert_ordered_pair(32u16, binary32_negative_nan, binary32_pos_inf, false, false, false);
+    assert_ordered_pair(32u16, binary32_neg_inf, binary32_quiet_nan, false, false, false);
+
+    // Strictly ordered binary32 chain: infinities, negatives, subnormals, zeros, positives.
+    assert_strict_order(32u16, binary32_neg_inf, binary32_neg_two);
+    assert_strict_order(32u16, binary32_neg_two, binary32_neg_one);
+    assert_strict_order(32u16, binary32_neg_one, binary32_neg_min_normal);
+    assert_strict_order(32u16, binary32_neg_min_normal, binary32_neg_max_subnormal);
+    assert_strict_order(32u16, binary32_neg_max_subnormal, binary32_neg_min_subnormal);
+    assert_strict_order(32u16, binary32_neg_min_subnormal, binary32_neg_zero);
+    assert_strict_order(32u16, binary32_neg_min_subnormal, binary32_pos_zero);
+    assert_strict_order(32u16, binary32_neg_zero, binary32_pos_min_subnormal);
+    assert_strict_order(32u16, binary32_pos_zero, binary32_pos_min_subnormal);
+    assert_strict_order(32u16, binary32_pos_min_subnormal, binary32_pos_max_subnormal);
+    assert_strict_order(32u16, binary32_pos_max_subnormal, binary32_pos_min_normal);
+    assert_strict_order(32u16, binary32_pos_min_normal, binary32_pos_one);
+    assert_strict_order(32u16, binary32_pos_one, binary32_pos_two);
+    assert_strict_order(32u16, binary32_pos_two, binary32_pos_inf);
+    assert_strict_order(32u16, binary32_neg_inf, binary32_pos_inf);
+    assert_ordered_pair(32u16, binary32_neg_inf, binary32_neg_inf, true, false, true);
+    assert_ordered_pair(32u16, binary32_pos_inf, binary32_pos_inf, true, false, true);
+
+    // Binary64 bit patterns in strict IEEE-754 order (excluding NaN).
+    let binary64_neg_inf: u64 = 18442240474082181120u64;
+    let binary64_neg_two: u64 = 13835058055282163712u64;
+    let binary64_neg_one: u64 = 13830554455654793216u64;
+    let binary64_neg_min_normal: u64 = 9227875636482146304u64;
+    let binary64_neg_max_subnormal: u64 = 9227875636482146303u64;
+    let binary64_neg_min_subnormal: u64 = 9223372036854775809u64;
+    let binary64_neg_zero: u64 = 9223372036854775808u64;
+    let binary64_pos_zero: u64 = 0u64;
+    let binary64_pos_min_subnormal: u64 = 1u64;
+    let binary64_pos_max_subnormal: u64 = 4503599627370495u64;
+    let binary64_pos_min_normal: u64 = 4503599627370496u64;
+    let binary64_pos_one: u64 = 4607182418800017408u64;
+    let binary64_pos_two: u64 = 4611686018427387904u64;
+    let binary64_pos_inf: u64 = 9218868437227405312u64;
+    let binary64_quiet_nan: u64 = 9221120237041090560u64;
+    let binary64_signaling_nan: u64 = 9218868437227405313u64;
+    let binary64_negative_nan: u64 = 18446744073709551615u64;
+
+    // Signed zero equivalence for binary64.
+    assert_ordered_pair(64u16, binary64_pos_zero, binary64_pos_zero, true, false, true);
+    assert_ordered_pair(64u16, binary64_pos_zero, binary64_neg_zero, true, false, true);
+    assert_ordered_pair(64u16, binary64_neg_zero, binary64_pos_zero, true, false, true);
+    assert_ordered_pair(64u16, binary64_neg_zero, binary64_neg_zero, true, false, true);
+
+    // NaN unordered semantics for binary64 (quiet, signaling, negative).
+    assert_ordered_pair(64u16, binary64_quiet_nan, binary64_quiet_nan, false, false, false);
+    assert_ordered_pair(64u16, binary64_quiet_nan, binary64_pos_zero, false, false, false);
+    assert_ordered_pair(64u16, binary64_pos_zero, binary64_signaling_nan, false, false, false);
+    assert_ordered_pair(64u16, binary64_negative_nan, binary64_negative_nan, false, false, false);
+    assert_ordered_pair(64u16, binary64_negative_nan, binary64_pos_inf, false, false, false);
+    assert_ordered_pair(64u16, binary64_neg_inf, binary64_quiet_nan, false, false, false);
+
+    // Strictly ordered binary64 chain: infinities, negatives, subnormals, zeros, positives.
+    assert_strict_order(64u16, binary64_neg_inf, binary64_neg_two);
+    assert_strict_order(64u16, binary64_neg_two, binary64_neg_one);
+    assert_strict_order(64u16, binary64_neg_one, binary64_neg_min_normal);
+    assert_strict_order(64u16, binary64_neg_min_normal, binary64_neg_max_subnormal);
+    assert_strict_order(64u16, binary64_neg_max_subnormal, binary64_neg_min_subnormal);
+    assert_strict_order(64u16, binary64_neg_min_subnormal, binary64_neg_zero);
+    assert_strict_order(64u16, binary64_neg_min_subnormal, binary64_pos_zero);
+    assert_strict_order(64u16, binary64_neg_zero, binary64_pos_min_subnormal);
+    assert_strict_order(64u16, binary64_pos_zero, binary64_pos_min_subnormal);
+    assert_strict_order(64u16, binary64_pos_min_subnormal, binary64_pos_max_subnormal);
+    assert_strict_order(64u16, binary64_pos_max_subnormal, binary64_pos_min_normal);
+    assert_strict_order(64u16, binary64_pos_min_normal, binary64_pos_one);
+    assert_strict_order(64u16, binary64_pos_one, binary64_pos_two);
+    assert_strict_order(64u16, binary64_pos_two, binary64_pos_inf);
+    assert_strict_order(64u16, binary64_neg_inf, binary64_pos_inf);
+    assert_ordered_pair(64u16, binary64_neg_inf, binary64_neg_inf, true, false, true);
+    assert_ordered_pair(64u16, binary64_pos_inf, binary64_pos_inf, true, false, true);
+
+    // Negative fail-closed twins: unsupported float widths, >u32 bits on binary32, invalid relations.
+    assert_all_false(0u16, binary32_pos_zero, binary32_pos_zero);
+    assert_all_false(16u16, binary32_pos_zero, binary32_pos_zero);
+    assert_all_false(128u16, binary64_pos_zero, binary64_pos_zero);
+    assert_all_false(32u16, binary32_overflow_bits, binary32_pos_zero);
+    assert_all_false(32u16, binary32_pos_zero, binary32_overflow_bits);
+    |support|::require_true(!eval_raw(0u8, 32u16, binary32_pos_zero, binary32_pos_zero));
+    |support|::require_true(!eval_raw(|conditions|::IEEE_BASE, 32u16, binary32_pos_zero, binary32_pos_zero));
+    |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + 7u8, 32u16, binary32_pos_zero, binary32_pos_zero));
+    |support|::require_true(!eval_raw(0u8, 64u16, binary64_pos_zero, binary64_pos_zero));
+    |support|::require_true(!eval_raw(|conditions|::IEEE_BASE, 64u16, binary64_pos_zero, binary64_pos_zero));
+    |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + 7u8, 64u16, binary64_pos_zero, binary64_pos_zero));
+
+    machine eval_raw(
+        relation: u8,
+        width: u16,
+        left_bits: u64,
+        right_bits: u64
+    ) -> bool8 {
+        let comparison: |conditions|::Comparison = |conditions|::Comparison {
+            relation: relation,
+            ty: |body|::float_type(width),
+            left: |conditions|::Term::Constant { bits: left_bits },
+            right: |conditions|::Term::Constant { bits: right_bits }
+        };
+        |conditions|::closed_comparison(comparison)
+    }
+
+    machine assert_ordered_pair(
+        width: u16,
+        left_bits: u64,
+        right_bits: u64,
+        expect_equal: bool8,
+        expect_less: bool8,
+        expect_at_most: bool8
+    )
+        crashes? Trap
+    {
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_EQUAL, width, left_bits, right_bits) == expect_equal);
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_EQUAL, width, left_bits, right_bits) == !expect_equal);
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_LESS_THAN, width, left_bits, right_bits) == expect_less);
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_LESS_OR_EQUAL, width, left_bits, right_bits) == expect_at_most);
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_THAN, width, left_bits, right_bits) == !expect_less);
+        |support|::require_true(eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL, width, left_bits, right_bits) == !expect_at_most);
+    }
+
+    machine assert_strict_order(
+        width: u16,
+        smaller_bits: u64,
+        larger_bits: u64
+    )
+        crashes? Trap
+    {
+        assert_ordered_pair(width, smaller_bits, larger_bits, false, true, true);
+        assert_ordered_pair(width, larger_bits, smaller_bits, false, false, false);
+        assert_ordered_pair(width, smaller_bits, smaller_bits, true, false, true);
+        assert_ordered_pair(width, larger_bits, larger_bits, true, false, true);
+    }
+
+    machine assert_all_false(
+        width: u16,
+        left_bits: u64,
+        right_bits: u64
+    )
+        crashes? Trap
+    {
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_EQUAL, width, left_bits, right_bits));
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_EQUAL, width, left_bits, right_bits));
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_LESS_THAN, width, left_bits, right_bits));
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_LESS_OR_EQUAL, width, left_bits, right_bits));
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_THAN, width, left_bits, right_bits));
+        |support|::require_true(!eval_raw(|conditions|::IEEE_BASE + |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL, width, left_bits, right_bits));
     }
 }

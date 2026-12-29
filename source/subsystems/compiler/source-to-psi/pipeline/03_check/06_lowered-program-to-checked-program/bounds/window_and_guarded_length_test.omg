@@ -1,6 +1,9 @@
 use fixture_types.omg;
 use machine_fixture.omg as fixture;
 use check_lowered.omg as checker;
+use engine/check_workspace.omg as workspace;
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/structural/guarded_length.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -1094,5 +1097,229 @@ public machine test_window_fit_records_guarded_index_for_byte_word_twins()
         };
         |cverdict|::verdict_release(move verdict);
         |lpir|::lowered_program_release(move program);
+    }
+}
+
+public machine test_guarded_length_add_lower_bound_edges()
+    satisfies WindowAndGuardedLengthTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let u64_max: i128 = 18446744073709551615i128;
+    let i128_max: i128 = 170141183460469231731687303715884105727i128;
+
+    // Negative minimum fails closed for both strict=false and strict=true.
+    let neg_non_strict: |cverdict|::Interval = probe_single(-1i128, false);
+    require_ok(!neg_non_strict.known);
+    let neg_strict: |cverdict|::Interval = probe_single(-1i128, true);
+    require_ok(!neg_strict.known);
+
+    // Zero lower bound produces [0, u64::MAX] and strict [1, u64::MAX].
+    let zero_non_strict: |cverdict|::Interval = probe_single(0i128, false);
+    require_ok(zero_non_strict.known && zero_non_strict.minimum == 0i128 && zero_non_strict.maximum == u64_max);
+    let zero_strict: |cverdict|::Interval = probe_single(0i128, true);
+    require_ok(zero_strict.known && zero_strict.minimum == 1i128 && zero_strict.maximum == u64_max);
+
+    // Ordinary interior lower bound produces [5, u64::MAX] and strict [6, u64::MAX].
+    let five_non_strict: |cverdict|::Interval = probe_single(5i128, false);
+    require_ok(five_non_strict.known && five_non_strict.minimum == 5i128 && five_non_strict.maximum == u64_max);
+    let five_strict: |cverdict|::Interval = probe_single(5i128, true);
+    require_ok(five_strict.known && five_strict.minimum == 6i128 && five_strict.maximum == u64_max);
+
+    // u64::MAX - 1 with strict=true produces [u64::MAX, u64::MAX].
+    let near_max_strict: |cverdict|::Interval = probe_single(18446744073709551614i128, true);
+    require_ok(near_max_strict.known && near_max_strict.minimum == u64_max && near_max_strict.maximum == u64_max);
+
+    // u64::MAX: non-strict succeeds at u64::MAX; strict=true exceeds u64::MAX and fails closed.
+    let max_non_strict: |cverdict|::Interval = probe_single(u64_max, false);
+    require_ok(max_non_strict.known && max_non_strict.minimum == u64_max && max_non_strict.maximum == u64_max);
+    let max_strict: |cverdict|::Interval = probe_single(u64_max, true);
+    require_ok(!max_strict.known);
+
+    // i128::MAX: both strict=false and strict=true fail closed without i128 overflow.
+    let i128_max_non_strict: |cverdict|::Interval = probe_single(i128_max, false);
+    require_ok(!i128_max_non_strict.known);
+    let i128_max_strict: |cverdict|::Interval = probe_single(i128_max, true);
+    require_ok(!i128_max_strict.known);
+
+    // Monotonicity across multiple bounds: weaker or out-of-range follow-up keeps stronger bound.
+    let keep_stronger: |cverdict|::Interval = probe_pair(5i128, false, 3i128, false);
+    require_ok(keep_stronger.known && keep_stronger.minimum == 5i128 && keep_stronger.maximum == u64_max);
+    let tighten_stronger: |cverdict|::Interval = probe_pair(3i128, false, 5i128, true);
+    require_ok(tighten_stronger.known && tighten_stronger.minimum == 6i128 && tighten_stronger.maximum == u64_max);
+    let preserve_past_overflow: |cverdict|::Interval = probe_pair(5i128, false, i128_max, true);
+    require_ok(preserve_past_overflow.known && preserve_past_overflow.minimum == 5i128 && preserve_past_overflow.maximum == u64_max);
+
+    machine probe_single(
+        minimum: i128,
+        strict: bool8
+    ) -> |cverdict|::Interval
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        probe_bounds(minimum, strict, 0i128, false, false)
+    }
+
+    machine probe_pair(
+        first_minimum: i128,
+        first_strict: bool8,
+        second_minimum: i128,
+        second_strict: bool8
+    ) -> |cverdict|::Interval
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        probe_bounds(first_minimum, first_strict, second_minimum, second_strict, true)
+    }
+
+    machine probe_bounds(
+        first_minimum: i128,
+        first_strict: bool8,
+        second_minimum: i128,
+        second_strict: bool8,
+        include_second: bool8
+    ) -> |cverdict|::Interval
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lpir|::LoweredProgram = make_program();
+        let types: GuardedLenTypes = setup_guarded_len_types(@mutable program);
+        build_guarded_len_callees(@mutable program, types, 0u8);
+
+        // Callee 0 has parameters p_slot=1, p_min=2; extend with an optional second
+        // u64 parameter or reuse p_min across two EnsuresFieldBound clauses via a
+        // third parameter when testing two distinct minimum intervals.
+        let flow_local: u32 = |lpir|::append_local(@mutable program, 4u32, types.mut_flow_ty, true, false);
+        let first_bound_local: u32 = |lpir|::append_local(@mutable program, 5u32, |lowered_types|::TYPE_U64, true, false);
+        let second_bound_local: u32 = |lpir|::append_local(@mutable program, 6u32, |lowered_types|::TYPE_U64, true, false);
+        let entry_block: u32 = |lpir|::append_block(@mutable program);
+        |lpir|::begin_block_insts(@mutable program, entry_block);
+        let flow_param: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_PARAM, types.mut_flow_ty, flow_local, 0u32, 0u64);
+        let first_arg: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, first_bound_local, 0u32, 0u64);
+        let second_arg: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, second_bound_local, 0u32, 0u64);
+        let buf_field_guard: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_FIELD_READ, types.buf_ty, flow_param, 0u32, 0u64);
+        let buf_borrow_guard: u32 = |lpir|::append_inst(
+            @mutable program,
+            entry_block,
+            |lpir|::OP_BORROW,
+            types.mut_buf_ty,
+            buf_field_guard,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        _ = |lpir|::set_args_at(@mutable program, 0u64, buf_borrow_guard);
+        _ = |lpir|::set_args_at(@mutable program, 1u64, first_arg);
+        _ = |lpir|::set_args_at(@mutable program, 2u64, second_arg);
+        let guard_param_count: u64 = match include_second {
+            true -> 3u64,
+            false -> 2u64
+        };
+        let guard_call: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CALL, |lowered_types|::TYPE_BOOL, 20u32, 0u32, guard_param_count);
+        let buf_field_view: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_FIELD_READ, types.buf_ty, flow_param, 0u32, 0u64);
+        let buf_borrow_view: u32 = |lpir|::append_inst(
+            @mutable program,
+            entry_block,
+            |lpir|::OP_BORROW,
+            types.mut_buf_ty,
+            buf_field_view,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        _ = |lpir|::set_args_at(@mutable program, 3u64, buf_borrow_view);
+        program.arg_count = 4u32;
+        let view_call: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CALL, types.mut_slice_ty, 21u32, 3u32, 1u64);
+        |lpir|::set_block_terminator(@mutable program, entry_block, |lpir|::TERM_RETURN, view_call, 0u32, 0u32, 0u32);
+        _ = |lpir|::set_machines_at(
+            @mutable program,
+            2u64,
+            |fixture|::row(22u32, types.mut_slice_ty, |fixture|::frame(3u32, 3u32, 3u32), |fixture|::block_range(2u32, entry_block, 1u32))
+        );
+        program.machine_count = 3u32;
+
+        // Configure EnsuresFieldBound rows (field_bounds scans from highest index down to 0).
+        mutable first_clause: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
+            owner: 0u64,
+            param_local: 1u32,
+            prefix_depth: 1u64,
+            value_param: 2u32,
+            strict: first_strict,
+            lower: true,
+            guard_field: |lpir|::GUARD_RESULT_BOOL,
+            ..
+        };
+        first_clause.prefix_offsets[0] = 0u32;
+        match include_second {
+            false -> {
+                _ = |lpir|::set_ensures_field_bounds_at(@mutable program, 0u64, first_clause);
+                program.ensures_field_bound_count = 1u64;
+            },
+            true -> {
+                let guard_machine: |lpir|::LoweredMachine = |lpir|::machines_at(@program, 0u64);
+                _ = |lpir|::set_machines_at(
+                    @mutable program,
+                    0u64,
+                    |fixture|::row(
+                        guard_machine.spec_id,
+                        guard_machine.return_type,
+                        |fixture|::frame(0u32, 3u32, 3u32),
+                        |fixture|::block_range(0u32, guard_machine.block_start, guard_machine.block_count)
+                    )
+                );
+                mutable second_clause: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
+                    owner: 0u64,
+                    param_local: 1u32,
+                    prefix_depth: 1u64,
+                    value_param: 3u32,
+                    strict: second_strict,
+                    lower: true,
+                    guard_field: |lpir|::GUARD_RESULT_BOOL,
+                    ..
+                };
+                second_clause.prefix_offsets[0] = 0u32;
+                _ = |lpir|::set_ensures_field_bounds_at(@mutable program, 0u64, second_clause);
+                _ = |lpir|::set_ensures_field_bounds_at(@mutable program, 1u64, first_clause);
+                program.ensures_field_bound_count = 2u64;
+            }
+        };
+
+        mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+        |cverdict|::init_checked_verdict(@mutable verdict);
+        let max_i128: i128 = 170141183460469231731687303715884105727i128;
+        |cverdict|::set_value_range(@mutable verdict, first_arg, |cverdict|::Interval { known: true, minimum: first_minimum, maximum: max_i128 });
+        |cverdict|::set_value_range(@mutable verdict, second_arg, |cverdict|::Interval { known: true, minimum: second_minimum, maximum: max_i128 });
+
+        mutable state: |workspace|::MachineCheckWorkspace = match |workspace|::workspace_create() {
+            |workspace|::WorkspaceCreateOutcome::Failed -> {
+                |cverdict|::verdict_release(move verdict);
+                |lpir|::lowered_program_release(move program);
+                crash Trap;
+            },
+            |workspace|::WorkspaceCreateOutcome::Ok { workspace as created } -> move created
+        };
+        let prepared: bool8 = |workspace|::workspace_prepare_machine(@mutable state, 1u64, program.inst_count as u64, 6u64);
+        let result: |cverdict|::Interval = match prepared && view_call > 0u32 {
+            false -> |cverdict|::Interval { .. },
+            true -> {
+                |workspace|::set_branches(@mutable state, 0u64, |branch_bounds|::Branch { op: |lpir|::OP_CALL, left_value: guard_call,.. });
+                state.history.latest = guard_call;
+                let positive_words: [u64; 1] = [1u64];
+                let empty_words: [u64; 1] = [0u64];
+                let dominators: |workspace|::Dominators = |workspace|::Dominators {
+                    blocks: |branch_bounds|::BlockSet { words: @empty_words[..], limit: 1u64 },
+                    positive: |branch_bounds|::BlockSet { words: @positive_words[..], limit: 1u64 },
+                    negative: |branch_bounds|::BlockSet { words: @empty_words[..], limit: 1u64 },
+                    effect: 0u32,
+                    correlated: false
+                };
+                let view_callee: |lpir|::LoweredMachine = |lpir|::machines_at(@program, 1u64);
+                let view_inst: |lpir|::LoweredInst = |lpir|::insts_at(@program, (view_call as u64) - 1u64);
+                |guarded_length|::minimum_length(@program, @program.types, @verdict, @state, @dominators, view_callee, 1u64, view_inst, view_call)
+            }
+        };
+        |workspace|::workspace_release(move state);
+        |cverdict|::verdict_release(move verdict);
+        |lpir|::lowered_program_release(move program);
+        require_ok(prepared && view_call > 0u32);
+        result
     }
 }
