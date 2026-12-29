@@ -3346,11 +3346,16 @@ impl Prover<'_> {
                 let Some(rank) = classify_slack_delta(&goal_slack, &premise.slack_form) else {
                     continue;
                 };
-                if self.refuting && rank > 1 {
-                    continue;
-                }
                 let mut delta = goal_slack.clone();
                 if delta.add_scaled_in_place(&premise.slack_form, -1).is_none() {
+                    continue;
+                }
+                // During refutation, only admit higher-rank slack deltas whose
+                // negative terms are already funded by established pairs/bounds
+                // so subtraction bounds (`a <= b - c`, `b <= d`) still refute
+                // `d < a` without speculative evidence construction.
+                if self.refuting && rank > 1 && !self.can_prove_delta_nonneg(&overlay.extra, &delta)
+                {
                     continue;
                 }
                 matches_found.push((rank, premise_index, delta));
@@ -3381,7 +3386,8 @@ impl Prover<'_> {
                     continue;
                 }
                 if rank >= 2 {
-                    if complex_attempts >= 12 {
+                    let complex_limit = if self.refuting { 4 } else { 12 };
+                    if complex_attempts >= complex_limit {
                         break;
                     }
                     complex_attempts += 1;
@@ -4174,6 +4180,63 @@ mod tests {
         delta.constant -= 1;
         assert!(!prover.can_prove_delta_nonneg(&[], &delta));
         assert_eq!(prover.activity.bound_proof_evidence_copies, 0);
+    }
+
+    #[test]
+    fn refutation_admits_funded_subtraction_order_and_fails_closed_when_unfunded() {
+        let unsigned_type =
+            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap();
+        let unsigned_scalar = ScalarType::Integer(unsigned_type);
+        let (values, context) = crate::proofs::prove::tests::parameter_fixture(unsigned_scalar, 4);
+        let term = |index| ScalarTerm::value(ValueId::new(index).unwrap(), unsigned_scalar);
+        let subtracted = ScalarTerm::ExactIntegerSubtract {
+            scalar_type: unsigned_type,
+            left: Box::new(term(2)),
+            right: Box::new(term(3)),
+        };
+        let target = Proposition::LessOrEqual(term(1), term(4));
+
+        // Positive: `c <= b && a <= b - c && b <= d` funds the rank-4 delta
+        // `d - b + c >= 0`, so `linear_order` proves `a <= d` even while refuting.
+        let positive_assumptions = [
+            Proposition::LessOrEqual(term(3), term(2)),
+            Proposition::LessOrEqual(term(1), subtracted.clone()),
+            Proposition::LessOrEqual(term(2), term(4)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &positive_assumptions, &[], &values, &mut activity);
+        prover.refuting = true;
+        let proof = prover
+            .linear_order(&target)
+            .expect("funded rank-4 subtraction bound must prove a <= d during refutation");
+        proof_admission::accept_proof_evidence(
+            &context,
+            &target,
+            &positive_assumptions,
+            &[],
+            &proof,
+        )
+        .expect("kernel must admit funded subtraction order proof");
+
+        // Fail-closed negative twin: dropping `b <= d` leaves `-b` unfunded.
+        let unfunded_assumptions = [
+            Proposition::LessOrEqual(term(3), term(2)),
+            Proposition::LessOrEqual(term(1), subtracted),
+        ];
+        let mut neg_activity = ProofSearchActivity::default();
+        let mut neg_prover = Prover::new(
+            &context,
+            &unfunded_assumptions,
+            &[],
+            &values,
+            &mut neg_activity,
+        );
+        neg_prover.refuting = true;
+        assert!(
+            neg_prover.linear_order(&target).is_none(),
+            "unfunded subtraction bound must fail closed during refutation"
+        );
+        assert_eq!(neg_prover.activity.bound_proof_evidence_copies, 0);
     }
     #[test]
     fn elimination_requires_whole_uses_even_with_an_exact_rational_solution() {
