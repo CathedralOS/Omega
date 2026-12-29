@@ -1464,19 +1464,47 @@ machine lookup_callee(
     }
 }
 
-machine fill_external_parameter_widths(
+machine fill_scalar_parameter_widths(
+    types: @[u8],
     widths: @mutable [u16],
     index: u64
 ) -> bool8
-    requires index <= widths.length
-    terminates by widths.length - index
+    requires index <= types.length && types.length == widths.length
+    terminates by types.length - index
 {
-    let outcome: bool8 = match index < widths.length {
+    let outcome: bool8 = match index < types.length {
         false -> true,
         true -> {
-            widths[index] = 64u16;
-            fill_external_parameter_widths(widths, index + 1u64)
+            let scalar: u8 = types[index];
+            let bits: u16 = match scalar == |abstract_ir|::SCALAR_TYPE_BOOL {
+                true -> 8,
+                false -> |abstract_ir|::integer_bits(float_payload(scalar))
+            };
+            widths[index] = bits;
+            match !|lowering|::fits_scalar_input(bits) {
+                true -> false,
+                false -> fill_scalar_parameter_widths(types, widths, index + 1u64)
+            }
         }
+    };
+    outcome
+}
+
+machine external_call_parameters(
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    scalar_type_bytes: @[u8],
+    param_span: |calls|::ScalarTypeSpan,
+    widths: @mutable [u16]
+) -> bool8 {
+    let start: u64 = param_span.start as u64;
+    let count: u64 = param_span.count as u64;
+    let outcome: bool8 = match count != widths.length || !|lowering|::scalar_call_arity(count, 0u64, widths.length) || !|abstract_ir|::scalar_type_span_valid(
+            scalar_types,
+            scalar_type_bytes,
+            param_span
+        ) || start > scalar_type_bytes.length || count > scalar_type_bytes.length - start {
+        true -> false,
+        false -> fill_scalar_parameter_widths(@scalar_type_bytes[start..start + count], widths, 0u64)
     };
     outcome
 }
@@ -1501,43 +1529,17 @@ machine call_parameters(
             match row.use_input_types {
                 true ->
                     match |abstract_ir|::scalar_type_span_valid(callee_types, callee_type_bytes, row.param_span) {
-                        true -> fill(@callee_type_bytes[start..start + count], widths, 0),
+                        true -> fill_scalar_parameter_widths(@callee_type_bytes[start..start + count], widths, 0u64),
                         false -> false
                     },
                 false ->
                     match |abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, row.param_span) {
-                        true -> fill(@scalar_type_bytes[start..start + count], widths, 0),
+                        true -> fill_scalar_parameter_widths(@scalar_type_bytes[start..start + count], widths, 0u64),
                         false -> false
                     }
             }
     };
     outcome
-
-    machine fill(
-        types: @[u8],
-        widths: @mutable [u16],
-        index: u64
-    ) -> bool8
-        requires index <= types.length && types.length == widths.length
-        terminates by types.length - index
-    {
-        let outcome: bool8 = match index < types.length {
-            false -> true,
-            true -> {
-                let scalar: u8 = types[index];
-                let bits: u16 = match scalar == |abstract_ir|::SCALAR_TYPE_BOOL {
-                    true -> 8,
-                    false -> |abstract_ir|::integer_bits(float_payload(scalar))
-                };
-                widths[index] = bits;
-                match !|lowering|::fits_scalar_input(bits) {
-                    true -> false,
-                    false -> fill(types, widths, index + 1)
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Both ends of a call derive the physical result from the declared
@@ -3228,9 +3230,10 @@ machine select_call_op(
                 operation_index
             ),
         _ -> {
-            // Register-only calls have no stack geometry. Direct calls exceeding
-            // the 8-register AAPCS / Alpha bank read formal widths; AArch64 external
-            // calls exceeding 8 registers use 64-bit C ABI outgoing slots.
+            // Register-only calls have no stack geometry. Both direct calls and
+            // AArch64 external calls exceeding the 8-register bank read formal widths
+            // from their declared scalar parameter spans and fail closed on missing
+            // or invalid widths.
             let needs_direct_layout: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA) && argument_count > 8;
             let needs_external_layout: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
@@ -3250,7 +3253,13 @@ machine select_call_op(
                     ),
                 false ->
                     match needs_external_layout {
-                        true -> fill_external_parameter_widths(@mutable selected_argument_parameter_bits[first..first + argument_count], 0u64),
+                        true ->
+                            external_call_parameters(
+                                scalar_types,
+                                scalar_type_bytes,
+                                operation.external_parameter_types,
+                                @mutable selected_argument_parameter_bits[first..first + argument_count]
+                            ),
                         false -> true
                     }
             };
@@ -5134,6 +5143,7 @@ machine remap_frame_op(
         shift: raw_operation.shift,
         call_target_id: raw_operation.call_target_id,
         arguments: raw_operation.arguments,
+        external_parameter_types: raw_operation.external_parameter_types,
         storage_byte_offset: raw_operation.storage_byte_offset,
         result_field_count: raw_operation.result_field_count,
         local_storage_bytes: raw_operation.local_storage_bytes,
