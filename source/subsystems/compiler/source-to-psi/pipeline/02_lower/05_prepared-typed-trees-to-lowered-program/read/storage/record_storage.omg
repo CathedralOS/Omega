@@ -2056,7 +2056,7 @@ machine constraint_has_backed(
     outcome
 }
 
-machine find_owner_field_ordinal(
+public machine find_owner_field_ordinal(
     program: @|lowered_program|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,

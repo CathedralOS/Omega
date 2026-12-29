@@ -323,12 +323,13 @@ machine is_block_label(
                 _ -> {
                     let name: |identifiers|::Identifier = |expressions|::expr_path_members_get(@tables.expressions, index - 1);
                     let span: |relocation|::SyntaxSpan = name.source_span.span;
-                    name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && name.source_gen == graph_blocks.start.generation && contains_label(
+                    name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && name.source_gen == graph_blocks.start.generation && label_ordinal(
                         tables,
                         graph_blocks,
                         |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64),
+                        0,
                         0
-                    )
+                    ) != 0
                 }
             }
         },
@@ -339,23 +340,31 @@ machine is_block_label(
 
 // Search this graph's preorder range only. A sibling machine can reuse the
 // same spelling and its label must never satisfy this transfer.
-machine contains_label(
+public machine label_ordinal(
     tables: @|trees|::SyntaxTreeTables,
     graph_blocks: |relocation|::PageHandleSpan,
     name: @[u8],
-    offset: u32
-) -> bool8
+    offset: u32,
+    found: u32
+) -> u32
     requires offset <= graph_blocks.count
     terminates by graph_blocks.count - offset
 {
     let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
-    let outcome: bool8 = match {
-        name.length == 0 || offset == graph_blocks.count || index == 0 || index > tables.statements.assembly.blocks.length || index > tables.statements.assembly.used.blocks as u64 ->
-            false,
+    let outcome: u32 = match {
+        offset == graph_blocks.count -> found,
+        name.length == 0 || index == 0 || index > tables.statements.assembly.blocks.length || index > tables.statements.assembly.used.blocks as u64 -> 0u32,
         _ -> {
-            match matches_label(tables, graph_blocks.start.generation, name, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).label) {
-                true -> true,
-                false -> contains_label(tables, graph_blocks, name, offset + 1u32)
+            let matches: bool8 = matches_label(
+                tables,
+                graph_blocks.start.generation,
+                name,
+                |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).label
+            );
+            match {
+                matches && found != 0 -> 0u32,
+                matches -> label_ordinal(tables, graph_blocks, name, offset + 1u32, offset + 1u32),
+                _ -> label_ordinal(tables, graph_blocks, name, offset + 1u32, found)
             }
         }
     };

@@ -1,0 +1,377 @@
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use scalar.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use execute.omg;
+use flow.omg;
+use places.omg;
+
+public machine state_size(
+    machine: |ir|::LoweredMachine
+) -> u64 {
+    result_slot(machine) + 1
+}
+
+public machine architecture(
+    program: @|ir|::LoweredProgram,
+    owner: u64
+) -> u8 {
+    let target: u8 = |ir|::assembly_target_at(program, owner);
+    transition target {
+        |ir|::ASM_WIRE_TARGET_X86_64 -> |registers|::ASM_TARGET_X86_64,
+        |ir|::ASM_WIRE_TARGET_AARCH64 -> |registers|::ASM_TARGET_AARCH64,
+        |ir|::ASM_WIRE_TARGET_ANY -> |catalog|::ASM_TARGET_ANY,
+        _ -> 255u8
+    }
+}
+
+// Different normal exits can return different registers. Join their
+// selected values in a distinct slot, never the original register file.
+public machine result_slot(
+    routine: |ir|::LoweredMachine
+) -> u64
+    ensures result < 18446744073709551615u64
+{
+    |registers|::ASM_SCRATCH_SLOT_COUNT + (routine.param_count as u64)
+}
+
+machine permits(
+    rows: @|ir|::ServiceRows,
+    owner: u64,
+    service: u32
+) -> bool8 {
+    let base: u64 = |ir|::service_row_base(rows, owner);
+    let count: u64 = |ir|::service_row_count(rows, owner);
+    let symbols: @[u64] = |ir|::service_row_symbols_slice(rows);
+    service == 0 || (base <= symbols.length && count <= symbols.length - base && includes_service(symbols, base, count, service as u64))
+
+    machine includes_service(
+        symbols: @[u64],
+        base: u64,
+        remaining: u64,
+        service: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let slot: u64 = base +| (remaining -| 1);
+        let ok: bool8 = match remaining > 0 && slot < symbols.length {
+            true ->
+                match symbols[slot] == service {
+                    true -> true,
+                    false -> includes_service(symbols, base, remaining - 1, service)
+                },
+            false -> false
+        };
+        ok
+    }
+}
+
+machine directory(
+    program: @|ir|::LoweredProgram,
+    graph: u32,
+    scope: |places|::Scope,
+    nodes: @mutable [|flow|::Block],
+    offset: u64,
+    expected: u64
+) -> bool8
+    requires offset <= nodes.length
+    terminates by nodes.length - offset
+{
+    let index: u64 = (graph as u64) +| offset +| 1;
+    let ok: bool8 = match {
+        offset == nodes.length -> expected == scope.limit as u64,
+        index >= scope.first as u64 || index > 4294967295u64 -> false,
+        _ ->
+            match |plan|::read(@program.types.assembly, index as u32) {
+                |plan|::Row::Block { first, limit, ranking, exit } -> {
+                    let rank: u64 = match |plan|::read(@program.types.assembly, ranking) {
+                        |plan|::Row::Register { view } if ranking >= first && ranking < limit && |places|::view_valid(view, scope.target) -> (view as u64) + 1,
+                        _ -> 0u64
+                    };
+                    match (first as u64) == expected && first <= limit && limit <= scope.limit && (ranking == 0 || rank != 0) && !(exit in |plan|::Exit::Missing) {
+                        false -> false,
+                        true -> {
+                            nodes[offset] = |flow|::Block { first: first, limit: limit, rank: rank, exit: exit, .. };
+                            directory(program, graph, scope, nodes, offset + 1, limit as u64)
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    ok
+}
+
+machine branch(
+    nodes: @mutable [|flow|::Block],
+    queue: @mutable |flow|::Queue,
+    entries: @mutable [|scalar|::Value],
+    state: @[|scalar|::Value],
+    source: u32,
+    when_zero: bool8,
+    taken: u32,
+    adjacent: u32
+) -> u8 {
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let failure: u8 = match {
+        slot >= state.length || state[slot].carrier != |types|::TYPE_U64 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        taken == 0 || adjacent == 0 || (taken as u64) > nodes.length || (adjacent as u64) > nodes.length -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        _ -> {
+            let flags: |scalar|::Value = state[slot];
+            let certain: bool8 = (flags.mask & |scalar|::ZERO_FLAG) != 0;
+            let zero: bool8 = (flags.bits & |scalar|::ZERO_FLAG) != 0;
+            let positive: |flow|::Condition = match when_zero {
+                true -> |flow|::Condition::Zero,
+                false -> |flow|::Condition::Nonzero
+            };
+            let negative: |flow|::Condition = match when_zero {
+                true -> |flow|::Condition::Nonzero,
+                false -> |flow|::Condition::Zero
+            };
+            let first: bool8 = (certain && zero != when_zero) || |flow|::enter(nodes, queue, entries, state, source, taken, positive, false);
+            let second: bool8 = (certain && zero == when_zero) || |flow|::enter(nodes, queue, entries, state, source, adjacent, negative, true);
+            match first && second {
+                true -> |verdict|::CHECK_REFUSAL_NONE,
+                false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET
+            }
+        }
+    };
+    failure
+}
+
+machine transfer(
+    scope: |places|::Scope,
+    nodes: @mutable [|flow|::Block],
+    queue: @mutable |flow|::Queue,
+    entries: @mutable [|scalar|::Value],
+    state: @mutable [|scalar|::Value],
+    origin: u32,
+    exit: |plan|::Exit
+) -> u8 {
+    let failure: u8 = match exit {
+        |plan|::Exit::Missing -> |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
+        |plan|::Exit::Branch { when_zero, taken, adjacent } -> branch(nodes, queue, entries, state, origin, when_zero, taken, adjacent),
+        |plan|::Exit::Jump { target } ->
+            match |flow|::enter(nodes, queue, entries, state, origin, target, |flow|::Condition::Always, false) {
+                true -> |verdict|::CHECK_REFUSAL_NONE,
+                false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET
+            },
+        |plan|::Exit::ReturnRegister { view,.. } -> {
+            let result: u64 = result_slot(scope.machine);
+            let slot: u64 = view as u64;
+            match {
+                !|places|::view_valid(view, scope.target) || slot >= state.length || result >= state.length || scope.machine.return_type != |types|::TYPE_U32 ->
+                    |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+                state[slot].carrier != scope.machine.return_type -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                _ -> {
+                    state[result] = state[slot];
+                    match |flow|::collect(entries, state, nodes.length *| state.length, queue) {
+                        true -> |verdict|::CHECK_REFUSAL_NONE,
+                        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+                    }
+                }
+            }
+        },
+        |plan|::Exit::Return -> {
+            match {
+                scope.machine.return_type != |types|::TYPE_UNIT -> |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+                |flow|::collect(entries, state, nodes.length *| state.length, queue) -> |verdict|::CHECK_REFUSAL_NONE,
+                _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+            }
+        }
+    };
+    failure
+}
+
+machine propagate(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    nodes: @mutable [|flow|::Block],
+    queue: @mutable |flow|::Queue,
+    entries: @mutable [|scalar|::Value],
+    state: @mutable [|scalar|::Value],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let failure: u8 = match {
+        queue.first == 0 ->
+            match {
+                !|flow|::ranked(nodes, nodes.length) -> |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                !queue.returned -> |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
+                |flow|::load(entries, state, nodes.length *| state.length, 0, 0) -> |verdict|::CHECK_REFUSAL_NONE,
+                _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+            },
+        remaining == 0 -> |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+        _ -> {
+            let origin: u32 = |flow|::pop(nodes, queue);
+            let index: u64 = origin as u64;
+            let step: u8 = match index > 0 && index <= nodes.length {
+                false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                true -> {
+                    let block: |flow|::Block = nodes[index - 1];
+                    mutable current: |places|::Scope = scope;
+                    current.first = block.first;
+                    current.limit = block.limit;
+                    match {
+                        current.first > current.limit -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                        !|flow|::load(entries, state, (index - 1) *| state.length, block.rank, 0) -> |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+                        _ -> {
+                            let scratch: u64 = (nodes.length +| 1) *| state.length;
+                            let reason: u8 = match scratch <= entries.length {
+                                true -> |execute|::block(program, current, state, @mutable entries[scratch..], current.first),
+                                false -> |verdict|::CHECK_REFUSAL_CAPACITY
+                            };
+                            match reason == |verdict|::CHECK_REFUSAL_NONE {
+                                true -> transfer(scope, nodes, queue, entries, state, origin, block.exit),
+                                false -> reason
+                            }
+                        }
+                    }
+                }
+            };
+            match step == |verdict|::CHECK_REFUSAL_NONE {
+                true -> propagate(program, scope, nodes, queue, entries, state, remaining - 1),
+                false -> step
+            }
+        }
+    };
+    failure
+}
+
+machine solve(
+    program: @|ir|::LoweredProgram,
+    graph: u32,
+    scope: |places|::Scope,
+    nodes: @mutable [|flow|::Block],
+    state: @mutable [|scalar|::Value]
+) -> u8
+    reaches |memory|::OsPageMemory
+{
+    let length: u64 = (nodes.length +| 1) *| state.length +| ((scope.limit -| scope.first) as u64);
+    let failure: u8 = match directory(program, graph, scope, nodes, 0, scope.first as u64) {
+        false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+        true ->
+            match |buffer|::allocate_zeroed::<|scalar|::Value>(length) {
+                |buffer|::CreateOutcome::Failed -> |verdict|::CHECK_REFUSAL_CAPACITY,
+                |buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable incoming: |buffer|::DynamicBuffer<|scalar|::Value> = move storage;
+                    let entries: @mutable [|scalar|::Value] = |buffer|::as_mut_slice::<|scalar|::Value>(@mutable incoming);
+                    mutable queue: |flow|::Queue;
+                    // A backedge can lose each mask bit once, widen two bounds
+                    // to zero, one or the carrier limit, and lose provenance or
+                    // initialization. A change may flow through every block.
+                    let losses: u64 = 64u64 + 3u64 + 3u64;
+                    let work: u64 = (length *| losses +| 1) *| nodes.length;
+                    let result: u8 = match |flow|::enter(nodes, @mutable queue, entries, state, 0, 1, |flow|::Condition::Always, false) {
+                        true -> propagate(program, scope, nodes, @mutable queue, entries, state, work),
+                        false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET
+                    };
+                    |buffer|::release::<|scalar|::Value>(move incoming);
+                    result
+                }
+            }
+    };
+    failure
+}
+
+// Assembly block n follows the parameter entry block, so its one-based
+// local CFG number is n + 1. A branch is constant only when a single
+// successor was feasible across all visits, including loop backedges.
+machine publish_branches(
+    nodes: @[|flow|::Block],
+    known_taken: @mutable [u32],
+    remaining: u64
+) -> bool8
+    requires remaining <= nodes.length
+    terminates by remaining
+{
+    let ok: bool8 = match {
+        remaining == 0 -> true,
+        remaining >= known_taken.length -> false,
+        _ -> {
+            let node: |flow|::Block = nodes[remaining - 1];
+            let primary: u32 = node.primary.target;
+            let alternate: u32 = node.alternate.target;
+            let target: u32 = match primary == 0 {
+                true -> alternate,
+                false -> primary
+            };
+            let branch: bool8 = node.reached && (node.exit in |plan|::Exit::Branch);
+            match branch && (target == 0 || (target as u64) > nodes.length || target == 4294967295u32) {
+                true -> false,
+                false -> {
+                    known_taken[remaining] = match branch && (primary == 0 || alternate == 0 || primary == alternate) && target < 4294967295u32 {
+                        true -> target + 1u32,
+                        false -> 0u32
+                    };
+                    publish_branches(nodes, known_taken, remaining - 1)
+                }
+            }
+        }
+    };
+    ok
+}
+
+// The engine seeds the formal slots from its checked entry state. The
+// returned state is the join of every reachable normal exit.
+public machine verify(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    graph: u32,
+    state: @mutable [|scalar|::Value],
+    known_taken: @mutable [u32]
+) -> u8
+    reaches |memory|::OsPageMemory
+{
+    let machine_index: u64 = machine_id as u64;
+    let failure: u8 = match |plan|::read(@program.types.assembly, graph) {
+        |plan|::Row::Graph { owner, blocks as count, limit, service, inputs } -> {
+            let first: u64 = (graph as u64) + (count as u64) + 1;
+            let slot: u64 = owner as u64;
+            let target: u8 = architecture(program, slot);
+            match {
+                slot + 1 != machine_index || machine_id > program.machine_count || slot >= program.machines.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                count == 0 || first > 4294967295u64 || first > limit as u64 || (limit as u64) > program.types.assembly.length +| 1 || target > |catalog|::ASM_TARGET_ANY ->
+                    |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                |types|::assembly_graph(@program.types, slot) != graph -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                !permits(@program.reach, slot, service) -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+                _ -> {
+                    let routine: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
+                    let scope: |places|::Scope = |places|::Scope {
+                        machine: routine,
+                        first: first as u32,
+                        limit: limit,
+                        target: target,
+                        service: service
+                    };
+                    match inputs == routine.param_count && state.length == state_size(routine) {
+                        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                        true ->
+                            match |buffer|::allocate_zeroed::<|flow|::Block>(count as u64) {
+                                |buffer|::CreateOutcome::Failed -> |verdict|::CHECK_REFUSAL_CAPACITY,
+                                |buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                                    mutable directory_rows: |buffer|::DynamicBuffer<|flow|::Block> = move storage;
+                                    let nodes: @mutable [|flow|::Block] = |buffer|::as_mut_slice::<|flow|::Block>(@mutable directory_rows);
+                                    let result: u8 = solve(program, graph, scope, nodes, state);
+                                    let published: bool8 = result == |verdict|::CHECK_REFUSAL_NONE && publish_branches(nodes, known_taken, nodes.length);
+                                    |buffer|::release::<|flow|::Block>(move directory_rows);
+                                    match result != |verdict|::CHECK_REFUSAL_NONE || published {
+                                        true -> result,
+                                        false -> |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+    };
+    failure
+}

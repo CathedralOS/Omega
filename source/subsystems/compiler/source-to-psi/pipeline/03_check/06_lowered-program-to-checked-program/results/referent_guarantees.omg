@@ -1,0 +1,100 @@
+// Check the callee's exact referent at every normal exit. Masked bits
+// outside the guarantee are deliberately unavailable to callers.
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {checked_program}/checked_program_verdict.omg as checks;
+use engine/check_workspace.omg as workspace;
+
+public machine proves(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    states: @|workspace|::LocalStateTable,
+    handle: u32
+) -> bool8
+    terminates by handle
+{
+    let result: bool8 = match handle == 0 {
+        true -> true,
+        false ->
+            match |plan|::read(@program.types.assembly, handle) {
+                |plan|::Row::MaskedOutput { local, mask, expected, previous } -> {
+                    let position: u64 = (routine.param_start as u64) + (local as u64);
+                    match local > 0 && local <= routine.param_count && previous < handle && position > 0 && position <= program.locals.length
+                            && |workspace|::state_slot_in_window(states, position - 1) && |workspace|::state_kb_width_at(states, position - 1) == 64
+                            && (|workspace|::state_kb_mask_at(states, position - 1) & mask) == mask && (|workspace|::state_kb_value_at(states, position - 1) & mask) == expected {
+                        true -> proves(program, routine, states, previous),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+    };
+    result
+}
+
+// The borrow must be of the whole local. A field or an indexed projection
+// does not justify overwriting its parent's range or known bits.
+public machine borrowed_local(
+    program: @|ir|::LoweredProgram,
+    argument: u64
+) -> u32 {
+    let local: u32 = match argument < program.arg_count as u64 && argument < program.args.length {
+        false -> 0u32,
+        true -> {
+            let actual: u64 = |ir|::args_at(program, argument) as u64;
+            match actual > 0 && actual <= program.inst_count as u64 && actual <= program.insts.length {
+                false -> 0u32,
+                true -> {
+                    let borrow: |ir|::LoweredInst = |ir|::insts_at(program, actual - 1);
+                    let source: u64 = borrow.arg_a as u64;
+                    match borrow.op == |ir|::OP_BORROW && source > 0 && source <= program.inst_count as u64 && source <= program.insts.length {
+                        false -> 0u32,
+                        true -> {
+                            let root: |ir|::LoweredInst = |ir|::insts_at(program, source - 1);
+                            match root.op == |ir|::OP_LOAD_LOCAL && root.arg_a != 0 && root.arg_a <= program.local_count && (root.arg_a as u64) <= program.locals.length {
+                                true -> root.arg_a,
+                                false -> 0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    local
+}
+
+public machine apply(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    arguments: u32,
+    states: @mutable |workspace|::LocalStateTable,
+    handle: u32
+) -> bool8
+    terminates by handle
+{
+    let applied: bool8 = match handle == 0 {
+        true -> true,
+        false ->
+            match |plan|::read(@program.types.assembly, handle) {
+                |plan|::Row::MaskedOutput { local, mask, expected, previous } if previous < handle && local > 0 && local <= routine.param_count && (expected & ~mask) == 0 -> {
+                    let argument: u64 = (arguments as u64) + ((local - 1) as u64);
+                    let target: u64 = borrowed_local(program, argument) as u64;
+                    match target != 0 && target <= program.locals.length && |workspace|::state_slot_in_window(states, target -1) && |ir|::locals_at(
+                            program,
+                            target -1
+                        ).type_id == |types|::TYPE_U64 {
+                        true -> {
+                            |workspace|::set_state_range(states, target -1, |checks|::unsigned_interval(expected, expected | ~mask));
+                            |workspace|::set_state_kb(states, target -1, mask, expected, 64);
+                        },
+                        false -> {}
+                    };
+                    apply(program, routine, arguments, states, previous)
+                },
+                _ -> false
+            }
+    };
+    applied
+}

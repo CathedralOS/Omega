@@ -22,12 +22,13 @@ use {compiler_foundation}/language-core/machine/register_operations.omg as reg_o
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use read/bodies/assembly_operands.omg;
+use {lowered_program_names}/assembly_contracts.omg as plan;
 
 const WIRE_OP_GLOBAL_DESCRIPTOR_TABLE: u8 = 133u8;
 const WIRE_OP_FX_STATE: u8 = 154u8;
 
 const TAG_CPU_PAUSE: u16 = 0x0506u16;
-const TAG_CPU_NOP: u16 = 0x0509u16;
+public const TAG_CPU_NOP: u16 = 0x0509u16;
 const TAG_RDTSC: u16 = 0x0303u16;
 const TAG_MSR_READ: u16 = 0x0300u16;
 const TAG_MSR_WRITE: u16 = 0x0301u16;
@@ -47,6 +48,7 @@ const TAG_SOFTWARE_INTERRUPT_BASE: u16 = 0x0700u16;
 // Wrapping integer policy tag in `LoweredInst.imm_u64` (matches Stage 06/07).
 const ARITH_POLICY_WRAPPING: u64 = 1u64;
 
+const INVALID_SOURCE_MASK: u8 = 255u8;
 public const ASM_EXIT_FALLTHROUGH: u8 = 0u8;
 public const ASM_EXIT_JUMP: u8 = 1u8;
 public const ASM_EXIT_ZERO_FLAG: u8 = 2u8;
@@ -62,6 +64,12 @@ public data AsmRegisterState [copy] {
     locals: [u32; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT];
     types: [u32; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT];
     initialized: [bool8; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT];
+    graph: u32;
+    local_start: u32;
+    target: u8;
+    service: u32;
+    flags_image: u32;
+    flags_mask: u32;
     zf_local: u32;
     has_flag_producer: bool8;
     zf_initialized: bool8;
@@ -73,6 +81,12 @@ public machine empty_register_state(
         locals: zero_value::<[u32; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT]>(),
         types: zero_value::<[u32; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT]>(),
         initialized: zero_value::<[bool8; |scratch_regs|::ASM_SCRATCH_SLOT_COUNT]>(),
+        graph: 0,
+        local_start: 0,
+        target: 0,
+        service: 0,
+        flags_image: 0,
+        flags_mask: 0,
         zf_local: |lowered_program|::LOCAL_NONE,
         has_flag_producer: false,
         zf_initialized: false
@@ -99,13 +113,13 @@ public machine assembly_source_operand_mask(
     program: @mutable |lowered_program|::LoweredProgram
 ) -> u8 {
     let outcome: u8 = match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
-        false -> 0u8,
+        false -> INVALID_SOURCE_MASK,
         true -> {
             let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
             let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
             let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
             match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
-                true -> 0u8,
+                true -> INVALID_SOURCE_MASK,
                 false -> {
                     let shape: u8 = catalog.contract.shape;
                     let payload: u16 = catalog.contract.shape_payload;
@@ -116,30 +130,38 @@ public machine assembly_source_operand_mask(
                             2u8,
                         shape == |inline_asm|::ASM_SHAPE_SUBTRACT_THREE_OPERAND -> 4u8,
                         shape == |inline_asm|::ASM_SHAPE_MEMORY_TRANSFER ->
-                            match payload == (|inline_asm|::ASM_MEMORY_TRANSFER_STORE as u16) {
-                                true -> 1u8,
-                                false -> 2u8
+                            match {
+                                payload == (|inline_asm|::ASM_MEMORY_TRANSFER_STORE as u16) -> 1u8,
+                                payload == (|inline_asm|::ASM_MEMORY_TRANSFER_LOAD as u16) -> 2u8,
+                                _ -> INVALID_SOURCE_MASK
                             },
                         shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE || shape == |inline_asm|::ASM_SHAPE_SOFTWARE_INTERRUPT || shape == |inline_asm|::ASM_SHAPE_GLOBAL_DESCRIPTOR_TABLE || shape == |inline_asm|::ASM_SHAPE_FX_STATE ->
                             1u8,
                         shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN || shape == |inline_asm|::ASM_SHAPE_JUMP_STATE || shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |inline_asm|::ASM_SHAPE_HALT || shape == |inline_asm|::ASM_SHAPE_SWAP_GS_BASE || shape == |inline_asm|::ASM_SHAPE_MEMORY_FENCE || shape == |inline_asm|::ASM_SHAPE_INTERRUPT_CONTROL || shape == |inline_asm|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |inline_asm|::ASM_SHAPE_TIME_STAMP_COUNTER_READ || shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ || shape == |inline_asm|::ASM_SHAPE_SCHEDULING_HINT ->
                             0u8,
-                        _ -> {
-                            |lowered_program|::record_refusal(
-                                program,
-                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                                span.start as u64,
-                                span.end as u64,
-                                shape as u32
-                            );
-                            0u8
-                        }
+                        // These shapes have no ordinary hardware emitter here.
+                        shape == |inline_asm|::ASM_SHAPE_INSTRUCTION_SERIALIZATION || shape == |inline_asm|::ASM_SHAPE_CACHE_OPERATION || shape == |inline_asm|::ASM_SHAPE_DESCRIPTOR_TABLE_LOAD || shape == |inline_asm|::ASM_SHAPE_PRIVILEGE_EXIT || shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER || shape == |inline_asm|::ASM_SHAPE_DERIVED_EXIT ->
+                            INVALID_SOURCE_MASK,
+                        _ -> INVALID_SOURCE_MASK
                     }
                 }
             }
         }
     };
-    outcome
+    let mask: u8 = match outcome == INVALID_SOURCE_MASK {
+        true -> {
+            |lowered_program|::record_refusal(
+                program,
+                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                instruction.source_span.span.start as u64,
+                instruction.source_span.span.end as u64,
+                instruction.mnemonic.source_gen
+            );
+            0u8
+        },
+        false -> outcome
+    };
+    mask
 }
 
 // Binds one explicit `registers` declaration entry from an `AuthoredAssembly`
@@ -812,7 +834,7 @@ machine is_flags_restore_place(
     outcome
 }
 
-machine emit_register_access_inst(
+public machine emit_register_access_inst(
     program: @mutable |lowered_program|::LoweredProgram,
     block_id: u32,
     result_type: u32,
@@ -1954,20 +1976,21 @@ machine emit_io_sysreg_descriptor_instruction(
 // non-unit `asm machine`, matching Rust `assembly_graph.rs:874-905`:
 // prefer `eax` (slot 0) or `w0` (slot 22); else the unique initialized
 // hardware register if exactly one is initialized.
-machine select_return_register_local(
+machine select_return_register(
     reg_state: @AsmRegisterState,
     expected_type: u32
-) -> u32 {
+) -> u64 {
     let preferred_slot: u64 = match {
         reg_state.initialized[0] && reg_state.locals[0] != |lowered_program|::LOCAL_NONE -> 0u64,
-        reg_state.initialized[22] && reg_state.locals[22] != |lowered_program|::LOCAL_NONE -> 22u64,
+        reg_state.initialized[|scratch_regs|::ASM_ARM_REGISTER_START] && reg_state.locals[|scratch_regs|::ASM_ARM_REGISTER_START] != |lowered_program|::LOCAL_NONE ->
+            |scratch_regs|::ASM_ARM_REGISTER_START,
         _ -> |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
     };
-    let outcome: u32 = match preferred_slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
+    let outcome: u64 = match preferred_slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
         true ->
             match reg_state.types[preferred_slot] == expected_type {
-                true -> reg_state.locals[preferred_slot],
-                false -> |lowered_program|::LOCAL_NONE
+                true -> preferred_slot,
+                false -> |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
             },
         false -> scan_unique(reg_state, expected_type, 0u64, 0u64, |scratch_regs|::ASM_SCRATCH_SLOT_COUNT)
     };
@@ -1979,15 +2002,15 @@ machine select_return_register_local(
         slot: u64,
         found_count: u64,
         found_slot: u64
-    ) -> u32
+    ) -> u64
         requires slot <= |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
         terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - slot
     {
-        let outcome: u32 = match slot == |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
+        let outcome: u64 = match slot == |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
             true ->
                 match found_count == 1u64 && found_slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT && reg_state.types[found_slot] == expected_type {
-                    true -> reg_state.locals[found_slot],
-                    false -> |lowered_program|::LOCAL_NONE
+                    true -> found_slot,
+                    false -> |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
                 },
             false -> {
                 let is_init_hw: bool8 = reg_state.initialized[slot] && reg_state.locals[slot] != |lowered_program|::LOCAL_NONE;
@@ -2008,6 +2031,7 @@ machine select_return_register_local(
 
 machine emit_block_return_or_continue(
     block_id: u32,
+    offset: u32,
     tail_result: u32,
     continuation_block: u32,
     reg_state: @AsmRegisterState,
@@ -2021,8 +2045,15 @@ machine emit_block_return_or_continue(
         tail_result == |typed_table|::TYPE_UNIT ->
             |lowered_program|::set_block_terminator(program, block_id, |lowered_program|::TERM_RETURN, |lowered_program|::VALUE_NONE, 0u32, 0u32, 0u32),
         _ -> {
-            let ret_local: u32 = select_return_register_local(reg_state, tail_result);
-            match ret_local == |lowered_program|::LOCAL_NONE {
+            let view: u64 = select_return_register(reg_state, tail_result);
+            let ret_local: u32 = match view < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
+                true -> reg_state.locals[view],
+                false -> |lowered_program|::LOCAL_NONE
+            };
+            let handle: u64 = (reg_state.graph as u64) + (offset as u64) + 1;
+            let bound: bool8 = reg_state.graph == 0 || (view <= 4294967295u64 && handle <= 4294967295u64 && ret_local > reg_state.local_start
+                && |plan|::bind_return(@mutable program.types.assembly, handle as u32, view as u32, ret_local - reg_state.local_start, program.wave_end == 0));
+            match ret_local == |lowered_program|::LOCAL_NONE || !bound {
                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, tail_result),
                 false -> {
                     let ret_val: u32 = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_LOAD_LOCAL, tail_result, ret_local, 0u32, 0u64);
@@ -2060,7 +2091,7 @@ public machine terminate_asm_block(
                     match {
                         block_offset +| 1u32 >= graph_blocks.count ->
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, block_offset),
-                        block_exit.kind == ASM_EXIT_FALLTHROUGH -> {
+                        block_exit.kind == ASM_EXIT_FALLTHROUGH || (reg_state.graph != 0 && block_exit.kind == ASM_EXIT_JUMP && block_exit.target_offset == block_offset +| 2u32) -> {
                             let next_block: u32 = cfg_block_base +| (block_offset +| 1u32);
                             |lowered_program|::set_block_terminator(program, cur_cfg_block, |lowered_program|::TERM_JUMP, 0u32, 0u32, next_block, 0u32);
                         },
@@ -2096,11 +2127,12 @@ public machine terminate_asm_block(
                             let dest_block: u32 = cfg_block_base +| (block_exit.target_offset - 1u32);
                             |lowered_program|::set_block_terminator(program, cur_cfg_block, |lowered_program|::TERM_JUMP, 0u32, 0u32, dest_block, 0u32);
                         },
-                        block_exit.kind == ASM_EXIT_RETURN -> emit_block_return_or_continue(cur_cfg_block, tail_result, continuation_block, reg_state, program),
+                        block_exit.kind == ASM_EXIT_RETURN ->
+                            emit_block_return_or_continue(cur_cfg_block, block_offset, tail_result, continuation_block, reg_state, program),
                         block_exit.kind == ASM_EXIT_FALLTHROUGH ->
                             match |assembly_operands|::has_nested_children(tables, graph_blocks, block_offset) {
                                 true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, block_offset),
-                                false -> emit_block_return_or_continue(cur_cfg_block, tail_result, continuation_block, reg_state, program)
+                                false -> emit_block_return_or_continue(cur_cfg_block, block_offset, tail_result, continuation_block, reg_state, program)
                             },
                         _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, block_offset)
                     }

@@ -17,6 +17,9 @@ use read/bodies/saturating_shifts.omg;
 use read/bodies/casts.omg;
 use read/bodies/assembly_operands.omg;
 use lower/authored_assembly_lower.omg;
+use lower/assembly/authored_assembly.omg;
+use lower/assembly/masked_output.omg;
+use lower/assembly/emit.omg as assembly_emit;
 use read/coverage/match_rows.omg as rows;
 use read/coverage/parameter_order.omg as order;
 use read/proofs/parameter_bounds.omg;
@@ -3624,8 +3627,16 @@ machine finish_authored_assembly(
             let graph: |assembly|::AuthoredAssembly = |assembly|::asm_graphs_get(@tables.statements.assembly, index - 1u64);
             let graph_blocks: |relocation|::PageHandleSpan = graph.blocks;
             let register_list: |relocation|::PageHandleSpan = graph.registers;
-            |assembly_operands|::validate(tables, graph_blocks, handle.generation, program);
-            match |lowered_program|::is_ok(program) {
+            let owner: u32 = match program.wave_end == 0 {
+                true -> program.machine_count,
+                false -> program.wave_cursor
+            };
+            let proof: u32 = |frozen|::assembly_graph(@program.types, owner as u64);
+            match proof == 0 {
+                true -> |assembly_operands|::validate(tables, graph_blocks, handle.generation, program),
+                false -> {}
+            };
+            match proof == 0 && |lowered_program|::is_ok(program) {
                 true -> {
                     let block_target: u8 = |assembly_operands|::compute_assembly_target(tables, graph_blocks, register_list, handle.generation, program);
                     let merged_target: u8 = |assembly_operands|::intersect_wire_targets(val_map.assembly_target, block_target);
@@ -3653,15 +3664,22 @@ machine finish_authored_assembly(
                 true -> block_id,
                 false -> {
                     mutable reg_state: |authored_assembly_lower|::AsmRegisterState = |authored_assembly_lower|::empty_register_state();
-                    bind_explicit_registers(tables, register_list, block_id, handle.generation, val_map, @mutable reg_state, program);
-                    match |lowered_program|::is_ok(program) {
-                        true -> |authored_assembly_lower|::allocate_implicit_registers(tables, graph_blocks, handle.generation, @mutable reg_state, program),
-                        false -> {}
+                    reg_state.target = val_map.assembly_target;
+                    match proof != 0 {
+                        true -> |assembly_emit|::prepare(program, typed, proof, local_start, block_id, @mutable reg_state),
+                        false -> {
+                            bind_explicit_registers(tables, register_list, block_id, handle.generation, val_map, @mutable reg_state, program);
+                            match |lowered_program|::is_ok(program) {
+                                true ->
+                                    |authored_assembly_lower|::allocate_implicit_registers(tables, graph_blocks, handle.generation, @mutable reg_state, program),
+                                false -> {}
+                            };
+                        }
                     };
                     match !|lowered_program|::is_ok(program) {
                         true -> block_id,
                         false ->
-                            match |authored_assembly_lower|::graph_needs_cfg_blocks(tables, graph_blocks, tail_result, handle.generation) {
+                            match proof != 0 || |authored_assembly_lower|::graph_needs_cfg_blocks(tables, graph_blocks, tail_result, handle.generation) {
                                 false -> {
                                     _ = emit_block_instructions(
                                         tables,
@@ -4019,20 +4037,24 @@ machine finish_authored_assembly(
                 false -> {
                     let cur_cfg_block: u32 = cfg_base +| offset;
                     |lowered_program|::begin_block_insts(program, cur_cfg_block);
-                    let block_exit: |authored_assembly_lower|::AsmBlockExit = emit_block_instructions(
-                        tables,
-                        resolved,
-                        typed,
-                        reaches_span,
-                        graph_blocks,
-                        offset,
-                        cur_cfg_block,
-                        local_start,
-                        generation,
-                        val_map,
-                        reg_state,
-                        program
-                    );
+                    let block_exit: |authored_assembly_lower|::AsmBlockExit = match reg_state.graph != 0 {
+                        true -> |assembly_emit|::block(program, typed, local_start, cur_cfg_block, offset, reg_state),
+                        false ->
+                            emit_block_instructions(
+                                tables,
+                                resolved,
+                                typed,
+                                reaches_span,
+                                graph_blocks,
+                                offset,
+                                cur_cfg_block,
+                                local_start,
+                                generation,
+                                val_map,
+                                reg_state,
+                                program
+                            )
+                    };
                     match |lowered_program|::is_ok(program) {
                         true ->
                             |authored_assembly_lower|::terminate_asm_block(
@@ -8309,16 +8331,33 @@ machine drain_lower_worklist(
                                                         false -> |typed_syntax_side_table|::TYPE_NONE
                                                     };
                                                     push_work(stack, WORK_ASSEMBLY_FINISH, handle, tail_result, program);
-                                                    push_assembly_source_operands(
-                                                        tables,
-                                                        resolved,
-                                                        local_start,
-                                                        asm_graph.blocks,
-                                                        handle.generation,
-                                                        stack,
-                                                        program
-                                                    );
-                                                    push_assembly_registers(tables, asm_graph.registers, stack, program);
+                                                    match |authored_assembly|::needs_proof(tables, asm_graph, handle.generation, tail_result) {
+                                                        true ->
+                                                            |authored_assembly|::prepare(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                block_id,
+                                                                local_start,
+                                                                tail_result,
+                                                                asm_graph,
+                                                                handle,
+                                                                @mutable val_map.assembly_target,
+                                                                program
+                                                            ),
+                                                        false -> {
+                                                            push_assembly_source_operands(
+                                                                tables,
+                                                                resolved,
+                                                                local_start,
+                                                                asm_graph.blocks,
+                                                                handle.generation,
+                                                                stack,
+                                                                program
+                                                            );
+                                                            push_assembly_registers(tables, asm_graph.registers, stack, program);
+                                                        }
+                                                    };
                                                 },
                                                 false ->
                                                     |lowered_program|::record_refusal(
@@ -9966,8 +10005,9 @@ machine lower_instance(
                         };
                     },
                     |machines|::ClauseKind::Ensures -> {
-                        match machine_id > 0 {
-                            true ->
+                        match {
+                            machine_id > 0 && |masked_output|::retain(tables, resolved, typed, page, clause.facts, (machine_id - 1) as u64, program) -> {},
+                            machine_id > 0 ->
                                 |parameter_bounds|::lower_with_source(
                                     source,
                                     tables,
@@ -9979,7 +10019,7 @@ machine lower_instance(
                                     |parameter_bounds|::Target::Machine { machine_index: (machine_id - 1) as u64, postcondition: true },
                                     program
                                 ),
-                            false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
+                            _ -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },
                     |machines|::ClauseKind::Crashes { cause, modality } -> {

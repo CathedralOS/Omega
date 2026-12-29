@@ -1,0 +1,16 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use assembly_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_assembly" };
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/checked-program" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../proofs/counterexample" }));
+    _ = builder.tests.group::<|tests|::AssemblyTests::run>();
+}

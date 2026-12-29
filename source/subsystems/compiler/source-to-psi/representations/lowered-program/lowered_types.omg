@@ -1,4 +1,6 @@
 use publication_facts.omg as publication;
+use assembly_contracts.omg;
+use lowered_program_ir.omg as ir;
 // Stage 05 freezes the type IDs used by instructions, their concrete storage
 // and the contracts visible to the checker. No syntax pages survive here.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -673,6 +675,8 @@ const TYPE_SCALAR_BOUNDARY_CRASH: u64 = 7u64;
 const TYPE_SCALAR_DOMAIN_PREDICATE: u64 = 8u64;
 const TYPE_SCALAR_DOMAIN_ACCESS_STATE: u64 = 9u64;
 const TYPE_SCALAR_PARAM_PROVENANCE_DOMAIN: u64 = 10u64;
+const TYPE_SCALAR_ASSEMBLY_GRAPH: u64 = 11u64;
+const TYPE_SCALAR_MASKED_OUTPUTS: u64 = 12u64;
 
 public const DOMAIN_ACCESS_NONE: u32 = 0u32;
 public const DOMAIN_ACCESS_UNRESTRICTED: u32 = 1u32;
@@ -2748,6 +2752,8 @@ machine sparse_wait_set(
 }
 
 public data LoweredTypes [linear] {
+    requirement_entries: |ir|::ServiceRows;
+    assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
     publication: |publication|::Publication;
     selection_names: |publication|::NamePool;
     boundary_types: BoundaryTypes;
@@ -2775,7 +2781,55 @@ public data LoweredTypesCreateOutcome {
     case Failed;
 }
 
+data ContractStorage [linear] {
+    assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
+    requirement_entries: |ir|::ServiceRows;
+}
+
+data ContractStorageCreate {
+    case Ok(storage: ContractStorage);
+    case Failed;
+}
+
+machine contract_storage_create(
+) -> ContractStorageCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let storage: ContractStorageCreate = match |dynamic_buffer|::allocate::<|assembly_contracts|::Row>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ContractStorageCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as assembly } ->
+            match |dynamic_buffer|::allocate::<|ir|::ServiceRowHeader>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+                    ContractStorageCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+                    match |dynamic_buffer|::allocate::<u64>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|ir|::ServiceRowHeader>(move rows);
+                            |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+                            ContractStorageCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
+                            ContractStorageCreate::Ok {
+                                storage: ContractStorage {
+                                    assembly: move assembly,
+                                    requirement_entries: |ir|::ServiceRows {
+                                        rows: move rows,
+                                        symbols: move symbols,
+                                        row_count: 0,
+                                        overflowed: false
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    storage
+}
+
 data TypesDenseBundle [linear] {
+    contracts: ContractStorage;
     field_applications: |dynamic_buffer|::DynamicBuffer<FieldApplication>;
     selections: |dynamic_buffer|::DynamicBuffer<BuildSelection>;
     boundary_applications: |dynamic_buffer|::DynamicBuffer<BoundaryApplication>;
@@ -2812,14 +2866,26 @@ machine types_dense_bundle_step2(
                     TypesDenseBundleCreate::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as erased_data } ->
-                    TypesDenseBundleCreate::Ok {
-                        bundle: TypesDenseBundle {
-                            field_applications: move field_applications,
-                            selections: move selections,
-                            boundary_applications: move boundary_applications,
-                            sym_types: move sym_types,
-                            erased_data: move erased_data
-                        }
+                    match contract_storage_create() {
+                        ContractStorageCreate::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move erased_data);
+                            |dynamic_buffer|::release::<u32>(move sym_types);
+                            |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
+                            |dynamic_buffer|::release::<BuildSelection>(move selections);
+                            |dynamic_buffer|::release::<FieldApplication>(move field_applications);
+                            TypesDenseBundleCreate::Failed
+                        },
+                        ContractStorageCreate::Ok { storage } ->
+                            TypesDenseBundleCreate::Ok {
+                                bundle: TypesDenseBundle {
+                                    contracts: move storage,
+                                    field_applications: move field_applications,
+                                    selections: move selections,
+                                    boundary_applications: move boundary_applications,
+                                    sym_types: move sym_types,
+                                    erased_data: move erased_data
+                                }
+                            }
                     }
             }
     };
@@ -2859,12 +2925,16 @@ machine types_dense_bundle_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        contracts,
         field_applications,
         selections,
         boundary_applications,
         sym_types,
         erased_data
     } = move bundle;
+    let { assembly, requirement_entries } = move contracts;
+    |ir|::service_rows_release(move requirement_entries);
+    |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
     |dynamic_buffer|::release::<u32>(move erased_data);
     |dynamic_buffer|::release::<u32>(move sym_types);
     |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
@@ -3000,6 +3070,7 @@ machine lowered_types_create_finish(
         },
         TypesSparseBundleCreate::Ok { bundle as sparse } -> {
             let {
+                contracts,
                 field_applications,
                 selections,
                 boundary_applications,
@@ -3013,8 +3084,11 @@ machine lowered_types_create_finish(
                 data_parameters,
                 waiting
             } = move sparse;
+            let { assembly, requirement_entries } = move contracts;
             LoweredTypesCreateOutcome::Ok {
                 types: LoweredTypes {
+                    requirement_entries: move requirement_entries,
+                    assembly: move assembly,
                     publication: move pub_facts,
                     selection_names: move selection_names,
                     boundary_types: move boundary_types,
@@ -3074,6 +3148,8 @@ public machine lowered_types_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        assembly,
+        requirement_entries,
         publication as pub_facts,
         selection_names,
         boundary_types,
@@ -3094,6 +3170,8 @@ public machine lowered_types_release(
         data_parameters,
         waiting
     } = move facts;
+    |ir|::service_rows_release(move requirement_entries);
+    |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
     sparse_wait_release(move waiting);
     sparse_dp_release(move data_parameters);
     sparse_decl_release(move declarations);
@@ -3115,6 +3193,8 @@ public machine clear_lowered_types_sparse_tables(
 )
     reaches none
 {
+    |ir|::clear_service_row_table(@mutable facts.requirement_entries);
+    |dynamic_buffer|::clear::<|assembly_contracts|::Row>(@mutable facts.assembly);
     type_sparse_scalar_clear(@mutable facts.sparse_scalars);
     sparse_cc_clear(@mutable facts.callable_contracts);
     sparse_decl_clear(@mutable facts.declarations);
@@ -4187,6 +4267,48 @@ public machine set_callable_contract(
     reaches |virtual_memory|::OsPageMemory
 {
     sparse_cc_set(@mutable facts.callable_contracts, slot, value)
+}
+
+// Assembly contracts are frozen once per specialization. The instructions
+// in each body wave retain their handle, so no syntax page has to stay live.
+public machine assembly_graph(
+    facts: @LoweredTypes,
+    machine_slot: u64
+) -> u32
+    reaches none
+{
+    type_sparse_scalar_get(@facts.sparse_scalars, machine_slot, TYPE_SCALAR_ASSEMBLY_GRAPH)
+}
+
+public machine set_assembly_graph(
+    facts: @mutable LoweredTypes,
+    machine_slot: u64,
+    graph: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    graph != 0 && type_sparse_scalar_set(@mutable facts.sparse_scalars, machine_slot, TYPE_SCALAR_ASSEMBLY_GRAPH, graph)
+}
+
+public machine masked_outputs(
+    facts: @LoweredTypes,
+    machine_slot: u64
+) -> u32
+    reaches none
+{
+    type_sparse_scalar_get(@facts.sparse_scalars, machine_slot, TYPE_SCALAR_MASKED_OUTPUTS)
+}
+
+public machine add_masked_output(
+    facts: @mutable LoweredTypes,
+    machine_slot: u64,
+    output: |assembly_contracts|::Row
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let previous: u32 = masked_outputs(facts, machine_slot);
+    let handle: u32 = |assembly_contracts|::add_output(@mutable facts.assembly, previous, previous, output);
+    handle != 0 && (handle == previous || type_sparse_scalar_set(@mutable facts.sparse_scalars, machine_slot, TYPE_SCALAR_MASKED_OUTPUTS, handle))
 }
 
 public machine binding_domain_at(

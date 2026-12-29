@@ -1,4 +1,6 @@
 use {lowered_program_names}/call_facts.omg;
+use results/referent_guarantees.omg;
+use results/result_fields.omg;
 use engine/compound_proof.omg;
 use invocations/call_preconditions.omg;
 use proofs/bounds/structural/projection_bounds.omg;
@@ -122,9 +124,11 @@ machine proves_deref_ensures(
 ) -> bool8 {
     let owner: u64 = machine_id as u64;
     let outcome: bool8 = match {
-        owner > 0 && owner <= program.machines.length && !proves_parameter_exits(program, states, |lowered_program|::machines_at(program, owner - 1), |lowered_program|::machines_at(program, owner - 1).param_count) ->
+        owner == 0 || owner > program.machines.length -> false,
+        !|referent_guarantees|::proves(program, |lowered_program|::machines_at(program, owner - 1), states, |lowered_types|::masked_outputs(@program.types, owner - 1)) ->
             false,
-        owner == 0u64 || owner > |lowered_program|::MAX_LOWERED_MACHINES || owner > program.machines.length -> false,
+        !proves_parameter_exits(program, states, |lowered_program|::machines_at(program, owner - 1), |lowered_program|::machines_at(program, owner - 1).param_count) ->
+            false,
         _ -> {
             let post: |lowered_program|::DerefPostcondition = |lowered_program|::deref_ensure_at(program, owner - 1u64);
             match post.param_local == 0u32 {
@@ -195,15 +199,17 @@ machine apply_call_deref_ensures(
     callee_slot: u64,
     arg_base: u32,
     states: @mutable |check_workspace|::LocalStateTable
-) {
-    match callee_slot >= |lowered_program|::MAX_LOWERED_MACHINES {
-        true -> {},
-        false -> {
+) -> bool8 {
+    let applied: bool8 = match callee_slot < program.machines.length {
+        false -> false,
+        true -> {
             apply_domains(program, callee, arg_base, states, 0);
             let post: |lowered_program|::DerefPostcondition = |lowered_program|::deref_ensure_at(program, callee_slot);
             apply_post(program, callee, arg_base, states, post);
+            |referent_guarantees|::apply(program, callee, arg_base, states, |lowered_types|::masked_outputs(@program.types, callee_slot))
         }
     };
+    applied
 }
 
 machine apply_domains(
@@ -246,38 +252,12 @@ machine apply_post(
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
             match parameter > first && parameter <= first + (callee.param_count as u64) {
                 true -> {
-                    let argument_index: u64 = (arg_base as u64) +| ((parameter - 1u64) - first);
-                    match argument_index < (program.arg_count as u64) && argument_index < program.args.length {
+                    let argument_index: u64 = (arg_base as u64) + ((parameter - 1u64) - first);
+                    let target: u64 = |referent_guarantees|::borrowed_local(program, argument_index) as u64;
+                    match target > 0 && |check_workspace|::state_slot_in_window(states, target -1) {
                         true -> {
-                            let actual_id: u64 = |lowered_program|::args_at(program, argument_index) as u64;
-                            let actual_slot: u64 = actual_id -| 1u64;
-                            match actual_id > 0u64 && actual_slot < |lowered_program|::MAX_LOWERED_INSTS {
-                                true -> {
-                                    let borrow_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, actual_slot);
-                                    let source_id: u64 = borrow_instruction.arg_a as u64;
-                                    let source_slot: u64 = source_id -| 1u64;
-                                    match borrow_instruction.op == |lowered_program|::OP_BORROW && source_id > 0u64 && source_slot < |lowered_program|::MAX_LOWERED_INSTS {
-                                        true -> {
-                                            let source_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, source_slot);
-                                            let target_local: u64 = source_instruction.arg_a as u64;
-                                            let target_slot: u64 = target_local -| 1u64;
-                                            match source_instruction.op == |lowered_program|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lowered_program|::MAX_LOWERED_LOCALS {
-                                                true -> {
-                                                    |check_workspace|::set_state_range(
-                                                        states,
-                                                        target_slot,
-                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
-                                                    );
-                                                    |check_workspace|::set_state_kb_mask(states, target_slot, 0u64);
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
+                            |check_workspace|::set_state_range(states, target -1, |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum });
+                            |check_workspace|::set_state_kb_mask(states, target -1, 0);
                         },
                         false -> {}
                     };
@@ -1892,15 +1872,12 @@ machine proves_upper_param_bound(
                 verdict
             ));
             let expression_valid: bool8 = win_upper_ok || expr_le_param_direct(program, facts, verdict, value_id, param_local, is_length, 8u64);
-            let direct_ok: bool8 = is_zero || expression_valid || (!is_length && (value_local == param_local || const_le_param_by_branch_or_entry(
+            let direct_ok: bool8 = is_zero || expression_valid || (!is_length && (value_local == param_local || |result_fields|::returned_formal(
                 program,
-                facts,
                 workspace,
-                block_local_slot,
-                first_interval,
-                param_local,
-                verdict
-            )));
+                value_id,
+                param_local
+            ) || const_le_param_by_branch_or_entry(program, facts, workspace, block_local_slot, first_interval, param_local, verdict)));
             direct_ok || |call_preconditions|::proves_value_at_most_param(
                 program,
                 facts,
@@ -2503,7 +2480,14 @@ machine proves_exact_param_offset_bound(
             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, cur_val);
             let entry_index: u64 = unwrapped as u64;
             let outcome: bool8 = match {
-                rem_off == 0u64 -> matches_exact_param(program, facts, unwrapped, param_local, is_length),
+                rem_off == 0u64 ->
+                    (!is_length && |result_fields|::returned_formal(program, workspace, unwrapped, param_local)) || matches_exact_param(
+                        program,
+                        facts,
+                        unwrapped,
+                        param_local,
+                        is_length
+                    ),
                 fuel == 0u64 || entry_index == 0u64 || entry_index >(program.inst_count as u64) || entry_index > program.insts.length -> false,
                 _ -> {
                     let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, entry_index - 1u64);

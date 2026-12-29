@@ -1,0 +1,203 @@
+// Instruction contracts and proof terms for an assembly declaration.
+// Handles are one-based in the frozen catalog. A graph header precedes a
+// contiguous block directory. Its rows refer only to other terms, formals
+// and machine-local block ordinals, never to syntax or wave-local SSA IDs.
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+public data Exit [copy] {
+    case Missing;
+    case Return;
+    case ReturnRegister(view: u32, local: u32);
+    case Jump(target: u32);
+    case Branch(when_zero: bool8, taken: u32, adjacent: u32);
+}
+
+public data Arithmetic [copy] {
+    case Add;
+    case Subtract;
+    case Compare;
+    case Test;
+}
+
+public data Row [copy] {
+    case Invalid;
+    case Graph(owner: u32, blocks: u32, limit: u32, service: u32, inputs: u32);
+    case Block(first: u32, limit: u32, ranking: u32, exit: Exit);
+
+    // All sources, destinations and predicates use the same typed terms.
+    case Register(view: u32);
+    case Parameter(local: u32);
+    case Dereference(local: u32);
+    case Field(local: u32, position: u32);
+    case Element(local: u32, index: u64);
+    case Integer(value: u64, carrier: u32);
+    case Truth(value: bool8);
+    case Binary(operation: u8, left: u32, right: u32);
+
+    case Initialize(destination: u32, source: u32);
+    case Move(destination: u32, source: u32);
+    case Calculate(kind: Arithmetic, destination: u32, left: u32, right: u32);
+    case Fence(kind: u8);
+    case Nop;
+    case ControlWrite(source: u32, register: u8);
+    case Clobber(view: u32);
+    case Snapshot(destination: u32);
+    case Restore(source: u32);
+    case Require(predicate: u32);
+    case Ensure(predicate: u32);
+    // A masked referent guarantee remains available to callers in other waves.
+    case MaskedOutput(local: u32, mask: u64, expected: u64, previous: u32);
+}
+
+public machine read(
+    catalog: @|buffer|::DynamicBuffer<Row>,
+    handle: u32
+) -> Row
+    reaches none
+{
+    let rows: @[Row] = |buffer|::as_slice::<Row>(catalog);
+    let index: u64 = handle as u64;
+    transition index > 0 && index <= rows.length {
+        true -> rows[index - 1],
+        false -> Row::Invalid
+    }
+}
+
+public machine append(
+    catalog: @mutable |buffer|::DynamicBuffer<Row>,
+    row: Row
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let index: u64 = catalog.length;
+    let added: bool8 = index < 4294967294u64 && |buffer|::push_in_place::<Row>(catalog, row);
+    transition added {
+        true -> (index + 1) as u32,
+        false -> 0u32
+    }
+}
+
+// Two clauses about the same output are simultaneous obligations. Only
+// compatible bits can be coalesced. Keep conflicting clauses separate so
+// Stage 06 still checks both at every normal return.
+public machine combine_outputs(
+    left: Row,
+    right: Row
+) -> Row
+    reaches none
+{
+    let result: Row = match left {
+        Row::MaskedOutput { local, mask, expected, previous } ->
+            match right {
+                Row::MaskedOutput { local as other_local, mask as other_mask, expected as other_expected,.. } if local == other_local && local != 0 && (expected & ~mask) == 0 && (other_expected & ~other_mask) == 0 && (expected & other_mask) == (other_expected & mask) ->
+                    Row::MaskedOutput {
+                        local: local,
+                        mask: mask | other_mask,
+                        expected: expected | other_expected,
+                        previous: previous
+                    },
+                _ -> Row::Invalid
+            },
+        _ -> Row::Invalid
+    };
+    result
+}
+
+public machine add_output(
+    catalog: @mutable |buffer|::DynamicBuffer<Row>,
+    head: u32,
+    cursor: u32,
+    output: Row
+) -> u32
+    reaches |memory|::OsPageMemory
+    terminates by cursor
+{
+    let result: u32 = match cursor == 0 {
+        true ->
+            match output {
+                Row::MaskedOutput { local, mask, expected,.. } ->
+                    append(catalog, Row::MaskedOutput { local: local, mask: mask, expected: expected, previous: head }),
+                _ -> 0u32
+            },
+        false -> {
+            let existing: Row = read(catalog, cursor);
+            match existing {
+                Row::MaskedOutput { previous,.. } if previous < cursor -> {
+                    let combined: Row = combine_outputs(existing, output);
+                    match combined in Row::MaskedOutput {
+                        false -> add_output(catalog, head, previous, output),
+                        true -> {
+                            let rows: @mutable [Row] = |buffer|::as_mut_slice::<Row>(catalog);
+                            let index: u64 = cursor as u64;
+                            match index > 0 && index <= rows.length {
+                                true -> {
+                                    rows[index - 1] = combined;
+                                    head
+                                },
+                                false -> 0u32
+                            }
+                        }
+                    }
+                },
+                _ -> 0u32
+            }
+        }
+    };
+    result
+}
+
+// Register selection belongs to lowering. Freeze the selected view and
+// the one-based machine-relative local with its return edge. A subsequent
+// body wave has to reproduce that binding.
+public machine bind_return(
+    catalog: @mutable |buffer|::DynamicBuffer<Row>,
+    handle: u32,
+    view: u32,
+    local: u32,
+    fresh: bool8
+) -> bool8 {
+    let index: u64 = handle as u64;
+    let rows: @mutable [Row] = |buffer|::as_mut_slice::<Row>(catalog);
+    let ok: bool8 = match index > 0 && index <= rows.length && local != 0 {
+        false -> false,
+        true ->
+            match rows[index - 1] {
+                Row::Block { first, limit, ranking, exit } ->
+                    match exit {
+                        Exit::Return if fresh -> {
+                            rows[index - 1] = Row::Block {
+                                first: first,
+                                limit: limit,
+                                ranking: ranking,
+                                exit: Exit::ReturnRegister { view: view, local: local }
+                            };
+                            true
+                        },
+                        Exit::ReturnRegister { view as prior, local as slot } -> !fresh && prior == view && slot == local,
+                        _ -> false
+                    },
+                _ -> false
+            }
+    };
+    ok
+}
+
+public machine fill(
+    catalog: @mutable |buffer|::DynamicBuffer<Row>,
+    handle: u32,
+    row: Row
+) -> bool8
+    reaches none
+{
+    let rows: @mutable [Row] = |buffer|::as_mut_slice::<Row>(catalog);
+    let index: u64 = handle as u64;
+    let result_ok: bool8 = match index > 0 && index <= rows.length && (rows[index - 1] in Row::Invalid) {
+        true -> {
+            rows[index - 1] = row;
+            true
+        },
+        false -> false
+    };
+    result_ok
+}

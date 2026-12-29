@@ -16,6 +16,7 @@ use dataflow/local_states.omg;
 use dataflow/ssa.omg;
 use dataflow/machine_graph.omg;
 use engine/check_block.omg;
+use engine/assembly_checks.omg;
 use engine/verdict_checks.omg;
 use invocations/crash_contracts.omg;
 use invocations/unsafe_atoms.omg;
@@ -620,7 +621,35 @@ machine loop_machines_with_prior(
                                                         |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.pending),
                                                         |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.out_cyclic)
                                                     );
-                                                    |machine_graph|::scan_for_cyclic_block(0u64, block_count, block_start, machine_id, workspace, verdict);
+                                                    let graph: u32 = |lowered_types|::assembly_graph(facts, slot);
+                                                    match graph == 0 {
+                                                        true ->
+                                                            |machine_graph|::scan_for_cyclic_block(
+                                                                0u64,
+                                                                block_count,
+                                                                block_start,
+                                                                machine_id,
+                                                                workspace,
+                                                                verdict
+                                                            ),
+                                                        false -> {
+                                                            // The assembly solver checks every back edge against a
+                                                            // descending rank on this same, validated CFG.
+                                                            states.local_base = local_start;
+                                                            |local_states|::init_local_states(
+                                                                program,
+                                                                facts,
+                                                                local_start,
+                                                                0,
+                                                                local_count,
+                                                                states,
+                                                                machine_id,
+                                                                verdict
+                                                            );
+                                                            |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_id, states);
+                                                            |assembly_checks|::check(program, machine_id, lowered_machine, graph, states, workspace, verdict);
+                                                        }
+                                                    };
                                                     match {
                                                         !|cverdict|::is_ok(verdict) -> {},
                                                         ordered_length == block_count && entry_local_slot < block_count ->
@@ -765,9 +794,23 @@ machine loop_rpo_blocks(
                         carried -> |local_states|::BlockEntry::Reached,
                         block_local_slot == entry_local_slot -> {
                             |check_workspace|::set_normal_entry(workspace, block_local_slot, true);
-                            states.local_base = local_start as u64;
-                            |local_states|::init_local_states(program, facts, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
-                            |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
+                            match workspace.assembly_exit.length == 0 {
+                                true -> {
+                                    states.local_base = local_start as u64;
+                                    |local_states|::init_local_states(
+                                        program,
+                                        facts,
+                                        local_start as u64,
+                                        0u64,
+                                        local_count as u64,
+                                        states,
+                                        machine_idx,
+                                        verdict
+                                    );
+                                    |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
+                                },
+                                false -> {}
+                            };
                             |local_states|::BlockEntry::Reached
                         },
                         _ ->

@@ -1398,8 +1398,7 @@ machine type_signatures(
         };
     }
 
-    // Other completions, unchecked caller obligations (`requires`, `invokes`,
-    // installation-bound reaches, conditional crashes) and erased arguments
+    // Other completions, installation-bound reaches and erased arguments
     // need their own invocation evidence. Never discard those by preparing a
     // plain call. Plain un-bounded type parameters, provider-only `ensures`,
     // and unconditional `Trap`/`Abort` crash clauses (verified by Stage 06 at
@@ -1529,6 +1528,9 @@ machine type_signatures(
                 facts != 0 -> 255u8,
                 // The retained method carries its termination guarantee to Stage 06.
                 kind in |machine_decl|::ClauseKind::TerminatesQuestion -> 0u8,
+                // Stage 05 retains separate reach and synchronous entry rows.
+                // Stage 06 checks both at calls and at provider admission.
+                kind in |machine_decl|::ClauseKind::Invokes -> 0u8,
                 kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
                     0u8,
                 _ -> 255u8

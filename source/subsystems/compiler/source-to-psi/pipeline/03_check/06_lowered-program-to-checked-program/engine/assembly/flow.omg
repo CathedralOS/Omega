@@ -1,0 +1,342 @@
+// Each incoming edge must prove its successor's entry facts. Incoming
+// states are joined monotonically. Only changed states enter the queue.
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {lowered_program_names}/lowered_types.omg as types;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use scalar.omg;
+
+public data Edge [copy] {
+    target: u32;
+    order: |scalar|::Order;
+}
+
+public data Block [copy] {
+    first: u32;
+    limit: u32;
+    rank: u64;
+    exit: |plan|::Exit;
+    primary: Edge;
+    alternate: Edge;
+    stamp: u64;
+    pending: u64;
+    next: u32;
+    reached: bool8;
+    queued: bool8;
+}
+
+public data Queue [copy] {
+    first: u32;
+    last: u32;
+    returned: bool8;
+}
+
+public data Condition [copy] {
+    case Always;
+    case Zero;
+    case Nonzero;
+}
+
+public machine pop(
+    nodes: @mutable [Block],
+    queue: @mutable Queue
+) -> u32 {
+    let first: u32 = queue.first;
+    let index: u64 = first as u64;
+    let head: u32 = match index > 0 && index <= nodes.length && nodes[index - 1].queued {
+        false -> 0u32,
+        true -> {
+            queue.first = nodes[index - 1].next;
+            nodes[index - 1].queued = false;
+            nodes[index - 1].next = 0;
+            match queue.first == 0 {
+                true -> {
+                    queue.last = 0;
+                },
+                false -> {}
+            };
+            first
+        }
+    };
+    head
+}
+
+machine enqueue(
+    nodes: @mutable [Block],
+    queue: @mutable Queue,
+    target: u32
+) -> bool8 {
+    let index: u64 = target as u64;
+    let last: u64 = queue.last as u64;
+    let ok: bool8 = match {
+        index == 0 || index > nodes.length || last > nodes.length -> false,
+        nodes[index - 1].queued -> true,
+        _ -> {
+            nodes[index - 1].queued = true;
+            nodes[index - 1].reached = true;
+            match last > 0 {
+                true -> {
+                    nodes[last - 1].next = target;
+                },
+                false -> {
+                    queue.first = target;
+                }
+            };
+            queue.last = target;
+            true
+        }
+    };
+    ok
+}
+
+machine refine(
+    input: |scalar|::Value,
+    condition: Condition,
+    slot: u64
+) -> |scalar|::Value {
+    mutable value: |scalar|::Value = input;
+    value.order = |scalar|::Order::Unknown;
+    let zero: bool8 = condition in Condition::Zero;
+    let result: |scalar|::Value = match {
+        condition in Condition::Always -> value,
+        slot == |registers|::ASM_ZERO_FLAG_SLOT -> {
+            let bit: u64 = match zero {
+                true -> |scalar|::ZERO_FLAG,
+                false -> 0u64
+            };
+            |scalar|::with_bits(value, |scalar|::ZERO_FLAG, bit)
+        },
+        !input.zero_source -> value,
+        zero && input.minimum == 0 && input.bits == 0 -> {
+            mutable cleared: |scalar|::Value = |scalar|::exact(input.carrier, 0);
+            cleared.zero_source = true;
+            cleared.formal = input.formal;
+            cleared.field = input.field;
+            cleared
+        },
+        !zero && input.maximum > 0 -> {
+            match value.minimum == 0 {
+                true -> {
+                    value.minimum = 1;
+                },
+                false -> {}
+            };
+            value
+        },
+        _ -> |scalar|::Value { .. }
+    };
+    result
+}
+
+data Update [copy] {
+    case Failed;
+    case Stable;
+    case Changed;
+}
+
+machine merge(
+    entries: @mutable [|scalar|::Value],
+    state: @[|scalar|::Value],
+    base: u64,
+    offset: u64,
+    reached: bool8,
+    widen: bool8,
+    condition: Condition,
+    changed: bool8
+) -> Update
+    requires offset <= state.length
+    terminates by state.length - offset
+{
+    let slot: u64 = base +| offset;
+    let update: Update = match {
+        offset == state.length && changed -> Update::Changed,
+        offset == state.length -> Update::Stable,
+        slot >= entries.length -> Update::Failed,
+        _ -> {
+            let incoming: |scalar|::Value = refine(state[offset], condition, offset);
+            let current: |scalar|::Value = entries[slot];
+            let next: |scalar|::Value = match reached {
+                true -> |scalar|::join(current, incoming, widen),
+                false -> incoming
+            };
+            let differs: bool8 = !|scalar|::same(current, next);
+            entries[slot] = next;
+            merge(entries, state, base, offset + 1, reached, widen, condition, changed || differs)
+        }
+    };
+    update
+}
+
+public machine enter(
+    nodes: @mutable [Block],
+    queue: @mutable Queue,
+    entries: @mutable [|scalar|::Value],
+    state: @[|scalar|::Value],
+    source: u32,
+    target: u32,
+    condition: Condition,
+    alternate: bool8
+) -> bool8 {
+    let index: u64 = target as u64;
+    let origin: u64 = source as u64;
+    let ok: bool8 = match {
+        index == 0 || index > nodes.length || origin > nodes.length -> false,
+        _ -> {
+            let block: Block = nodes[index - 1];
+            let relation: |scalar|::Order = match block.rank > 0 && block.rank <= state.length {
+                true -> state[block.rank - 1].order,
+                false -> |scalar|::Order::Unknown
+            };
+            let edge: Edge = Edge { target: target, order: relation };
+            match origin > 0 {
+                true ->
+                    match alternate {
+                        true -> {
+                            nodes[origin - 1].alternate = edge;
+                        },
+                        false -> {
+                            nodes[origin - 1].primary = edge;
+                        }
+                    },
+                false -> {}
+            };
+            let base: u64 = (index - 1) *| state.length;
+            match merge(entries, state, base, 0, block.reached, target <= source, condition, !block.reached) {
+                Update::Failed -> false,
+                Update::Stable -> true,
+                Update::Changed -> enqueue(nodes, queue, target)
+            }
+        }
+    };
+    ok
+}
+
+public machine collect(
+    entries: @mutable [|scalar|::Value],
+    state: @[|scalar|::Value],
+    base: u64,
+    queue: @mutable Queue
+) -> bool8 {
+    let update: Update = merge(entries, state, base, 0, queue.returned, false, Condition::Always, !queue.returned);
+    queue.returned = true;
+    !(update in Update::Failed)
+}
+
+public machine load(
+    entries: @[|scalar|::Value],
+    state: @mutable [|scalar|::Value],
+    base: u64,
+    rank: u64,
+    offset: u64
+) -> bool8
+    requires offset <= state.length
+    terminates by state.length - offset
+{
+    let slot: u64 = base +| offset;
+    let ok: bool8 = match {
+        rank > state.length -> false,
+        offset == state.length -> true,
+        slot >= entries.length -> false,
+        _ -> {
+            mutable value: |scalar|::Value = entries[slot];
+            let ranked: bool8 = rank == offset + 1;
+            value.order = match ranked {
+                true -> |scalar|::Order::Same,
+                false -> |scalar|::Order::Unknown
+            };
+            state[offset] = value;
+            match !ranked || value.carrier == |types|::TYPE_U32 {
+                true -> load(entries, state, base, rank, offset + 1),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+// Every edge on a reachable cycle must preserve or decrease the declared
+// rank. Deleting strict edges must then leave an acyclic graph. This permits
+// a flag branch followed by an unchanged jump through a sibling block.
+public machine ranked(
+    nodes: @mutable [Block],
+    remaining: u64
+) -> bool8
+    requires remaining <= nodes.length
+    terminates by remaining
+{
+    let ok: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let block: Block = nodes[remaining - 1];
+            let stamp: u64 = remaining *| 2;
+            match valid_edge(nodes, remaining, block.primary, stamp) && valid_edge(nodes, remaining, block.alternate, stamp -| 1) {
+                true -> ranked(nodes, remaining - 1),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine valid_edge(
+    nodes: @mutable [Block],
+    source: u64,
+    edge: Edge,
+    stamp: u64
+) -> bool8 {
+    let unknown: bool8 = edge.order in |scalar|::Order::Unknown;
+    let target: u64 = edge.target as u64;
+    let relevant: bool8 = target != 0 && (unknown || (target <= source && (edge.order in |scalar|::Order::Same)));
+    let result: bool8 = match relevant {
+        false -> true,
+        true -> {
+            let head: u64 = schedule(nodes, edge, 0, stamp, unknown);
+            no_return_path(nodes, head, source, stamp, unknown, nodes.length)
+        }
+    };
+    result
+}
+
+// The pending link and visit stamp are local to this reachability check.
+// Each block can enter the stack once, regardless of the number of paths.
+machine schedule(
+    nodes: @mutable [Block],
+    edge: Edge,
+    pending: u64,
+    stamp: u64,
+    include_strict: bool8
+) -> u64 {
+    let target: u64 = edge.target as u64;
+    let head: u64 = match {
+        target == 0 || target > nodes.length || nodes[target -1].stamp == stamp -> pending,
+        !include_strict && (edge.order in |scalar|::Order::Smaller) -> pending,
+        _ -> {
+            nodes[target -1].stamp = stamp;
+            nodes[target -1].pending = pending;
+            target
+        }
+    };
+    head
+}
+
+machine no_return_path(
+    nodes: @mutable [Block],
+    current: u64,
+    source: u64,
+    stamp: u64,
+    include_strict: bool8,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let result: bool8 = match {
+        current == 0 -> true,
+        current == source || current > nodes.length || remaining == 0 -> false,
+        _ -> {
+            let block: Block = nodes[current - 1];
+            let first: u64 = schedule(nodes, block.primary, block.pending, stamp, include_strict);
+            let next: u64 = schedule(nodes, block.alternate, first, stamp, include_strict);
+            no_return_path(nodes, next, source, stamp, include_strict, remaining - 1)
+        }
+    };
+    result
+}

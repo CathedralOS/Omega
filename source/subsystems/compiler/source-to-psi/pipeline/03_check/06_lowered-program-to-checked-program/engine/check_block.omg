@@ -14,6 +14,7 @@ use dataflow/ssa.omg;
 use bounds/embed_equations.omg;
 use results/result_checks.omg;
 use engine/check_instruction.omg;
+use engine/assembly_checks.omg;
 use invocations/crash_contracts.omg;
 
 // A site with no published route must be unreachable (effects/crashes.rs).
@@ -155,6 +156,10 @@ machine check_block(
                     };
                 },
                 block.terminator_kind == |lowered_program|::TERM_RETURN -> {
+                    match workspace.assembly_exit.length > 0 {
+                        true -> |assembly_checks|::publish_return(program, machine_idx, block_id, block.term_val_a, states, workspace, verdict),
+                        false -> {}
+                    };
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
                     match workspace.normal_path && (!|result_checks|::proves_result(
                             program,
@@ -301,6 +306,7 @@ machine check_block(
         block_local_slot,
         |cverdict|::is_ok(verdict) && workspace.normal_path && (block.terminator_kind == |lowered_program|::TERM_JUMP || block.terminator_kind == |lowered_program|::TERM_BRANCH)
     );
+    let proven_target: u32 = |check_workspace|::known_taken_at(workspace, block_local_slot);
     |check_workspace|::set_known_taken(workspace, block_local_slot, 0u32);
     match |cverdict|::is_ok(verdict) && workspace.normal_path && block_slot >= block_local_slot {
         false -> {},
@@ -311,7 +317,14 @@ machine check_block(
                 false ->
                     match (block.terminator_kind == |lowered_program|::TERM_BRANCH) {
                         true -> {
-                            let taken: u32 = known_successor(program, facts, verdict, block);
+                            // The generic SSA walk visits a loop header once. The
+                            // checked assembly graph has already joined all visits.
+                            let absolute: u64 = first +| (proven_target as u64);
+                            let taken: u32 = match {
+                                workspace.assembly_exit.length == 0 -> known_successor(program, facts, verdict, block),
+                                proven_target != 0 && absolute <= 4294967295u64 -> absolute as u32,
+                                _ -> 0u32
+                            };
                             |check_workspace|::set_known_taken(
                                 workspace,
                                 block_local_slot,

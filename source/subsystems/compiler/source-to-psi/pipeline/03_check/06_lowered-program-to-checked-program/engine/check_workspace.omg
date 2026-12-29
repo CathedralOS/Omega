@@ -2,6 +2,7 @@ use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use engine/deadlock_graph.omg;
+use {stage06_assembly}/scalar.omg as asm_scalar;
 use dataflow/fact_dag.omg;
 use proof_read_deps.omg;
 use {omega_arena}/direct_probe.omg as probe;
@@ -240,6 +241,7 @@ public data MachineCheckWorkspace [linear] {
     pending_fields: |field_restoration|::Pending;
     history: |projection_bounds|::History;
     normal_path: bool8;
+    assembly_return: u32;
     // Buffers retain their high-water lengths across machines. Only the
     // current instruction span and local range can name live values.
     inst_base: u64;
@@ -314,6 +316,7 @@ public data MachineCheckWorkspace [linear] {
     established_embeds: |dynamic_buffer|::DynamicBuffer<EstablishedEmbed>;
     partial_moves: |dynamic_buffer|::DynamicBuffer<PartialFieldMove>;
     val_retired_extra: |dynamic_buffer|::DynamicBuffer<RetiredValueBlock>;
+    assembly_exit: |dynamic_buffer|::DynamicBuffer<|asm_scalar|::Value>;
 }
 
 public data WorkspaceCreateOutcome {
@@ -1415,6 +1418,7 @@ data WsBundleF [linear] {
     established_embeds: |dynamic_buffer|::DynamicBuffer<EstablishedEmbed>;
     partial_moves: |dynamic_buffer|::DynamicBuffer<PartialFieldMove>;
     val_retired_extra: |dynamic_buffer|::DynamicBuffer<RetiredValueBlock>;
+    assembly_exit: |dynamic_buffer|::DynamicBuffer<|asm_scalar|::Value>;
 }
 data WsBundleFCreate {
     case Ok(part: WsBundleF);
@@ -1491,21 +1495,40 @@ machine WsBundleF_create_s4(
                                     WsBundleFCreate::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as val_retired_extra } ->
-                                    WsBundleFCreate::Ok {
-                                        part: WsBundleF {
-                                            first_use: move first_use,
-                                            touched_values: move touched_values,
-                                            value_dirty: move value_dirty,
-                                            fact_dag_nodes: move fact_dag_nodes,
-                                            fact_dag_probe: move fact_dag_probe,
-                                            fact_dag_active: move fact_dag_active,
-                                            fact_dag_trail: move fact_dag_trail,
-                                            proof_read_seen: move proof_read_seen,
-                                            proof_read_edges: move proof_read_edges,
-                                            established_embeds: move established_embeds,
-                                            partial_moves: move partial_moves,
-                                            val_retired_extra: move val_retired_extra
-                                        }
+                                    match |dynamic_buffer|::allocate::<|asm_scalar|::Value>(0) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<RetiredValueBlock>(move val_retired_extra);
+                                            |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
+                                            |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
+                                            |dynamic_buffer|::release::<|proof_read_deps|::ProofReadEdge>(move proof_read_edges);
+                                            |dynamic_buffer|::release::<u32>(move proof_read_seen);
+                                            |dynamic_buffer|::release::<u32>(move fact_dag_trail);
+                                            |dynamic_buffer|::release::<u32>(move fact_dag_active);
+                                            |dynamic_buffer|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                                            |dynamic_buffer|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                                            |dynamic_buffer|::release::<bool8>(move value_dirty);
+                                            |dynamic_buffer|::release::<u32>(move touched_values);
+                                            |dynamic_buffer|::release::<u32>(move first_use);
+                                            WsBundleFCreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assembly_exit } ->
+                                            WsBundleFCreate::Ok {
+                                                part: WsBundleF {
+                                                    first_use: move first_use,
+                                                    touched_values: move touched_values,
+                                                    value_dirty: move value_dirty,
+                                                    fact_dag_nodes: move fact_dag_nodes,
+                                                    fact_dag_probe: move fact_dag_probe,
+                                                    fact_dag_active: move fact_dag_active,
+                                                    fact_dag_trail: move fact_dag_trail,
+                                                    proof_read_seen: move proof_read_seen,
+                                                    proof_read_edges: move proof_read_edges,
+                                                    established_embeds: move established_embeds,
+                                                    partial_moves: move partial_moves,
+                                                    val_retired_extra: move val_retired_extra,
+                                                    assembly_exit: move assembly_exit
+                                                }
+                                            }
                                     }
                             }
                     }
@@ -4141,7 +4164,8 @@ machine workspace_create_s4(
                 proof_read_edges,
                 established_embeds,
                 partial_moves,
-                val_retired_extra
+                val_retired_extra,
+                assembly_exit
             } = move part_f;
             WorkspaceCreateOutcome::Ok {
                 workspace: MachineCheckWorkspace {
@@ -4153,6 +4177,7 @@ machine workspace_create_s4(
                     pending_fields: move pending_fields,
                     history: move history,
                     normal_path: false,
+                    assembly_return: 0,
                     inst_base: 0u64,
                     inst_count: 0u64,
                     local_base: 0u64,
@@ -4224,7 +4249,8 @@ machine workspace_create_s4(
                     proof_read_edges: move proof_read_edges,
                     established_embeds: move established_embeds,
                     partial_moves: move partial_moves,
-                    val_retired_extra: move val_retired_extra
+                    val_retired_extra: move val_retired_extra,
+                    assembly_exit: move assembly_exit
                 }
             }
         }
@@ -4362,6 +4388,7 @@ public machine workspace_release(
         pending_fields,
         history,
         normal_path as _,
+        assembly_return as _,
         inst_base as _,
         inst_count as _,
         local_base as _,
@@ -4433,8 +4460,10 @@ public machine workspace_release(
         proof_read_edges,
         established_embeds,
         partial_moves,
-        val_retired_extra
+        val_retired_extra,
+        assembly_exit
     } = move workspace;
+    |dynamic_buffer|::release::<|asm_scalar|::Value>(move assembly_exit);
     |dynamic_buffer|::release::<RetiredValueBlock>(move val_retired_extra);
     |dynamic_buffer|::release::<PartialFieldMove>(move partial_moves);
     |dynamic_buffer|::release::<EstablishedEmbed>(move established_embeds);
@@ -4705,6 +4734,8 @@ machine reset_machine_workspace(
     |dynamic_buffer|::clear::<EstablishedEmbed>(@mutable workspace.established_embeds);
     |dynamic_buffer|::clear::<PartialFieldMove>(@mutable workspace.partial_moves);
     |dynamic_buffer|::clear::<RetiredValueBlock>(@mutable workspace.val_retired_extra);
+    |dynamic_buffer|::clear::<|asm_scalar|::Value>(@mutable workspace.assembly_exit);
+    workspace.assembly_return = 0;
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;

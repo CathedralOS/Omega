@@ -1,0 +1,313 @@
+// Bind a frozen graph to this machine's checked SSA inputs. Only normal
+// returns contribute to the result and the formal referents observed by
+// the ordinary postcondition checker.
+use {stage06_assembly}/assembly.omg;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {stage06_assembly}/places.omg;
+use {stage06_assembly}/scalar.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use engine/check_workspace.omg as workspace;
+
+machine assume_bits(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    local: u32,
+    value: |scalar|::Value,
+    remaining: u64
+) -> |scalar|::Value
+    terminates by remaining
+{
+    let result: |scalar|::Value = match {
+        remaining == 0 || value.carrier == 0 -> value,
+        remaining > program.param_bitwise_guards.length -> |scalar|::Value { .. },
+        _ -> {
+            let row: |ir|::ParamBitwiseGuard = |ir|::param_bitwise_guards_at(program, remaining - 1);
+            let next: |scalar|::Value = match row.owner == owner && row.equal && row.lhs_local == local && row.rhs_local == 0 && row.carrier == value.carrier {
+                true -> |scalar|::with_bits(value, row.rhs_const, row.expected),
+                false -> value
+            };
+            assume_bits(program, owner, local, next, remaining - 1)
+        }
+    };
+    result
+}
+
+machine from_local(
+    states: @|workspace|::LocalStateTable,
+    slot: u64,
+    carrier: u32
+) -> |scalar|::Value {
+    let range: |checks|::Interval = |workspace|::state_range_at(states, slot);
+    let value: |scalar|::Value = match range.known && range.minimum >= 0 && range.minimum <= range.maximum && range.minimum <= 18446744073709551615i128
+            && range.maximum >= 0 && range.maximum <= 18446744073709551615i128 {
+        true -> |scalar|::interval(carrier, range.minimum as u64, range.maximum as u64),
+        false -> |places|::unknown(carrier)
+    };
+    let mask: u64 = |workspace|::state_kb_mask_at(states, slot);
+    let bits: u64 = |workspace|::state_kb_value_at(states, slot);
+    let width: u32 = |workspace|::state_kb_width_at(states, slot);
+    let expected: u32 = |scalar|::width(carrier);
+    transition mask == 0 || width != expected {
+        true -> value,
+        false -> |scalar|::with_bits(value, mask, bits & mask)
+    }
+}
+
+machine bind(
+    program: @|ir|::LoweredProgram,
+    owner: u64,
+    routine: |ir|::LoweredMachine,
+    start: u32,
+    states: @|workspace|::LocalStateTable,
+    state: @mutable [|scalar|::Value],
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let position: u64 = (routine.param_start as u64) + (remaining as u64);
+    let input: u64 = (start as u64) + (remaining as u64);
+    let slot: u64 = |places|::local_slot(remaining);
+    let ok: bool8 = match {
+        remaining == 0 -> true,
+        remaining > routine.param_count || slot >= state.length || position == 0 || position > program.locals.length || position > program.local_count as u64 || position > 4294967295u64 ->
+            false,
+        _ -> {
+            let formal: |ir|::LoweredLocal = |ir|::locals_at(program, position - 1);
+            match {
+                input == 0 || input > program.insts.length || input > program.inst_count as u64 || !formal.is_param -> false,
+                !|workspace|::state_slot_in_window(states, position - 1) || !|workspace|::state_init_at(states, position - 1) -> false,
+                _ -> {
+                    let instruction: |ir|::LoweredInst = |ir|::insts_at(program, input - 1);
+                    let carrier: u32 = formal.type_id;
+                    let kind: u8 = |types|::type_kind(@program.types.pool, carrier);
+                    let referent: u32 = |types|::type_data_a(@program.types.pool, carrier);
+                    mutable value: |scalar|::Value = match {
+                        |places|::scalar_type(carrier) ->
+                            assume_bits(program, owner, position as u32, from_local(states, position - 1, carrier), program.param_bitwise_guard_count),
+                        kind == |types|::TY_KIND_REFERENCE && |places|::scalar_type(referent) && |types|::type_data_b(@program.types.pool, carrier) != |types|::REF_ACCESS_WRITE_ONLY ->
+                            from_local(states, position - 1, referent),
+                        _ -> |scalar|::Value { .. }
+                    };
+                    match value.carrier != 0 {
+                        true -> {
+                            value.formal = remaining;
+                        },
+                        false -> {}
+                    };
+                    state[slot] = value;
+                    match instruction.op == |ir|::OP_PARAM && (instruction.arg_a as u64) == position && instruction.type_id == carrier {
+                        true -> bind(program, owner, routine, start, states, state, remaining - 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine publish_outputs(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    states: @mutable |workspace|::LocalStateTable,
+    state: @[|scalar|::Value],
+    remaining: u32
+) -> u8
+    terminates by remaining
+{
+    let slot: u64 = |places|::local_slot(remaining);
+    let local: u64 = (routine.param_start as u64) + (remaining as u64);
+    let failure: u8 = match {
+        remaining == 0 -> |checks|::CHECK_REFUSAL_NONE,
+        local == 0 || local > program.locals.length || slot >= state.length -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE,
+        _ -> {
+            let reference: u32 = |places|::parameter_type(program, routine, remaining);
+            let access: u32 = |types|::type_data_b(@program.types.pool, reference);
+            let referent: u32 = |types|::type_data_a(@program.types.pool, reference);
+            let value: |scalar|::Value = state[slot];
+            let borrowed: bool8 = |types|::type_kind(@program.types.pool, reference) == |types|::TY_KIND_REFERENCE;
+            let output: bool8 = borrowed && access == |types|::REF_ACCESS_WRITE_ONLY;
+            match {
+                !|workspace|::state_slot_in_window(states, local - 1) -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE,
+                _ -> {
+                    // @write permits mutation of an already valid value. Until
+                    // a definite write there is no observable content to prove.
+                    match borrowed && (output || access == |types|::REF_ACCESS_MUTABLE) && |places|::scalar_type(referent) {
+                        true -> {
+                            let range: |checks|::Interval = match value.carrier == referent {
+                                true -> |checks|::unsigned_interval(value.minimum, value.maximum),
+                                false -> |checks|::Interval { .. }
+                            };
+                            |workspace|::set_state_range(states, local - 1, range);
+                            |workspace|::set_state_kb(states, local - 1, value.mask, value.bits, |scalar|::width(referent));
+                        },
+                        false -> {}
+                    };
+                    publish_outputs(program, routine, states, state, remaining - 1)
+                }
+            }
+        }
+    };
+    failure
+}
+
+// The symbolic transfer and the ordinary SSA walk cover the same blocks.
+// Block ordinals are one-based after the parameter entry block. Validate
+// both branch orientations before using the assembly termination proof.
+machine edges(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    graph: u32,
+    entry: u32,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = (entry as u64) + (remaining as u64);
+    let matches: bool8 = match {
+        remaining == 0 -> true,
+        graph > 4294967295u32 - remaining || index == 0 || index > program.blocks.length || index > program.block_count as u64 -> false,
+        _ -> {
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index - 1);
+            let valid: bool8 = match |plan|::read(@program.types.assembly, graph + remaining) {
+                |plan|::Row::Block { exit,.. } ->
+                    match exit {
+                        |plan|::Exit::Missing -> false,
+                        |plan|::Exit::Return -> block.terminator_kind == |ir|::TERM_RETURN && block.term_val_a == 0 && routine.return_type == |types|::TYPE_UNIT,
+                        |plan|::Exit::ReturnRegister { local,.. } -> {
+                            let value: u64 = block.term_val_a as u64;
+                            let slot: u64 = (routine.local_start as u64) + (local as u64);
+                            block.terminator_kind == |ir|::TERM_RETURN && local > routine.param_count && local <= routine.local_count && value > 0
+                                && value <= program.insts.length && value <= program.inst_count as u64 && |ir|::insts_at(program, value - 1).op == |ir|::OP_LOAD_LOCAL
+                                && (|ir|::insts_at(program, value - 1).arg_a as u64) == slot && |ir|::insts_at(program, value - 1).type_id == routine.return_type
+                        },
+                        |plan|::Exit::Jump { target } ->
+                            block.terminator_kind == |ir|::TERM_JUMP && target != 0 && (block.term_target_true as u64) == (entry as u64) + (target as u64),
+                        |plan|::Exit::Branch { when_zero, taken, adjacent } -> {
+                            let yes: u32 = match when_zero {
+                                true -> taken,
+                                false -> adjacent
+                            };
+                            let no: u32 = match when_zero {
+                                true -> adjacent,
+                                false -> taken
+                            };
+                            block.terminator_kind == |ir|::TERM_BRANCH && taken != 0 && adjacent != 0 && block.term_val_a != 0 && (block.term_target_true as u64) == (entry as u64) + (yes as u64)
+                                && (block.term_target_false as u64) == (entry as u64) + (no as u64)
+                        }
+                    },
+                _ -> false
+            };
+            match valid {
+                true -> edges(program, routine, graph, entry, remaining - 1),
+                false -> false
+            }
+        }
+    };
+    matches
+}
+
+public machine check(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    routine: |ir|::LoweredMachine,
+    graph: u32,
+    states: @|workspace|::LocalStateTable,
+    scratch: @mutable |workspace|::MachineCheckWorkspace,
+    verdict: @mutable |checks|::CheckedProgramVerdict
+)
+    reaches |memory|::OsPageMemory
+{
+    let position: u64 = routine.entry_block as u64;
+    let failure: u8 = match |plan|::read(@program.types.assembly, graph) {
+        |plan|::Row::Graph { inputs, blocks as count,.. } if machine_id != 0 && position == (routine.block_start as u64) + 1 && position > 0 && position <= program.blocks.length && (routine.block_count as u64) == (count as u64) + 1 && inputs == routine.param_count -> {
+            let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, position - 1);
+            match {
+                entry.inst_count < inputs || entry.terminator_kind != |ir|::TERM_JUMP || (entry.term_target_true as u64) != position + 1 || !edges(program, routine, graph, routine.entry_block, count) ->
+                    |checks|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                !|buffer|::resize_zeroed_in_place::<|scalar|::Value>(@mutable scratch.assembly_exit, |assembly|::state_size(routine)) ->
+                    |checks|::CHECK_REFUSAL_CAPACITY,
+                _ -> {
+                    let state: @mutable [|scalar|::Value] = |buffer|::as_mut_slice::<|scalar|::Value>(@mutable scratch.assembly_exit);
+                    match bind(program, (machine_id - 1) as u64, routine, entry.inst_start, states, state, inputs) {
+                        true -> |assembly|::verify(program, machine_id, graph, state, |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)),
+                        false -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE
+                    }
+                }
+            }
+        },
+        _ -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE
+    };
+    match failure != |checks|::CHECK_REFUSAL_NONE {
+        true -> |checks|::record_refusal(verdict, failure, machine_id, routine.entry_block, 0, graph),
+        false -> {}
+    };
+}
+
+machine publish(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    target: u8,
+    value_id: u32,
+    states: @mutable |workspace|::LocalStateTable,
+    scratch: @mutable |workspace|::MachineCheckWorkspace,
+    verdict: @mutable |checks|::CheckedProgramVerdict
+) -> u8 {
+    let inputs: u32 = routine.param_count;
+    let slot: u64 = |assembly|::result_slot(routine);
+    let state: @[|scalar|::Value] = |buffer|::as_slice::<|scalar|::Value>(@scratch.assembly_exit);
+    let failed: u8 = match {
+        routine.return_type == |types|::TYPE_UNIT && value_id == 0 -> publish_outputs(program, routine, states, state, inputs),
+        routine.return_type != |types|::TYPE_U32 || target == |catalog|::ASM_TARGET_ANY || slot >= state.length || value_id == 0 || value_id > program.inst_count || (value_id as u64) > program.insts.length ->
+            |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+        |ir|::insts_at(program, (value_id - 1) as u64).op != |ir|::OP_LOAD_LOCAL || |ir|::insts_at(program, (value_id - 1) as u64).type_id != routine.return_type ->
+            |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+        state[slot].carrier != |types|::TYPE_U32 -> |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        _ -> {
+            let value: |scalar|::Value = state[slot];
+            let effects: u8 = publish_outputs(program, routine, states, state, inputs);
+            |checks|::set_value_range(verdict, value_id, |checks|::unsigned_interval(value.minimum, value.maximum));
+            |workspace|::set_val_kb(scratch, (value_id - 1) as u64, value.mask, value.bits, 32);
+            // Publish only a whole scalar copied from an unchanged formal.
+            // A reference describes its referent, never the reference value.
+            let local: u64 = (routine.param_start as u64) + (value.formal as u64);
+            let origin: u32 = match value.field == 0 && value.formal != 0 && value.formal <= inputs && local <= program.local_count as u64 && |places|::parameter_type(
+                    program,
+                    routine,
+                    value.formal
+                ) == value.carrier {
+                true -> local as u32,
+                false -> |ir|::LOCAL_NONE
+            };
+            scratch.assembly_return = value_id;
+            |workspace|::set_val_origin_local(scratch, (value_id - 1) as u64, origin);
+            effects
+        }
+    };
+    failed
+}
+
+public machine publish_return(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    block_id: u32,
+    value_id: u32,
+    states: @mutable |workspace|::LocalStateTable,
+    scratch: @mutable |workspace|::MachineCheckWorkspace,
+    verdict: @mutable |checks|::CheckedProgramVerdict
+) {
+    let index: u64 = machine_id as u64;
+    let failure: u8 = match index > 0 && index <= program.machines.length && scratch.assembly_exit.length != 0 {
+        true -> publish(program, |ir|::machines_at(program, index - 1), |assembly|::architecture(program, index - 1), value_id, states, scratch, verdict),
+        false -> |checks|::CHECK_REFUSAL_INVALID_SSA_USE
+    };
+    match failure != |checks|::CHECK_REFUSAL_NONE {
+        true -> |checks|::record_refusal(verdict, failure, machine_id, block_id, value_id, 0),
+        false -> {}
+    };
+}

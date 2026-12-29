@@ -1,0 +1,298 @@
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use scalar.omg;
+use {stage06_proof_counterexample}/known_bits.omg as known;
+
+// Registers use the architectural slot inventory. The remaining slots are
+// formals. A reference slot describes the referent, never its address.
+public data Scope [copy] {
+    machine: |ir|::LoweredMachine;
+
+    first: u32;
+    limit: u32;
+    target: u8;
+    service: u32;
+}
+
+public machine local_slot(
+    local: u32
+) -> u64 {
+    |registers|::ASM_SCRATCH_SLOT_COUNT + ((local as u64) -| 1)
+}
+
+public machine parameter_type(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    local: u32
+) -> u32 {
+    let index: u64 = (routine.param_start as u64) + (local as u64);
+    let carrier: u32 = match local != 0 && local <= routine.param_count && index > 0 && index <= program.locals.length && index <= program.local_count as u64 {
+        true -> |ir|::locals_at(program, index - 1).type_id,
+        false -> 0u32
+    };
+    carrier
+}
+
+public machine view_valid(
+    view: u32,
+    target: u8
+) -> bool8 {
+    let slot: u64 = view as u64;
+    (target == |registers|::ASM_TARGET_X86_64 && slot < |registers|::ASM_ZERO_FLAG_SLOT) || (target == |registers|::ASM_TARGET_AARCH64 && slot >= |registers|::ASM_ARM_REGISTER_START
+        && slot < |registers|::ASM_SCRATCH_SLOT_COUNT)
+}
+
+public machine scalar_type(
+    type_id: u32
+) -> bool8 {
+    type_id == |types|::TYPE_U32 || type_id == |types|::TYPE_U64
+}
+
+public machine unknown(
+    carrier: u32
+) -> |scalar|::Value {
+    |scalar|::interval(carrier, 0, |known|::all_bits_u64(|scalar|::width(carrier)))
+}
+
+machine allowed_reference(
+    program: @|ir|::LoweredProgram,
+    reference: u32,
+    write: bool8
+) -> bool8 {
+    let access: u32 = |types|::type_data_b(@program.types.pool, reference);
+    |types|::type_kind(@program.types.pool, reference) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_MUTABLE || (write && access == |types|::REF_ACCESS_WRITE_ONLY)
+        || (!write && access == |types|::REF_ACCESS_SHARED))
+}
+
+machine element_type(
+    program: @|ir|::LoweredProgram,
+    reference: u32,
+    index: u64,
+    write: bool8
+) -> u32 {
+    let array: u32 = |types|::type_data_a(@program.types.pool, reference);
+    let length: |types|::FixedArrayLength = |types|::array_length(@program.types.pool, array);
+    let element: u32 = |types|::type_data_a(@program.types.pool, array);
+    let valid: bool8 = allowed_reference(program, reference, write) && (length in |types|::FixedArrayLength::Literal) && index < length.value
+        && scalar_type(element);
+    transition valid {
+        true -> element,
+        false -> 0u32
+    }
+}
+
+// Only unconditional scalar bounds on the exact nominal field contribute
+// evidence. A variant, disjunction or another field cannot establish it.
+machine field_bounds(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    offset: u32,
+    indexed: bool8,
+    slot: u64,
+    remaining: u64,
+    current: |scalar|::Value
+) -> |scalar|::Value
+    terminates by remaining
+{
+    let result: |scalar|::Value = match {
+        slot == 0 -> current,
+        remaining == 0 || slot > program.field_bound_count || slot > program.field_bounds.length -> |scalar|::Value { .. },
+        _ -> {
+            let bound: |ir|::FieldBound = |ir|::field_bounds_at(program, slot - 1);
+            let direct: bool8 = bound.owner == owner && bound.depth == 1 && bound.offsets[0] == offset && bound.sufficient_case == 0 && bound.alternative == 0
+                && bound.case_group_count == 0 && bound.array_field == 0 && bound.domain_symbol == 0 && bound.upper_value_argument == 0 && bound.ordered_field == 0
+                && bound.equal_field == 0 && bound.multiple == 0 && !bound.endpoint_negative;
+            let limit: u64 = match bound.strict {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let low: u64 = bound.endpoint +| limit;
+            let high: u64 = bound.endpoint -| limit;
+            let minimum: u64 = match direct && bound.lower && low > current.minimum {
+                true -> low,
+                false -> current.minimum
+            };
+            let maximum: u64 = match direct && bound.upper && high < current.maximum {
+                true -> high,
+                false -> current.maximum
+            };
+            let next: u64 = match indexed {
+                true -> |ir|::next_field_bound_for_owner(program, slot),
+                false -> slot - 1
+            };
+            field_bounds(program, owner, offset, indexed, next, remaining - 1, |scalar|::interval(current.carrier, minimum, maximum))
+        }
+    };
+    result
+}
+
+machine field(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    local: u32,
+    position: u32
+) -> |scalar|::Value {
+    let root: u32 = parameter_type(program, routine, local);
+    let owner: u32 = |types|::type_data_a(@program.types.pool, root);
+    let result: |scalar|::Value = match |ir|::record_for(program, owner) {
+        |ir|::SourceRecord::Fields { first, count } -> {
+            let index: u64 = (first as u64) + (position as u64);
+            match |types|::type_kind(@program.types.pool, root) == |types|::TY_KIND_DATA && position > 0 && position <= count && index > 0 && index <= program.fields.length
+                    && index <= program.field_count {
+                false -> |scalar|::Value { .. },
+                true -> {
+                    let member: |ir|::SourceField = |ir|::fields_at(program, index - 1);
+                    let indexed: bool8 = |ir|::field_bound_index_ready(program);
+                    let slot: u64 = match indexed {
+                        true -> |ir|::first_field_bound_for_owner(program, owner),
+                        false -> program.field_bound_count
+                    };
+                    match !member.erased && scalar_type(member.type_id) {
+                        true -> {
+                            mutable evidence: |scalar|::Value = field_bounds(
+                                program,
+                                owner,
+                                position - 1,
+                                indexed,
+                                slot,
+                                program.field_bound_count,
+                                unknown(member.type_id)
+                            );
+                            evidence.formal = local;
+                            evidence.field = position;
+                            evidence
+                        },
+                        false -> |scalar|::Value { .. }
+                    }
+                }
+            }
+        },
+        _ -> |scalar|::Value { .. }
+    };
+    result
+}
+
+public machine identical(
+    left: |plan|::Row,
+    right: |plan|::Row
+) -> bool8 {
+    transition left {
+        |plan|::Row::Register { view } -> (right in |plan|::Row::Register) && view == right.view,
+        |plan|::Row::Parameter { local } -> (right in |plan|::Row::Parameter) && local == right.local,
+        |plan|::Row::Dereference { local } -> (right in |plan|::Row::Dereference) && local == right.local,
+        |plan|::Row::Element { local, index } -> (right in |plan|::Row::Element) && local == right.local && index == right.index,
+        |plan|::Row::Field { local, position } -> (right in |plan|::Row::Field) && local == right.local && position == right.position,
+        _ -> false
+    }
+}
+
+public machine read(
+    program: @|ir|::LoweredProgram,
+    scope: Scope,
+    state: @[|scalar|::Value],
+    handle: u32
+) -> |scalar|::Value {
+    let term: |plan|::Row = |plan|::read(@program.types.assembly, handle);
+    let result: |scalar|::Value = match handle >= scope.first && handle < scope.limit {
+        false -> |scalar|::Value { .. },
+        true ->
+            match term {
+                |plan|::Row::Integer { value, carrier } -> |scalar|::exact(carrier, value),
+                |plan|::Row::Truth { value } -> |scalar|::boolean(value),
+                |plan|::Row::Register { view } ->
+                    match (view as u64) < state.length && view_valid(view, scope.target) {
+                        true -> state[view as u64],
+                        false -> |scalar|::Value { .. }
+                    },
+                |plan|::Row::Parameter { local } -> {
+                    let slot: u64 = local_slot(local);
+                    let carrier: u32 = parameter_type(program, scope.machine, local);
+                    match slot < state.length && scalar_type(carrier) && state[slot].carrier == carrier {
+                        true -> state[slot],
+                        false -> |scalar|::Value { .. }
+                    }
+                },
+                |plan|::Row::Dereference { local } -> {
+                    let slot: u64 = local_slot(local);
+                    let reference: u32 = parameter_type(program, scope.machine, local);
+                    match slot < state.length && allowed_reference(program, reference, false) && state[slot].carrier == |types|::type_data_a(
+                            @program.types.pool,
+                            reference
+                        ) {
+                        true -> state[slot],
+                        false -> |scalar|::Value { .. }
+                    }
+                },
+                |plan|::Row::Field { local, position } -> field(program, scope.machine, local, position),
+                |plan|::Row::Element { local, index } -> unknown(element_type(program, parameter_type(program, scope.machine, local), index, false)),
+                _ -> |scalar|::Value { .. }
+            }
+    };
+    result
+}
+
+machine assign(
+    state: @mutable [|scalar|::Value],
+    slot: u64,
+    value: |scalar|::Value,
+    carrier: u32,
+    initialize: bool8
+) -> u8 {
+    let stored: |scalar|::Value = |scalar|::convert(value, carrier);
+    let failure: u8 = match {
+        slot >= state.length || !scalar_type(carrier) || stored.carrier == 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        initialize && state[slot].carrier != 0 -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE,
+        _ -> {
+            state[slot] = stored;
+            |verdict|::CHECK_REFUSAL_NONE
+        }
+    };
+    failure
+}
+
+public machine write(
+    program: @|ir|::LoweredProgram,
+    scope: Scope,
+    state: @mutable [|scalar|::Value],
+    destination: u32,
+    value: |scalar|::Value,
+    initialize: bool8
+) -> u8 {
+    let term: |plan|::Row = |plan|::read(@program.types.assembly, destination);
+    let failure: u8 = match {
+        value.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        destination < scope.first || destination >= scope.limit -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        initialize && !(term in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        _ ->
+            match term {
+                |plan|::Row::Register { view } ->
+                    match view_valid(view, scope.target) {
+                        true -> assign(state, view as u64, value, |types|::TYPE_U32, initialize),
+                        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+                    },
+                |plan|::Row::Dereference { local } -> {
+                    let reference: u32 = parameter_type(program, scope.machine, local);
+                    match allowed_reference(program, reference, true) {
+                        true -> assign(state, local_slot(local), value, |types|::type_data_a(@program.types.pool, reference), false),
+                        false -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE
+                    }
+                },
+                |plan|::Row::Element { local, index } -> {
+                    let reference: u32 = parameter_type(program, scope.machine, local);
+                    let carrier: u32 = element_type(program, reference, index, true);
+                    match {
+                        !allowed_reference(program, reference, true) -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE,
+                        carrier == 0 -> |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+                        |scalar|::convert(value, carrier).carrier != carrier -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                        carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64 -> |verdict|::CHECK_REFUSAL_NONE,
+                        _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+                    }
+                },
+                _ -> |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE
+            }
+    };
+    failure
+}

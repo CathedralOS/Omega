@@ -8938,7 +8938,18 @@ machine check_instruction(
                                                 false -> {}
                                             };
                                             completed_callee = callee_id;
-                                            |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, instruction.arg_b, states);
+                                            match |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, instruction.arg_b, states) {
+                                                true -> {},
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        instruction_id,
+                                                        callee_id
+                                                    )
+                                            };
                                             |embed_equations|::record_call_ensures(
                                                 program,
                                                 facts,

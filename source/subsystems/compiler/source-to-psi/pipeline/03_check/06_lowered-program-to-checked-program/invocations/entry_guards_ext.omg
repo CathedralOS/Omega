@@ -4,6 +4,7 @@
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/projection_bounds.omg as projections;
 use engine/check_workspace.omg as flow;
+use bounds/scalar_facts.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as checks;
@@ -3658,6 +3659,33 @@ public machine prove_param_element_comparisons(
 }
 
 // Fail-closed call-site discharge for `ParamBitwiseGuard` (`(lhs & rhs) == / != expected`).
+machine known_bits_prove_mask(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    row: |lowered_program|::ParamBitwiseGuard,
+    argument: u32
+) -> bool8 {
+    let index: u64 = argument as u64;
+    let result: bool8 = match row.rhs_local == 0 && index > 0 && index <= program.insts.length && index <= program.inst_count as u64 && |flow|::inst_slot_in_window(
+            workspace,
+            index - 1
+        ) && |lowered_program|::insts_at(program, index - 1).type_id == row.carrier && |flow|::val_kb_width_at(workspace, index - 1) > 0 && |flow|::val_kb_width_at(
+            workspace,
+            index - 1
+        ) == |scalar_facts|::int_type_bit_width(@program.types, row.carrier) {
+        false -> false,
+        true -> {
+            let known: u64 = |flow|::val_kb_mask_at(workspace, index - 1) & row.rhs_const;
+            let observed: u64 = |flow|::val_kb_value_at(workspace, index - 1) & known;
+            match row.equal {
+                true -> known == row.rhs_const && observed == row.expected,
+                false -> (row.expected & ~row.rhs_const) != 0 || observed != (row.expected & known)
+            }
+        }
+    };
+    result
+}
+
 public machine prove_param_bitwise_guards(
     program: @|lowered_program|::LoweredProgram,
     workspace: @|flow|::MachineCheckWorkspace,
@@ -3993,14 +4021,9 @@ public machine prove_param_bitwise_guards(
                                     true -> raw_lim,
                                     false -> workspace.branches.length
                                 };
-                                const_proves(program, verdict, row, lhs_arg, rhs_arg) || (caller_machine_idx > 0u32 && inherited_proves(
-                                    program,
-                                    (caller_machine_idx - 1u32) as u64,
-                                    row,
-                                    lhs_arg,
-                                    rhs_arg,
-                                    0u64
-                                )) || branch_proves(program, workspace, verdict, block, row, lhs_arg, rhs_arg, 0u64, blim)
+                                known_bits_prove_mask(program, workspace, row, lhs_arg) || const_proves(program, verdict, row, lhs_arg, rhs_arg)
+                                    || (caller_machine_idx > 0u32 && inherited_proves(program, (caller_machine_idx - 1u32) as u64, row, lhs_arg, rhs_arg, 0u64))
+                                    || branch_proves(program, workspace, verdict, block, row, lhs_arg, rhs_arg, 0u64, blim)
                             }
                         }
                     }

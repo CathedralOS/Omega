@@ -1,0 +1,268 @@
+use assembly.omg;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use scalar.omg;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+
+public trait AssemblyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_word(
+    kind: |plan|::Arithmetic,
+    first: u64,
+    second: u64,
+    result: u64,
+    expected_flags: u64
+)
+    crashes? Trap
+{
+    let left: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, first);
+    let right: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, second);
+    let output: |scalar|::Value = |scalar|::calculate(kind, left, right, false);
+    let image: |scalar|::Value = |scalar|::flags(kind, left, right, output, false);
+    require_true(output.carrier == |types|::TYPE_U32 && output.minimum == result && output.maximum == result);
+    require_true(image.mask == |catalog|::X86_FLAGS_ARITHMETIC_MASK && image.bits == expected_flags);
+}
+
+public machine test_arithmetic_flags_and_word_wrap()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    expect_word(|plan|::Arithmetic::Add, 4294967295, 1, 0, 85);
+    expect_word(|plan|::Arithmetic::Add, 2147483647, 1, 2147483648, 2196);
+    expect_word(|plan|::Arithmetic::Subtract, 1, 1, 0, 68);
+    expect_word(|plan|::Arithmetic::Subtract, 0, 1, 4294967295, 149);
+    expect_word(|plan|::Arithmetic::Compare, 2147483648, 1, 2147483647, 2068);
+    expect_word(|plan|::Arithmetic::Test, 1, 2, 0, 68);
+}
+
+public machine test_unknown_guard_and_join_lose_evidence()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let zero: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 0);
+    let one: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 1);
+    let either: |scalar|::Value = |scalar|::join(zero, one, false);
+    let guard: |scalar|::Value = |scalar|::predicate(|ir|::OP_EQ, either, one, false);
+    let inverse: |scalar|::Value = |scalar|::predicate(|ir|::OP_EQ, guard, |scalar|::boolean(false), false);
+    require_true(either.minimum == 0 && either.maximum == 1 && (either.mask & 1) == 0);
+    require_true(guard.minimum == 0 && guard.maximum == 1 && inverse.minimum == 0 && inverse.maximum == 1);
+    require_true(|scalar|::join(one, |scalar|::Value { .. }, false).carrier == 0);
+}
+
+public machine test_formal_identity_survives_only_value_preserving_paths()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable source: |scalar|::Value = |scalar|::interval(|types|::TYPE_U32, 0, 4294967295);
+    source.formal = 1;
+    mutable other: |scalar|::Value = source;
+    other.formal = 2;
+    let zero: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 0);
+    let one: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 1);
+    let unchanged: |scalar|::Value = |scalar|::calculate(|plan|::Arithmetic::Subtract, source, zero, false);
+    let changed: |scalar|::Value = |scalar|::calculate(|plan|::Arithmetic::Add, source, one, false);
+    require_true(|scalar|::same_origin(source, |scalar|::join(source, unchanged, false)));
+    require_true(!|scalar|::same_origin(source, changed));
+    require_true(!|scalar|::same_origin(source, |scalar|::join(source, other, false)));
+    other.formal = source.formal;
+    other.field = 1;
+    require_true(!|scalar|::same_origin(source, other));
+}
+
+public machine test_contract_arithmetic_requires_defined_operands()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    let one: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 1);
+    let two: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 2);
+    let zero: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 0);
+    let word: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 4294967295);
+    let wide: |scalar|::Value = |scalar|::exact(|types|::TYPE_U64, 18446744073709551615);
+    let shift: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, 32);
+    require_true(|scalar|::predicate(|ir|::OP_ADD, word, one, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_MUL, wide, wide, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_SUB, one, two, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_DIV, one, zero, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_MOD, one, zero, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_SHL, one, shift, false).carrier == 0);
+    require_true(|scalar|::predicate(|ir|::OP_SHR, word, one, false).minimum == 2147483647);
+    require_true(|scalar|::predicate(|ir|::OP_BIT_XOR, word, one, false).minimum == 4294967294);
+}
+
+machine open_program(
+) -> |ir|::LoweredProgram
+    crashes? Trap
+{
+    let allocated: |ir|::LoweredProgramCreateOutcome = |ir|::lowered_program_create();
+    transition allocated {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append(
+    program: @mutable |ir|::LoweredProgram,
+    row: |plan|::Row
+) -> u32
+    crashes? Trap
+{
+    let handle: u32 = |plan|::append(@mutable program.types.assembly, row);
+    require_true(handle != 0);
+    handle
+}
+
+// A domain, a parameter and a machine can have the same slot number.
+// Registering assembly contracts must leave both domain facts intact.
+public machine test_assembly_and_domain_contracts_remain_independent()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    mutable program: |ir|::LoweredProgram = open_program();
+    |ir|::init_lowered_program(@mutable program);
+    require_true(|types|::set_domain_access_state(@mutable program.types, 0, |types|::DOMAIN_ACCESS_RESTRICTED));
+    require_true(|types|::set_param_provenance_domain(@mutable program.types, 0, 17));
+    require_true(|types|::assembly_graph(@program.types, 0) == 0);
+    require_true(|types|::masked_outputs(@program.types, 0) == 0);
+    let graph: u32 = append(@mutable program, |plan|::Row::Graph { owner: 0, blocks: 1, limit: 3, inputs: 1, service: 0 });
+    _ = append(@mutable program, |plan|::Row::Block { first: 3, limit: 3, ranking: 0, exit: |plan|::Exit::Return });
+    require_true(|types|::set_assembly_graph(@mutable program.types, 0, graph));
+    let carry: |plan|::Row = |plan|::Row::MaskedOutput { local: 1, mask: 1, expected: 1, previous: 0 };
+    let zero: |plan|::Row = |plan|::Row::MaskedOutput { local: 1, mask: 64, expected: 64, previous: 0 };
+    require_true(|types|::add_masked_output(@mutable program.types, 0, carry));
+    require_true(|types|::add_masked_output(@mutable program.types, 0, zero));
+    require_true(|types|::assembly_graph(@program.types, 0) == graph);
+    let combined: |plan|::Row = |plan|::read(@program.types.assembly, |types|::masked_outputs(@program.types, 0));
+    require_true((combined in |plan|::Row::MaskedOutput) && combined.mask == 65 && combined.expected == 65);
+    require_true(|types|::domain_access_state_at(@program.types, 0) == |types|::DOMAIN_ACCESS_RESTRICTED);
+    require_true(|types|::param_provenance_domain_at(@program.types, 0) == 17);
+    |ir|::lowered_program_release(move program);
+}
+
+machine countdown(
+    view: u32,
+    target: u8,
+    step: u64,
+    expected: u64,
+    ranked: bool8
+) -> u8
+    crashes? Trap
+{
+    mutable program: |ir|::LoweredProgram = open_program();
+    |ir|::init_lowered_program(@mutable program);
+    let routine: |ir|::LoweredMachine = |ir|::LoweredMachine { sym_id: 1, spec_id: 1, return_type: |types|::TYPE_U32, .. };
+    let owner: u32 = |ir|::append_machine(@mutable program, routine);
+    let wire: u8 = match target {
+        |registers|::ASM_TARGET_X86_64 -> |ir|::ASM_WIRE_TARGET_X86_64,
+        |registers|::ASM_TARGET_AARCH64 -> |ir|::ASM_WIRE_TARGET_AARCH64,
+        _ -> 255u8
+    };
+    require_true(|ir|::set_assembly_target(@mutable program, 0, wire));
+    let graph: u32 = append(@mutable program, |plan|::Row::Invalid);
+    let start: u32 = append(@mutable program, |plan|::Row::Invalid);
+    let head: u32 = append(@mutable program, |plan|::Row::Invalid);
+    let end: u32 = append(@mutable program, |plan|::Row::Invalid);
+    let register: |plan|::Row = |plan|::Row::Register { view: view };
+    let incoming: u32 = append(@mutable program, register);
+    let seed: u32 = append(@mutable program, |plan|::Row::Integer { value: 1000000, carrier: |types|::TYPE_U32 });
+    _ = append(@mutable program, |plan|::Row::Move { destination: incoming, source: seed });
+    let counter: u32 = append(@mutable program, register);
+    let decrement: u32 = append(@mutable program, |plan|::Row::Integer { value: step, carrier: |types|::TYPE_U32 });
+    _ = append(@mutable program, |plan|::Row::Calculate { kind: |plan|::Arithmetic::Subtract, destination: counter, left: counter, right: decrement });
+    let observed: u32 = append(@mutable program, register);
+    let literal: u32 = append(@mutable program, |plan|::Row::Integer { value: expected, carrier: |types|::TYPE_U32 });
+    let equality: u32 = append(@mutable program, |plan|::Row::Binary { operation: |ir|::OP_EQ, left: observed, right: literal });
+    let last: u32 = append(@mutable program, |plan|::Row::Ensure { predicate: equality });
+    let rank: u32 = match ranked {
+        true -> counter,
+        false -> 0u32
+    };
+    require_true(|plan|::fill(@mutable program.types.assembly, graph, |plan|::Row::Graph { owner: 0, blocks: 3, limit: last +| 1, service: 0, inputs: 0 }));
+    require_true(|plan|::fill(
+        @mutable program.types.assembly,
+        start,
+        |plan|::Row::Block {
+            first: incoming,
+            limit: counter,
+            ranking: 0,
+            exit: |plan|::Exit::Jump { target: 2 }
+        }
+    ));
+    require_true(|plan|::fill(
+        @mutable program.types.assembly,
+        head,
+        |plan|::Row::Block {
+            first: counter,
+            limit: observed,
+            ranking: rank,
+            exit: |plan|::Exit::Branch { when_zero: false, taken: 2, adjacent: 3 }
+        }
+    ));
+    require_true(|plan|::fill(
+        @mutable program.types.assembly,
+        end,
+        |plan|::Row::Block {
+            first: observed,
+            limit: last +| 1,
+            ranking: 0,
+            exit: |plan|::Exit::ReturnRegister { view: view, local: 1 }
+        }
+    ));
+    require_true(|types|::set_assembly_graph(@mutable program.types, 0, graph));
+    let failure: u8 = match |buffer|::allocate_zeroed::<|scalar|::Value>(|assembly|::state_size(routine)) {
+        |buffer|::CreateOutcome::Failed -> |verdict|::CHECK_REFUSAL_CAPACITY,
+        |buffer|::CreateOutcome::Ok { buffer as storage } -> {
+            mutable values: |buffer|::DynamicBuffer<|scalar|::Value> = move storage;
+            let reason: u8 = match |buffer|::allocate_zeroed::<u32>(4) {
+                |buffer|::CreateOutcome::Failed -> |verdict|::CHECK_REFUSAL_CAPACITY,
+                |buffer|::CreateOutcome::Ok { buffer as edges } -> {
+                    mutable targets: |buffer|::DynamicBuffer<u32> = move edges;
+                    let choices: @mutable [u32] = |buffer|::as_mut_slice::<u32>(@mutable targets);
+                    let refusal: u8 = |assembly|::verify(@program, owner, graph, |buffer|::as_mut_slice::<|scalar|::Value>(@mutable values), choices);
+                    match refusal == |verdict|::CHECK_REFUSAL_NONE {
+                        true -> require_true(choices.length > 2 && choices[2] == 0),
+                        false -> {}
+                    };
+                    |buffer|::release::<u32>(move targets);
+                    refusal
+                }
+            };
+            |buffer|::release::<|scalar|::Value>(move values);
+            reason
+        }
+    };
+    |ir|::lowered_program_release(move program);
+    failure
+}
+
+public machine test_countdown_converges_and_requires_strict_progress()
+    satisfies AssemblyTests::run
+    crashes? Trap
+{
+    require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 1, 0, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(countdown(|registers|::ASM_ARM_REGISTER_START as u32, |registers|::ASM_TARGET_AARCH64, 1, 0, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 1, 1, true) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
+    require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 0, 0, true) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    require_true(countdown(0, |registers|::ASM_TARGET_X86_64, 1, 0, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}

@@ -158,7 +158,7 @@ public machine retain_requirements(
                 _ -> {
                     let declaration: |machines|::Machine = |machines|::mach_items_get(signatures, index);
                     let service_reaches: |relocation|::PageHandleSpan = declaration.service_reaches;
-                    match service_reaches.count != 0 {
+                    match service_reaches.count != 0 || declaration.invokes.count != 0 {
                         true -> {
                             let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
                             retain_one_requirement(
@@ -166,6 +166,7 @@ public machine retain_requirements(
                                 resolved,
                                 typed,
                                 service_reaches,
+                                declaration.invokes,
                                 owner,
                                 member,
                                 declaration.native_callback_parameters.count != 0,
@@ -186,6 +187,7 @@ machine retain_one_requirement(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     service_reaches: |relocation|::PageHandleSpan,
+    invokes: |relocation|::PageHandleSpan,
     owner: u32,
     member: u32,
     native_callback: bool8,
@@ -207,7 +209,17 @@ machine retain_one_requirement(
                     match row >= 4294967294u64 {
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
                         false ->
-                            match retain_row(types, resolved, typed, 0, service_reaches, row, @mutable program.requirement_reach) {
+                            // Boundary contracts name services here. A callable
+                            // parameter needs a separate binding witness.
+                            match retain_row(types, resolved, typed, 0, service_reaches, row, @mutable program.requirement_reach) && retain_row(
+                                    types,
+                                    resolved,
+                                    typed,
+                                    0,
+                                    invokes,
+                                    row,
+                                    @mutable program.types.requirement_entries
+                                ) {
                                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                                 true ->
                                     match |lowered_program|::append_requirement_member(program, member) {
@@ -740,7 +752,7 @@ public machine summarize_body(
         !|lowered_program|::is_ok(program) -> {},
         slot >= end || slot + 1 != end || program.total_instructions > 18446744073709551615u64 - (program.inst_count as u64) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !collect_services(typed, program, slot, end, first_literal) || !|lowered_program|::summarize_returns(program, slot, end) ->
+        !collect_services(typed, program, slot, end, first_literal) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         _ -> {
             |lowered_program|::index_local_stores_for(program, slot, end);
@@ -768,6 +780,36 @@ public machine summarize_body(
             };
         }
     };
+}
+
+data CallKinds [copy] {
+    opaque: bool8;
+    callbacks: bool8;
+}
+
+// Return origins are independent of callback edges. Without a machine
+// value or a direct call there is no callback target to store or forward.
+// Capture the same return choice without a second instruction walk.
+machine retain_origins(
+    program: @mutable |lowered_program|::LoweredProgram,
+    owner: |lowered_program|::LoweredMachine,
+    slot: u64,
+    callbacks: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let retained: bool8 = match {
+        !program.summarizing -> true,
+        slot >= program.machine_meta.length -> false,
+        callbacks -> |lowered_program|::summarize_returns(program, slot, slot + 1),
+        _ -> {
+            let origin: |lowered_program|::ReturnChoice = |lowered_program|::return_choice(program, owner);
+            let contracts: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+            contracts[slot].returned = origin;
+            true
+        }
+    };
+    retained
 }
 
 // Consume live block operands once. The service closure needs only the
@@ -798,7 +840,13 @@ public machine collect_services(
                 arguments: program.arg_count,
                 ..
             };
-            match collect_blocks(typed, program, @mutable summary, row.block_start as u64, row.block_count as u64) {
+            mutable calls: CallKinds;
+            match collect_blocks(typed, program, @mutable summary, @mutable calls, row.block_start as u64, row.block_count as u64) && retain_origins(
+                    program,
+                    row,
+                    slot,
+                    calls.callbacks
+                ) {
                 false -> false,
                 true -> {
                     summary.edge_count = program.service_edges.length -| first;
@@ -820,6 +868,7 @@ public machine collect_services(
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |lowered_program|::LoweredProgram,
         summary: @mutable |lowered_program|::BodySummary,
+        calls: @mutable CallKinds,
         at: u64,
         remaining: u64
     ) -> bool8
@@ -833,8 +882,8 @@ public machine collect_services(
                 let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
                 let start: u64 = block.inst_start as u64;
                 let first: u64 = program.service_edges.length;
-                mutable opaque: [bool8; 1] = [false];
-                match collect_instructions(typed, program, summary, @mutable opaque, start, start, block.inst_count as u64) {
+                calls.opaque = false;
+                match collect_instructions(typed, program, summary, calls, start, start, block.inst_count as u64) {
                     false -> false,
                     true -> {
                         let count: u64 = program.service_edges.length -| first;
@@ -844,8 +893,8 @@ public machine collect_services(
                             true -> {
                                 rows[at].first_edge = first;
                                 rows[at].edge_count = count as u32;
-                                rows[at].opaque_call = opaque[0];
-                                collect_blocks(typed, program, summary, at + 1, remaining - 1)
+                                rows[at].opaque_call = calls.opaque;
+                                collect_blocks(typed, program, summary, calls, at + 1, remaining - 1)
                             }
                         }
                     }
@@ -859,7 +908,7 @@ public machine collect_services(
         typed: @|types|::TypedSyntaxSideTable,
         program: @mutable |lowered_program|::LoweredProgram,
         summary: @mutable |lowered_program|::BodySummary,
-        opaque: @mutable [bool8; 1],
+        calls: @mutable CallKinds,
         start: u64,
         at: u64,
         remaining: u64
@@ -872,9 +921,14 @@ public machine collect_services(
             at >= program.insts.length || at >= program.inst_count as u64 -> false,
             _ -> {
                 let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
-                opaque[0] = opaque[0] || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_REGISTER_ACCESS
-                    || inst.op == |lowered_program|::OP_DESCRIPTOR_OP || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0);
+                calls.callbacks = calls.callbacks || inst.op == |lowered_program|::OP_MACHINE_VALUE || inst.op == |lowered_program|::OP_CALL;
+                calls.opaque = calls.opaque || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL
+                    || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0);
                 let recorded: bool8 = match {
+                    inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP -> {
+                        calls.opaque = true;
+                        true
+                    },
                     inst.op == |lowered_program|::OP_BORROW_AT -> {
                         let added: u8 = match |types|::type_kind(@typed.pool, inst.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                                 @typed.pool,
@@ -912,7 +966,7 @@ public machine collect_services(
                 };
                 match recorded {
                     false -> false,
-                    true -> collect_instructions(typed, program, summary, opaque, start, at + 1, remaining - 1)
+                    true -> collect_instructions(typed, program, summary, calls, start, at + 1, remaining - 1)
                 }
             }
         };
@@ -1001,7 +1055,7 @@ machine finish_with_buffers(
                                             dense_rows,
                                             dense_counts,
                                             scratch
-                                        ) || !propagate(
+                                        ) || !index_requirements(@program.types.requirement_entries, requirements, req_n) || !propagate(
                                             machines,
                                             offsets,
                                             targets,
@@ -1011,8 +1065,8 @@ machine finish_with_buffers(
                                             b_used,
                                             n,
                                             @mutable program.entries,
-                                            |lowered_program|::service_row_symbols_slice(@program.requirement_reach),
-                                            0,
+                                            |lowered_program|::service_row_symbols_slice(@program.types.requirement_entries),
+                                            req_n,
                                             links,
                                             slots,
                                             dense_rows,
@@ -1033,7 +1087,8 @@ machine finish_with_buffers(
 }
 
 // The graph is shared. An authored ceiling stops inference only for its
-// own axis, so refresh the flags before each worklist pass.
+// own axis. Refresh the flags and read the boundary contributions for
+// that axis before each worklist pass.
 machine propagate(
     machines: @mutable [|reach|::MachineReachInput],
     offsets: @[u32],
