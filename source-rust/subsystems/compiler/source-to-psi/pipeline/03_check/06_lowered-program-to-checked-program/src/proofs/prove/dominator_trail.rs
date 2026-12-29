@@ -1161,23 +1161,8 @@ struct TrailProofStream<'a> {
 fn invalid() -> ProofError {
     ProofError::RulePremiseMismatch("dominator trail")
 }
-impl OnlineProofStream for TrailProofStream<'_> {
-    const NEEDS_CHILD_CONCLUSIONS: bool = false;
-    fn next_root(&mut self, goal: &Proposition) -> Result<(Option<Proposition>, Rule), ProofError> {
-        Ok((
-            Some(goal.clone()),
-            Rule::ConjunctionIntroduction {
-                count: self.items.len(),
-            },
-        ))
-    }
-    fn next_child(
-        &mut self,
-        _parent: &Rule,
-        _conclusion: Option<&Proposition>,
-        _siblings: &[&Proposition],
-        _position: usize,
-    ) -> Result<(Option<Proposition>, Rule), ProofError> {
+impl TrailProofStream<'_> {
+    fn read_token(&mut self) -> Result<(Option<Proposition>, Rule), ProofError> {
         let item = self.items.first().ok_or_else(invalid)?;
         let token = self
             .tokens
@@ -1248,6 +1233,30 @@ impl OnlineProofStream for TrailProofStream<'_> {
             return Err(invalid());
         }
         Ok((Some(conclusion.clone()), rule))
+    }
+}
+impl OnlineProofStream for TrailProofStream<'_> {
+    const NEEDS_CHILD_CONCLUSIONS: bool = false;
+    fn next_root(&mut self, goal: &Proposition) -> Result<(Option<Proposition>, Rule), ProofError> {
+        // Psi rejects singleton conjunctions. One item is already a root.
+        if self.items.len() == 1 {
+            return self.read_token();
+        }
+        Ok((
+            Some(goal.clone()),
+            Rule::ConjunctionIntroduction {
+                count: self.items.len(),
+            },
+        ))
+    }
+    fn next_child(
+        &mut self,
+        _parent: &Rule,
+        _conclusion: Option<&Proposition>,
+        _siblings: &[&Proposition],
+        _position: usize,
+    ) -> Result<(Option<Proposition>, Rule), ProofError> {
+        self.read_token()
     }
     fn finish_regular_node(
         &mut self,
@@ -1388,9 +1397,15 @@ impl TrailBatch {
                     }
                 }
             }
-            let root = Proposition::Conjunction(goals);
-            let Proposition::Conjunction(ref parts) = root else {
-                unreachable!("constructed conjunction")
+            let conjunction;
+            let (root, parts) = if goals.len() == 1 {
+                (&goals[0], goals.as_slice())
+            } else {
+                conjunction = Proposition::Conjunction(goals);
+                let Proposition::Conjunction(ref parts) = conjunction else {
+                    unreachable!("constructed conjunction")
+                };
+                (&conjunction, parts.as_slice())
             };
             let mut stream = TrailProofStream {
                 tokens: &self.tokens,
@@ -1405,7 +1420,7 @@ impl TrailBatch {
             };
             let accepted = verify_online_proof_stream(
                 context,
-                &root,
+                root,
                 &assumptions,
                 &axioms,
                 EvidenceIdentity::new(1).expect("positive identity"),
