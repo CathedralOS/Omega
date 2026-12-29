@@ -605,30 +605,35 @@ public machine proves_order(
     proves_order_collected(rows, edge_count, left, right, strict)
 }
 
-// Mirrors `#29782` `proofs/prove/prove.rs` active `(upper, limit_literal)` guard
-// over an unbounded caller-owned slice (zero fixed capacity constants; caller supplies
-// a `DynamicBuffer<ActiveEqualTermLimit>` slice or small stack scratch).
+// Mirrors `proofs/prove/prove.rs` active `(upper, limit_literal, component_min_fact_index)`
+// re-entry guard over an unbounded caller-owned slice (zero fixed capacity constants).
+// Keying by the equality component's canonical minimum `fact_index` blocks cycles
+// within the same connected equality component while allowing nested queries on
+// distinct equality components that share a carrier bound (such as `u64::MAX`/`u32::MAX`).
 public data ActiveEqualTermLimit [copy] {
     active: bool8;
     upper: bool8;
     limit_literal: i64;
+    component_min_fact_index: u64;
 }
 
 public machine active_equal_term_limit_contains(
     entries: @[ActiveEqualTermLimit],
     active_count: u64,
     upper: bool8,
-    limit_literal: i64
+    limit_literal: i64,
+    component_min_fact_index: u64
 ) -> bool8
     requires active_count <= entries.length
 {
-    scan_active(entries, active_count, upper, limit_literal, 0u64)
+    scan_active(entries, active_count, upper, limit_literal, component_min_fact_index, 0u64)
 
     machine scan_active(
         entries: @[ActiveEqualTermLimit],
         active_count: u64,
         upper: bool8,
         limit_literal: i64,
+        component_min_fact_index: u64,
         index: u64
     ) -> bool8
         requires active_count <= entries.length
@@ -639,9 +644,9 @@ public machine active_equal_term_limit_contains(
             true -> false,
             false -> {
                 let entry: ActiveEqualTermLimit = entries[index];
-                match entry.active && entry.upper == upper && entry.limit_literal == limit_literal {
+                match entry.active && entry.upper == upper && entry.limit_literal == limit_literal && entry.component_min_fact_index == component_min_fact_index {
                     true -> true,
-                    false -> scan_active(entries, active_count, upper, limit_literal, index + 1u64)
+                    false -> scan_active(entries, active_count, upper, limit_literal, component_min_fact_index, index + 1u64)
                 }
             }
         };
@@ -653,15 +658,27 @@ public machine active_equal_term_limit_push(
     entries: @mutable [ActiveEqualTermLimit],
     active_count: u64,
     upper: bool8,
-    limit_literal: i64
+    limit_literal: i64,
+    component_min_fact_index: u64
 ) -> u64
     requires active_count <= entries.length
     ensures result <= entries.length
 {
-    let outcome: u64 = match active_count >= entries.length || active_equal_term_limit_contains(@entries[..], active_count, upper, limit_literal) {
+    let outcome: u64 = match active_count >= entries.length || active_equal_term_limit_contains(
+            @entries[..],
+            active_count,
+            upper,
+            limit_literal,
+            component_min_fact_index
+        ) {
         true -> active_count,
         false -> {
-            entries[active_count] = ActiveEqualTermLimit { active: true, upper: upper, limit_literal: limit_literal };
+            entries[active_count] = ActiveEqualTermLimit {
+                active: true,
+                upper: upper,
+                limit_literal: limit_literal,
+                component_min_fact_index: component_min_fact_index
+            };
             active_count + 1u64
         }
     };
@@ -709,12 +726,17 @@ public data EqualityCliqueOrderResult [copy] {
     witness_steps: u64;
 }
 
-// Mirrors `#29782` `proofs/prove/search/translation.rs::equal_term_order`:
+data ComponentMinFact [copy] {
+    has_edge: bool8;
+    min_fact_index: u64;
+}
+
+// Mirrors `proofs/prove/search/translation.rs::equal_term_order`:
 // Linear `O(V + E)` iterative BFS over `math_equalities` with caller-owned
 // unbounded `bfs_nodes` and `active_limits` slices (zero hardcoded capacity constants).
 // Tests each reachable equal term at most once against `term_has_direct_bound[term_id]`,
-// replacing exponential DFS over dense equality cliques while preserving the
-// exact parent chain for `IntegerOrderSubstitution` reconstruction.
+// keying re-entry by `(upper, limit_literal, component_min_fact_index)` so nested
+// queries on disjoint equality components sharing a carrier limit are never blocked.
 public machine equal_term_order_bfs(
     start_term: u64,
     upper: bool8,
@@ -729,13 +751,8 @@ public machine equal_term_order_bfs(
     requires equality_count <= math_equalities.length
     requires active_limit_count <= active_limits.length
 {
-    let can_enter: bool8 = equality_count > 0u64 && bfs_nodes.length > 0u64 && !active_equal_term_limit_contains(
-        @active_limits[..],
-        active_limit_count,
-        upper,
-        limit_literal
-    ) && active_limit_count < active_limits.length;
-    let outcome: EqualityCliqueOrderResult = match can_enter {
+    let can_expand: bool8 = equality_count > 0u64 && bfs_nodes.length > 0u64 && active_limit_count < active_limits.length;
+    let outcome: EqualityCliqueOrderResult = match can_expand {
         false -> EqualityCliqueOrderResult { .. },
         true -> {
             bfs_nodes[0u64] = EqualityBfsNode {
@@ -744,8 +761,16 @@ public machine equal_term_order_bfs(
                 parent_slot: 0u64,
                 fact_index: 0u64
             };
-            let discovered: u64 = expand_bfs(math_equalities, equality_count, bfs_nodes, 0u64, 1u64);
-            match discovered <= 1u64 {
+            mutable component_min: ComponentMinFact = ComponentMinFact { .. };
+            let discovered: u64 = expand_bfs(math_equalities, equality_count, bfs_nodes, @mutable component_min, 0u64, 1u64);
+            let blocked: bool8 = discovered <= 1u64 || !component_min.has_edge || active_equal_term_limit_contains(
+                @active_limits[..],
+                active_limit_count,
+                upper,
+                limit_literal,
+                component_min.min_fact_index
+            );
+            match blocked {
                 true -> EqualityCliqueOrderResult {
                         proved: false,
                         visited_count: discovered,
@@ -753,7 +778,7 @@ public machine equal_term_order_bfs(
                         witness_steps: 0u64
                     },
                 false -> {
-                    let pushed: u64 = active_equal_term_limit_push(active_limits, active_limit_count, upper, limit_literal);
+                    let pushed: u64 = active_equal_term_limit_push(active_limits, active_limit_count, upper, limit_literal, component_min.min_fact_index);
                     let winner: u64 = find_bounded_candidate(@bfs_nodes[..], discovered, term_has_direct_bound, 1u64);
                     _ = active_equal_term_limit_pop(active_limits, pushed);
                     match winner < discovered {
@@ -804,6 +829,7 @@ public machine equal_term_order_bfs(
         math_equalities: @[MathEqualityEdge],
         equality_count: u64,
         bfs_nodes: @mutable [EqualityBfsNode],
+        component_min: @mutable ComponentMinFact,
         cursor: u64,
         current_term: u64,
         discovered: u64,
@@ -825,6 +851,13 @@ public machine equal_term_order_bfs(
                     true -> edge.right_term,
                     false -> edge.left_term
                 };
+                match has_neighbor && (!component_min.has_edge || edge.fact_index < component_min.min_fact_index) {
+                    true -> {
+                        component_min.has_edge = true;
+                        component_min.min_fact_index = edge.fact_index;
+                    },
+                    false -> {}
+                };
                 let updated: u64 = match has_neighbor && neighbor != current_term && discovered < bfs_nodes.length && !seen_in_bfs(
                         @bfs_nodes[..],
                         discovered,
@@ -842,7 +875,7 @@ public machine equal_term_order_bfs(
                         discovered + 1u64
                     }
                 };
-                scan_edges_for_cursor(math_equalities, equality_count, bfs_nodes, cursor, current_term, updated, edge_index + 1u64)
+                scan_edges_for_cursor(math_equalities, equality_count, bfs_nodes, component_min, cursor, current_term, updated, edge_index + 1u64)
             }
         };
         next_count
@@ -852,6 +885,7 @@ public machine equal_term_order_bfs(
         math_equalities: @[MathEqualityEdge],
         equality_count: u64,
         bfs_nodes: @mutable [EqualityBfsNode],
+        component_min: @mutable ComponentMinFact,
         cursor: u64,
         discovered: u64
     ) -> u64
@@ -865,8 +899,17 @@ public machine equal_term_order_bfs(
             false -> discovered,
             true -> {
                 let current_term: u64 = bfs_nodes[cursor].term_id;
-                let next_discovered: u64 = scan_edges_for_cursor(math_equalities, equality_count, bfs_nodes, cursor, current_term, discovered, 0u64);
-                expand_bfs(math_equalities, equality_count, bfs_nodes, cursor + 1u64, next_discovered)
+                let next_discovered: u64 = scan_edges_for_cursor(
+                    math_equalities,
+                    equality_count,
+                    bfs_nodes,
+                    component_min,
+                    cursor,
+                    current_term,
+                    discovered,
+                    0u64
+                );
+                expand_bfs(math_equalities, equality_count, bfs_nodes, component_min, cursor + 1u64, next_discovered)
             }
         };
         final_count
