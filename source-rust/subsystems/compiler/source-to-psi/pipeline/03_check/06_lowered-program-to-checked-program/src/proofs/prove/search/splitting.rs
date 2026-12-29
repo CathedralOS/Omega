@@ -5,8 +5,333 @@
 use super::super::*;
 
 enum SplitSelection {
-    Branch(usize),
+    Branch(usize, Option<Vec<Option<ProofNode>>>),
     UnitBatch(Vec<(usize, Vec<Option<ProofNode>>)>),
+}
+
+/// Stack-inline word-parallel (`u64`) bitset over a machine's dense `ValueId`
+/// range (`<= 1024` values live in `[u64; 16]` on the stack with zero heap
+/// allocations; larger machines spill cleanly to `Vec<u64>` with no cap).
+/// Tracks active word range `[used_lo, used_hi)` so `clear()` and `intersects()`
+/// touch only active words and skip disjoint ranges in O(1).
+#[derive(Clone)]
+enum ValueBitsStorage {
+    Inline([u64; 16]),
+    Heap(Vec<u64>),
+}
+
+#[derive(Clone)]
+pub(in crate::proofs::prove) struct InlineValueBits {
+    base: u64,
+    dense_len: usize,
+    words_len: usize,
+    used_lo: usize,
+    used_hi: usize,
+    storage: ValueBitsStorage,
+    out_of_range: Vec<ValueId>,
+}
+
+impl InlineValueBits {
+    #[inline]
+    pub(in crate::proofs::prove) fn new(base: u64, dense_len: usize) -> Self {
+        let words_len = dense_len.div_ceil(64);
+        let storage = if words_len <= 16 {
+            ValueBitsStorage::Inline([0u64; 16])
+        } else {
+            ValueBitsStorage::Heap(vec![0u64; words_len])
+        };
+        Self {
+            base,
+            dense_len,
+            words_len,
+            used_lo: usize::MAX,
+            used_hi: 0,
+            storage,
+            out_of_range: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn words(&self) -> &[u64] {
+        match &self.storage {
+            ValueBitsStorage::Inline(buf) => &buf[..self.words_len],
+            ValueBitsStorage::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn words_mut(&mut self) -> &mut [u64] {
+        match &mut self.storage {
+            ValueBitsStorage::Inline(buf) => &mut buf[..self.words_len],
+            ValueBitsStorage::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    pub(in crate::proofs::prove) fn clear(&mut self) {
+        if self.used_lo < self.used_hi {
+            let lo = self.used_lo;
+            let hi = self.used_hi;
+            for word in &mut self.words_mut()[lo..hi] {
+                *word = 0;
+            }
+            self.used_lo = usize::MAX;
+            self.used_hi = 0;
+        }
+        self.out_of_range.clear();
+    }
+
+    #[inline]
+    pub(in crate::proofs::prove) fn insert(&mut self, id: ValueId) -> bool {
+        if let Some(delta) = id.get().checked_sub(self.base)
+            && let Ok(offset) = usize::try_from(delta)
+            && offset < self.dense_len
+        {
+            let word_idx = offset >> 6;
+            let mask = 1u64 << (offset & 63);
+            let slot = &mut self.words_mut()[word_idx];
+            let was_set = (*slot & mask) != 0;
+            *slot |= mask;
+            if !was_set {
+                if word_idx < self.used_lo {
+                    self.used_lo = word_idx;
+                }
+                if word_idx + 1 > self.used_hi {
+                    self.used_hi = word_idx + 1;
+                }
+            }
+            return !was_set;
+        }
+        if self.out_of_range.contains(&id) {
+            false
+        } else {
+            self.out_of_range.push(id);
+            true
+        }
+    }
+
+    #[inline]
+    pub(in crate::proofs::prove) fn contains(&self, id: ValueId) -> bool {
+        if let Some(delta) = id.get().checked_sub(self.base)
+            && let Ok(offset) = usize::try_from(delta)
+            && offset < self.dense_len
+        {
+            let word_idx = offset >> 6;
+            if word_idx < self.used_lo || word_idx >= self.used_hi {
+                return false;
+            }
+            return (self.words()[word_idx] & (1u64 << (offset & 63))) != 0;
+        }
+        self.out_of_range.contains(&id)
+    }
+
+    /// Word-parallel (`u64`) bitwise intersection test across overlapping active words.
+    #[inline]
+    pub(in crate::proofs::prove) fn intersects(&self, other: &Self) -> bool {
+        debug_assert_eq!(self.base, other.base);
+        debug_assert_eq!(self.words_len, other.words_len);
+        let lo = self.used_lo.max(other.used_lo);
+        let hi = self.used_hi.min(other.used_hi);
+        if lo < hi {
+            let left = self.words();
+            let right = other.words();
+            for idx in lo..hi {
+                if (left[idx] & right[idx]) != 0 {
+                    return true;
+                }
+            }
+        }
+        if !self.out_of_range.is_empty() && !other.out_of_range.is_empty() {
+            return self
+                .out_of_range
+                .iter()
+                .any(|id| other.out_of_range.contains(id));
+        }
+        false
+    }
+}
+
+/// Adaptive bit-parallel subject set matching `proposition_subjects` /
+/// `definition_closure`: up to 8 `ValueId`s stay in a compact stack array
+/// (zero heap allocations and zero bitset clearing on small obligations),
+/// promoting seamlessly to word-parallel `u64` `InlineValueBits` when `> 8`
+/// values are inserted. Non-value compound terms live in `other_terms`.
+#[derive(Clone)]
+enum ValueSetRepr {
+    Small { len: u8, ids: [u64; 8] },
+    Bits(InlineValueBits),
+}
+
+#[derive(Clone)]
+struct SubjectBits {
+    base: u64,
+    dense_len: usize,
+    values: ValueSetRepr,
+    other_terms: Vec<ScalarTerm>,
+}
+
+impl SubjectBits {
+    #[inline]
+    fn new(base: u64, dense_len: usize) -> Self {
+        Self {
+            base,
+            dense_len,
+            values: ValueSetRepr::Small {
+                len: 0,
+                ids: [0u64; 8],
+            },
+            other_terms: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        match &mut self.values {
+            ValueSetRepr::Small { len, .. } => *len = 0,
+            ValueSetRepr::Bits(bits) => bits.clear(),
+        }
+        self.other_terms.clear();
+    }
+
+    #[inline]
+    fn insert_value(&mut self, id: ValueId) -> bool {
+        let raw = id.get();
+        match &mut self.values {
+            ValueSetRepr::Small { len, ids } => {
+                let count = *len as usize;
+                for &existing in &ids[..count] {
+                    if existing == raw {
+                        return false;
+                    }
+                }
+                if count < 8 {
+                    ids[count] = raw;
+                    *len = (count + 1) as u8;
+                    return true;
+                }
+                let mut bits = InlineValueBits::new(self.base, self.dense_len);
+                for &existing in &ids[..count] {
+                    if let Some(vid) = ValueId::new(existing) {
+                        bits.insert(vid);
+                    }
+                }
+                let inserted = bits.insert(id);
+                self.values = ValueSetRepr::Bits(bits);
+                inserted
+            }
+            ValueSetRepr::Bits(bits) => bits.insert(id),
+        }
+    }
+
+    #[inline]
+    fn intersects(&self, other: &Self) -> bool {
+        let values_hit = match (&self.values, &other.values) {
+            (
+                ValueSetRepr::Small { len: la, ids: ia },
+                ValueSetRepr::Small { len: lb, ids: ib },
+            ) => {
+                let slice_a = &ia[..*la as usize];
+                let slice_b = &ib[..*lb as usize];
+                slice_a.iter().any(|a| slice_b.contains(a))
+            }
+            (ValueSetRepr::Small { len, ids }, ValueSetRepr::Bits(bits))
+            | (ValueSetRepr::Bits(bits), ValueSetRepr::Small { len, ids }) => ids[..*len as usize]
+                .iter()
+                .any(|&raw| ValueId::new(raw).is_some_and(|vid| bits.contains(vid))),
+            (ValueSetRepr::Bits(a), ValueSetRepr::Bits(b)) => a.intersects(b),
+        };
+        if values_hit {
+            return true;
+        }
+        if !self.other_terms.is_empty() && !other.other_terms.is_empty() {
+            return self
+                .other_terms
+                .iter()
+                .any(|term| other.other_terms.contains(term));
+        }
+        false
+    }
+}
+
+fn collect_term_subjects_into_bits(
+    term: &ScalarTerm,
+    bits: &mut SubjectBits,
+    pending: &mut Vec<ValueId>,
+) {
+    match term {
+        semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IeeeFloatLiteral(_) => {
+            return;
+        }
+        ScalarTerm::Value { id, .. } => {
+            if bits.insert_value(*id) {
+                pending.push(*id);
+            }
+            return;
+        }
+        ScalarTerm::Application { .. }
+        | ScalarTerm::DeclarationApplication { .. }
+        | ScalarTerm::StructuralRead { .. }
+        | ScalarTerm::BooleanField { .. }
+        | ScalarTerm::IntegerField { .. }
+        | ScalarTerm::IeeeFloatField { .. }
+        | ScalarTerm::ViewExtent { .. }
+        | ScalarTerm::ByteSequencePredicate { .. } => {
+            if !bits.other_terms.contains(term) {
+                bits.other_terms.push(term.clone());
+            }
+        }
+        ScalarTerm::BooleanNot { .. }
+        | ScalarTerm::BooleanEqual { .. }
+        | ScalarTerm::IntegerEqual { .. }
+        | ScalarTerm::IntegerLessThan { .. }
+        | ScalarTerm::IntegerLessOrEqual { .. }
+        | ScalarTerm::IntegerBitwiseAnd { .. }
+        | ScalarTerm::IntegerBitwiseNot { .. }
+        | ScalarTerm::IntegerWiden { .. }
+        | ScalarTerm::IntegerExactCast { .. }
+        | ScalarTerm::IntegerBitwiseOr { .. }
+        | ScalarTerm::IntegerBitwiseXor { .. }
+        | ScalarTerm::WrappingIntegerShiftLeft { .. }
+        | ScalarTerm::WrappingIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerShiftLeft { .. }
+        | ScalarTerm::ExactIntegerShiftRight { .. }
+        | ScalarTerm::ExactIntegerAdd { .. }
+        | ScalarTerm::ExactIntegerSubtract { .. }
+        | ScalarTerm::ExactIntegerMultiply { .. }
+        | ScalarTerm::ExactIntegerDivide { .. }
+        | ScalarTerm::ExactIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerDivide { .. }
+        | ScalarTerm::WrappingIntegerRemainder { .. }
+        | ScalarTerm::SaturatingIntegerDivide { .. }
+        | ScalarTerm::SaturatingIntegerRemainder { .. }
+        | ScalarTerm::WrappingIntegerAdd { .. }
+        | ScalarTerm::SaturatingIntegerAdd { .. }
+        | ScalarTerm::WrappingIntegerSubtract { .. }
+        | ScalarTerm::SaturatingIntegerSubtract { .. }
+        | ScalarTerm::WrappingIntegerMultiply { .. }
+        | ScalarTerm::SaturatingIntegerMultiply { .. }
+        | ScalarTerm::IeeeFloatBits { .. } => {}
+    }
+    for operand in term.operands() {
+        collect_term_subjects_into_bits(operand, bits, pending);
+    }
+}
+
+fn collect_proposition_subjects_into_bits(
+    proposition: &Proposition,
+    bits: &mut SubjectBits,
+    pending: &mut Vec<ValueId>,
+) {
+    proposition.visit_scalar_terms(|term| collect_term_subjects_into_bits(term, bits, pending));
+    proposition.visit_integer_math_terms(|term| {
+        if let semantic_vocabulary::IntegerMathTerm::MathValue { value, .. } = term
+            && bits.insert_value(*value)
+        {
+            pending.push(*value);
+        }
+    });
 }
 
 impl<'a> Prover<'a> {
@@ -438,7 +763,7 @@ impl<'a> Prover<'a> {
     ) -> Option<ProofNode> {
         let selection = self.split_candidate(goal, local_only);
         match selection? {
-            SplitSelection::Branch(index) => {
+            SplitSelection::Branch(index, partial_refuted) => {
                 let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
                     unreachable!("a split candidate is a disjunctive fact");
                 };
@@ -455,7 +780,8 @@ impl<'a> Prover<'a> {
                     proposition: self.facts[index].proposition().clone(),
                     origin: self.facts[index].disjunction_origin(&self.facts),
                 });
-                let branches = self.prove_alternatives_with_refutations(&parts, goal, before, None);
+                let branches =
+                    self.prove_alternatives_with_refutations(&parts, goal, before, partial_refuted);
                 self.active_cuts.pop();
                 let branches = branches?;
                 let disjunction = self.facts[index].proof_arc(&self.facts);
@@ -503,24 +829,35 @@ impl<'a> Prover<'a> {
                     return Some((covered, proof));
                 }
             }
-            SplitSelection::Branch(index) => {
+            SplitSelection::Branch(index, partial_refuted) => {
                 let Proposition::Disjunction(disj_parts) = self.facts[index].proposition() else {
                     return None;
                 };
-                let disj_closure =
-                    self.definition_closure(proposition_subjects(self.facts[index].proposition()));
+                let mut pending_values: Vec<ValueId> = Vec::new();
+                let mut disj_closure = self.new_subject_bits();
+                collect_proposition_subjects_into_bits(
+                    self.facts[index].proposition(),
+                    &mut disj_closure,
+                    &mut pending_values,
+                );
+                self.expand_definition_closure_bits(&mut disj_closure, &mut pending_values);
+                let mut part_bits = self.new_subject_bits();
                 let mut covered: Vec<usize> = Vec::with_capacity(unproved.len());
                 covered.push(unproved[0].0);
                 for &(part_idx, _) in &unproved[1..] {
-                    let part_subjects = proposition_subjects(&parts[part_idx]);
-                    if part_subjects
-                        .iter()
-                        .any(|subject| disj_closure.contains(subject))
-                        || self
-                            .definition_closure(part_subjects)
-                            .iter()
-                            .any(|subject| disj_closure.contains(subject))
-                    {
+                    part_bits.clear();
+                    pending_values.clear();
+                    collect_proposition_subjects_into_bits(
+                        &parts[part_idx],
+                        &mut part_bits,
+                        &mut pending_values,
+                    );
+                    if part_bits.intersects(&disj_closure) {
+                        covered.push(part_idx);
+                        continue;
+                    }
+                    self.expand_definition_closure_bits(&mut part_bits, &mut pending_values);
+                    if part_bits.intersects(&disj_closure) {
                         covered.push(part_idx);
                     }
                 }
@@ -550,7 +887,7 @@ impl<'a> Prover<'a> {
                     &disj_parts,
                     &group_goal,
                     before,
-                    None,
+                    partial_refuted,
                 );
                 self.active_cuts.pop();
                 if let Some(branches) = branches {
@@ -888,27 +1225,38 @@ impl<'a> Prover<'a> {
     /// branch clones `self.facts`.
     fn split_candidate(&mut self, goal: &Proposition, local_only: bool) -> Option<SplitSelection> {
         const MAX_UNIT_BATCH: usize = 16;
-        let mut connected_values: Option<Vec<ValueId>> = None;
+        let disjunction_count = self.bound_facts().all_disjunctions().len();
+        if disjunction_count == 0 {
+            return None;
+        }
+        let mut connected_values: Option<InlineValueBits> = None;
         let goal_has_cpu_feature = proposition_has_cpu_feature(goal);
+        let mut pending_values: Vec<ValueId> = Vec::new();
         // `None` for `Falsehood` unless an advisory branch probe supplies its
-        // newly introduced branch seed subjects.
-        let subjects = if !matches!(goal, Proposition::Falsehood) {
-            let direct = proposition_subjects(goal);
-            let closure = self.definition_closure(direct.clone());
-            Some((direct, closure))
+        // newly introduced branch seed subjects. Closure is expanded lazily on
+        // the first disjunction that misses `direct`.
+        let mut goal_closure_pending: Vec<ValueId> = Vec::new();
+        let direct_subjects = if !matches!(goal, Proposition::Falsehood) {
+            let mut direct = self.new_subject_bits();
+            collect_proposition_subjects_into_bits(goal, &mut direct, &mut goal_closure_pending);
+            Some(direct)
         } else {
-            self.advisory_seed_subjects.as_ref().map(|direct| {
-                let closure = self.definition_closure(direct.to_vec());
-                (direct.to_vec(), closure)
+            self.advisory_seed_subjects.as_ref().map(|seed_terms| {
+                let mut direct = self.new_subject_bits();
+                for term in seed_terms.iter() {
+                    collect_term_subjects_into_bits(term, &mut direct, &mut goal_closure_pending);
+                }
+                direct
             })
         };
-        let mut best_branch: Option<(u8, usize)> = None;
-        let mut cut_subjects = None;
+        let mut goal_closure: Option<SubjectBits> = None;
+        let mut disj_subjects = self.new_subject_bits();
+        let mut best_branch: Option<(u8, usize, Option<Vec<Option<ProofNode>>>)> = None;
+        let mut cut_subjects: Option<SubjectBits> = None;
         let mut unrelated_refutable = Vec::new();
         let base_scoped_depth = self.assumptions.scoped_depth;
         let mut unit_batch: Vec<(usize, Vec<Option<ProofNode>>)> = Vec::new();
         let mut reserved_unit_cases = 0usize;
-        let disjunction_count = self.bound_facts().all_disjunctions().len();
         for disjunction_slot in 0..disjunction_count {
             if self.steps_exhausted {
                 break;
@@ -948,38 +1296,60 @@ impl<'a> Prover<'a> {
             if let Some(choice_ids) = distinct_positive_boolean_choice(parts) {
                 let connected = connected_values
                     .get_or_insert_with(|| self.values_connected_outside_boolean_choices(goal));
-                if choice_ids
-                    .iter()
-                    .all(|id| connected.binary_search(id).is_err())
-                {
+                if choice_ids.iter().all(|&id| !connected.contains(id)) {
                     continue;
                 }
             }
-            let relevance = match &subjects {
+            let relevance = match &direct_subjects {
                 None => Some(0u8),
-                Some((direct, closure)) => {
-                    let atoms = proposition_subjects(fact.proposition());
-                    if atoms.iter().any(|subject| direct.contains(subject))
+                Some(direct) => {
+                    disj_subjects.clear();
+                    pending_values.clear();
+                    collect_proposition_subjects_into_bits(
+                        fact.proposition(),
+                        &mut disj_subjects,
+                        &mut pending_values,
+                    );
+                    if disj_subjects.intersects(direct)
                         || (goal_has_cpu_feature && proposition_has_cpu_feature(fact.proposition()))
                     {
                         Some(0u8)
                     } else {
-                        let related = self.definition_closure(atoms);
-                        if related.iter().any(|subject| closure.contains(subject)) {
+                        let closure = goal_closure.get_or_insert_with(|| {
+                            let mut expanded = direct.clone();
+                            self.expand_definition_closure_bits(
+                                &mut expanded,
+                                &mut goal_closure_pending,
+                            );
+                            expanded
+                        });
+                        self.expand_definition_closure_bits(
+                            &mut disj_subjects,
+                            &mut pending_values,
+                        );
+                        if disj_subjects.intersects(closure) {
                             Some(1u8)
                         } else if !self.active_cuts.is_empty() {
                             // A selected alternative can be impossible because of
                             // another value in the enclosing disjunction. A split on
                             // that value can refute this branch without naming the goal.
                             let enclosing = cut_subjects.get_or_insert_with(|| {
-                                self.definition_closure(
-                                    self.active_cuts
-                                        .iter()
-                                        .flat_map(|cut| proposition_subjects(&cut.proposition))
-                                        .collect(),
-                                )
+                                let mut cut_bits = self.new_subject_bits();
+                                let mut cut_pending = Vec::new();
+                                for cut in &self.active_cuts {
+                                    collect_proposition_subjects_into_bits(
+                                        &cut.proposition,
+                                        &mut cut_bits,
+                                        &mut cut_pending,
+                                    );
+                                }
+                                self.expand_definition_closure_bits(
+                                    &mut cut_bits,
+                                    &mut cut_pending,
+                                );
+                                cut_bits
                             });
-                            if related.iter().any(|subject| enclosing.contains(subject)) {
+                            if disj_subjects.intersects(enclosing) {
                                 Some(2u8)
                             } else {
                                 None
@@ -1040,27 +1410,37 @@ impl<'a> Prover<'a> {
                     .count()
                     + 1
                     >= parts_len;
-            if can_unit && let Some(refuted) = self.unit_disjunction_fact_refutations(index) {
-                let all_refuted = refuted.iter().all(Option::is_some);
-                reserved_unit_cases = reserved_unit_cases.saturating_add(extra_cases);
-                unit_batch.push((index, refuted));
-                if all_refuted {
-                    self.assumptions.scoped_depth = base_scoped_depth;
-                    return Some(SplitSelection::UnitBatch(unit_batch));
+            let mut partial_refuted: Option<Vec<Option<ProofNode>>> = None;
+            if can_unit {
+                let mut improves_best = true;
+                if let Some((best_rel, _, _)) = best_branch {
+                    improves_best = relevance < best_rel;
                 }
-                self.assumptions.scoped_depth = base_scoped_depth + unit_batch.len();
-                if unit_batch.len() >= MAX_UNIT_BATCH {
-                    break;
+                let want_partial = unit_batch.is_empty() && improves_best;
+                let (is_unit, probed) = self.probe_disjunction_refutations(index, want_partial);
+                if is_unit && let Some(refuted) = probed {
+                    let all_refuted = refuted.iter().all(Option::is_some);
+                    reserved_unit_cases = reserved_unit_cases.saturating_add(extra_cases);
+                    unit_batch.push((index, refuted));
+                    if all_refuted {
+                        self.assumptions.scoped_depth = base_scoped_depth;
+                        return Some(SplitSelection::UnitBatch(unit_batch));
+                    }
+                    self.assumptions.scoped_depth = base_scoped_depth + unit_batch.len();
+                    if unit_batch.len() >= MAX_UNIT_BATCH {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
+                partial_refuted = probed;
             }
             if unit_batch.is_empty() {
-                if let Some((best_relevance, _)) = best_branch {
+                if let Some((best_relevance, _, _)) = best_branch {
                     if relevance < best_relevance {
-                        best_branch = Some((relevance, index));
+                        best_branch = Some((relevance, index, partial_refuted));
                     }
                 } else {
-                    best_branch = Some((relevance, index));
+                    best_branch = Some((relevance, index, partial_refuted));
                 }
             }
         }
@@ -1109,37 +1489,57 @@ impl<'a> Prover<'a> {
         if !unit_batch.is_empty() {
             return Some(SplitSelection::UnitBatch(unit_batch));
         }
-        best_branch.map(|(_, branch_index)| SplitSelection::Branch(branch_index))
+        best_branch.map(|(_, branch_index, partial)| SplitSelection::Branch(branch_index, partial))
+    }
+
+    /// Probes disjunction `index` for arm refutations. When `keep_partial` is
+    /// true and at least one arm was refuted before seeing 2 surviving arms,
+    /// those proved `Falsehood` branches are preserved for `SplitSelection::Branch`
+    /// so `prove_alternatives_with_refutations` skips re-entering `self.branch`.
+    fn probe_disjunction_refutations(
+        &mut self,
+        index: usize,
+        keep_partial: bool,
+    ) -> (bool, Option<Vec<Option<ProofNode>>>) {
+        // `unit_disjunction_state` encoding: `0` = untested, `1` = unit-propagatable,
+        // `2` = confirmed non-unit (skip re-testing on later goals/splits).
+        if self.unit_disjunction_state.get(index) == Some(&2) {
+            return (false, None);
+        }
+        let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+            return (false, None);
+        };
+        let parts_len = parts.len();
+        let (unit, mut refuted) = self.unit_disjunction_refutations_at(index, parts_len);
+        if !self.steps_exhausted {
+            if self.unit_disjunction_state.len() <= index {
+                self.unit_disjunction_state.resize(index + 1, 0);
+            }
+            self.unit_disjunction_state[index] = if unit { 1 } else { 2 };
+        }
+        if unit {
+            (true, Some(refuted))
+        } else if keep_partial && refuted.iter().any(Option::is_some) {
+            refuted.resize(parts_len, None);
+            (false, Some(refuted))
+        } else {
+            (false, None)
+        }
     }
 
     fn unit_disjunction_fact_refutations(
         &mut self,
         index: usize,
     ) -> Option<Vec<Option<ProofNode>>> {
-        // `unit_disjunction_state` encoding: `0` = untested, `1` = unit-propagatable,
-        // `2` = confirmed non-unit (skip re-testing on later goals/splits).
-        if self.unit_disjunction_state.get(index) == Some(&2) {
-            return None;
-        }
-        let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
-            return None;
-        };
-        let parts_len = parts.len();
-        let refuted = self.unit_disjunction_refutations_at(index, parts_len);
-        if !self.steps_exhausted {
-            if self.unit_disjunction_state.len() <= index {
-                self.unit_disjunction_state.resize(index + 1, 0);
-            }
-            self.unit_disjunction_state[index] = if refuted.is_some() { 1 } else { 2 };
-        }
-        refuted
+        let (is_unit, refuted) = self.probe_disjunction_refutations(index, false);
+        if is_unit { refuted } else { None }
     }
 
     fn unit_disjunction_refutations_at(
         &mut self,
         index: usize,
         parts_len: usize,
-    ) -> Option<Vec<Option<ProofNode>>> {
+    ) -> (bool, Vec<Option<ProofNode>>) {
         let was_refuting = std::mem::replace(&mut self.refuting, true);
         let mut surviving = 0usize;
         let mut refuted = Vec::with_capacity(parts_len);
@@ -1172,7 +1572,30 @@ impl<'a> Prover<'a> {
             }
         }
         self.refuting = was_refuting;
-        unit.then_some(refuted)
+        (unit, refuted)
+    }
+
+    #[inline]
+    fn new_value_bits(&self) -> InlineValueBits {
+        let base = self.values.identity(0).map_or(0, ValueId::get);
+        InlineValueBits::new(base, self.values.count())
+    }
+
+    #[inline]
+    fn new_subject_bits(&self) -> SubjectBits {
+        let base = self.values.identity(0).map_or(0, ValueId::get);
+        SubjectBits::new(base, self.values.count())
+    }
+
+    fn expand_definition_closure_bits(&self, bits: &mut SubjectBits, pending: &mut Vec<ValueId>) {
+        while let Some(id) = pending.pop() {
+            if let Some(&Some(definition)) = self.definitions.get(id)
+                && let Proposition::Equal(_, term) =
+                    self.facts[self.equations[definition]].proposition()
+            {
+                collect_term_subjects_into_bits(term, bits, pending);
+            }
+        }
     }
 
     /// `subjects` and, transitively, the subjects of each value's exact
@@ -1181,17 +1604,24 @@ impl<'a> Prover<'a> {
         &self,
         mut pending: Vec<ScalarTerm>,
     ) -> Vec<ScalarTerm> {
+        let mut seen_values = self.new_value_bits();
         let mut closure = Vec::with_capacity(pending.len());
         while let Some(subject) = pending.pop() {
-            if closure.contains(&subject) {
+            if let ScalarTerm::Value { id, .. } = subject {
+                if !seen_values.insert(id) {
+                    continue;
+                }
+                if let Some(&Some(definition)) = self.definitions.get(id)
+                    && let Proposition::Equal(_, term) =
+                        self.facts[self.equations[definition]].proposition()
+                {
+                    collect_term_subjects(term, &mut pending);
+                }
+                closure.push(subject);
                 continue;
             }
-            if let ScalarTerm::Value { id, .. } = subject
-                && let Some(&Some(definition)) = self.definitions.get(id)
-                && let Proposition::Equal(_, term) =
-                    self.facts[self.equations[definition]].proposition()
-            {
-                collect_term_subjects(term, &mut pending);
+            if closure.contains(&subject) {
+                continue;
             }
             closure.push(subject);
         }
@@ -1200,14 +1630,17 @@ impl<'a> Prover<'a> {
 
     /// Collects every `ValueId` referenced by `goal` or by any fact in
     /// `self.facts` outside a single positive boolean-choice disjunction and
-    /// its own internal mutual-exclusion implications. Built once per `split`
-    /// call so checking all choice disjunctions is O(F log F) instead of O(K * F).
+    /// its own internal mutual-exclusion implications into a stack-inline
+    /// `u64` bitset. Built once per `split` call with O(1) bit insertion and
+    /// O(1) membership checks (eliminating sort/dedup/binary_search).
     pub(in crate::proofs::prove) fn values_connected_outside_boolean_choices(
         &self,
         goal: &Proposition,
-    ) -> Vec<ValueId> {
-        let mut connected = Vec::new();
-        collect_proposition_values(goal, &mut connected);
+    ) -> InlineValueBits {
+        let mut connected = self.new_value_bits();
+        goal.visit_value_ids(|id| {
+            connected.insert(id);
+        });
         let mut choice_owner: Vec<(ValueId, usize)> = Vec::new();
         for &index in self.bound_facts().all_disjunctions() {
             if let Proposition::Disjunction(parts) = self.facts[index].proposition()
@@ -1228,7 +1661,7 @@ impl<'a> Prover<'a> {
                 && *last_id == id
             {
                 *last_owner = None;
-                connected.push(id);
+                connected.insert(id);
             } else {
                 unique_owner.push((id, Some(owner)));
             }
@@ -1252,13 +1685,9 @@ impl<'a> Prover<'a> {
             {
                 continue;
             }
-            collect_proposition_values(proposition, &mut connected);
-        }
-        if connected.len() > 1 {
-            if !connected.is_sorted() {
-                connected.sort_unstable();
-            }
-            connected.dedup();
+            proposition.visit_value_ids(|id| {
+                connected.insert(id);
+            });
         }
         connected
     }
@@ -2614,5 +3043,45 @@ fn proposition_has_cpu_feature(proposition: &Proposition) -> bool {
         | Proposition::DeclarationIdentity(_)
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod bit_parallel_splitting_tests {
+    use super::*;
+
+    #[test]
+    fn inline_value_bits_word_parallel_intersection_and_heap_spill() {
+        let vid = |raw: u64| ValueId::new(raw).expect("non-zero ValueId");
+        // Inline path (<= 1024 values): zero heap spill.
+        let mut left = InlineValueBits::new(100, 256);
+        let mut right = InlineValueBits::new(100, 256);
+        assert!(matches!(left.storage, ValueBitsStorage::Inline(_)));
+        assert!(left.insert(vid(100)));
+        assert!(!left.insert(vid(100)));
+        assert!(left.insert(vid(355)));
+        assert!(right.insert(vid(200)));
+        assert!(!left.intersects(&right));
+        assert!(right.insert(vid(355)));
+        assert!(left.intersects(&right));
+        assert!(left.contains(vid(100)));
+        assert!(!left.contains(vid(200)));
+        // Out-of-range fallback stays sound.
+        assert!(left.insert(vid(9999)));
+        assert!(left.contains(vid(9999)));
+        left.clear();
+        assert!(!left.contains(vid(100)));
+        assert!(!left.contains(vid(9999)));
+        assert!(!left.intersects(&right));
+
+        // Heap-spill path (> 1024 values, no fixed cap).
+        let mut wide_a = InlineValueBits::new(10, 1400);
+        let mut wide_b = InlineValueBits::new(10, 1400);
+        assert!(matches!(wide_a.storage, ValueBitsStorage::Heap(_)));
+        assert!(wide_a.insert(vid(1190)));
+        assert!(wide_b.insert(vid(1189)));
+        assert!(!wide_a.intersects(&wide_b));
+        assert!(wide_b.insert(vid(1190)));
+        assert!(wide_a.intersects(&wide_b));
     }
 }

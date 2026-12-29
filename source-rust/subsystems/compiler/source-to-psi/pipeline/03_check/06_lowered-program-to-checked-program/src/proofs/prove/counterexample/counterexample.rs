@@ -515,11 +515,251 @@ impl EquationRuleGraph {
             }
         }
     }
+
+    fn propagate_values_dense<F: Fn(ValueId) -> Option<ScalarTerm>>(
+        &self,
+        prover: &Prover<'_>,
+        scratch: &mut DenseAssignmentScratch,
+        extremal: &F,
+    ) {
+        if self.rules.is_empty() {
+            return;
+        }
+        scratch.queue.clear();
+        for rule in &self.rules {
+            if scratch.get_assigned(rule.subject).is_some() {
+                continue;
+            }
+            let Some(term) = self.rhs_term(prover, rule) else {
+                continue;
+            };
+            let lookup = DenseFallbackLookup {
+                prover,
+                scratch,
+                fallback: extremal,
+            };
+            if let Some(calculated) = guided::eval_scalar_fast(term, &lookup) {
+                scratch.set_assigned(prover, rule.subject, calculated);
+                scratch.queue.push_back(rule.subject_slot);
+            }
+        }
+        while let Some(input_slot) = scratch.queue.pop_front() {
+            for &rule_index in &self.watcher_rules
+                [self.watcher_offsets[input_slot]..self.watcher_offsets[input_slot + 1]]
+            {
+                let rule = &self.rules[rule_index];
+                if scratch.get_assigned(rule.subject).is_some() {
+                    continue;
+                }
+                let Some(term) = self.rhs_term(prover, rule) else {
+                    continue;
+                };
+                let lookup = DenseFallbackLookup {
+                    prover,
+                    scratch,
+                    fallback: extremal,
+                };
+                if let Some(calculated) = guided::eval_scalar_fast(term, &lookup) {
+                    scratch.set_assigned(prover, rule.subject, calculated);
+                    scratch.queue.push_back(rule.subject_slot);
+                }
+            }
+        }
+    }
+}
+
+/// O(touched) epoch-stamped sparse assignment scratch reused across all
+/// counterexample probes inside a single check. Eliminates per-probe
+/// `ValueRows` clones and `VecDeque` allocations without ever allocating
+/// O(machine_values) tables: `<= 16` assigned entries live in a flat L1 slice,
+/// and `> 16` entries seamlessly promote to a recycled epoch-stamped
+/// open-addressed probe table (zero fixed cap).
+struct DenseAssignmentScratch {
+    entries: Vec<(ValueId, ScalarTerm)>,
+    index_epoch: u32,
+    index_epochs: Vec<u32>,
+    index_slots: Vec<u32>,
+    index_built: bool,
+    queue: VecDeque<usize>,
+}
+
+impl DenseAssignmentScratch {
+    #[inline]
+    fn new(_prover: &Prover<'_>) -> Self {
+        Self {
+            entries: Vec::new(),
+            index_epoch: 0,
+            index_epochs: Vec::new(),
+            index_slots: Vec::new(),
+            index_built: false,
+            queue: VecDeque::new(),
+        }
+    }
+
+    #[inline]
+    fn hash_id(id: ValueId) -> usize {
+        (id.get().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize
+    }
+
+    #[inline]
+    fn reset_from_prep(&mut self, prover: &Prover<'_>, prep: &AssignmentPrep) {
+        self.entries.clear();
+        self.queue.clear();
+        self.index_built = false;
+        if !self.index_epochs.is_empty() {
+            self.index_epoch = self.index_epoch.wrapping_add(1);
+            if self.index_epoch == 0 {
+                self.index_epochs.fill(0);
+                self.index_epoch = 1;
+            }
+        }
+        for (id, literal) in &prep.base_literals {
+            self.set_assigned(prover, *id, literal.clone());
+        }
+    }
+
+    fn build_or_grow_index(&mut self, min_entries: usize) {
+        let cap = (min_entries * 2).next_power_of_two().max(64);
+        if self.index_slots.len() < cap {
+            self.index_slots.resize(cap, 0);
+            self.index_epochs.resize(cap, 0);
+        }
+        self.index_epoch = self.index_epoch.wrapping_add(1);
+        if self.index_epoch == 0 {
+            self.index_epochs.fill(0);
+            self.index_epoch = 1;
+        }
+        let mask = self.index_slots.len() - 1;
+        let epoch = self.index_epoch;
+        for (entry_idx, &(id, _)) in self.entries.iter().enumerate() {
+            let mut probe = Self::hash_id(id) & mask;
+            while self.index_epochs[probe] == epoch {
+                probe = (probe + 1) & mask;
+            }
+            self.index_epochs[probe] = epoch;
+            self.index_slots[probe] = entry_idx as u32;
+        }
+        self.index_built = true;
+    }
+
+    #[inline]
+    fn find_entry_index(&self, id: ValueId) -> Option<usize> {
+        if !self.index_built {
+            return self
+                .entries
+                .iter()
+                .position(|(existing, _)| *existing == id);
+        }
+        let mask = self.index_slots.len() - 1;
+        let epoch = self.index_epoch;
+        let mut probe = Self::hash_id(id) & mask;
+        loop {
+            if self.index_epochs[probe] != epoch {
+                return None;
+            }
+            let idx = self.index_slots[probe] as usize;
+            if self.entries[idx].0 == id {
+                return Some(idx);
+            }
+            probe = (probe + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn get_assigned(&self, id: ValueId) -> Option<&ScalarTerm> {
+        let idx = self.find_entry_index(id)?;
+        Some(&self.entries[idx].1)
+    }
+
+    #[inline]
+    fn is_in_namespace(&self, prover: &Prover<'_>, id: ValueId) -> bool {
+        prover.definitions.get(id).is_some()
+    }
+
+    #[inline]
+    fn set_assigned(&mut self, prover: &Prover<'_>, id: ValueId, value: ScalarTerm) {
+        if let Some(idx) = self.find_entry_index(id) {
+            self.entries[idx].1 = value;
+            return;
+        }
+        if prover.definitions.get(id).is_none() {
+            return;
+        }
+        let entry_idx = self.entries.len();
+        self.entries.push((id, value));
+        if self.index_built {
+            if self.entries.len() * 2 > self.index_slots.len() {
+                self.build_or_grow_index(self.entries.len());
+            } else {
+                let mask = self.index_slots.len() - 1;
+                let epoch = self.index_epoch;
+                let mut probe = Self::hash_id(id) & mask;
+                while self.index_epochs[probe] == epoch {
+                    probe = (probe + 1) & mask;
+                }
+                self.index_epochs[probe] = epoch;
+                self.index_slots[probe] = entry_idx as u32;
+            }
+        } else if self.entries.len() > 16 {
+            self.build_or_grow_index(self.entries.len());
+        }
+    }
+
+    #[inline]
+    fn set_if_absent(&mut self, prover: &Prover<'_>, id: ValueId, value: ScalarTerm) {
+        if self.get_assigned(id).is_none() {
+            self.set_assigned(prover, id, value);
+        }
+    }
+}
+
+struct DenseFallbackLookup<'p, 'a, F> {
+    prover: &'p Prover<'a>,
+    scratch: &'p DenseAssignmentScratch,
+    fallback: &'p F,
+}
+
+impl<F: Fn(ValueId) -> Option<ScalarTerm>> guided::ScalarLookup for DenseFallbackLookup<'_, '_, F> {
+    #[inline]
+    fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
+        if let Some(term) = self.scratch.get_assigned(id) {
+            return Some(term.clone());
+        }
+        if !self.scratch.is_in_namespace(self.prover, id) {
+            return None;
+        }
+        (self.fallback)(id)
+    }
+
+    #[inline]
+    fn is_assigned(&self, id: ValueId) -> bool {
+        if self.scratch.get_assigned(id).is_some() {
+            return true;
+        }
+        if !self.scratch.is_in_namespace(self.prover, id) {
+            return false;
+        }
+        (self.fallback)(id).is_some()
+    }
+
+    #[inline]
+    fn structural_case_holds(
+        &self,
+        _subject: &semantic_vocabulary::StructuralCaseSubject,
+        _case: semantic_vocabulary::StructuralCaseId,
+    ) -> Option<bool> {
+        None
+    }
+
+    #[inline]
+    fn inert_opaque_holds(&self) -> bool {
+        false
+    }
 }
 
 pub(super) struct AssignmentPrep {
     pub(super) is_defined: ValueRows<bool>, // Values computed by SSA/storage equations (must not fall back to extremal).
-    pub(super) base_values: ValueRows<Option<ScalarTerm>>, // Exact literal equalities already established by facts.
+    pub(super) base_literals: Vec<(ValueId, ScalarTerm)>, // Exact literal equalities established by facts.
     pub(super) equation_graph: EquationRuleGraph,
     pub(super) boolean_choice_offsets: Vec<u32>, // CSR offsets into `boolean_choice_values` for sum-case disjunctions.
     pub(super) boolean_choice_values: Vec<ValueId>,
@@ -615,7 +855,7 @@ impl Prover<'_> {
         // A taken comparison can establish an input's exact value even
         // when that input has no defining SSA operation. Use the prepared
         // equality to propose that value, then replay the original path.
-        let mut base_values = self.definitions.sparse_like(None);
+        let mut base_literals: Vec<(ValueId, ScalarTerm)> = Vec::new();
         let mut known_cases: Vec<(
             semantic_vocabulary::StructuralCaseSubject,
             semantic_vocabulary::StructuralCaseId,
@@ -650,9 +890,9 @@ impl Prover<'_> {
                 ) && guided::scalar_types_compatible(
                     subject.scalar_type(),
                     literal.scalar_type(),
-                ) && let Some(slot) = base_values.get_mut(*id)
+                ) && self.definitions.get(*id).is_some()
                 {
-                    *slot = Some(literal.clone());
+                    base_literals.push((*id, literal.clone()));
                 }
             }
         }
@@ -704,7 +944,7 @@ impl Prover<'_> {
         let equation_graph = EquationRuleGraph::build(self);
         AssignmentPrep {
             is_defined,
-            base_values,
+            base_literals,
             equation_graph,
             boolean_choice_offsets,
             boolean_choice_values,
@@ -752,12 +992,14 @@ impl Prover<'_> {
             return false;
         }
         let prep = self.prepare_assignment_with_cases(allow_structural_cases, allow_inert_opaque);
+        let mut scratch = DenseAssignmentScratch::new(self);
         let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
                 &prep,
+                &mut scratch,
                 upper,
                 &[],
                 |_| usize::from(upper),
@@ -773,6 +1015,7 @@ impl Prover<'_> {
             if [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
+                    &mut scratch,
                     upper,
                     &seeds,
                     |_| usize::from(upper),
@@ -788,6 +1031,7 @@ impl Prover<'_> {
                 && self
                     .observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         false,
                         &seeds,
                         |_| 2,
@@ -816,6 +1060,7 @@ impl Prover<'_> {
                     if self
                         .observe_scalar_assignment_with_prep(
                             &prep,
+                            &mut scratch,
                             false,
                             &seeds,
                             |choice_index| if choice_index == flip { flip_choice } else { 0 },
@@ -834,6 +1079,7 @@ impl Prover<'_> {
             && [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
+                    &mut scratch,
                     upper,
                     &seeds,
                     |_| usize::from(upper),
@@ -849,6 +1095,7 @@ impl Prover<'_> {
             goal_violating_equality_pair(goal, upper).is_some_and(|pair| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
+                    &mut scratch,
                     upper,
                     &seeds,
                     |_| usize::from(upper),
@@ -883,6 +1130,7 @@ impl Prover<'_> {
             return false;
         }
         let prep = self.prepare_assignment_with_cases(true, allow_inert_opaque);
+        let mut scratch = DenseAssignmentScratch::new(self);
         let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             goals
                 .iter()
@@ -892,6 +1140,7 @@ impl Prover<'_> {
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
                 &prep,
+                &mut scratch,
                 upper,
                 &[],
                 |_| usize::from(upper),
@@ -907,6 +1156,7 @@ impl Prover<'_> {
             if [false, true].into_iter().any(|upper| {
                 self.observe_scalar_assignment_with_prep(
                     &prep,
+                    &mut scratch,
                     upper,
                     &seeds,
                     |_| usize::from(upper),
@@ -921,6 +1171,7 @@ impl Prover<'_> {
                 && self
                     .observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         false,
                         &seeds,
                         |_| 2,
@@ -944,6 +1195,7 @@ impl Prover<'_> {
                 if [false, true].into_iter().any(|upper| {
                     self.observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         upper,
                         &seeds,
                         |_| usize::from(upper),
@@ -960,6 +1212,7 @@ impl Prover<'_> {
                     goal_violating_equality_pair(goal, upper).is_some_and(|pair| {
                         self.observe_scalar_assignment_with_prep(
                             &prep,
+                            &mut scratch,
                             upper,
                             &seeds,
                             |_| usize::from(upper),
@@ -1043,6 +1296,7 @@ impl Prover<'_> {
         let prep = self.prepare_assignment();
         prep.equation_graph
             .propagate_determined(self, &mut determined, &is_unreached, None);
+        let mut scratch = DenseAssignmentScratch::new(self);
         if !self
             .assumptions
             .iter()
@@ -1088,6 +1342,7 @@ impl Prover<'_> {
         if [false, true].into_iter().any(|upper| {
             self.observe_scalar_assignment_with_prep(
                 &prep,
+                &mut scratch,
                 upper,
                 &bounds,
                 |_| usize::from(upper),
@@ -1107,6 +1362,7 @@ impl Prover<'_> {
                 if self
                     .observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         false,
                         &bounds,
                         |index| usize::from(mask & (1usize << index) != 0),
@@ -1124,6 +1380,7 @@ impl Prover<'_> {
                     if self
                         .observe_scalar_assignment_with_prep(
                             &prep,
+                            &mut scratch,
                             base_upper,
                             &bounds,
                             |index| usize::from(base_upper ^ (index == flip)),
@@ -1182,6 +1439,7 @@ impl Prover<'_> {
         };
         let mut seed_bounds: Option<Vec<Seed>> = None;
         let mut shared_prep: Option<AssignmentPrep> = None;
+        let mut scratch = DenseAssignmentScratch::new(self);
         let falsifies = |assigned: &AssignedScalarLookup<'_, '_>| {
             (guided::eval_scalar_prop_fast(goal, assigned) == Some(false)).then_some(())
         };
@@ -1243,6 +1501,7 @@ impl Prover<'_> {
                 if [false, true].into_iter().any(|upper| {
                     self.observe_scalar_assignment_with_prep(
                         prep,
+                        &mut scratch,
                         upper,
                         bounds,
                         |_| usize::from(upper),
@@ -1298,6 +1557,7 @@ impl Prover<'_> {
         let seeds = self.integer_seeds();
         let allow_inert_opaque = false;
         let prep = self.prepare_assignment_with_cases(true, allow_inert_opaque);
+        let mut scratch = DenseAssignmentScratch::new(self);
         let observe = |assigned: &AssignedScalarLookup<'_, '_>| {
             guided::ScalarLookup::get_owned(assigned, id)?
                 .integer_value()
@@ -1308,6 +1568,7 @@ impl Prover<'_> {
             let endpoint = range.endpoint(upper).compact()?;
             let ordinary = self.observe_scalar_assignment_with_prep(
                 &prep,
+                &mut scratch,
                 upper,
                 &seeds,
                 |_| usize::from(upper),
@@ -1320,6 +1581,7 @@ impl Prover<'_> {
             let forced = [(id, ScalarTerm::integer(integer, endpoint).ok()?)];
             let crossed = self.observe_scalar_assignment_with_prep(
                 &prep,
+                &mut scratch,
                 !upper,
                 &seeds,
                 |_| usize::from(!upper),
@@ -1355,6 +1617,7 @@ impl Prover<'_> {
                 let hit = self
                     .observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         false,
                         &seeds,
                         |_| 0,
@@ -1364,6 +1627,7 @@ impl Prover<'_> {
                     .or_else(|| {
                         self.observe_scalar_assignment_with_prep(
                             &prep,
+                            &mut scratch,
                             true,
                             &seeds,
                             |_| 1,
@@ -1403,6 +1667,7 @@ impl Prover<'_> {
                 let hit = self
                     .observe_scalar_assignment_with_prep(
                         &prep,
+                        &mut scratch,
                         true,
                         &seeds,
                         |_| 1,
@@ -1412,6 +1677,7 @@ impl Prover<'_> {
                     .or_else(|| {
                         self.observe_scalar_assignment_with_prep(
                             &prep,
+                            &mut scratch,
                             false,
                             &seeds,
                             |_| 0,
@@ -1453,8 +1719,10 @@ impl Prover<'_> {
         observe: impl FnOnce(&AssignedScalarLookup<'_, '_>) -> Option<T>,
     ) -> Option<T> {
         let prep = self.prepare_assignment();
+        let mut scratch = DenseAssignmentScratch::new(self);
         self.observe_scalar_assignment_with_prep(
             &prep,
+            &mut scratch,
             upper,
             seeds,
             |_| usize::from(upper),
@@ -1463,9 +1731,11 @@ impl Prover<'_> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn observe_scalar_assignment_with_prep<T>(
         &self,
         prep: &AssignmentPrep,
+        scratch: &mut DenseAssignmentScratch,
         upper: bool,
         seeds: &[Seed],
         seed_choice: impl Fn(usize) -> usize,
@@ -1473,23 +1743,18 @@ impl Prover<'_> {
         observe: impl FnOnce(&AssignedScalarLookup<'_, '_>) -> Option<T>,
     ) -> Option<T> {
         let extremal = |id: ValueId| self.extremal_assignment_value(prep, upper, id);
-        let mut values = prep.base_values.clone();
+        scratch.reset_from_prep(self, prep);
         for (index, seed) in seeds.iter().enumerate() {
             let choice = seed_choice(index);
             let chosen = seed.endpoints[choice]
                 .as_ref()
                 .or_else(|| seed.endpoints[usize::from(upper)].as_ref());
-            if let Some(endpoint) = chosen
-                && let Some(slot) = values.get_mut(seed.value)
-                && slot.is_none()
-            {
-                *slot = Some(endpoint.clone());
+            if let Some(endpoint) = chosen {
+                scratch.set_if_absent(self, seed.value, endpoint.clone());
             }
         }
         for (subject, endpoint) in forced {
-            if let Some(slot) = values.get_mut(*subject) {
-                *slot = Some(endpoint.clone());
-            }
+            scratch.set_assigned(self, *subject, endpoint.clone());
         }
         // Exactly one of a sum's case names holds at each boundary
         // (`case_name_premises`). No extremal assignment satisfies that, so
@@ -1499,12 +1764,13 @@ impl Prover<'_> {
         // upper. The other names are false, unless a fact already set them.
         for span in prep.boolean_choice_offsets.windows(2) {
             let names = &prep.boolean_choice_values[span[0] as usize..span[1] as usize];
-            let set = |id: &ValueId| values.get(*id).and_then(Option::as_ref);
             let chosen = names
                 .iter()
-                .position(|id| set(id) == Some(&ScalarTerm::Boolean(true)))
+                .position(|id| scratch.get_assigned(*id) == Some(&ScalarTerm::Boolean(true)))
                 .or_else(|| {
-                    let open = |id: &ValueId| set(id) != Some(&ScalarTerm::Boolean(false));
+                    let open = |id: &ValueId| {
+                        scratch.get_assigned(*id) != Some(&ScalarTerm::Boolean(false))
+                    };
                     if upper {
                         names.iter().rposition(open)
                     } else {
@@ -1515,21 +1781,17 @@ impl Prover<'_> {
                 continue;
             };
             for (position, id) in names.iter().enumerate() {
-                if let Some(slot) = values.get_mut(*id)
-                    && slot.is_none()
-                {
-                    *slot = Some(ScalarTerm::Boolean(position == chosen));
-                }
+                scratch.set_if_absent(self, *id, ScalarTerm::Boolean(position == chosen));
             }
         }
         prep.equation_graph
-            .propagate_values(self, &mut values, &extremal);
+            .propagate_values_dense(self, scratch, &extremal);
         // Expose the observation only if this one assignment satisfies every
         // original premise and axiom. An unknown result leaves the proof search open.
         let fast_lookup = AssignedScalarLookup {
             prover: self,
             prep,
-            rows: &values,
+            scratch,
             upper,
         };
         let observation = observe(&fast_lookup)?;
@@ -1581,31 +1843,34 @@ impl Prover<'_> {
 struct AssignedScalarLookup<'p, 'a> {
     prover: &'p Prover<'a>,
     prep: &'p AssignmentPrep,
-    rows: &'p ValueRows<Option<ScalarTerm>>,
+    scratch: &'p DenseAssignmentScratch,
     upper: bool,
 }
 
 impl guided::ScalarLookup for AssignedScalarLookup<'_, '_> {
     #[inline]
     fn get_owned(&self, id: ValueId) -> Option<ScalarTerm> {
-        match self.rows.get(id)? {
-            Some(term) => Some(term.clone()),
-            None => self
-                .prover
-                .extremal_assignment_value(self.prep, self.upper, id),
+        if let Some(term) = self.scratch.get_assigned(id) {
+            return Some(term.clone());
         }
+        if !self.scratch.is_in_namespace(self.prover, id) {
+            return None;
+        }
+        self.prover
+            .extremal_assignment_value(self.prep, self.upper, id)
     }
 
     #[inline]
     fn is_assigned(&self, id: ValueId) -> bool {
-        match self.rows.get(id) {
-            Some(Some(_)) => true,
-            Some(None) => self
-                .prover
-                .extremal_assignment_value(self.prep, self.upper, id)
-                .is_some(),
-            None => false,
+        if self.scratch.get_assigned(id).is_some() {
+            return true;
         }
+        if !self.scratch.is_in_namespace(self.prover, id) {
+            return false;
+        }
+        self.prover
+            .extremal_assignment_value(self.prep, self.upper, id)
+            .is_some()
     }
 
     #[inline]
