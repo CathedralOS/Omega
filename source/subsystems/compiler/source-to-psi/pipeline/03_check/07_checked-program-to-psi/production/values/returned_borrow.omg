@@ -509,8 +509,12 @@ public machine project(
 ) -> |projection|::Place {
     let index: u64 = input.path_seg_count;
     let outcome: |projection|::Place = match {
-        place == 0 || index >= input.path_segs.length || index > 4294967295u64 || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
+        place == 0 || index > 4294967295u64 || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
             |projection|::Place { .. },
+        index >= input.path_segs.length -> {
+            input.exhausted = true;
+            |projection|::Place { .. }
+        },
         _ -> {
             input.path_segs[index] = |codec|::PublishedPathSeg { tag: |tags|::SEG_REFERENT, .. };
             input.path_seg_count = index + 1;

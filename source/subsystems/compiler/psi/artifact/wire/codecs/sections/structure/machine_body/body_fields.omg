@@ -433,7 +433,7 @@ machine decode_rank_tuple(
     bytes: @[u8],
     signature: @mutable RankSignature
 ) -> u8 {
-    let width: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10);
+    let width: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9);
     let compare: bool8 = signature.width != 0;
     let outcome: u8 = match {
         width.status != |codec|::CODEC_OK -> width.status,
@@ -595,7 +595,7 @@ public machine decode_call_formations(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
-    let formation_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
+    let formation_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 14u64);
     let outcome: |wire|::ReadU64Result = match formation_count.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: formation_count.status, value: 0u64 },
         false -> {

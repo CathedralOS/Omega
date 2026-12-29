@@ -178,8 +178,11 @@ public machine measure_with_access(
     let target: u64 = input.op_count;
     let path_start: u64 = |index_evidence|::operand(input, source.first_seg, source.seg_count);
     let outcome: bool8 = match {
-        path_start >= input.path_segs.length || path_start > 4294967295u64 || argument >= input.struct_args.length || argument > 4294967295u64 || item >= input.struct_ops.length || target >= input.ops.length ->
-            false,
+        path_start >= input.path_segs.length || path_start > 4294967295u64 || argument > 4294967295u64 -> false,
+        argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.struct_args[argument] = |codec|::PublishedStructArg {
                 place_id: source.id,
@@ -357,13 +360,21 @@ machine establish_with_window(
                         _ -> shared_descriptor(instruction.type_id as u32, entry_id, map, input)
                     };
                     let segment_start: u64 = input.path_seg_count;
-                    match segment_start > input.path_segs.length || segment_start > 4294967295u64 {
-                        true -> false,
-                        false -> {
+                    match {
+                        segment_start > 4294967295u64 -> false,
+                        segment_start > input.path_segs.length -> {
+                            input.exhausted = true;
+                            false
+                        },
+                        _ -> {
                             let place: u64 = match {
                                 whole_source -> |codec|::push_collection_view_projected(input, producer, origin_id, 0u32, 0u32, array_storage, descriptor),
-                                path.count > 4294967295u64 || path.count > input.path_segs.length - segment_start || !|projection|::append_path(@path, input, path.count, false) ->
-                                    0,
+                                path.count > 4294967295u64 -> 0,
+                                path.count > input.path_segs.length - segment_start -> {
+                                    input.exhausted = true;
+                                    0
+                                },
+                                !|projection|::append_path(@path, input, path.count, false) -> 0,
                                 _ ->
                                     |codec|::push_collection_view_projected(
                                         input,

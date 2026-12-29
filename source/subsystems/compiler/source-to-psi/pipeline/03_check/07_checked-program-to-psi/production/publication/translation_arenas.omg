@@ -55,6 +55,15 @@ data BlockAllocation {
     case Failed;
 }
 
+public machine ensure_changed_homes(
+    arenas: @mutable Stage07TranslationArenas,
+    place_slots: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable arenas.block.changed_homes, place_slots)
+}
+
 machine create_block_scratch(
     place_slots: u64
 ) -> BlockAllocation

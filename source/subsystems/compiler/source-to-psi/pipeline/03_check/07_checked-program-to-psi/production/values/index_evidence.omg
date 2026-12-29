@@ -191,7 +191,10 @@ public machine measured_operand(
             match {
                 first >= input.path_segs.length || first > 4294967295u64 -> input.struct_args.length,
                 first == source.first_seg as u64 -> argument,
-                destination >= input.struct_args.length -> input.struct_args.length,
+                destination >= input.struct_args.length -> {
+                    input.exhausted = true;
+                    input.struct_args.length
+                },
                 _ -> {
                     input.struct_args[destination] = source;
                     input.struct_args[destination].first_seg = first as u32;

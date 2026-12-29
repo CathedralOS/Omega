@@ -4218,7 +4218,7 @@ public machine sizing_for_program(
         mparam_order: clamp_shift(max_u64(state.machine_param_order_count +| (wave_locals *| 2u64) +| 512u64, 1024u64), scale_shift),
         splaces: splaces,
         sparams: params,
-        struct_ids: clamp_shift(max_u64(state.struct_id_count +| (wave_insts *| 2u64) +| 512u64, 2048u64), scale_shift),
+        struct_ids: clamp_shift(max_u64(state.struct_id_count +| (wave_insts *| 2u64) +| program.literal_count +| 512u64, 2048u64), scale_shift),
         path_segs: clamp_shift(max_u64(state.path_seg_count +| (wave_insts *| 2u64) +| 512u64, 2048u64), scale_shift),
         path_quals: clamp_shift(max_u64(state.path_qual_count +| wave_insts +| 128u64, 512u64), scale_shift),
         struct_args: clamp_shift(max_u64(state.struct_arg_count +| (wave_insts *| 2u64) +| 512u64, 2048u64), scale_shift),

@@ -564,7 +564,7 @@ public machine skip_cleanup_actions_pub(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    let action_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
+    let action_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
     transition action_count.status != |codec|::CODEC_OK {
         true -> action_count.status,
         false -> skip_cleanup_action_rows_no_sites(reader, bytes, action_count.value)

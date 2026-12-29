@@ -152,9 +152,13 @@ public machine materialize_cast(
                             let target_storage: u64 = |codec|::scalar_storage_type(input, to, false, 0);
                             let reference: u64 = |codec|::shared_scalar_reference_type(input, target_storage);
                             let offset: u64 = input.op_count;
-                            match target_storage == 0u64 || reference == 0u64 || offset >= input.ops.length {
-                                true -> refused,
-                                false -> {
+                            match {
+                                target_storage == 0u64 || reference == 0u64 -> refused,
+                                offset >= input.ops.length -> {
+                                    input.exhausted = true;
+                                    refused
+                                },
+                                _ -> {
                                     let zero: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: |scalar|::unsigned_type(64) };
                                     input.ops[offset] = |scalar|::integer_constant(op, zero, 0, 0);
                                     input.op_count = offset + 1;
@@ -314,7 +318,11 @@ machine publish(
     let cell: u64 = |codec|::push_primitive_local(input, op, stored, original);
     let offset: u64 = input.op_count;
     let outcome: bool8 = match {
-        cell == 0 || reference == 0 || offset >= input.ops.length -> false,
+        cell == 0 || reference == 0 -> false,
+        offset >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             let zero: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: |scalar|::unsigned_type(64) };
             input.ops[offset] = |scalar|::integer_constant(op +| 1, zero, 0, 0);
