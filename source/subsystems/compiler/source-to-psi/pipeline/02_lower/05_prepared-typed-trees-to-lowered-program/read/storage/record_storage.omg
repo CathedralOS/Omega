@@ -1858,7 +1858,7 @@ machine plain_type_reference(
                     |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                         |types|::closed_boolean_application(resolved, typed, ref, arguments.count, lifetime_arguments.count) || (arguments.count == 0
                             && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context)) || (arguments.count > 0
-                            && lifetime_arguments.count == 0 && (generic_data_field(resolved, typed, ref, ty) || layout_storage_alias_field(
+                            && lifetime_arguments.count == 0 && (generic_data_field(resolved, typed, ref, ty, context) || layout_storage_alias_field(
                             resolved,
                             typed,
                             program,
@@ -1870,9 +1870,18 @@ machine plain_type_reference(
                         let base: u64 = base_type.arena_index as u64;
                         let generation: u32 = tables.text.sources[0].generation;
                         match {
+                            !(context in FieldUse::Default) && policy_field(tables, resolved, typed, ref, ty, context) -> true,
+                            !(context in FieldUse::Default) ->
+                                match depth > 0 && generation != 0 && base_type.generation == generation && constraints.start.generation == generation
+                                        && constraints.count > 0 && base > 0 && base <= typed.type_ref_types.length && |types|::type_ref_types_get(
+                                        typed,
+                                        base - 1
+                                    ) == ty {
+                                    true -> supported(tables, resolved, typed, program, check_program_alias, base, ty, context, depth - 1),
+                                    false -> false
+                                },
                             |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_ARRAY -> policy_field(tables, resolved, typed, ref, ty, context),
-                            !(context in FieldUse::Default) || depth == 0 || generation == 0 || base_type.generation != generation || constraints.start.generation != generation ->
-                                false,
+                            depth == 0 || generation == 0 || base_type.generation != generation || constraints.start.generation != generation -> false,
                             base == 0 || base > typed.type_ref_types.length || |types|::type_ref_types_get(typed, base - 1) != ty -> false,
                             |types|::type_data_a(@typed.pool, ty) != |types|::TYPE_U8 -> false,
                             _ ->
@@ -1882,7 +1891,9 @@ machine plain_type_reference(
                                             false -> false,
                                             true -> supported(tables, resolved, typed, program, check_program_alias, base, ty, context, depth - 1)
                                         },
-                                    _ -> false
+                                    |types|::FixedArrayLength::Missing -> false,
+                                    |types|::FixedArrayLength::ConstParameter { .. } -> false,
+                                    |types|::FixedArrayLength::Expression { .. } -> false
                                 }
                         }
                     },
@@ -1907,7 +1918,7 @@ machine plain_type_reference(
                     |references|::TypeReferenceNode::Reference { referee, access,.. } -> {
                         let pool_access: u32 = |types|::type_data_b(@typed.pool, ty);
                         let access_ok: bool8 = (access == |semantics|::REF_SHARED && pool_access == |types|::REF_ACCESS_SHARED) || (access == |semantics|::REF_MUTABLE
-                            && pool_access == |types|::REF_ACCESS_MUTABLE);
+                            && pool_access == |types|::REF_ACCESS_MUTABLE) || (access == |semantics|::REF_WRITE_ONLY && pool_access == |types|::REF_ACCESS_WRITE_ONLY);
                         match !(context in FieldUse::Default) && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && access_ok {
                             false -> false,
                             true -> {
@@ -2109,12 +2120,18 @@ machine plain_type_reference(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         reference: u64,
-        instance: u32
+        instance: u32,
+        context: FieldUse
     ) -> bool8 {
         let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
-        reference > 0 && reference <= resolved.type_syms.length && owner > 0 && owner <= resolved.symbol_count && owner <= resolved.symbol_kind.length
-            && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_DATA && |symbols|::type_syms_get(resolved, reference - 1) as u64 == owner
-            && |types|::valid_data_application(typed, instance)
+        let written: u64 = match reference > 0 && reference <= resolved.type_syms.length {
+            true -> |symbols|::type_syms_get(resolved, reference - 1) as u64,
+            false -> 0u64
+        };
+        let matching_written: bool8 = written == owner || (!(context in FieldUse::Default) && written > 0 && written <= resolved.symbol_count
+            && written <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, written - 1) == |symbols|::KIND_TYPE_ALIAS);
+        owner > 0 && owner <= resolved.symbol_count && owner <= resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_DATA
+            && matching_written && |types|::valid_data_application(typed, instance)
     }
 
     machine lifetime_field(

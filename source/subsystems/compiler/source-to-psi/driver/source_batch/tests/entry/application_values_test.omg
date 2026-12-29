@@ -5,6 +5,9 @@ use {checked_program}/checked_program_verdict.omg as checks;
 use driver/source_batch/entry/application_values.omg as application;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use source_to_psi_envelope.omg as frontend;
 
 public trait ApplicationValueTests {
@@ -685,4 +688,218 @@ public machine test_declaration_preflight_lifetimes_conformances_and_proofs()
         }
     };
     |frontend|::stage06_workspace_release(move work);
+}
+
+public trait Wave2BBodyPreflightTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_not_preflight_ready(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    match |frontend|::parse_through_check_text(source, work) {
+        |frontend|::ParseThroughCheckResult::Complete ->
+            match |frontend|::check_application_preflight("main", 1, work) {
+                |frontend|::ApplicationPreflight::Ready -> {
+                    crash Trap;
+                },
+                |frontend|::ApplicationPreflight::Entry -> {},
+                |frontend|::ApplicationPreflight::Declaration { .. } -> {},
+                |frontend|::ApplicationPreflight::Storage { .. } -> {},
+                |frontend|::ApplicationPreflight::Helpers -> {},
+                |frontend|::ApplicationPreflight::Statements -> {}
+            },
+        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> {},
+        |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::PrepareRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::LowerRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {}
+    };
+}
+
+// Body preflight positive + fail-closed negative twins (sharing one Stage06Workspace):
+// nominal/generic deref stores & reborrows, applied/lifetime defaults, ref-field &
+// enum-array stores, 3D arrays, shared-borrow atomics, TypeExpression equations, and
+// generic conformance default trait methods.
+public machine test_w2b_body_preflight_twins()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // 1. Nominal `@write`/`@mutable` deref stores, `@write $selected` reborrows, and generic-param derefs.
+    require_preflight_ready(
+        "data Cell [copy] { value: i32; } data Counter [copy] requires self.value <= 60 { cell: Cell; value: i32; } machine fill(counter: @write Counter, other: Counter) { $counter = other; } machine reborrow(counter: @write Counter, other: Counter) { fill(@write $counter, other); } machine main() { mutable counter: Counter = Counter { cell: Cell { value: 1 }, value: 10 }; let other: Counter = counter; reborrow(@write counter, other); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Item [copy] { case Empty; case Ready(count: u64); } machine clear(item: @mutable Item) { $item = Item::Empty; } machine main() { mutable item: Item = Item::Ready { count: 42 }; clear(@mutable item); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "machine write_generic<Kind [copy]>(value: @mutable Kind, incoming: Kind) { $value = incoming; } machine main() { mutable x: u64 = 1u64; write_generic::<u64>(@mutable x, 2u64); }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Counter [copy] { value: i32; } machine bad(counter: @Counter, other: Counter) { $counter = other; } machine main() {}",
+        @mutable work
+    );
+    // 2. Const-applied `Gate<0>` and lifetime-parameterized `Packet<'input>` default locals + `Gate<1>` negative twin.
+    require_preflight_ready(
+        "data Gate<const Number: u64> requires Number == 0 { code: u8; } machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code } machine main() { let value: Gate<0>; let code: u8 = read_gate(@value); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Segment<'input> { case Missing; case Bytes(values: @'input [u8]); } data Packet<'input> { sequence: u64; segments: [Segment<'input>; 2]; } machine main() { let storage: [u8; 4] = [1, 2, 3, 4]; let packet: Packet = Packet { sequence: 1, segments: [Segment::Bytes { values: @storage[0..2] }, Segment::Missing] }; let empty: Packet; }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Gate<const Number: u64> requires Number == 0 { code: u8; } machine main() { let bad: Gate<1>; let code: u8 = bad.code; }",
+        @mutable work
+    );
+    // 3. Reference-field stores (`view.cell`, `bundle.entries[0].first`, `@write Held`) + enum-array stores + negative twin.
+    require_preflight_ready(
+        "data Cell { value: u64; } data View<'s> { cell: @'s Cell; } machine observe(left: @Cell, right: @Cell) -> bool8 { mutable view: View = View { cell: left }; view.cell = right; view.cell.value == 9 } machine main() { let left: Cell = Cell { value: 5 }; let right: Cell = Cell { value: 9 }; _ = observe(@left, @right); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: i64; } data Views<'s> { first: @'s Cell; second: @'s Cell; } data Bundle<'s> { entries: [Views<'s>; 1]; } machine change<'s>(bundle: @mutable Bundle<'s>, incoming: @'s Cell) { bundle.entries[0].first = incoming; } machine main() { let a: Cell = Cell { value: 1 }; let b: Cell = Cell { value: 2 }; mutable bundle: Bundle = Bundle { entries: [Views { first: @a, second: @a }] }; change(@mutable bundle, @b); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: i64; } data Held<'s> { target: @'s Cell; stamp: i64; } machine main() { let left: Cell = Cell { value: 11 }; let right: Cell = Cell { value: 85 }; mutable held: Held = Held { target: @left, stamp: 17 }; let slot: @write Held = @write held; slot.target = @right; let ok: bool8 = held.target.value == 85 && held.stamp == 17 && left.value == 11; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Tile { case Wall; case Floor; } data Map { grid: [Tile; 2]; } machine main() { mutable map: Map; map.grid = [Tile::Wall, Tile::Floor]; }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Cell { value: u64; } data View<'s> { cell: @'s Cell; } machine bad<'s>(view: @View<'s>, right: @'s Cell) { view.cell = right; } machine main() {}",
+        @mutable work
+    );
+    // 4. 3D nested scalar arrays + shared-borrow atomics + negative twin.
+    require_preflight_ready(
+        "data Storage { cells: [[[f64; 2]; 2]; 2]; } machine read(storage: @Storage, layer: u64, row: u64, col: u64) -> f64 requires layer <= 1 requires row <= 1 requires col <= 1 { storage.cells[layer][row][col] } machine main() { mutable storage: Storage; storage.cells[1][0][1] = 41.0; _ = read(@storage, 1, 0, 1); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: AtomicU32; } machine publish(cell: @Cell, value: u32) { cell.value.store(value, Publish); } machine mark(cell: @Cell, bits: u32) -> u32 { cell.value.fetch_or(bits, ReceivePublish) } machine main() { mutable cell: Cell; publish(@cell, 10u32); _ = mark(@cell, 5u32); }",
+        @mutable work
+    );
+    require_not_preflight_ready("data Cell { value: AtomicU32; } machine bad(cell: @mutable Cell) { cell.value = 1u32; } machine main() {}", @mutable work);
+    // 5. `TypeExpression` array equations + generic conformance default trait method + negative twin.
+    require_preflight_ready(
+        "machine capacity<Length [copy], const Capacity: u64>(items: Length) -> u64 requires Length == [u8; Capacity] { Capacity } machine main() { let items: [u8; 2] = [7, 11]; let observed: u64 = capacity(items); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "const BIAS: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + BIAS]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine main() { let items: Padded<3u64> = [17u8, 0u8, 0u8, 42u8]; let out: [u8; 4] = Selected::<3u64>::forward::<17u64>(items); }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "machine capacity<Length [copy], const Capacity: u64>(items: Length) -> u64 requires Length == [u8; Capacity] { Capacity } machine main() { let items: [u8; 2] = [7, 11]; let observed: u64 = capacity::<[u8; 2], 3>(items); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+// Storage & declaration preflight positive + fail-closed negative twins (sharing one Stage06Workspace):
+// indexed array FieldBounds, constrained scalar record fields, `@write` reference fields,
+// transparent generic aliases, unit-case `CONST_CASE`, and `CONST_DEFERRED_CALL` constants.
+public machine test_w2b_storage_and_decl_preflight_twins()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "machine size_of<T>() -> u64 ensures result == 41u64 { 41 } const ANSWER: u64 = size_of::<u8>() + 1u64; machine main() { let ok: bool8 = ANSWER == 42u64; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Outer [copy] requires self.values[1] <= 60 { values: [i32; 3]; } machine main() { let outer: Outer = Outer { values: [17, 60, 53] }; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "domain u64::SlotDomain requires self >= 100u64 && self <= 100u64; data BoxedSlot { value: u64 in SlotDomain; } machine init_slot(dst: @write BoxedSlot) { dst.value = 100u64 as + SlotDomain; } machine main() { mutable slot: BoxedSlot = BoxedSlot { value: 100u64 as + SlotDomain }; init_slot(@write slot); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: u64; } data WriteCarrier<'s> { cell: @'s write Cell; } machine hold<'s>(left: @'s mutable Cell) -> WriteCarrier<'s> { WriteCarrier { cell: @write $left } } machine main() {}",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Choice<T [copy]> [copy] { case Some(value: T); case Empty; } data Chosen<T [copy]> = Choice<T>; data Saved [copy] { picked: Chosen<u64>; empty: Chosen<u64>; } const PICKED: Chosen<u64> = Chosen::Some { value: 42u64 }; const EMPTY: Chosen<u64> = Chosen::Empty; machine main() { let saved: Saved = Saved { picked: PICKED, empty: EMPTY }; }",
+        @mutable work
+    );
+    // Negative twin 1: constrained scalar record field cannot default-initialize.
+    require_not_preflight_ready(
+        "domain u64::SlotDomain requires self >= 100u64 && self <= 100u64; data BoxedSlot { value: u64 in SlotDomain; } machine main() { mutable slot: BoxedSlot; let raw: u64 = slot.value as - SlotDomain; }",
+        @mutable work
+    );
+    // Negative twin 2: indexed array FieldBound violation fails closed.
+    require_not_preflight_ready(
+        "data Outer [copy] requires self.values[1] <= 60 { values: [i32; 3]; } machine main() { let bad: Outer = Outer { values: [17, 61, 53] }; }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+// Unit twins for 3D `fixed_nested_scalar_array` and `TY_KIND_MATHEMATICAL_SORT` logical predicates.
+public machine test_w2b_math_sort_and_nested_array_queries()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |types|::init_typed_side_table(@mutable typed);
+    _ = |types|::ensure_expr_len(@mutable typed, 4u64);
+    let arr1: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_F64, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr2: u32 = |types|::intern_array(@mutable typed.pool, arr1, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr3: u32 = |types|::intern_array(@mutable typed.pool, arr2, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let non_lit: u32 = |types|::intern_array(@mutable typed.pool, arr2, |types|::FixedArrayLength::ConstParameter { symbol: 9u32 });
+    match |application|::fixed_nested_scalar_array(@typed, arr3) && !|application|::fixed_nested_scalar_array(@typed, |types|::TYPE_F64) && !|application|::fixed_nested_scalar_array(
+            @typed,
+            non_lit
+        ) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let strict_sort: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MATHEMATICAL_SORT, 1u32, 0u32, 0u32);
+    |types|::expr_types_set(@mutable typed, 0u64, strict_sort);
+    |types|::expr_types_set(@mutable typed, 1u64, strict_sort);
+    let ok_and: bool8 = |application|::supported_boolean_operation(
+        @typed,
+        |values|::TableBinaryExpression {
+            left: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            right: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 },
+            operator: |values|::BinaryOperator::And,
+            policy: |numeric|::ARITH_EXACT,
+            negation: false,
+            ..
+        }
+    );
+    let bad_eq: bool8 = |application|::supported_boolean_operation(
+        @typed,
+        |values|::TableBinaryExpression {
+            left: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            right: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 },
+            operator: |values|::BinaryOperator::Equal,
+            policy: |numeric|::ARITH_EXACT,
+            negation: false,
+            ..
+        }
+    );
+    match ok_and && !bad_eq {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    |types|::typed_syntax_side_table_release(move typed);
 }
