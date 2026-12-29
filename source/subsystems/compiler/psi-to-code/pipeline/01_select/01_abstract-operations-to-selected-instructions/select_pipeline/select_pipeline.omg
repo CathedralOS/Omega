@@ -8,7 +8,7 @@
 
 use lowering/saturation.omg;
 use hosted_storage.omg as storage;
-use {omega_page_slab}/page_slab.omg;
+
 use lowering/record_results.omg as record;
 use lowering/indirect_results.omg as indirect;
 use lowering/acyclic_inlining.omg as acyclic_inline;
@@ -46,8 +46,6 @@ const X86_IMM32_MAX: u64 = 2147483647u64;
 const MULTI_BLOCK_USE_OWNER: u32 = 4294967295u32;
 const ABSTRACT_BLOCK_INDEX_LIMIT: u64 = 4294967294u64;
 
-public const SELECT_FUNCTION_PAGE_COUNT: u64 = (|selected_ir|::MAX_SELECTED_FUNCTIONS + |sel_funcs|::SF_PAGE_SIZE - 1u64) / |sel_funcs|::SF_PAGE_SIZE;
-
 public data BlockSelectionState {
     selections: |selections|::OptimizationSelections;
     entry_block: u64;
@@ -55,7 +53,7 @@ public data BlockSelectionState {
     machine_id: u64;
     current_block: u32;
     highest_vreg: u64;
-    scratch_ring: u8;
+
     assembly_verbatim: bool8;
 }
 
@@ -82,17 +80,12 @@ machine alloc_scratch_vreg(
     state: @mutable BlockSelectionState
 ) -> u64 {
     let current: u64 = state.highest_vreg;
-    let limit: u64 = |selected_ir|::MAX_SELECTED_VREGS - 4u64;
-    let outcome: u64 = match current < limit {
+    let outcome: u64 = match current < |selected_ir|::VREG_ID_END {
         true -> {
             state.highest_vreg = current + 1u64;
             current
         },
-        false -> {
-            let slot_offset: u64 = (state.scratch_ring & 3u8) as u64;
-            state.scratch_ring = (state.scratch_ring +% 1u8) & 3u8;
-            limit + slot_offset
-        }
+        false -> |selected_ir|::VREG_ID_END
     };
     outcome
 }
@@ -101,7 +94,7 @@ machine advance_scratch_vreg(
     state: @mutable BlockSelectionState,
     next_after: u64
 ) {
-    let limit: u64 = |selected_ir|::MAX_SELECTED_VREGS - 4u64;
+    let limit: u64 = |selected_ir|::VREG_ID_END;
     match next_after > state.highest_vreg {
         true ->
             match next_after <= limit {
@@ -150,15 +143,7 @@ machine clear_selection(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     selected_argument_virtual_registers: @mutable [u64],
     selected_argument_parameter_bits: @mutable [u16]
-)
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) {
     output_selected.admitted = false;
     output_selected.function_count = 0u64;
     output_selected.block_count = 0u64;
@@ -193,15 +178,7 @@ machine record_select_refusal(
     selected_argument_parameter_bits: @mutable [u16],
     refusal_code: u32,
     refusal_site: u64
-) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u32 {
     clear_selection(
         output_selected,
         selected_functions,
@@ -240,22 +217,23 @@ machine init_block_state(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 )
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
-    let parameter_limit: u64 = match parameter_count > 0u64 && parameter_count < |selected_ir|::MAX_SELECTED_VREGS {
+    let parameter_limit: u64 = match parameter_count > 0u64 && parameter_count < b_defined.length {
         true -> parameter_count + 1u64,
         false ->
-            match parameter_count <= |selected_ir|::MAX_SELECTED_VREGS {
+            match parameter_count <= b_defined.length {
                 true -> parameter_count,
-                false -> |selected_ir|::MAX_SELECTED_VREGS
+                false -> b_defined.length
             }
     };
-    let previous_limit: u64 = match state.highest_vreg <= |selected_ir|::MAX_SELECTED_VREGS {
+    let previous_limit: u64 = match state.highest_vreg <= b_defined.length {
         true -> state.highest_vreg,
-        false -> |selected_ir|::MAX_SELECTED_VREGS
+        false -> b_defined.length
     };
     let clear_limit: u64 = match previous_limit > parameter_limit {
         true -> previous_limit,
@@ -274,12 +252,13 @@ machine init_block_state(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     )
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
             && virtual_register_index <= limit
-            && limit <= |selected_ir|::MAX_SELECTED_VREGS
+            && limit <= b_defined.length
         terminates by limit - virtual_register_index
     {
         match virtual_register_index < limit {
@@ -305,11 +284,12 @@ machine refresh_use_count(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 )
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && virtual_register_id < |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
+        && virtual_register_id < b_defined.length
 {
     let current_block: u32 = state.current_block;
     match b_count_block[virtual_register_id] == current_block {
@@ -333,11 +313,12 @@ machine count_vreg_use(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 )
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && virtual_register_id < |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
+        && virtual_register_id < b_defined.length
 {
     refresh_use_count(state, virtual_register_id, b_use_owner, b_defined, b_count_block, b_use_counts);
     let count: u64 = b_use_counts[virtual_register_id];
@@ -357,12 +338,13 @@ machine note_vreg_defined(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> bool8
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
-    let outcome: bool8 = match virtual_register_id < |selected_ir|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match virtual_register_id < b_defined.length {
         false -> false,
         true -> {
             b_defined[virtual_register_id] = true;
@@ -387,13 +369,14 @@ machine note_vreg_use(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> bool8
-    ensures !result || virtual_register_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    ensures !result || virtual_register_id < b_defined.length
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
-    let outcome: bool8 = match virtual_register_id < |selected_ir|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match virtual_register_id < b_defined.length {
         false -> false,
         true ->
             match b_defined[virtual_register_id] {
@@ -467,17 +450,11 @@ machine select_trapping_integer(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let form: |abstract_ir|::TrappingInteger = operation.trapping;
     let type_tag: u8 = operation.result_scalar_type;
@@ -510,7 +487,7 @@ machine select_trapping_integer(
                 |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
                 operation_index
             ),
-        operation.result_value_id == 0 || operation.result_value_id >= |selected_ir|::MAX_SELECTED_VREGS || operation.left_value_id == 0 || operation.left_value_id >= |selected_ir|::MAX_SELECTED_VREGS || operation.right_value_id >= |selected_ir|::MAX_SELECTED_VREGS || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
+        operation.result_value_id == 0 || operation.result_value_id >= |selected_ir|::VREG_ID_END || operation.left_value_id == 0 || operation.left_value_id >= |selected_ir|::VREG_ID_END || operation.right_value_id >= |selected_ir|::VREG_ID_END || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -708,18 +685,10 @@ machine masked_count(
     source: u64,
     width: u64,
     next: @mutable u64
-) -> u64
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u64 {
     let temporary: u64 = $next;
-    let outcome: u64 = match temporary < |selected_ir|::MAX_SELECTED_VREGS && source < |selected_ir|::MAX_SELECTED_VREGS && width > 0 && width < 64 {
-        false -> |selected_ir|::MAX_SELECTED_VREGS,
+    let outcome: u64 = match temporary < |selected_ir|::VREG_ID_END && source < |selected_ir|::VREG_ID_END && width > 0 && width < 64 {
+        false -> |selected_ir|::VREG_ID_END,
         true -> {
             let mask: u64 = width - 1;
             let encoded: |a64_imm|::OptionalU32 = match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
@@ -755,7 +724,7 @@ machine masked_count(
             $next = temporary + 1;
             match ok {
                 true -> temporary,
-                false -> |selected_ir|::MAX_SELECTED_VREGS
+                false -> |selected_ir|::VREG_ID_END
             }
         }
     };
@@ -778,20 +747,12 @@ machine wrapping_count(
     count_type: u8,
     width: u64,
     next: @mutable u64
-) -> u64
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u64 {
     let outcome: u64 = match {
-        width == 0 || width >= 64 -> |selected_ir|::MAX_SELECTED_VREGS,
+        width == 0 || width >= 64 -> |selected_ir|::VREG_ID_END,
         width == 1 -> {
             let slot: u64 = $next;
-            match slot < |selected_ir|::MAX_SELECTED_VREGS && append_zero_mov(
+            match slot < |selected_ir|::VREG_ID_END && append_zero_mov(
                     program,
                     si_functions,
                     si_blocks,
@@ -802,7 +763,7 @@ machine wrapping_count(
                     selected_argument_parameter_bits,
                     slot
                 ) {
-                false -> |selected_ir|::MAX_SELECTED_VREGS,
+                false -> |selected_ir|::VREG_ID_END,
                 true -> {
                     $next = slot + 1;
                     slot
@@ -844,8 +805,8 @@ machine wrapping_count(
                 false -> 2
             };
             match {
-                value >= |selected_ir|::MAX_SELECTED_VREGS || base > |selected_ir|::MAX_SELECTED_VREGS || needed > |selected_ir|::MAX_SELECTED_VREGS - base ->
-                    |selected_ir|::MAX_SELECTED_VREGS,
+                value >= |selected_ir|::VREG_ID_END || base > |selected_ir|::VREG_ID_END - 2u64 || needed > |selected_ir|::VREG_ID_END - base ->
+                    |selected_ir|::VREG_ID_END,
                 _ -> {
                     let divisor: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -884,7 +845,7 @@ machine wrapping_count(
                             selected_argument_virtual_registers,
                             selected_argument_parameter_bits,
                             @remainder
-                        ) || (signed && !adjust_negative(
+                        ) || (signed && (base > |selected_ir|::VREG_ID_END - 5u64 || !adjust_negative(
                             program,
                             si_functions,
                             si_blocks,
@@ -894,8 +855,8 @@ machine wrapping_count(
                             selected_argument_virtual_registers,
                             selected_argument_parameter_bits,
                             base
-                        )) {
-                        true -> |selected_ir|::MAX_SELECTED_VREGS,
+                        ))) {
+                        true -> |selected_ir|::VREG_ID_END,
                         false -> {
                             $next = base + needed;
                             base + needed - 1
@@ -918,14 +879,7 @@ machine wrapping_count(
         si_argument_parameter_bits: @mutable [u16],
         base: u64
     ) -> bool8
-        requires base <= |selected_ir|::MAX_SELECTED_VREGS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires base <= |selected_ir|::VREG_ID_END - 5u64
     {
         let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SHR_S_RI,
@@ -1001,17 +955,11 @@ machine select_integer_shift(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let width: u64 = |abstract_ir|::integer_bits(operation.result_scalar_type) as u64;
@@ -1130,8 +1078,8 @@ machine select_integer_shift(
                             ),
                         false -> operation.left_value_id
                     };
-                    let emitted: bool8 = match operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS && value < |selected_ir|::MAX_SELECTED_VREGS
-                            && (immediate || count < |selected_ir|::MAX_SELECTED_VREGS) {
+                    let emitted: bool8 = match operation.result_value_id < |selected_ir|::VREG_ID_END && value < |selected_ir|::VREG_ID_END && (immediate
+                            || count < |selected_ir|::VREG_ID_END) {
                         false -> false,
                         true -> {
                             let shift_instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
@@ -1164,7 +1112,7 @@ machine select_integer_shift(
                                 wrapping && !site.right,
                                 next
                             );
-                            let used_end: u64 = match needs_res_norm && next < |selected_ir|::MAX_SELECTED_VREGS {
+                            let used_end: u64 = match needs_res_norm && next < |selected_ir|::VREG_ID_END {
                                 true -> next + 1u64,
                                 false -> next
                             };
@@ -1213,17 +1161,11 @@ machine select_integer_arithmetic(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let operation_entry: u8 = arith.operator;
@@ -1258,7 +1200,7 @@ machine select_integer_arithmetic(
                 |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
                 operation_index
             ),
-        operation.result_value_id >= |selected_ir|::MAX_SELECTED_VREGS || operation.left_value_id >= |selected_ir|::MAX_SELECTED_VREGS || operation.right_value_id >= |selected_ir|::MAX_SELECTED_VREGS || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (!use_immediate && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
+        operation.result_value_id >= |selected_ir|::VREG_ID_END || operation.left_value_id >= |selected_ir|::VREG_ID_END || operation.right_value_id >= |selected_ir|::VREG_ID_END || !note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || (!use_immediate && !note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)) ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -1655,23 +1597,17 @@ machine call_result(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> bool8
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let count: u64 = operation.result_field_count as u64;
     let base: u64 = operation.result_value_id;
     let outcome: bool8 = match {
         count <= 1 -> note_vreg_defined(state, base, b_use_owner, b_defined, b_count_block, b_use_counts),
-        raw >= |selected_ir|::MAX_SELECTED_VREGS || plan.count != count -> false,
+        raw >= |selected_ir|::VREG_ID_END || plan.count != count -> false,
         plan.indirect ->
             |indirect|::project(
                 record_rows,
@@ -1710,10 +1646,11 @@ machine call_result(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     ) -> bool8
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
         terminates by count
     {
         let outcome: bool8 = match {
@@ -1757,19 +1694,13 @@ machine packed_return(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> ReturnWords
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
-    let invalid: ReturnWords = ReturnWords { low: |selected_ir|::MAX_SELECTED_VREGS, high: 0 };
+    let invalid: ReturnWords = ReturnWords { low: |selected_ir|::VREG_ID_END, high: 0 };
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
     let plan: |record|::Layout = result_layout(
@@ -1867,10 +1798,11 @@ machine packed_return(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     ) -> bool8
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
             && index <= fields.length
         terminates by fields.length - index
     {
@@ -1902,18 +1834,12 @@ machine select_literal_address_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let span: |literals|::Span = operation.literal;
     let lit_start: u64 = span.start as u64;
@@ -2077,18 +2003,12 @@ machine select_frame_address_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let supported: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
     let outcome: u32 = match !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 {
@@ -2156,18 +2076,12 @@ machine select_field_memory_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let operation_kind: u8 = operation.operation_kind;
     let base_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
@@ -2198,7 +2112,7 @@ machine select_field_memory_op(
                 true -> |selected_ir|::SEL_OP_LOAD_MEM,
                 false -> |selected_ir|::SEL_OP_STORE_MEM
             };
-            let right_virtual_register: u16 = match operation.right_value_id < |selected_ir|::MAX_SELECTED_VREGS {
+            let right_virtual_register: u16 = match operation.right_value_id < |selected_ir|::VREG_ID_END {
                 true -> operation.right_value_id as u16,
                 false -> 0u16
             };
@@ -2267,18 +2181,12 @@ machine select_scalar_constant_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let norm_kind: u64 = |word|::normalization(operation.result_scalar_type);
     let mov_instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
@@ -2336,18 +2244,12 @@ machine select_integer_conversion_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     // Both conversions preserve the mathematical value. Normalize
     // the input when its ABI carrier is narrower than a register.
@@ -2446,18 +2348,12 @@ machine select_min_max_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
     let right_ok: bool8 = note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
@@ -2679,18 +2575,12 @@ machine select_bitwise_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let operation_kind: u8 = operation.operation_kind;
     let invert: bool8 = operation_kind == |abstract_ir|::ADMIT_OP_NOT;
@@ -2740,7 +2630,7 @@ machine select_bitwise_op(
                 },
                 false -> {}
             };
-            let emitted: bool8 = match operation.right_value_id < |selected_ir|::MAX_SELECTED_VREGS {
+            let emitted: bool8 = match operation.right_value_id < |selected_ir|::VREG_ID_END {
                 false -> false,
                 true -> {
                     let norm_instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
@@ -2816,26 +2706,20 @@ machine select_byte_sequence_equal_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let span: |abstract_ir|::CallArgumentSpan = operation.arguments;
     let first: u64 = output_selected.arguments.count;
     let start: u64 = span.start as u64;
-    let valid_span: bool8 = span.count == 2u32 && |abstract_ir|::contains_argument_slice(argument_values, argument_count_pool, span) && start + 1u64 < argument_values.length
-        && first <= selected_argument_virtual_registers.length && 2u64 <= selected_argument_virtual_registers.length - first && first <= selected_argument_parameter_bits.length
-        && 2u64 <= selected_argument_parameter_bits.length - first && first + 1u64 < selected_argument_virtual_registers.length && first + 1u64 < selected_argument_parameter_bits.length
-        && first <= 65533u64;
+    let valid_span: bool8 = first <= 65533u64 && span.count == 2u32 && |abstract_ir|::contains_argument_slice(argument_values, argument_count_pool, span)
+        && start + 1u64 < argument_values.length && first <= selected_argument_virtual_registers.length && 2u64 <= selected_argument_virtual_registers.length - first
+        && first <= selected_argument_parameter_bits.length && 2u64 <= selected_argument_parameter_bits.length - first && first + 1u64 < selected_argument_virtual_registers.length
+        && first + 1u64 < selected_argument_parameter_bits.length;
     let outcome: u32 = match valid_span {
         false ->
             record_select_refusal(
@@ -2854,24 +2738,24 @@ machine select_byte_sequence_equal_op(
             let left_count: u64 = argument_values[start] as u64;
             let right_count: u64 = argument_values[start + 1u64] as u64;
             let ok: bool8 = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && operation.register_class == |abstract_ir|::REG_CLASS_GPR64
-                && !operation.has_immediate && operation.result_value_id != 0u64 && operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-                && operation.left_value_id != 0u64 && operation.left_value_id < |selected_ir|::MAX_SELECTED_VREGS && operation.right_value_id != 0u64
-                && operation.right_value_id < |selected_ir|::MAX_SELECTED_VREGS && left_count != 0u64 && left_count < |selected_ir|::MAX_SELECTED_VREGS
-                && right_count != 0u64 && right_count < |selected_ir|::MAX_SELECTED_VREGS && note_vreg_use(
+                && !operation.has_immediate && operation.result_value_id != 0u64 && operation.result_value_id < |selected_ir|::VREG_ID_END && operation.left_value_id != 0u64
+                && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id != 0u64 && operation.right_value_id < |selected_ir|::VREG_ID_END
+                && left_count != 0u64 && left_count < |selected_ir|::VREG_ID_END && right_count != 0u64 && right_count < |selected_ir|::VREG_ID_END
+                && note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) && note_vreg_use(
                 state,
-                operation.left_value_id,
+                operation.right_value_id,
                 b_use_owner,
                 b_defined,
                 b_count_block,
                 b_use_counts
-            ) && note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) && note_vreg_use(
+            ) && note_vreg_use(state, left_count, b_use_owner, b_defined, b_count_block, b_use_counts) && note_vreg_use(
                 state,
-                left_count,
+                right_count,
                 b_use_owner,
                 b_defined,
                 b_count_block,
                 b_use_counts
-            ) && note_vreg_use(state, right_count, b_use_owner, b_defined, b_count_block, b_use_counts);
+            );
             match ok {
                 false ->
                     record_select_refusal(
@@ -2952,22 +2836,16 @@ machine select_scan_byte_sequence_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let valid_scan: bool8 = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && operation.register_class == |abstract_ir|::REG_CLASS_GPR64
-        && !operation.has_immediate && operation.immediate_magnitude <= 3u64 && operation.result_value_id != 0u64 && operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-        && operation.left_value_id < |selected_ir|::MAX_SELECTED_VREGS && operation.right_value_id < |selected_ir|::MAX_SELECTED_VREGS && note_vreg_use(
+        && !operation.has_immediate && operation.immediate_magnitude <= 3u64 && operation.result_value_id != 0u64 && operation.result_value_id < |selected_ir|::VREG_ID_END
+        && operation.left_value_id < |selected_ir|::VREG_ID_END && operation.right_value_id < |selected_ir|::VREG_ID_END && note_vreg_use(
         state,
         operation.left_value_id,
         b_use_owner,
@@ -3048,18 +2926,12 @@ machine select_scalar_float_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let has_right: bool8 = operation.right_value_id != 0u64;
     let base_valid: bool8 = |abstract_ir|::valid_scalar_float_op(operation.immediate_magnitude, operation.result_scalar_type, has_right) && operation.register_class == |abstract_ir|::REG_CLASS_GPR64
@@ -3142,18 +3014,12 @@ machine select_scalar_bit_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let operation_kind: u8 = operation.operation_kind;
     let bits: u16 = |abstract_ir|::integer_bits(operation.result_scalar_type);
@@ -3245,18 +3111,12 @@ machine select_compare_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
     let right_ok: bool8 = operation.has_immediate || note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
@@ -3337,10 +3197,11 @@ machine check_call_args_defined(
 ) -> bool8
     requires argument_index <= arguments.length && values.length == arguments.length
     terminates by arguments.length - argument_index
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let outcome: bool8 = match argument_index < arguments.length {
         true ->
@@ -3385,18 +3246,12 @@ machine select_call_op(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires operation.result_value_id < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires operation.result_value_id < |selected_ir|::VREG_ID_END
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let operation_kind: u8 = operation.operation_kind;
     let span: |abstract_ir|::CallArgumentSpan = operation.arguments;
@@ -3417,7 +3272,7 @@ machine select_call_op(
                 |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 operation_index
             ),
-        first > selected_argument_virtual_registers.length || argument_count > selected_argument_virtual_registers.length - first || first > selected_argument_parameter_bits.length || argument_count > selected_argument_parameter_bits.length - first ->
+        first > 65535u64 || argument_count > 65535u64 || first > selected_argument_virtual_registers.length || argument_count > selected_argument_virtual_registers.length - first || first > selected_argument_parameter_bits.length || argument_count > selected_argument_parameter_bits.length - first ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -3505,8 +3360,7 @@ machine select_call_op(
                         true -> plan.bytes as u16,
                         false -> 0
                     };
-                    let emitted: bool8 = match raw < |selected_ir|::MAX_SELECTED_VREGS && upper < |selected_ir|::MAX_SELECTED_VREGS && (!plan.indirect
-                            || extent > 0) {
+                    let emitted: bool8 = match raw < |selected_ir|::VREG_ID_END && upper < |selected_ir|::VREG_ID_END && (!plan.indirect || extent > 0) {
                         false -> false,
                         true -> {
                             let call_instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
@@ -3607,17 +3461,11 @@ machine select_single_operation_no_inline(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires operation_index < operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
     let pcc_inst_start: u64 = output_selected.instruction_count;
@@ -3637,7 +3485,7 @@ machine select_single_operation_no_inline(
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
     let outcome: u32 = match {
-        operation.result_value_id >= |selected_ir|::MAX_SELECTED_VREGS ->
+        operation.result_value_id >= b_defined.length || operation.result_value_id >= |selected_ir|::VREG_ID_END ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -4409,17 +4257,11 @@ machine emit_copy_vreg(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let copy_operation: |abstract_ir|::AbstractOperationEntry = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
@@ -4504,17 +4346,11 @@ machine emit_copy_args_to_frame(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires argument_index <= argument_count
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by argument_count - argument_index
 {
     let outcome: u32 = match argument_index < argument_count {
@@ -4644,17 +4480,11 @@ machine emit_frame_return_copies(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let outcome: u32 = match frame.is_element_view_return {
         true -> {
@@ -4820,17 +4650,11 @@ machine emit_inlined_direct_call(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires plan.ops_start <= operations.length && plan.ops_len <= operations.length - plan.ops_start
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
@@ -5095,17 +4919,11 @@ machine emit_frames_loop(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by (steps, 2u64)
 {
     let outcome: u32 = match steps == 0u64 {
@@ -5200,17 +5018,11 @@ machine emit_frames_active_step(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires steps > 0u64
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by (steps, 1u64)
 {
     let top: InlineExecFrame = select_top_exec_frame(active_count, f0, f1, f2, f3);
@@ -5384,17 +5196,11 @@ machine emit_frames_op_step(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires steps > 0u64 && top.ops_cursor < operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by (steps, 0u64)
 {
     let next_top: InlineExecFrame = advance_exec_frame(top);
@@ -5426,7 +5232,7 @@ machine emit_frames_op_step(
                 nested_mode,
                 caller_operations_length,
                 state.highest_vreg,
-                |selected_ir|::MAX_SELECTED_VREGS,
+                b_defined.length,
                 active_count +| 1u64 < |acyclic_inline|::ACYCLIC_INLINE_NEST_DEPTH_LIMIT,
                 functions,
                 function_count,
@@ -5681,17 +5487,11 @@ machine select_single_operation(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires operation_index < operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let caller_operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
     let outcome: u32 = match !state.assembly_verbatim && caller_operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
@@ -5735,7 +5535,7 @@ machine select_single_operation(
                 state.machine_id,
                 caller_operations_length,
                 state.highest_vreg,
-                |selected_ir|::MAX_SELECTED_VREGS,
+                b_defined.length,
                 functions,
                 function_count,
                 blocks,
@@ -5857,12 +5657,9 @@ machine close_split_block(
     output_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     selected_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
     selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry]
-) -> bool8
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-{
+) -> bool8 {
     let index: u64 = output_selected.block_count;
-    let outcome: bool8 = match index < |selected_ir|::MAX_SELECTED_BLOCKS && active.inst_start <= output_selected.instruction_count {
+    let outcome: bool8 = match index < selected_blocks.length && index < selected_terminators.length && active.inst_start <= output_selected.instruction_count {
         false -> false,
         true -> {
             selected_blocks[index] = |selected_ir|::SelectedBlockEntry {
@@ -6082,17 +5879,11 @@ machine emit_guard_terminator(
     requires blocks_start <=
     blocks.length && blocks_start <= terminators.length && blocks_length <=
     blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let kind: u8 = terminator.terminator_kind;
     let outcome: u32 = match kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
@@ -6239,8 +6030,8 @@ machine emit_guard_terminator(
                             let is_direct_ret_cond: bool8 = (ret.mode >= 1u8 && raw_cond == ret.ret_0) || (ret.mode >= 2u8 && raw_cond == ret.ret_1);
                             let eligible_fuse: bool8 = kind == |abstract_ir|::ADMIT_TERM_BRANCH && t_raw < blocks_length && f_raw < blocks_length
                                 && allow_branch_fuse && output_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_start <= output_selected.instruction_count
-                                && block_len > 0u64 && block_len < 63u64 && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-                                && cond_vreg < |selected_ir|::MAX_SELECTED_VREGS && raw_cond != 0u64 && raw_cond <= 4294967295u64 && !|acyclic_inline|::is_parameter(
+                                && block_len > 0u64 && block_len < 63u64 && block_start <= selected_instructions.length && block_len <= selected_instructions.length - block_start
+                                && cond_vreg < b_defined.length && raw_cond != 0u64 && raw_cond <= 4294967295u64 && !|acyclic_inline|::is_parameter(
                                 raw_cond,
                                 arguments.count
                             ) && !is_direct_ret_cond;
@@ -6310,13 +6101,14 @@ machine emit_guard_terminator(
                                                     match edits_compare && fused.new_len > 0u64 {
                                                         true -> {
                                                             let cmp_offset: u64 = fused.new_len - 1u64;
+                                                            let cmp_position: u64 = block_start +| cmp_offset;
                                                             let cmp_node: |branch_fuse|::InstNode = scratch.branch_nodes[cmp_offset];
-                                                            match cmp_node.src0 < |selected_ir|::MAX_SELECTED_VREGS && cmp_node.src1 < |selected_ir|::MAX_SELECTED_VREGS
-                                                                    && cmp_offset < selected_instructions.length && block_start < selected_instructions.length - cmp_offset {
+                                                            match cmp_node.src0 < |selected_ir|::VREG_ID_END && cmp_node.src1 < |selected_ir|::VREG_ID_END
+                                                                    && cmp_position < selected_instructions.length {
                                                                 true -> {
-                                                                    selected_instructions[block_start + cmp_offset].source_left_vreg = (cmp_node.src0) as u16;
-                                                                    selected_instructions[block_start + cmp_offset].source_right_vreg = (cmp_node.src1) as u16;
-                                                                    selected_instructions[block_start + cmp_offset].immediate_value = cmp_node.imm_value;
+                                                                    selected_instructions[cmp_position].source_left_vreg = (cmp_node.src0) as u16;
+                                                                    selected_instructions[cmp_position].source_right_vreg = (cmp_node.src1) as u16;
+                                                                    selected_instructions[cmp_position].immediate_value = cmp_node.imm_value;
                                                                 },
                                                                 false -> {}
                                                             };
@@ -6397,17 +6189,11 @@ machine emit_direct_call_at_depth(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
@@ -6575,17 +6361,11 @@ machine emit_guard_leaf_block_ops(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires cursor <= end && end <= operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by end - cursor
 {
     let outcome: u32 = match cursor < end {
@@ -6604,7 +6384,7 @@ machine emit_guard_leaf_block_ops(
                         callee_machine_id,
                         caller_operations_length,
                         state.highest_vreg,
-                        |selected_ir|::MAX_SELECTED_VREGS,
+                        b_defined.length,
                         start_depth +| 1u64,
                         functions,
                         function_count,
@@ -6794,17 +6574,11 @@ machine emit_guard_leaf_blocks(
     requires plan.blocks_start <=
     blocks.length && plan.blocks_start <= terminators.length && plan.blocks_len <=
     blocks.length - plan.blocks_start && plan.blocks_len <= terminators.length - plan.blocks_start && offset <= plan.blocks_len
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by plan.blocks_len - offset
 {
     let outcome: u32 = match offset < plan.blocks_len {
@@ -7071,17 +6845,11 @@ machine emit_guard_outer_block_ops(
     b_use_counts: @mutable [u64]
 ) -> u32
     requires cursor <= end && end <= operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by end - cursor
 {
     let outcome: u32 = match cursor < end {
@@ -7259,17 +7027,11 @@ machine emit_guard_outer_nested_call(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let mode: u8 = match |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) {
         true -> 2u8,
@@ -7281,7 +7043,7 @@ machine emit_guard_outer_nested_call(
         callee_machine_id,
         caller_operations_length,
         state.highest_vreg,
-        |selected_ir|::MAX_SELECTED_VREGS,
+        b_defined.length,
         2u64,
         functions,
         function_count,
@@ -7340,7 +7102,7 @@ machine emit_guard_outer_nested_call(
                 callee_machine_id,
                 caller_operations_length,
                 state.highest_vreg,
-                |selected_ir|::MAX_SELECTED_VREGS,
+                b_defined.length,
                 2u64,
                 functions,
                 function_count,
@@ -7525,17 +7287,11 @@ machine emit_guard_outer_blocks(
     requires plan.blocks_start <=
     blocks.length && plan.blocks_start <= terminators.length && plan.blocks_len <=
     blocks.length - plan.blocks_start && plan.blocks_len <= terminators.length - plan.blocks_start && offset <= plan.blocks_len
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
     terminates by plan.blocks_len - offset
 {
     let outcome: u32 = match offset < plan.blocks_len {
@@ -7799,17 +7555,11 @@ machine emit_guard_branch_callee(
     requires plan.blocks_start <=
     blocks.length && plan.blocks_start <= terminators.length && plan.blocks_len <=
     blocks.length - plan.blocks_start && plan.blocks_len <= terminators.length - plan.blocks_start
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let root_base: u64 = state.highest_vreg;
     advance_scratch_vreg(state, plan.next_highest_vreg);
@@ -7968,19 +7718,13 @@ machine select_block_operations_loop(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> u32
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
         && operation_cursor <= operation_end
         && operation_end <= operations.length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by operation_end - operation_cursor
 {
     let outcome: u32 = match operation_cursor < operation_end {
@@ -7995,7 +7739,7 @@ machine select_block_operations_loop(
                         state.machine_id,
                         caller_operations_length,
                         state.highest_vreg,
-                        |selected_ir|::MAX_SELECTED_VREGS,
+                        b_defined.length,
                         functions,
                         function_count,
                         blocks,
@@ -8007,7 +7751,8 @@ machine select_block_operations_loop(
                     )
             };
             let status: u32 = match gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length && gplan.blocks_len <= blocks.length - gplan.blocks_start
-                    && gplan.blocks_len <= terminators.length - gplan.blocks_start && output_selected.block_count <= |selected_ir|::MAX_SELECTED_BLOCKS - 16u64 {
+                    && gplan.blocks_len <= terminators.length - gplan.blocks_start && output_selected.block_count <= selected_blocks.length && 16u64 <= selected_blocks.length - output_selected.block_count
+                    && output_selected.block_count <= selected_terminators.length && 16u64 <= selected_terminators.length - output_selected.block_count {
                 true ->
                     emit_guard_branch_callee(
                         record_rows,
@@ -8172,20 +7917,7 @@ machine apply_shifted_alu_fusion_to_block(
     b_shift_eligible_pos: @mutable [u64],
     b_shift_last_write: @mutable [u64]
 ) -> u64
-    requires b_shift_defs.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_pos.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_start <= si_instructions.length && block_length <= si_instructions.length - block_start
 {
     let has_aarch64_shifted: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
     // Fusion is optional. Larger blocks still use the selected instructions.
@@ -8205,7 +7937,7 @@ machine apply_shifted_alu_fusion_to_block(
         ) {
         true -> block_length,
         false -> {
-            let init_virtual_register_limit: u64 = match has_term_extra_use && term_extra_use < |selected_ir|::MAX_SELECTED_VREGS {
+            let init_virtual_register_limit: u64 = match has_term_extra_use && term_extra_use < |selected_ir|::VREG_ID_END {
                 true -> term_extra_use + 1u64,
                 false -> 0u64
             };
@@ -8236,65 +7968,71 @@ machine apply_shifted_alu_fusion_to_block(
                 true -> 1u64,
                 false -> 0u64
             };
-            let summary: |shifted_alu|::FusionSummary = |shifted_alu|::fuse_shifted_alu_block(
-                true,
-                @mutable scratch.shift_rows[..block_length],
-                block_length,
-                @extra_uses[0u64..extra_slice_length],
-                @mutable b_shift_defs[..virtual_register_limit],
-                @mutable b_shift_uses[..virtual_register_limit],
-                @mutable b_shift_pinned[..virtual_register_limit],
-                @mutable b_shift_eligible_pos[..virtual_register_limit],
-                @mutable b_shift_last_write[..virtual_register_limit],
-                @mutable scratch.shift_deleted[..block_length],
-                @mutable scratch.shift_prefix[..block_length + 1u64]
-            );
-            match summary.fused_count > 0u64 && summary.new_len <= block_length && summary.new_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-                    && summary.new_len <= 64u64 {
-                false -> block_length,
+            match virtual_register_limit <= b_shift_defs.length && virtual_register_limit <= b_shift_uses.length && virtual_register_limit <= b_shift_pinned.length
+                    && virtual_register_limit <= b_shift_eligible_pos.length && virtual_register_limit <= b_shift_last_write.length {
+                false -> 18446744073709551615u64,
                 true -> {
-                    compact_selected_by_deleted(
-                        output_selected,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        block_start,
-                        0u64,
-                        0u64,
+                    let summary: |shifted_alu|::FusionSummary = |shifted_alu|::fuse_shifted_alu_block(
+                        true,
+                        @mutable scratch.shift_rows[..block_length],
                         block_length,
-                        scratch,
-                        b_shift_defs,
-                        b_shift_uses,
-                        b_shift_pinned,
-                        b_shift_eligible_pos,
-                        b_shift_last_write
+                        @extra_uses[0u64..extra_slice_length],
+                        @mutable b_shift_defs[..virtual_register_limit],
+                        @mutable b_shift_uses[..virtual_register_limit],
+                        @mutable b_shift_pinned[..virtual_register_limit],
+                        @mutable b_shift_eligible_pos[..virtual_register_limit],
+                        @mutable b_shift_last_write[..virtual_register_limit],
+                        @mutable scratch.shift_deleted[..block_length],
+                        @mutable scratch.shift_prefix[..block_length + 1u64]
                     );
-                    write_back_fused_rows(
-                        output_selected,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        block_start,
-                        0u64,
-                        summary.new_len,
-                        scratch,
-                        b_shift_defs,
-                        b_shift_uses,
-                        b_shift_pinned,
-                        b_shift_eligible_pos,
-                        b_shift_last_write
-                    );
-                    output_selected.shifted_alu_fusions = saturating_add_u64(output_selected.shifted_alu_fusions, summary.fused_count);
-                    output_selected.instruction_count = block_start + summary.new_len;
-                    summary.new_len
+                    match summary.fused_count > 0u64 && summary.new_len <= block_length && summary.new_len <= si_instructions.length - block_start
+                            && summary.new_len <= 64u64 {
+                        false -> block_length,
+                        true -> {
+                            compact_selected_by_deleted(
+                                output_selected,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                block_start,
+                                0u64,
+                                0u64,
+                                block_length,
+                                scratch,
+                                b_shift_defs,
+                                b_shift_uses,
+                                b_shift_pinned,
+                                b_shift_eligible_pos,
+                                b_shift_last_write
+                            );
+                            write_back_fused_rows(
+                                output_selected,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                block_start,
+                                0u64,
+                                summary.new_len,
+                                scratch,
+                                b_shift_defs,
+                                b_shift_uses,
+                                b_shift_pinned,
+                                b_shift_eligible_pos,
+                                b_shift_last_write
+                            );
+                            output_selected.shifted_alu_fusions = saturating_add_u64(output_selected.shifted_alu_fusions, summary.fused_count);
+                            output_selected.instruction_count = block_start + summary.new_len;
+                            summary.new_len
+                        }
+                    }
                 }
             }
         }
@@ -8318,16 +8056,7 @@ machine apply_shifted_alu_fusion_to_block(
         offset: u64,
         limit: u64
     ) -> bool8
-        requires start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
-            && offset <= limit
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires start_position <= selected_instructions.length && limit <= selected_instructions.length - start_position && offset <= limit
         terminates by limit - offset
     {
         let outcome: bool8 = match offset < limit {
@@ -8364,10 +8093,10 @@ machine apply_shifted_alu_fusion_to_block(
         has_virtual_register: bool8,
         virtual_register: u64
     ) -> u64
-        requires current <= |selected_ir|::MAX_SELECTED_VREGS
-        ensures result <= |selected_ir|::MAX_SELECTED_VREGS
+        requires current <= |selected_ir|::VREG_ID_END
+        ensures result <= |selected_ir|::VREG_ID_END
     {
-        transition has_virtual_register && virtual_register < |selected_ir|::MAX_SELECTED_VREGS && virtual_register + 1u64 > current {
+        transition has_virtual_register && virtual_register < |selected_ir|::VREG_ID_END && virtual_register + 1u64 > current {
             true -> virtual_register + 1u64,
             false -> current
         }
@@ -8393,23 +8122,11 @@ machine apply_shifted_alu_fusion_to_block(
         b_shift_eligible_position: @mutable [u64],
         b_shift_last_write: @mutable [u64]
     )
-        requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
+        requires start_position <= selected_instructions.length
+            && limit <= selected_instructions.length - start_position
             && limit <= 64u64
             && write_offset <= read_offset
             && read_offset <= limit
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - read_offset
     {
         match read_offset < limit {
@@ -8485,24 +8202,12 @@ machine apply_shifted_alu_fusion_to_block(
         b_shift_eligible_position: @mutable [u64],
         b_shift_last_write: @mutable [u64]
     ) -> u64
-        requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
+        requires start_position <= selected_instructions.length
+            && limit <= selected_instructions.length - start_position
             && limit <= 64u64
             && offset <= limit
-            && virtual_register_limit <= |selected_ir|::MAX_SELECTED_VREGS
-        ensures result <= |selected_ir|::MAX_SELECTED_VREGS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && virtual_register_limit <= |selected_ir|::VREG_ID_END
+        ensures result <= |selected_ir|::VREG_ID_END
         terminates by limit - offset
     {
         let outcome: u64 = match offset < limit {
@@ -8590,22 +8295,7 @@ machine apply_shifted_alu_fusion_to_block(
         b_shift_eligible_position: @mutable [u64],
         b_shift_last_write: @mutable [u64]
     )
-        requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
-            && limit <= 64u64
-            && offset <= limit
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires start_position <= selected_instructions.length && limit <= selected_instructions.length - start_position && limit <= 64u64 && offset <= limit
         terminates by limit - offset
     {
         match offset < limit {
@@ -8616,7 +8306,7 @@ machine apply_shifted_alu_fusion_to_block(
                         // Fusion classifies LSL, LSR and ASR as 1, 2 and 3 and excludes counts above 63.
                         // The selected instruction carries the zero-based direction in bits 7:6.
                         let direction: u8 = ((row.shift_dir -% |shifted_alu|::SHIFT_LEFT) & 3u64) as u8;
-                        match row.dst < |selected_ir|::MAX_SELECTED_VREGS && row.op0 < |selected_ir|::MAX_SELECTED_VREGS && row.op1 < |selected_ir|::MAX_SELECTED_VREGS {
+                        match row.dst < |selected_ir|::VREG_ID_END && row.op0 < |selected_ir|::VREG_ID_END && row.op1 < |selected_ir|::VREG_ID_END {
                             true -> {
                                 selected_instructions[start_position + offset] = |selected_ir|::SelectedInstructionEntry {
                                     opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
@@ -8699,18 +8389,8 @@ machine fill_branch_nodes(
     selected_argument_virtual_registers: @mutable [u64],
     selected_argument_parameter_bits: @mutable [u16]
 )
-    requires start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
-        && limit <= 64u64
-        && offset <= limit
+    requires start_position <= selected_instructions.length && limit <= selected_instructions.length - start_position && limit <= 64u64 && offset <= limit
     terminates by limit - offset
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     match offset < limit {
         true -> {
@@ -8759,14 +8439,7 @@ machine write_unfused_cond_branch(
     selected_argument_virtual_registers: @mutable [u64],
     selected_argument_parameter_bits: @mutable [u16]
 ) -> TerminatorSelectOutcome
-    requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_index < selected_blocks.length && block_index < selected_terminators.length
 {
     selected_terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
         high_result_vreg: 0u64,
@@ -8796,18 +8469,12 @@ machine commit_fused_cond_branch(
     selected_argument_virtual_registers: @mutable [u64],
     selected_argument_parameter_bits: @mutable [u16]
 ) -> TerminatorSelectOutcome
-    requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
-        && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+    requires block_index < selected_blocks.length
+        && block_index < selected_terminators.length
+        && block_start <= selected_instructions.length
+        && block_length <= selected_instructions.length - block_start
         && block_length < 63u64
         && fused.new_len <= block_length
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     // An inclusive comparison can change both the branch and the
     // final retained compare. Commit the scratch rewrite together.
@@ -8815,8 +8482,7 @@ machine commit_fused_cond_branch(
         true -> {
             let offset: u64 = fused.new_len - 1u64;
             let cmp: |branch_fuse|::InstNode = scratch.branch_nodes[offset];
-            match cmp.src0 < |selected_ir|::MAX_SELECTED_VREGS && cmp.src1 < |selected_ir|::MAX_SELECTED_VREGS && offset < selected_instructions.length
-                    && block_start < selected_instructions.length - offset {
+            match cmp.src0 < |selected_ir|::VREG_ID_END && cmp.src1 < |selected_ir|::VREG_ID_END && offset < selected_instructions.length && block_start < selected_instructions.length - offset {
                 true -> {
                     selected_instructions[block_start + offset].source_left_vreg = (cmp.src0) as u16;
                     selected_instructions[block_start + offset].source_right_vreg = (cmp.src1) as u16;
@@ -8861,22 +8527,17 @@ machine select_conditional_branch_terminator(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> TerminatorSelectOutcome
-    requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
-        && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires block_index < selected_blocks.length
+        && block_index < selected_terminators.length
+        && block_start <= selected_instructions.length
+        && block_length <= selected_instructions.length - block_start
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
-    let outcome: TerminatorSelectOutcome = match (terminator.value_id as u64) < |selected_ir|::MAX_SELECTED_VREGS && b_defined[(terminator.value_id as u64)] {
+    let outcome: TerminatorSelectOutcome = match (terminator.value_id as u64) < b_defined.length && b_defined[(terminator.value_id as u64)] {
         false ->
             TerminatorSelectOutcome {
                 status: record_select_refusal(
@@ -8905,7 +8566,7 @@ machine select_conditional_branch_terminator(
             selected_blocks[block_index].branch_clone_plan = clone_plan;
             // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
             let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
-            match allow_branch_fuse && output_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_length < 63u64 && (terminator.value_id as u64) < |selected_ir|::MAX_SELECTED_VREGS
+            match allow_branch_fuse && output_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_length < 63u64 && (terminator.value_id as u64) < |selected_ir|::VREG_ID_END
                     && block_length > 0u64 {
                 false ->
                     write_unfused_cond_branch(
@@ -9021,25 +8682,20 @@ machine select_block_terminator(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 ) -> TerminatorSelectOutcome
-    requires block_index < |selected_ir|::MAX_SELECTED_BLOCKS
-        && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires block_index < selected_blocks.length
+        && block_index < selected_terminators.length
+        && block_start <= selected_instructions.length
+        && block_length <= selected_instructions.length - block_start
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let term_kind: u8 = terminator.terminator_kind;
     let outcome: TerminatorSelectOutcome = match {
         term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE ->
-            match (terminator.value_id as u64) < |selected_ir|::MAX_SELECTED_VREGS && b_defined[(terminator.value_id as u64)] {
+            match (terminator.value_id as u64) < b_defined.length && b_defined[(terminator.value_id as u64)] {
                 false ->
                     TerminatorSelectOutcome {
                         status: record_select_refusal(
@@ -9141,20 +8797,7 @@ machine probe_slp_adjacent_loads(
     b_shift_eligible_pos: @mutable [u64],
     b_shift_last_write: @mutable [u64]
 ) -> u64
-    requires b_shift_defs.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_pos.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires block_start <= si_instructions.length && block_length <= si_instructions.length - block_start
 {
     let load_count: u64 = collect_loads(
         output_selected,
@@ -9206,23 +8849,11 @@ machine probe_slp_adjacent_loads(
         b_shift_eligible_position: @mutable [u64],
         b_shift_last_write: @mutable [u64]
     ) -> u64
-        requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && start_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_position
+        requires start_position <= selected_instructions.length
+            && limit <= selected_instructions.length - start_position
             && offset <= limit
             && found_count <= 16u64
         ensures result <= 16u64
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - offset
     {
         let outcome: u64 = match offset < limit && found_count < 16u64 {
@@ -9307,10 +8938,11 @@ machine collect_use_owners(
     b_count_block: @mutable [u32],
     b_use_counts: @mutable [u64]
 )
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
         && index <= end
         && end <=
     blocks.length && end <= terminators.length && end <= ABSTRACT_BLOCK_INDEX_LIMIT
@@ -9398,10 +9030,11 @@ machine collect_use_owners(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     )
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
             && offset <= edge_count
         terminates by edge_count - offset
     {
@@ -9429,10 +9062,11 @@ machine collect_use_owners(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     )
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
         terminates by remaining
     {
         match remaining != 0 && index < operations.length {
@@ -9447,7 +9081,7 @@ machine collect_use_owners(
                     true -> res_fields,
                     false -> 1
                 };
-                match res_id < |selected_ir|::MAX_SELECTED_VREGS && width <= |selected_ir|::MAX_SELECTED_VREGS - res_id && res_id + width > state.highest_vreg {
+                match res_id < b_defined.length && width <= b_defined.length - res_id && res_id + width > state.highest_vreg {
                     true -> {
                         state.highest_vreg = res_id + width;
                     },
@@ -9494,10 +9128,11 @@ machine collect_use_owners(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     )
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
             && index <= values.length
         terminates by values.length - index
     {
@@ -9519,12 +9154,13 @@ machine collect_use_owners(
         b_count_block: @mutable [u32],
         b_use_counts: @mutable [u64]
     )
-        requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-            && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
+        requires b_use_owner.length >= b_defined.length
+            && b_defined.length > 0u64
+            && b_defined.length <= |selected_ir|::VREG_ID_END
+            && b_count_block.length >= b_defined.length
+            && b_use_counts.length >= b_defined.length
     {
-        match value < |selected_ir|::MAX_SELECTED_VREGS {
+        match value < b_defined.length {
             true -> {
                 let previous: u32 = b_use_owner[value];
                 match previous == 0u32 {
@@ -9583,29 +9219,16 @@ machine finalize_selected_block(
     b_edge_last_read: @mutable [u64],
     b_edge_saved_slots: @mutable [u64]
 ) -> u32
-    requires destination < |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires destination < selected_blocks.length && destination < selected_terminators.length && destination <= 4294967295u64
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let instruction_end: u64 = output_selected.instruction_count;
     let outcome: u32 = match {
-        instruction_start > instruction_end || instruction_end > |selected_ir|::MAX_SELECTED_INSTRUCTIONS ->
+        instruction_start > instruction_end || instruction_end > selected_instructions.length ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -9648,7 +9271,7 @@ machine finalize_selected_block(
                     ),
                 false -> raw_length
             };
-            match after_shift_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - instruction_start {
+            match after_shift_length <= selected_instructions.length - instruction_start {
                 false ->
                     record_select_refusal(
                         output_selected,
@@ -9695,7 +9318,7 @@ machine finalize_selected_block(
                     let final_length: u64 = term_outcome.final_len;
                     match {
                         term_outcome.status != |selected_ir|::SELECT_OK -> term_outcome.status,
-                        final_length > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - instruction_start ->
+                        final_length > selected_instructions.length - instruction_start ->
                             record_select_refusal(
                                 output_selected,
                                 selected_functions,
@@ -9834,30 +9457,17 @@ machine select_single_block(
     b_edge_saved_slots: @mutable [u64]
 ) -> u32
     requires block_cursor < ABSTRACT_BLOCK_INDEX_LIMIT
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let destination: u64 = output_selected.block_count;
     let operations_start: u64 = block_entry.operations_start as u64;
     let operations_length: u64 = block_entry.operations_len as u64;
     let outcome: u32 = match {
-        destination >= |selected_ir|::MAX_SELECTED_BLOCKS ->
+        destination >= selected_blocks.length || destination >= selected_terminators.length || destination > 4294967295u64 ->
             record_select_refusal(
                 output_selected,
                 selected_functions,
@@ -9903,7 +9513,7 @@ machine select_single_block(
                 block_id: block_entry.row.block_id as u64,
                 inst_start: instruction_start
             };
-            let capture: bool8 = state.result_pointer != 0 && state.result_pointer < |selected_ir|::MAX_SELECTED_VREGS && (block_entry.row.block_id as u64) == state.entry_block;
+            let capture: bool8 = state.result_pointer != 0 && state.result_pointer < |selected_ir|::VREG_ID_END && (block_entry.row.block_id as u64) == state.entry_block;
             let operations_status: u32 = match capture && !append_result_pointer(
                     output_selected,
                     selected_functions,
@@ -10006,7 +9616,7 @@ machine select_single_block(
                                 true -> words.low as u32,
                                 false -> 0u32
                             };
-                            match words.low < |selected_ir|::MAX_SELECTED_VREGS && state.result_pointer != 0 && output_selected.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                            match words.low < |selected_ir|::VREG_ID_END && state.result_pointer != 0 && output_selected.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                 true -> {
                                     term_entry.terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
                                     term_entry.value_id = 0;
@@ -10019,7 +9629,7 @@ machine select_single_block(
                     };
                     let final_destination: u64 = output_selected.block_count;
                     let current_instruction_count: u64 = output_selected.instruction_count;
-                    match final_destination < |selected_ir|::MAX_SELECTED_BLOCKS {
+                    match final_destination < selected_blocks.length && final_destination < selected_terminators.length && final_destination <= 4294967295u64 {
                         false ->
                             record_select_refusal(
                                 output_selected,
@@ -10141,24 +9751,11 @@ machine select_function_blocks_loop(
     requires block_start <= block_cursor && block_cursor <= block_end && block_end <=
     blocks.length && block_end <= terminators.length && block_end <= ABSTRACT_BLOCK_INDEX_LIMIT
     terminates by block_end - block_cursor
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-    requires b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
 {
     let outcome: u32 = match block_cursor < block_end {
         false -> |selected_ir|::SELECT_OK,
@@ -10344,28 +9941,15 @@ machine select_functions_loop(
     b_edge_last_read: @mutable [u64],
     b_edge_saved_slots: @mutable [u64]
 ) -> u32
-    requires b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
-        && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS
+    requires b_use_owner.length >= b_defined.length
+        && b_defined.length > 0u64
+        && b_defined.length <= |selected_ir|::VREG_ID_END
+        && b_count_block.length >= b_defined.length
+        && b_use_counts.length >= b_defined.length
         && function_cursor <= function_limit
         && function_limit <= functions.length
         && block_limit <=
     blocks.length && block_limit <= terminators.length && block_limit <= ABSTRACT_BLOCK_INDEX_LIMIT
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by function_limit - function_cursor
 {
     let outcome: u32 = match function_cursor < function_limit {
@@ -10377,7 +9961,7 @@ machine select_functions_loop(
             let count: u64 = function_entry.signature.scalar_params.count as u64;
             let index: u64 = output_selected.function_count;
             match {
-                index >= |selected_ir|::MAX_SELECTED_FUNCTIONS ->
+                index >= selected_functions.length ->
                     record_select_refusal(
                         output_selected,
                         selected_functions,
@@ -10390,7 +9974,7 @@ machine select_functions_loop(
                         |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         function_cursor
                     ),
-                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, function_entry.signature.scalar_params) || parameter_start > scalar_type_bytes.length || count > scalar_type_bytes.length - parameter_start || parameter_start > carriers.length || count > carriers.length - parameter_start || count >= |selected_ir|::MAX_SELECTED_VREGS ->
+                !|abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, function_entry.signature.scalar_params) || parameter_start > scalar_type_bytes.length || count > scalar_type_bytes.length - parameter_start || parameter_start > carriers.length || count > carriers.length - parameter_start || count >= b_defined.length ->
                     record_select_refusal(
                         output_selected,
                         selected_functions,
@@ -10479,53 +10063,57 @@ machine select_functions_loop(
                                 },
                                 false -> {}
                             };
-                            let block_status: u32 = select_function_blocks_loop(
-                                record_rows,
-                                target_arch,
-                                entry,
-                                literals,
-                                functions,
-                                function_count,
-                                scalar_types,
-                                scalar_type_bytes,
-                                callee_functions,
-                                callee_types,
-                                callee_type_bytes,
-                                blocks,
-                                terminators,
-                                operations,
-                                operation_count,
-                                binding_rows,
-                                binding_count,
-                                argument_values,
-                                argument_count,
-                                fact_rows,
-                                fact_count,
-                                blocks_start,
-                                blocks_start,
-                                blocks_end,
-                                state,
-                                scratch,
-                                output_selected,
-                                selected_functions,
-                                selected_blocks,
-                                selected_instructions,
-                                selected_terminators,
-                                si_trapping,
-                                selected_argument_virtual_registers,
-                                selected_argument_parameter_bits,
-                                b_use_owner,
-                                b_defined,
-                                b_count_block,
-                                b_use_counts,
-                                b_shift_definitions,
-                                b_shift_uses,
-                                b_shift_pinned,
-                                b_shift_eligible_position,
-                                b_shift_last_write,
-                                b_edge_last_read,
-                                b_edge_saved_slots
-                            );
+                            let block_status: u32 = match state.result_pointer < b_defined.length {
+                                false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                true ->
+                                    select_function_blocks_loop(
+                                        record_rows,
+                                        target_arch,
+                                        entry,
+                                        literals,
+                                        functions,
+                                        function_count,
+                                        scalar_types,
+                                        scalar_type_bytes,
+                                        callee_functions,
+                                        callee_types,
+                                        callee_type_bytes,
+                                        blocks,
+                                        terminators,
+                                        operations,
+                                        operation_count,
+                                        binding_rows,
+                                        binding_count,
+                                        argument_values,
+                                        argument_count,
+                                        fact_rows,
+                                        fact_count,
+                                        blocks_start,
+                                        blocks_start,
+                                        blocks_end,
+                                        state,
+                                        scratch,
+                                        output_selected,
+                                        selected_functions,
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
+                                        si_trapping,
+                                        selected_argument_virtual_registers,
+                                        selected_argument_parameter_bits,
+                                        b_use_owner,
+                                        b_defined,
+                                        b_count_block,
+                                        b_use_counts,
+                                        b_shift_definitions,
+                                        b_shift_uses,
+                                        b_shift_pinned,
+                                        b_shift_eligible_position,
+                                        b_shift_last_write,
+                                        b_edge_last_read,
+                                        b_edge_saved_slots
+                                    )
+                            };
                             match {
                                 block_status != |selected_ir|::SELECT_OK -> block_status,
                                 output_selected.block_count < start ->
@@ -10639,6 +10227,89 @@ machine select_functions_loop(
     outcome
 }
 
+// Register IDs may be sparse. Size the table by the last defined lane,
+// including edge parameters and scalar inputs. Each additional temporary
+// needs a producing instruction. Reserve one slot for an indirect result.
+machine register_extent(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    instruction_slots: u64
+) -> u64 {
+    let inputs: u64 = scan_inputs(functions, 0u64, 1u64);
+    let edges: u64 = scan_edges(bindings, 0u64, inputs);
+    let results: u64 = scan_results(operations, 0u64, edges);
+    let requested: u64 = results +| instruction_slots +| 1u64;
+    transition requested < |selected_ir|::VREG_ID_END {
+        true -> requested,
+        false -> |selected_ir|::VREG_ID_END
+    }
+
+    machine scan_inputs(
+        rows: @[|abstract_ir|::AbstractFunctionEntry],
+        index: u64,
+        current: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let next: u64 = match index < rows.length {
+            true -> larger(current, (rows[index].signature.scalar_params.count as u64) + 1u64),
+            false -> current
+        };
+        transition index < rows.length {
+            false -> current,
+            true -> scan_inputs(rows, index + 1u64, next)
+        }
+    }
+
+    machine scan_edges(
+        rows: @[|abstract_ir|::ScalarBinding],
+        index: u64,
+        current: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let next: u64 = match index < rows.length {
+            true -> larger(current, (rows[index].parameter as u64) + 1u64),
+            false -> current
+        };
+        transition index < rows.length {
+            false -> current,
+            true -> scan_edges(rows, index + 1u64, next)
+        }
+    }
+
+    machine scan_results(
+        rows: @[|abstract_ir|::AbstractOperationEntry],
+        index: u64,
+        current: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let next: u64 = match index < rows.length {
+            true -> larger(current, rows[index].result_value_id +| larger(1u64, rows[index].result_field_count as u64)),
+            false -> current
+        };
+        transition index < rows.length {
+            false -> current,
+            true -> scan_results(rows, index + 1u64, next)
+        }
+    }
+
+    machine larger(
+        left: u64,
+        right: u64
+    ) -> u64 {
+        transition left > right {
+            true -> left,
+            false -> right
+        }
+    }
+}
+
 public machine select_slices(
     carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
     admitted: bool8,
@@ -10677,28 +10348,8 @@ public machine select_slices(
     first: u64,
     limit: u64,
     workspace: @mutable SelectionWorkspace,
-    record_storage: @mutable |dynamic_buffer|::DynamicBuffer<|record|::Field>,
-    b_use_owner: @mutable [u32],
-    b_defined: @mutable [bool8],
-    b_count_block: @mutable [u32],
-    b_use_counts: @mutable [u64],
-    b_shift_defs: @mutable [u64],
-    b_shift_uses: @mutable [u64],
-    b_shift_pinned: @mutable [bool8],
-    b_shift_eligible_pos: @mutable [u64],
-    b_shift_last_write: @mutable [u64],
-    b_edge_last_read: @mutable [u64],
-    b_edge_saved_slots: @mutable [u64],
-    b_function_pages: @mutable [|sel_funcs|::FunctionPageMeta],
-    b_function_entries: @mutable [|sel_funcs|::FunctionSlotRef]
+    buffers: @mutable |storage|::SelectBuffers
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     // A result span belongs to exactly one of these live scalar pools.
@@ -10706,15 +10357,30 @@ public machine select_slices(
         true -> scalar_types.count,
         false -> callee_types.count
     };
-    let outcome: u32 = match scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|record|::Field>(
-            record_storage,
-            length
+    let outcome: u32 = match function_count <= functions.length && operation_count <= operations.length && binding_count <= binding_rows.length
+            && arg_count <= arg_values.length && fact_count <= fact_rows.length && scalar_types.count <= scalar_type_bytes.length && callee_types.count <= callee_type_bytes.length
+            && |dynamic_buffer|::ensure_len_zeroed_in_place::<|record|::Field>(@mutable buffers.record_rows, length) && |storage|::reserve_tables(
+            buffers,
+            function_count,
+            register_extent(@functions[..function_count], @operations[..operation_count], @binding_rows[..binding_count], si_instructions.length)
         ) {
-        true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         false ->
+            record_select_refusal(
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                0u64
+            ),
+        true ->
             select_with_record_rows(
                 carriers,
-                |dynamic_buffer|::as_mut_slice::<|record|::Field>(record_storage),
+                |dynamic_buffer|::as_mut_slice::<|record|::Field>(@mutable buffers.record_rows),
                 admitted,
                 target_arch,
                 entry_machine_id,
@@ -10751,19 +10417,19 @@ public machine select_slices(
                 first,
                 limit,
                 workspace,
-                b_use_owner,
-                b_defined,
-                b_count_block,
-                b_use_counts,
-                b_shift_defs,
-                b_shift_uses,
-                b_shift_pinned,
-                b_shift_eligible_pos,
-                b_shift_last_write,
-                b_edge_last_read,
-                b_edge_saved_slots,
-                b_function_pages,
-                b_function_entries
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.values.use_owner),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable buffers.values.defined),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.values.count_block),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.values.use_counts),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.fusion.shift_defs),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.fusion.shift_uses),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable buffers.fusion.shift_pinned),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.fusion.shift_eligible_pos),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.fusion.shift_last_write),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.edges.edge_last_read),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.edges.edge_saved_slots),
+                |dynamic_buffer|::as_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable buffers.edges.function_pages),
+                |dynamic_buffer|::as_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable buffers.edges.function_entries)
             )
     };
     outcome
@@ -10821,15 +10487,7 @@ machine select_with_record_rows(
     b_edge_saved_slots: @mutable [u64],
     b_function_pages: @mutable [|sel_funcs|::FunctionPageMeta],
     b_function_entries: @mutable [|sel_funcs|::FunctionSlotRef]
-) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> u32 {
     let outcome: u32 = match admitted {
         false ->
             record_select_refusal(
@@ -10897,12 +10555,10 @@ machine select_with_record_rows(
                             workspace.state.selections = selections;
                             let status: u32 = match first <= limit && limit <= function_count && limit <= functions.length && block_count <= blocks.length
                                     && block_count <= terminators.length && block_count <= ABSTRACT_BLOCK_INDEX_LIMIT && operation_count <= operations.length
-                                    && b_use_owner.length >= |selected_ir|::MAX_SELECTED_VREGS && b_defined.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_count_block.length >= |selected_ir|::MAX_SELECTED_VREGS && b_use_counts.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_shift_definitions.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_uses.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_shift_pinned.length >= |selected_ir|::MAX_SELECTED_VREGS && b_shift_eligible_position.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_shift_last_write.length >= |selected_ir|::MAX_SELECTED_VREGS && b_edge_last_read.length >= |selected_ir|::MAX_SELECTED_VREGS
-                                    && b_edge_saved_slots.length >= |selected_ir|::MAX_SELECTED_VREGS {
+                                    && b_defined.length > 0u64 && b_defined.length <= |selected_ir|::VREG_ID_END && b_use_owner.length >= b_defined.length
+                                    && b_count_block.length >= b_defined.length && b_use_counts.length >= b_defined.length && b_shift_definitions.length >= b_defined.length
+                                    && b_shift_uses.length >= b_defined.length && b_shift_pinned.length >= b_defined.length && b_shift_eligible_position.length >= b_defined.length
+                                    && b_shift_last_write.length >= b_defined.length && b_edge_last_read.length >= b_defined.length && b_edge_saved_slots.length >= b_defined.length {
                                 false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                 true ->
                                     select_functions_loop(
@@ -11014,17 +10670,22 @@ machine select_slices_with_workspace(
     limit: u64,
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u32 = match |storage|::alloc_select_buffers() {
-        |storage|::SelectBuffersOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        |storage|::SelectBuffersOutcome::Failed ->
+            record_select_refusal(
+                output_selected,
+                selected_functions,
+                selected_blocks,
+                selected_instructions,
+                selected_terminators,
+                si_trapping,
+                selected_argument_virtual_registers,
+                selected_argument_parameter_bits,
+                |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                0u64
+            ),
         |storage|::SelectBuffersOutcome::Ok { buffers } -> {
             mutable scratch: |storage|::SelectBuffers = move buffers;
             let status: u32 = select_slices(
@@ -11065,20 +10726,7 @@ machine select_slices_with_workspace(
                 first,
                 limit,
                 workspace,
-                @mutable scratch.record_rows,
-                |page_slab|::as_mut_slice::<u32>(@mutable scratch.root.lo.a.u32s.tree.left),
-                |page_slab|::as_mut_slice::<bool8>(@mutable scratch.root.lo.b.bools.tree.left),
-                |page_slab|::as_mut_slice::<u32>(@mutable scratch.root.lo.a.u32s.tree.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.lo.ab.left),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.lo.ab.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.lo.cd.left),
-                |page_slab|::as_mut_slice::<bool8>(@mutable scratch.root.lo.b.bools.tree.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.lo.cd.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.hi.ab.left),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.hi.ab.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable scratch.root.lo.a.u64s.tree.hi.cd.left),
-                |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable scratch.root.hi.lo.a),
-                |page_slab|::as_chunk_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable scratch.root.hi.lo.b)
+                @mutable scratch
             );
             |storage|::release_select_buffers(move scratch);
             status
@@ -11112,13 +10760,6 @@ public machine select_batch_with_workspace(
     si_arg_param_bits: @mutable [u16],
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     select_slices_with_workspace(
@@ -11186,13 +10827,6 @@ public machine select_range(
     first: u64,
     limit: u64
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     mutable workspace: SelectionWorkspace;
@@ -11246,13 +10880,6 @@ public machine select_range_with_workspace(
     limit: u64,
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
@@ -11319,15 +10946,7 @@ public machine project_indirect_result(
     si_arg_param_bits: @mutable [u16],
     pointer: u64,
     destination: u64
-) -> bool8
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> bool8 {
     |indirect|::project(
         record_rows,
         plan,
@@ -11356,15 +10975,7 @@ public machine clamp_saturating_word(
     instruction: |selected_ir|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool8
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) -> bool8 {
     |saturation|::clamp_saturating_word(
         program,
         si_functions,
@@ -11391,14 +11002,7 @@ machine append_zero_mov(
     selected_argument_parameter_bits: @mutable [u16],
     slot: u64
 ) -> bool8
-    requires slot < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires slot < |selected_ir|::VREG_ID_END
 {
     let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -11430,14 +11034,7 @@ machine append_frame_address(
     destination: u64,
     local_bytes: u32
 ) -> bool8
-    requires destination < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires destination < |selected_ir|::VREG_ID_END
 {
     let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
@@ -11470,14 +11067,7 @@ machine append_result_pointer(
     selected_argument_parameter_bits: @mutable [u16],
     destination: u64
 ) -> bool8
-    requires destination < |selected_ir|::MAX_SELECTED_VREGS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires destination < |selected_ir|::VREG_ID_END
 {
     let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_RESULT_POINTER,

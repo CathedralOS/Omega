@@ -729,17 +729,21 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
     let bits: [u16; 19] = [
         64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 1, 13, 24, 64
     ];
-    mutable rows: [|bound_framed_machine_program|::ScalarInput; |bound_framed_machine_program|::MAX_PARAMETERS];
+    mutable rows: [|bound_framed_machine_program|::ScalarInput; 19];
+    mutable shapes: [|vocabulary|::ValueShape; 19];
+    mutable scratch: DirectInputsScratch80;
     mutable inputs: |frame_protocol|::ScalarInputs;
-    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    expect(run_direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs, @mutable shapes[..], @mutable scratch));
     expect(rows[7].register == 7 && rows[8].register == 9 && rows[14].register == 15);
     expect(rows[15].offset == 0 && rows[16].offset == 8 && rows[17].offset == 16 && rows[18].offset == 24);
     expect(inputs.stack_bytes == 32);
-    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_DARWIN_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs));
+    expect(run_direct_inputs(|frame_protocol|::ABI_DARWIN_AAPCS64, @bits[..], @mutable rows[..], @mutable inputs, @mutable shapes[..], @mutable scratch));
     expect(rows[15].offset == 0 && rows[16].offset == 2 && rows[17].offset == 4 && rows[18].offset == 8);
     expect(rows[15].bytes == 1 && rows[16].bytes == 2 && rows[17].bytes == 4 && rows[18].bytes == 8);
     expect(inputs.stack_bytes == 16);
-    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..15], @mutable rows[..], @mutable inputs) && inputs.stack_bytes == 0);
+    expect(!run_direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..], @mutable rows[..18], @mutable inputs, @mutable shapes[..], @mutable scratch));
+    expect(run_direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits[..15], @mutable rows[..], @mutable inputs, @mutable shapes[..], @mutable scratch)
+        && inputs.stack_bytes == 0);
 }
 
 // Mirrors Rust `frame_planning/stack_demand/physical.rs` (`158641cac`):
@@ -817,9 +821,18 @@ public machine test_riscv64_frame_protocol_and_stack_demand()
     expect(!|frame_protocol|::continuation_admits_custody(|frame_protocol|::CODEC_RISCV64, |frame_protocol|::CUSTODY_CALLER_STACK_SLOT));
 
     let riscv_bits: [u16; 10] = [64, 64, 64, 64, 64, 64, 64, 64, 32, 64];
-    mutable riscv_rows: [|bound_framed_machine_program|::ScalarInput; |bound_framed_machine_program|::MAX_PARAMETERS];
+    mutable riscv_rows: [|bound_framed_machine_program|::ScalarInput; 10];
+    mutable shapes: [|vocabulary|::ValueShape; 10];
+    mutable scratch: DirectInputsScratch80;
     mutable riscv_inputs: |frame_protocol|::ScalarInputs;
-    expect(|frame_protocol|::direct_inputs(|frame_protocol|::ABI_RISCV_LP64D, @riscv_bits[..], @mutable riscv_rows[..], @mutable riscv_inputs));
+    expect(run_direct_inputs(
+        |frame_protocol|::ABI_RISCV_LP64D,
+        @riscv_bits[..],
+        @mutable riscv_rows[..],
+        @mutable riscv_inputs,
+        @mutable shapes[..],
+        @mutable scratch
+    ));
     expect(riscv_rows[0u64].register == 10u8 && riscv_rows[7u64].register == 17u8);
     expect(riscv_rows[8u64].register == |bound_framed_machine_program|::PHYS_REG_NONE && riscv_rows[8u64].offset == 0u16 && riscv_rows[8u64].bytes == 4u8);
     expect(riscv_rows[9u64].register == |bound_framed_machine_program|::PHYS_REG_NONE && riscv_rows[9u64].offset == 8u16 && riscv_rows[9u64].bytes == 8u8);
@@ -962,7 +975,7 @@ data DirectInputsScratch80 [copy] {
     stack: [|call_plan_evaluation|::ByteInterval; 80];
 }
 
-machine run_direct_inputs_80(
+machine run_direct_inputs(
     abi: u8,
     bits: @[u16],
     rows: @mutable [|bound_framed_machine_program|::ScalarInput],
@@ -995,16 +1008,16 @@ public machine test_direct_inputs_into_scales_beyond_64_parameters()
     mutable shapes80: [|vocabulary|::ValueShape; 80];
     mutable scratch: DirectInputsScratch80;
 
-    // Positive 1: 80 integer parameters (> legacy MAX_PARAMETERS = 64 and > legacy 512 B extent)
+    // The 80 integer parameters cross both the old input limit and the 512-byte stack extent
     // on AAPCS64 (15 extended bank regs + 65 stack slots = 520 B -> 528 B aligned).
-    expect(run_direct_inputs_80(|frame_protocol|::ABI_AAPCS64, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes80[..], @mutable scratch));
+    expect(run_direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes80[..], @mutable scratch));
     expect(inputs80.stack_bytes == 528u16);
     expect(rows80[0u64].register == 0u8 && rows80[14u64].register == 15u8);
     expect(rows80[15u64].register == |bound_framed_machine_program|::PHYS_REG_NONE && rows80[15u64].offset == 0u16 && rows80[15u64].bytes == 8u8);
     expect(rows80[79u64].register == |bound_framed_machine_program|::PHYS_REG_NONE && rows80[79u64].offset == 512u16 && rows80[79u64].bytes == 8u8);
 
     // Positive 2: 80 integer parameters on RISC-V LP64D (8 reg + 72 stack slots = 576 B, 16-byte aligned).
-    expect(run_direct_inputs_80(|frame_protocol|::ABI_RISCV_LP64D, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes80[..], @mutable scratch));
+    expect(run_direct_inputs(|frame_protocol|::ABI_RISCV_LP64D, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes80[..], @mutable scratch));
     expect(inputs80.stack_bytes == 576u16);
     expect(rows80[0u64].register == 10u8 && rows80[7u64].register == 17u8);
     expect(rows80[8u64].register == |bound_framed_machine_program|::PHYS_REG_NONE && rows80[8u64].offset == 0u16 && rows80[8u64].bytes == 8u8);
@@ -1012,5 +1025,5 @@ public machine test_direct_inputs_into_scales_beyond_64_parameters()
 
     // Negative twin: undersized 64-entry caller scratch fails closed cleanly on 80 parameters.
     mutable shapes64: [|vocabulary|::ValueShape; 64];
-    expect(!run_direct_inputs_80(|frame_protocol|::ABI_AAPCS64, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes64[..], @mutable scratch));
+    expect(!run_direct_inputs(|frame_protocol|::ABI_AAPCS64, @bits80[..], @mutable rows80[..], @mutable inputs80, @mutable shapes64[..], @mutable scratch));
 }

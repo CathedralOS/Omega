@@ -24,9 +24,7 @@ machine copy_alpha_tape_bytes(
 }
 
 const ALPHA_LABELS_SMALL: u64 = 64u64;
-const ALPHA_LABELS_MEDIUM: u64 = 512u64;
 const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
-const ALPHA_FUNCTIONS_MEDIUM: u64 = 128u64;
 
 machine append_alpha_small(
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -43,63 +41,9 @@ machine append_alpha_small(
     text_store: @mutable [u8],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch]
-) -> |link|::Outcome
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-{
+) -> |link|::Outcome {
     mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
-    |link|::append(
-        bound,
-        bound_functions,
-        bound_parameter_moves,
-        bound_blocks,
-        bound_instructions,
-        bound_terminators,
-        bf_trapping,
-        bound_argument_rows,
-        first,
-        total,
-        prior,
-        text_store,
-        alpha_symbols,
-        alpha_patches,
-        @mutable alpha_labels[..],
-        @mutable alpha_functions[..]
-    )
-}
-
-machine append_alpha_medium(
-    bound: @|bound_ir|::BoundFramedMachineProgram,
-    bound_functions: @[|bound_ir|::BoundFunctionEntry],
-    bound_parameter_moves: @[|bound_ir|::ParameterMove],
-    bound_blocks: @[|bound_ir|::BoundBlockEntry],
-    bound_instructions: @[|bound_ir|::BoundInstructionEntry],
-    bound_terminators: @[|bound_ir|::BoundTerminatorEntry],
-    bf_trapping: @[|bound_ir|::TrappingInteger],
-    bound_argument_rows: @[|bound_ir|::CallArgument],
-    first: u64,
-    total: u64,
-    prior: |link|::Progress,
-    text_store: @mutable [u8],
-    alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
-    alpha_patches: @mutable [|alpha|::AlphaCallPatch]
-) -> |link|::Outcome
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-{
-    mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
-    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
     |link|::append(
         bound,
         bound_functions,
@@ -136,22 +80,15 @@ machine append_alpha_large(
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch]
 ) -> |link|::Outcome
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |link|::Outcome = match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
-        |dynamic_buffer|::CreateOutcome::Failed -> |link|::Outcome::BufferTooSmall { site: 0u64, required: |bound_ir|::MAX_BOUND_BLOCKS },
+    let outcome: |link|::Outcome = match |dynamic_buffer|::allocate_zeroed::<u64>(bound.block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |link|::Outcome::BufferTooSmall { site: 0u64, required: bound.block_count },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_labels } ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(bound.function_count) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move raw_labels);
-                    |link|::Outcome::BufferTooSmall { site: 0u64, required: |bound_ir|::MAX_BOUND_FUNCTIONS }
+                    |link|::Outcome::BufferTooSmall { site: 0u64, required: bound.function_count }
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_funcs } -> {
                     mutable alpha_labels_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_labels;
@@ -201,13 +138,6 @@ public machine emit_alpha_batched_image(
     first: u64,
     total: u64
 ) -> |pipeline|::EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     // A hosted batch may be resumed with a different output buffer.
@@ -218,25 +148,10 @@ public machine emit_alpha_batched_image(
         patches: workspace.call_patch_count
     };
     let outcome: |link|::Outcome = match {
+        bound.block_count > bf_blocks.length || bound.block_count > bf_terminators.length || bound.function_count > bf_functions.length || bound.instruction_count > bf_instructions.length || bound.parameter_move_count > bf_parameter_moves.length || bound.trapping.count > bf_trapping.length || bound.arguments.count > bf_arg_rows.length ->
+            |link|::Outcome::InvalidSpan { site: first },
         bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
             append_alpha_small(
-                bound,
-                bf_functions,
-                bf_parameter_moves,
-                bf_blocks,
-                bf_instructions,
-                bf_terminators,
-                bf_trapping,
-                bf_arg_rows,
-                first,
-                total,
-                prior,
-                text_store,
-                alpha_symbols,
-                alpha_patches
-            ),
-        bound.block_count <= ALPHA_LABELS_MEDIUM && bound.function_count <= ALPHA_FUNCTIONS_MEDIUM ->
-            append_alpha_medium(
                 bound,
                 bf_functions,
                 bf_parameter_moves,

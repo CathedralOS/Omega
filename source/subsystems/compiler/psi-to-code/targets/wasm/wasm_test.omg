@@ -6289,8 +6289,7 @@ public machine test_zero_fixed_caps_vreg_export_large_module_and_arith_twins(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // 1. Dynamic `emit_program` handles virtual register IDs beyond the legacy 2049
-    //    `MAX_ABSTRACT_VREGS` ceiling AND export names beyond the legacy 256-byte cap.
+    // 1. Use register IDs above 2,048 and an export name longer than 256 bytes.
     mutable fixture: |wasm_emit_test_support|::WasmEmitFixture;
     |wasm_emit_test_support|::init_emit_fixture(@mutable fixture, 1u64, 1u64, 2u64, 0u64, 0u64);
     |wasm_emit_test_support|::set_fixture_function(@mutable fixture, 0u64, 1u64, 1u32, 0u32, 1u32, 0u32, 0u32, |abstract_operation_program|::SCALAR_TYPE_U64);

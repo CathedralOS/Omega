@@ -94,7 +94,7 @@ public data RecordFieldTestBufs<'storage>
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
     ad_arg_vals: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    lf_zext: [u8; |places|::LOCAL_ZERO_EXT_CAPACITY];
+    lf_zext: [u8; 2050];
     lf_fields: [|places|::FieldBytes; |places|::LOCAL_RECORD_FIELDS_CAPACITY];
     lf_homes: [|places|::RecordHome; |places|::LOCAL_HOMES_CAPACITY];
     lf_arrays: [|places|::ArrayHome; |places|::LOCAL_HOMES_CAPACITY];
@@ -388,7 +388,7 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     // Materialize an escaping result at its definition, including when
     // this call follows a control-flow join.
     mutable escaped: |places|::LocalFields;
-    mutable esc_zext: [u8; |places|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable esc_zext: [u8; 2050];
     mutable esc_fields: [|places|::FieldBytes; |places|::LOCAL_RECORD_FIELDS_CAPACITY];
     mutable esc_homes: [|places|::RecordHome; |places|::LOCAL_HOMES_CAPACITY];
     mutable esc_arrays: [|places|::ArrayHome; |places|::LOCAL_HOMES_CAPACITY];
@@ -2838,7 +2838,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.ad_ops[..]
     );
     require_ok(established.ok && established.next_dest == start);
-    operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    operations[1].result.id = bufs.lf_zext.length - 1;
     let last: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
@@ -2857,7 +2857,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.ad_ops[..]
     );
     require_ok(last.ok && last.next_dest == capacity);
-    require_ok(bufs.ad_ops[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[start].result_value_id == |abstract_ir|::MAX_ABSTRACT_VREGS - 1);
+    require_ok(bufs.ad_ops[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[start].result_value_id == bufs.lf_zext.length - 1);
     let over: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
@@ -2876,7 +2876,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @mutable bufs.ad_ops[..]
     );
     require_ok(!over.ok && over.next_dest == capacity);
-    operations[1].result.id = |abstract_ir|::MAX_ABSTRACT_VREGS;
+    operations[1].result.id = bufs.lf_zext.length;
     let invalid: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
         @bufs.test_record_rows[..],
@@ -3486,7 +3486,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         arrays_buffer: @mutable [|places|::ArrayHome],
         operation: |scalar_body|::ScalarOperation
     ) -> bool8
-        requires zext.length == |places|::LOCAL_ZERO_EXT_CAPACITY
+        requires zext.length <= |abstract_ir|::VALUE_ID_END
             && homes_buffer.length == |places|::LOCAL_HOMES_CAPACITY
             && arrays_buffer.length == |places|::LOCAL_HOMES_CAPACITY
             && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY

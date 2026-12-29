@@ -10,13 +10,13 @@ use tape.omg;
 
 data BoundProgramFixture {
     program: |bound|::BoundFramedMachineProgram;
-    functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
-    parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
-    blocks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
-    instructions: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
-    terminators: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
-    trapping: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
-    arguments: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+    functions: [|bound|::BoundFunctionEntry; 128];
+    parameter_moves: [|bound|::ParameterMove; 8192];
+    blocks: [|bound|::BoundBlockEntry; 2048];
+    instructions: [|bound|::BoundInstructionEntry; 8192];
+    terminators: [|bound|::BoundTerminatorEntry; 2048];
+    trapping: [|bound|::TrappingInteger; 512];
+    arguments: [|bound|::CallArgument; 8192];
 }
 
 // Executes emitted Alpha scalar and memory opcodes (`bootstrap/alpha/SEMANTICS.md`)
@@ -420,8 +420,8 @@ machine encode_program(
     fixture: @BoundProgramFixture,
     output_bytes: @mutable [u8]
 ) -> |encoding|::Outcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |encoding|::encode(
         @fixture.program,
         @fixture.functions[..],
@@ -444,8 +444,8 @@ machine encode_package(
     output_bytes: @mutable [u8],
     exported_symbols: @mutable [|encoding|::AlphaPackageSymbol]
 ) -> |encoding|::PackageOutcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |encoding|::encode_package(
         @fixture.program,
         @fixture.functions[..],
@@ -472,8 +472,8 @@ machine encode_package_relocatable(
     exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
     pending_patches: @mutable [|encoding|::AlphaCallPatch]
 ) -> |encoding|::RelocatablePackageOutcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |encoding|::encode_package_relocatable(
         @fixture.program,
         @fixture.functions[..],
@@ -502,8 +502,8 @@ machine link_append(
     exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
     pending_patches: @mutable [|encoding|::AlphaCallPatch]
 ) -> |link|::Outcome {
-    mutable block_labels: [u64; |bound|::MAX_BOUND_BLOCKS];
-    mutable function_offsets: [u64; |bound|::MAX_BOUND_FUNCTIONS];
+    mutable block_labels: [u64; 2048];
+    mutable function_offsets: [u64; 128];
     |link|::append(
         @fixture.program,
         @fixture.functions[..],
@@ -1883,7 +1883,7 @@ machine halt_and_assert_tape_traps(
     assert_tape_traps(@code_buffer[..], tape_state.length, first_input, second_input, result_register);
 }
 
-machine assert_full_tape_halts_with_exit(
+public machine assert_full_tape_halts_with_exit(
     code_buffer: @[u8],
     byte_length: u64,
     stdin_bytes: @[u8],

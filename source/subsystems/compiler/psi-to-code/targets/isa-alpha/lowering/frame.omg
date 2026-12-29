@@ -220,13 +220,23 @@ public machine enter(
     bf_functions: @[|bound|::BoundFunctionEntry],
     bf_parameter_moves: @[|bound|::ParameterMove],
     index: u64
-) -> bool8
-    requires index < |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-{
-    let function: |bound|::BoundFunctionEntry = bf_functions[index];
+) -> bool8 {
+    transition index < bf_functions.length {
+        false -> false,
+        true -> enter_frame(table, out, program, @bf_functions[index], bf_parameter_moves)
+    }
+}
+
+machine enter_frame(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|bound|::BoundFramedMachineProgram,
+    function: @|bound|::BoundFunctionEntry,
+    bf_parameter_moves: @[|bound|::ParameterMove]
+) -> bool8 {
     let outcome: bool8 = match {
-        function.parameter_count > |bound|::MAX_PARAMETERS || function.spill_slot_count > |bound|::ALPHA_FRAME_SLOTS_LIMIT || function.callee_saved_count > 8 || (function.callee_saved_mask & 0x00ff_ffffu32) != 0 ->
+        !|bound|::contains_parameter_moves(program, bf_parameter_moves, function) -> false,
+        function.spill_slot_count > |bound|::ALPHA_FRAME_SLOTS_LIMIT || function.callee_saved_count > 8 || (function.callee_saved_mask & 0x00ff_ffffu32) != 0 ->
             false,
         function.frame_size_bytes > |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN -> false,
         (function.spill_slot_count +% function.callee_saved_count) *% 8 > function.frame_size_bytes || (function.frame_size_bytes & 15u64) != 0 -> false,
@@ -239,7 +249,13 @@ public machine enter(
                 },
                 false -> {}
             };
-            saved_registers(table, out, @function, false) && move_parameters(table, out, program, bf_parameter_moves, @function, index, 0)
+            saved_registers(table, out, function, false) && move_parameters(
+                table,
+                out,
+                @bf_parameter_moves[function.parameter_moves_start..function.parameter_moves_start + function.parameter_moves_len],
+                function,
+                0u64
+            )
         }
     };
     outcome
@@ -250,23 +266,19 @@ public machine enter(
     machine move_parameters(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
-        source: @|bound|::BoundFramedMachineProgram,
         bound_parameter_moves: @[|bound|::ParameterMove],
         row: @|bound|::BoundFunctionEntry,
-        function_index: u64,
-        argument: u64
+        index: u64
     ) -> bool8
-        requires function_index < |bound|::MAX_BOUND_FUNCTIONS && argument <= |bound|::MAX_PARAMETERS
-        requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-        terminates by |bound|::MAX_PARAMETERS - argument
+        requires index <= bound_parameter_moves.length
+        terminates by bound_parameter_moves.length - index
     {
         let outcome: bool8 = match {
-            argument >= |bound|::MAX_PARAMETERS -> true,
-            (row.parameter_move_mask & (1u64 << argument)) == 0 ->
-                move_parameters(cursor, bytes, source, bound_parameter_moves, row, function_index, argument + 1),
+            index == bound_parameter_moves.length -> true,
             _ -> {
-                let item: |bound|::ParameterMove = bound_parameter_moves[function_index * |bound|::MAX_PARAMETERS + argument];
-                match argument >= row.parameter_count {
+                let item: |bound|::ParameterMove = bound_parameter_moves[index];
+                let argument: u64 = item.parameter_index as u64;
+                match argument >= row.parameter_count || (index > 0u64 && bound_parameter_moves[index - 1u64].parameter_index >= item.parameter_index) {
                     true -> false,
                     false -> {
                         match item.source == |bound|::PHYS_REG_NONE {
@@ -280,7 +292,7 @@ public machine enter(
                                         |tape|::pair(cursor, bytes, |tape|::ADD, 4u8, 1u8);
                                         |tape|::pair(cursor, bytes, |tape|::LOAD, 5u8, 4u8);
                                         match write_home(cursor, bytes, row, item.destination, item.spill_slot, 5u8) {
-                                            true -> move_parameters(cursor, bytes, source, bound_parameter_moves, row, function_index, argument + 1),
+                                            true -> move_parameters(cursor, bytes, bound_parameter_moves, row, index + 1u64),
                                             false -> false
                                         }
                                     }
@@ -289,7 +301,7 @@ public machine enter(
                             false -> {
                                 match argument < |alpha|::ARGUMENT_COUNT && item.source == |alpha|::ARGUMENT_FIRST +% (argument as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
                                         && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
-                                    true -> move_parameters(cursor, bytes, source, bound_parameter_moves, row, function_index, argument + 1),
+                                    true -> move_parameters(cursor, bytes, bound_parameter_moves, row, index + 1u64),
                                     false -> false
                                 }
                             }
@@ -314,7 +326,7 @@ public machine marshal(
     outgoing_bytes: u16
 ) -> bool8 {
     let outcome: bool8 = match {
-        arguments.length > |bound|::MAX_PARAMETERS || (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
+        (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
         !stage_arguments(table, out, func, arguments, outgoing_bytes) -> false,
         _ -> {
             mutable pending_destination: [u8; 8];
@@ -364,7 +376,7 @@ public machine marshal(
         index: u64,
         register_count: u64
     ) -> bool8
-        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS && register_count <= |alpha|::ARGUMENT_COUNT
+        requires index <= args.length && register_count <= |alpha|::ARGUMENT_COUNT
         terminates by args.length - index
     {
         let outcome: bool8 = match index >= args.length {
@@ -400,9 +412,7 @@ public machine marshal(
         row: @|bound|::BoundFunctionEntry,
         args: @[|bound|::CallArgument],
         output_bytes: u16
-    ) -> bool8
-        requires args.length <= |bound|::MAX_PARAMETERS
-    {
+    ) -> bool8 {
         match output_bytes != 0u16 {
             true -> |tape|::guard_cursor(cursor, bytes, 1u8, |tape|::HEAP_ORIGIN - (output_bytes as u64)),
             false -> {}
@@ -418,7 +428,7 @@ public machine marshal(
         output_bytes: u16,
         index: u64
     ) -> bool8
-        requires index <= args.length && args.length <= |bound|::MAX_PARAMETERS
+        requires index <= args.length
         terminates by args.length - index
     {
         let outcome: bool8 = match index >= args.length {
@@ -462,7 +472,7 @@ public machine marshal(
         source_spills: @mutable [u16],
         done_flags: @mutable [bool8]
     ) -> u64
-        requires argument_index <= args.length && args.length <= |bound|::MAX_PARAMETERS && register_count <= |alpha|::ARGUMENT_COUNT
+        requires argument_index <= args.length && register_count <= |alpha|::ARGUMENT_COUNT
         requires dsts.length == 8u64 && source_pregs.length == 8u64 && source_spills.length == 8u64 && done_flags.length == 8u64
         terminates by args.length - argument_index
     {

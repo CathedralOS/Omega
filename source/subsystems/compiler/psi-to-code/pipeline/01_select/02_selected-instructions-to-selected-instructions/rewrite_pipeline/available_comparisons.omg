@@ -6,8 +6,6 @@ use instruction_uses.omg as uses;
 use {native_selected_instructions}/selected_instruction_program.omg;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
-const BLOCKS: u64 = |selected_instruction_program|::MAX_SELECTED_BLOCKS;
-const REGISTERS: u64 = |selected_instruction_program|::MAX_SELECTED_VREGS;
 const LISTED: u64 = 16;
 
 // The constant folder needs one actual writer. Compare removal can
@@ -69,7 +67,7 @@ machine index_rows(
     track_definitions: bool8,
     epoch: u32
 )
-    requires a_defs.length == REGISTERS && index <= rows.length
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END && index <= rows.length
     terminates by rows.length - index
 {
     match index < rows.length {
@@ -97,7 +95,7 @@ machine index_rows(
                 true -> {
                     let destination: u64 = (instruction.destination_vreg as u64);
                     let upper: u64 = (instruction.high_result_vreg as u64);
-                    match destination < REGISTERS && |uses|::writes_destination(operation) {
+                    match destination < a_defs.length && |uses|::writes_destination(operation) {
                         true -> {
                             match operation == |selected_instruction_program|::SEL_OP_MOV_IMM64 {
                                 true -> {
@@ -114,7 +112,7 @@ machine index_rows(
                         },
                         false -> {}
                     };
-                    match upper > 0 && upper < REGISTERS {
+                    match upper > 0 && upper < a_defs.length {
                         true -> {
                             a_defs[upper].epoch = epoch;
                             a_defs[upper].literal = false;
@@ -133,9 +131,9 @@ machine operand(
     a_defs: @[Definition],
     register: u64
 ) -> Operand
-    requires a_defs.length == REGISTERS
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
 {
-    transition !(state.query in Query::Redundant) && register < REGISTERS && a_defs[register].epoch == state.epoch && a_defs[register].literal {
+    transition !(state.query in Query::Redundant) && register < a_defs.length && a_defs[register].epoch == state.epoch && a_defs[register].literal {
         true -> Operand { literal: true, value: a_defs[register].bits },
         false -> Operand { literal: false, value: register }
     }
@@ -148,7 +146,7 @@ machine comparison(
     block: u64,
     position: u64
 ) -> Condition
-    requires a_defs.length == REGISTERS
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
 {
     let right: Operand = match instruction.opcode {
         |selected_instruction_program|::SEL_OP_CMP_RR -> operand(state, a_defs, (instruction.source_right_vreg as u64)),
@@ -184,7 +182,7 @@ machine can_answer(
     a_defs: @[Definition],
     rows: @[|selected_instruction_program|::SelectedInstructionEntry]
 ) -> bool8
-    requires a_defs.length == REGISTERS
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
 {
     let count: u64 = state.compare_count;
     transition {
@@ -200,7 +198,7 @@ machine can_answer(
         count: u64,
         index: u64
     ) -> bool8
-        requires a_defs.length == REGISTERS && index <= count && count <= LISTED
+        requires a_defs.length <= |selected_instruction_program|::VREG_ID_END && index <= count && count <= LISTED
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
@@ -229,7 +227,7 @@ machine can_answer(
         count: u64,
         index: u64
     ) -> bool8
-        requires a_defs.length == REGISTERS && index <= count && count <= LISTED
+        requires a_defs.length <= |selected_instruction_program|::VREG_ID_END && index <= count && count <= LISTED
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
@@ -259,7 +257,7 @@ machine can_answer(
         limit: u64,
         index: u64
     ) -> bool8
-        requires a_defs.length == REGISTERS && index <= limit && limit <= LISTED
+        requires a_defs.length <= |selected_instruction_program|::VREG_ID_END && index <= limit && limit <= LISTED
         terminates by limit - index
     {
         let outcome: bool8 = match index < limit {
@@ -314,7 +312,7 @@ machine transfer(
     facts: @mutable Condition,
     publish: bool8
 )
-    requires a_defs.length == REGISTERS && index <= rows.length
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END && index <= rows.length
     terminates by rows.length - index
 {
     match index < rows.length {
@@ -365,13 +363,13 @@ machine offer(
     count: u64,
     facts: @Condition
 ) -> bool8
-    requires a_reached.length == BLOCKS && a_input.length == BLOCKS && a_queue.length == 2 * BLOCKS
+    requires a_reached.length <= 4294967295u64 && a_input.length == a_reached.length && a_queue.length == 2 * a_reached.length
 {
     let tail: u64 = state.tail;
     let outcome: bool8 = match {
-        target >= count || target >= BLOCKS -> false,
+        target >= count || target >= a_reached.length -> false,
         a_reached[target] && (!a_input[target].known || agree(@a_input[target], facts, state.query)) -> true,
-        tail >= 2 * BLOCKS -> false,
+        tail >= a_queue.length -> false,
         _ -> {
             match a_reached[target] {
                 true -> {
@@ -409,29 +407,24 @@ machine solve(
     a_queue: @mutable [u32],
     head: u64
 ) -> bool8
-    requires a_defs.length == REGISTERS
-        && a_reached.length == BLOCKS
-        && a_input.length == BLOCKS
-        && a_queue.length == 2 * BLOCKS
-        && head <= 2 * BLOCKS
-        && start <= BLOCKS
-        && spans.length <= BLOCKS - start
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    terminates by 2 * BLOCKS - head
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
+        && a_reached.length == selected_blocks.length
+        && a_input.length == selected_blocks.length
+        && a_queue.length == 2 * selected_blocks.length
+        && head <= a_queue.length
+        && start <= selected_blocks.length
+        && spans.length <= selected_blocks.length - start
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
+    terminates by a_queue.length - head
 {
     let outcome: bool8 = match {
         head == state.tail -> true,
-        head >= 2 * BLOCKS -> false,
+        head >= a_queue.length -> false,
         _ -> {
             let local: u64 = a_queue[head] as u64;
             match {
-                local >= spans.length || local >= BLOCKS || start + local >= BLOCKS -> false,
+                local >= spans.length || local >= selected_blocks.length || start + local >= selected_blocks.length -> false,
                 _ -> {
                     let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + local];
                     let first: u64 = block.instructions_start;
@@ -439,8 +432,7 @@ machine solve(
                     let slot: u64 = spans[local].successor_start as u64;
                     let arms: u32 = spans[local].successor_count;
                     match {
-                        first > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS || byte_length > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first ->
-                            false,
+                        first > selected_instructions.length || byte_length > selected_instructions.length - first -> false,
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
                             mutable output: Condition = a_input[local];
@@ -498,24 +490,19 @@ machine visit_blocks(
     local: u64,
     publish: bool8
 ) -> bool8
-    requires a_defs.length == REGISTERS
-        && a_reached.length == BLOCKS
-        && a_input.length == BLOCKS
-        && start <= BLOCKS
-        && count <= BLOCKS - start
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
+        && a_reached.length == selected_blocks.length
+        && a_input.length == selected_blocks.length
+        && start <= selected_blocks.length
+        && count <= selected_blocks.length - start
         && local <= count
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by count - local
 {
     let outcome: bool8 = match {
         local == count -> true,
-        local >= BLOCKS || start + local >= BLOCKS -> false,
+        local >= selected_blocks.length || start + local >= selected_blocks.length -> false,
         publish && !a_reached[local] ->
             visit_blocks(
                 program,
@@ -540,8 +527,7 @@ machine visit_blocks(
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
             match {
-                first > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS || byte_length > |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first ->
-                    false,
+                first > selected_instructions.length || byte_length > selected_instructions.length - first -> false,
                 _ -> {
                     match publish {
                         false -> {
@@ -591,7 +577,7 @@ machine clear_incoming(
     incoming: @mutable [ConstantFlags],
     index: u64
 ) -> bool8
-    requires index <= incoming.length && incoming.length <= BLOCKS
+    requires index <= incoming.length
     terminates by incoming.length - index
 {
     let outcome: bool8 = match index < incoming.length {
@@ -610,7 +596,7 @@ machine save_incoming(
     incoming: @mutable [ConstantFlags],
     index: u64
 ) -> bool8
-    requires a_reached.length == BLOCKS && a_input.length == BLOCKS && index <= incoming.length && incoming.length <= BLOCKS
+    requires a_reached.length <= 4294967295u64 && a_input.length == a_reached.length && index <= incoming.length && incoming.length <= a_reached.length
     terminates by incoming.length - index
 {
     let outcome: bool8 = match index < incoming.length {
@@ -650,19 +636,14 @@ machine begin(
     a_input: @mutable [Condition],
     previous: u32
 ) -> bool8
-    requires a_defs.length == REGISTERS
-        && a_reached.length == BLOCKS
-        && a_input.length == BLOCKS
-        && start <= BLOCKS
-        && count <= BLOCKS - start
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
+        && a_reached.length == selected_blocks.length
+        && a_input.length == selected_blocks.length
+        && start <= selected_blocks.length
+        && count <= selected_blocks.length - start
         && previous < 4294967295u32
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
 {
     state.epoch = previous + 1u32;
     visit_blocks(
@@ -707,19 +688,14 @@ public machine analyze(
     a_input: @mutable [Condition],
     a_queue: @mutable [u32]
 ) -> bool8
-    requires a_defs.length == REGISTERS
-        && a_reached.length == BLOCKS
-        && a_input.length == BLOCKS
-        && a_queue.length == 2 * BLOCKS
-        && start <= BLOCKS
-        && spans.length <= BLOCKS - start
-    requires si_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires a_defs.length <= |selected_instruction_program|::VREG_ID_END
+        && a_reached.length == si_blocks.length
+        && a_input.length == si_blocks.length
+        && a_queue.length == 2 * si_blocks.length
+        && start <= si_blocks.length
+        && spans.length <= si_blocks.length - start
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
 {
     state.query = query;
     state.tail = 0;
@@ -734,11 +710,11 @@ public machine analyze(
             false,
         !can_answer(state, a_defs, @si_instructions[..]) ->
             // No block has been reached yet, so every incoming fact is unknown.
-            !(query in Query::Reaching) || (incoming.length <= BLOCKS && clear_incoming(incoming, 0)),
+            !(query in Query::Reaching) || (incoming.length <= si_blocks.length && clear_incoming(incoming, 0)),
         !offer(state, a_reached, a_input, a_queue, entry, spans.length, @Condition { .. }) -> false,
         !solve(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans, targets, state, a_defs, a_reached, a_input, a_queue, 0) ->
             false,
-        (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(a_reached, a_input, incoming, 0),
+        (query in Query::Reaching) && incoming.length <= si_blocks.length -> save_incoming(a_reached, a_input, incoming, 0),
         !state.any_match -> true,
         _ ->
             visit_blocks(

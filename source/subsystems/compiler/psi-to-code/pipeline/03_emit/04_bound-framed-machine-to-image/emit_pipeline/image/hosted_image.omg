@@ -69,13 +69,6 @@ machine emit_hosted_image(
     first: u64,
     total: u64
 ) -> |pipeline|::EmittedNativeImage
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     emit_hosted_image_impl(
@@ -156,13 +149,6 @@ machine emit_single_function_raw(
     text_start: u64,
     encoded_start: u64
 ) -> |pipeline|::EmittedNativeImage
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     workspace.pending_length = text_start;
@@ -896,11 +882,10 @@ machine run_x86_64_cfg_live_out(
     blen: u64
 ) -> u64
     requires blen <= 4294967294u64
-        && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
-        && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
-        && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bstart <= bound_terminators.length
+        && blen <= bound_terminators.length - bstart
+        && bstart <= bound_blocks.length
+        && blen <= bound_blocks.length - bstart
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u64 = match prepare_cfg_live_out_storage(cfg_live, blen) {
@@ -1328,13 +1313,6 @@ machine emit_streamed_function_raw(
     emit_seq: u64,
     total_functions: u64
 ) -> |pipeline|::EmittedNativeImage
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     mutable dummy_sig: [u8; 1] = [0u8];
@@ -1618,13 +1596,6 @@ machine emit_hosted_image_impl(
     reset_counters: bool8,
     append_unsorted: bool8
 ) -> |pipeline|::EmittedNativeImage
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
@@ -1643,8 +1614,9 @@ machine emit_hosted_image_impl(
             match total > nodes.length || total > stack.length || total > path.length || total > contributors.length || total > functions.length
                     || total > function_offsets.length || first > total || bound.function_count > total - first || first > functions.length || bound.function_count > functions.length - first
                     || first > function_offsets.length || bound.function_count > function_offsets.length - first || bound.function_count == 0u64
-                    || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
-                    || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                    || bound.block_count == 0u64 || bound.function_count > bf_functions.length || bound.block_count > bf_blocks.length || bound.block_count > bf_terminators.length
+                    || bound.parameter_move_count > bf_parameter_moves.length || bound.trapping.count > bf_trapping.length || bound.arguments.count > bound_argument_rows.length
+                    || bound.instruction_count > bf_instructions.length {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                 false -> {
                     match reset_counters {
@@ -1815,19 +1787,12 @@ machine emit_hosted_image_impl(
         append_unsorted: bool8
     ) -> |text|::EncodeCursor
         requires function_index <= function_count
-            && function_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+            && function_count <= bound_functions.length
             && base <= functions.length
             && function_count <= functions.length - base
             && base <= function_offsets.length
             && function_count <= function_offsets.length - base
             && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
-        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by function_count - function_index
     {
         let outcome: |text|::EncodeCursor = match function_index >= function_count || cursor.status != |pipeline|::EMIT_OK {
@@ -1836,8 +1801,12 @@ machine emit_hosted_image_impl(
                 let function: @|bound_ir|::BoundFunctionEntry = @bound_functions[function_index];
                 let bstart: u64 = function.blocks_start;
                 let blen: u64 = function.blocks_len;
-                match blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
-                        || blen > prog.block_count - bstart || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
+                let move_start: u64 = function.parameter_moves_start;
+                let move_count: u64 = function.parameter_moves_len;
+                match !|bound_ir|::contains_parameter_moves(prog, bound_parameter_moves, function) || move_start > bound_parameter_moves.length
+                        || move_count > bound_parameter_moves.length - move_start || blen == 0u64 || bstart > bound_terminators.length || blen > bound_terminators.length - bstart
+                        || bstart >= bound_blocks.length || blen > bound_blocks.length - bstart || bstart > prog.block_count || blen > prog.block_count - bstart
+                        || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
                     true ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -1896,11 +1865,9 @@ machine emit_hosted_image_impl(
                                 let after_parameters: u64 = |frames|::emit_parameter_moves(
                                     text_store,
                                     prog,
-                                    bound_functions,
-                                    bound_parameter_moves,
-                                    function_index,
+                                    function,
+                                    @bound_parameter_moves[move_start..move_start + move_count],
                                     0u64,
-                                    function.parameter_move_mask,
                                     frame_bytes,
                                     saved_entry,
                                     ws
@@ -2269,20 +2236,15 @@ machine emit_hosted_image_impl(
         epi_cursor: @mutable |frames|::PeEpilogueCursor
     ) -> |text|::EncodeCursor
         requires boffset <= blen
-            && blen <= |bound_ir|::MAX_BOUND_BLOCKS
+            && blen <= bound_blocks.length
             && blen <= block_ids.length
             && blen <= block_offsets.length
             && blen <= flags_dead_after_cache.length
-            && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
-            && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
+            && bstart <= bound_terminators.length
+            && blen <= bound_terminators.length - bstart
+            && bstart <= bound_blocks.length
+            && blen <= bound_blocks.length - bstart
             && (prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || flag_events.length >= prog.instruction_count)
-        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by blen - boffset
         reaches |virtual_memory|::OsPageMemory
     {
@@ -2296,8 +2258,7 @@ machine emit_hosted_image_impl(
                 block_offsets[boffset] = cursor.text_len;
                 let istart: u64 = block.instructions_start;
                 let ilen: u64 = block.instructions_len;
-                match istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
-                        || ilen > prog.instruction_count - istart {
+                match istart > bound_instructions.length || ilen > bound_instructions.length - istart || istart > prog.instruction_count || ilen > prog.instruction_count - istart {
                     true ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -2437,7 +2398,7 @@ machine emit_hosted_image_impl(
                                             text_len: after_term_reload,
                                             encoded_count: after_instructions.encoded_count
                                         };
-                                        let has_next_block: bool8 = boffset + 1u64 < blen && bslot + 1u64 < |bound_ir|::MAX_BOUND_BLOCKS;
+                                        let has_next_block: bool8 = boffset + 1u64 < blen && bslot + 1u64 < bound_blocks.length;
                                         let next_block_id: u64 = match has_next_block {
                                             true -> bound_blocks[bslot + 1u64].block_id,
                                             false -> 0u64
@@ -2572,15 +2533,8 @@ machine emit_hosted_image_impl(
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> BlockEncodeResult
         requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
-            && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
-            && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
-        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && istart <= bound_instructions.length
+            && ilen <= bound_instructions.length - istart
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: BlockEncodeResult = match run_x86_peephole {
@@ -2756,15 +2710,8 @@ machine emit_hosted_image_impl(
         requires (events.length == ilen || prog.target_arch != |bound_ir|::BOUND_ARCH_X86_64)
             && (instruction_ends.length == 0u64 || instruction_ends.length == ilen)
             && ioffset <= ilen
-            && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
-            && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
-        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+            && istart <= bound_instructions.length
+            && ilen <= bound_instructions.length - istart
         terminates by ilen - ioffset
     {
         let outcome: |text|::EncodeCursor = match ioffset >= ilen {
@@ -2792,13 +2739,14 @@ machine emit_hosted_image_impl(
                     false -> true,
                     true -> {
                         let allow_zero: bool8 = |selections|::opt_selections_contains(ws.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION);
-                        match tile_length <= bound_instructions.length - islot {
+                        let tile_end: u64 = islot +| tile_length;
+                        match islot <= tile_end && tile_end <= bound_instructions.length && tile_end - islot == tile_length {
                             false -> false,
                             true ->
                                 |batch|::encode_tile(
                                     @mutable block_scratch.tile,
                                     @mutable block_scratch.groups,
-                                    @bound_instructions[islot..islot + tile_length],
+                                    @bound_instructions[islot..tile_end],
                                     prog.target_arch,
                                     spill_slot_count,
                                     events,
@@ -3057,15 +3005,7 @@ machine emit_hosted_image_impl(
         slot_calls: @mutable [|imports_and_thunks|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
-    ) -> |text|::EncodeCursor
-        requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        requires bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-        requires bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        requires bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-        requires bf_argument_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    {
+    ) -> |text|::EncodeCursor {
         let outcome: |text|::EncodeCursor = match {
             instruction.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
                 let first: u64 = instruction.call_arg_start as u64;
@@ -3240,24 +3180,21 @@ machine a64_successor_flags_dead(
     bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
     slot: u64
 ) -> bool8
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-        && slot < |bound_ir|::MAX_BOUND_BLOCKS
+    requires slot < bf_terminators.length && slot < bf_blocks.length
 {
     let block: @|bound_ir|::BoundBlockEntry = @bf_blocks[slot];
     let istart: u64 = block.instructions_start;
     let ilen: u64 = block.instructions_len;
     let outcome: bool8 = match {
         ilen == 0u64 ->
-            match istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || istart > prog.instruction_count {
+            match istart > bf_instructions.length || istart > prog.instruction_count {
                 true -> false,
                 false -> {
                     let kind: u8 = bf_terminators[slot].terminator_kind;
                     kind == |machine_forms|::TERM_RETURN_VALUE || kind == |machine_forms|::TERM_RETURN_UNIT
                 }
             },
-        istart >= |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart >= prog.instruction_count || ilen > prog.instruction_count - istart ->
+        istart >= bf_instructions.length || ilen > bf_instructions.length - istart || istart >= prog.instruction_count || ilen > prog.instruction_count - istart ->
             false,
         _ -> {
             let first: @|bound_ir|::BoundInstructionEntry = @bf_instructions[istart];
@@ -3286,11 +3223,7 @@ machine try_fold_a64_sub_cmp_zero(
     bslot: u64,
     term_entry: @|bound_ir|::BoundTerminatorEntry
 ) -> u64
-    requires bstart <= |bound_ir|::MAX_BOUND_BLOCKS
-        && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
-        && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bstart <= bf_terminators.length && blen <= bf_terminators.length - bstart && bstart <= bf_blocks.length && blen <= bf_blocks.length - bstart
 {
     let end_slot: u64 = bstart + blen;
     let outcome: u64 = match start_len > end_len || end_len > text_store.length || end_len - start_len < 8u64 || ((end_len - start_len) & 3u64) != 0u64 {
@@ -3298,7 +3231,8 @@ machine try_fold_a64_sub_cmp_zero(
         false -> {
             let taken_slot: u64 = find_block_slot_by_id(bf_blocks, bstart, end_slot, term_entry.taken_target_block);
             let fall_slot: u64 = find_block_slot_by_id(bf_blocks, bstart, end_slot, term_entry.fallthrough_target_block);
-            match taken_slot >= end_slot || fall_slot >= end_slot || taken_slot == bslot || fall_slot == bslot {
+            match end_slot > bf_terminators.length || end_slot > bf_blocks.length || taken_slot >= end_slot || fall_slot >= end_slot || taken_slot == bslot
+                    || fall_slot == bslot {
                 true -> end_len,
                 false -> {
                     let both_dead: bool8 = a64_successor_flags_dead(prog, bf_blocks, bf_instructions, bf_terminators, taken_slot) && a64_successor_flags_dead(
@@ -6775,11 +6709,10 @@ public machine compute_x86_64_cfg_live_out_into(
         && pinned_all.length == blen
         && live_in.length == blen
         && live_out.length == blen
-        && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
-        && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
-        && bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-        && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+        && bstart <= bf_terminators.length
+        && blen <= bf_terminators.length - bstart
+        && bstart <= bf_blocks.length
+        && blen <= bf_blocks.length - bstart
 {
     let saved_base: u16 = x86_64_cfg_saved_base(profile, callee_saved_mask);
     match saved_base == 0xffffu16 {
@@ -6856,10 +6789,8 @@ public machine compute_x86_64_cfg_live_out_into(
             && pinned_all.length == blen
             && live_in.length == blen
             && live_out.length == blen
-            && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
-            && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
-            && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-            && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bstart <= bf_terminators.length
+            && blen <= bf_terminators.length - bstart
         terminates by blen - index
     {
         match index == blen {
@@ -6945,7 +6876,7 @@ public machine compute_x86_64_cfg_live_out_into(
                                 }
                         }
                 };
-                let span_ok: bool8 = istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart && istart <= prog.instruction_count
+                let span_ok: bool8 = istart <= bf_instructions.length && ilen <= bf_instructions.length - istart && istart <= prog.instruction_count
                     && ilen <= prog.instruction_count - istart;
                 let summary: GprUseDef = match span_ok {
                     true -> x86_64_block_use_def(@bf_instructions[istart..istart + ilen], ilen, 0u16, 0u16),

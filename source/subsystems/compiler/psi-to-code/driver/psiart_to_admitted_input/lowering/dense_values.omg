@@ -139,7 +139,7 @@ machine bind(
     previous: u64
 ) -> u64 {
     let count: u64 = map.count;
-    let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS - 1u64) {
+    let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |abstract_operation_program|::VALUE_ID_END - 1u64) {
         true -> 0u64,
         false -> {
             let register: u64 = match previous != 0u64 {
@@ -596,7 +596,7 @@ machine block_results(
             let count: u64 = rec_result.count;
             let last: u64 = map.count;
             let register: u64 = match {
-                record && wire == 0 && count > 0 && last < |abstract_operation_program|::MAX_ABSTRACT_VREGS && count < |abstract_operation_program|::MAX_ABSTRACT_VREGS - last -> {
+                record && wire == 0 && count > 0 && last < |abstract_operation_program|::VALUE_ID_END && count < |abstract_operation_program|::VALUE_ID_END - last -> {
                     map.count = last + count;
                     last + 1
                 },
@@ -975,7 +975,7 @@ public machine compact_with_scratch(
                 !results(map, active_slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
                 !operands(map, @active_slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @active_slots[..], block_rows, first, count) ->
                     0,
-                map.count >= |abstract_operation_program|::MAX_ABSTRACT_VREGS -> 0,
+                map.count >= |abstract_operation_program|::VALUE_ID_END -> 0,
                 _ -> map.count + 1
             }
         }

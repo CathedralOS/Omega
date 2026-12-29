@@ -15,21 +15,21 @@ use ipra_pass.omg;
 public data AllocateTestBuffers {
     selected: |selected_instruction_program|::SelectedInstructionProgram;
     carriers: [|arithmetic|::ClosedIntegerDesc; 65536];
-    si_functions: [|selected_instruction_program|::SelectedFunctionEntry; |selected_instruction_program|::MAX_SELECTED_FUNCTIONS];
-    si_blocks: [|selected_instruction_program|::SelectedBlockEntry; |selected_instruction_program|::MAX_SELECTED_BLOCKS];
-    si_instructions: [|selected_instruction_program|::SelectedInstructionEntry; |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS];
-    si_terminators: [|selected_instruction_program|::SelectedTerminatorEntry; |selected_instruction_program|::MAX_SELECTED_BLOCKS];
-    si_trapping: [|selected_instruction_program|::TrappingInteger; |selected_instruction_program|::MAX_SELECTED_TRAPPING];
-    si_arg_vregs: [u64; |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS];
-    si_arg_param_bits: [u16; |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS];
+    si_functions: [|selected_instruction_program|::SelectedFunctionEntry; 128];
+    si_blocks: [|selected_instruction_program|::SelectedBlockEntry; 2048];
+    si_instructions: [|selected_instruction_program|::SelectedInstructionEntry; 8192];
+    si_terminators: [|selected_instruction_program|::SelectedTerminatorEntry; 2048];
+    si_trapping: [|selected_instruction_program|::TrappingInteger; 512];
+    si_arg_vregs: [u64; 8192];
+    si_arg_param_bits: [u16; 8192];
     bound: |bound_framed_machine_program|::BoundFramedMachineProgram;
-    bf_functions: [|bound_framed_machine_program|::BoundFunctionEntry; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS];
-    bf_parameter_moves: [|bound_framed_machine_program|::ParameterMove; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS * |bound_framed_machine_program|::MAX_PARAMETERS];
-    bf_blocks: [|bound_framed_machine_program|::BoundBlockEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
-    bf_instructions: [|bound_framed_machine_program|::BoundInstructionEntry; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
-    bf_terminators: [|bound_framed_machine_program|::BoundTerminatorEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
-    bf_trapping: [|bound_framed_machine_program|::TrappingInteger; |bound_framed_machine_program|::MAX_BOUND_TRAPPING];
-    bf_arg_rows: [|bound_framed_machine_program|::CallArgument; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
+    bf_functions: [|bound_framed_machine_program|::BoundFunctionEntry; 128];
+    bf_parameter_moves: [|bound_framed_machine_program|::ParameterMove; 8192];
+    bf_blocks: [|bound_framed_machine_program|::BoundBlockEntry; 2048];
+    bf_instructions: [|bound_framed_machine_program|::BoundInstructionEntry; 8192];
+    bf_terminators: [|bound_framed_machine_program|::BoundTerminatorEntry; 2048];
+    bf_trapping: [|bound_framed_machine_program|::TrappingInteger; 512];
+    bf_arg_rows: [|bound_framed_machine_program|::CallArgument; 8192];
 }
 
 public data AllocateTestFn = machine(bufs: @mutable AllocateTestBuffers) reaches |virtual_memory|::OsPageMemory crashes? Trap;
@@ -70,7 +70,7 @@ machine seed_rolling_sums(
     window: u64,
     count: u64
 )
-    requires window > 0u64 && count <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires window > 0u64 && count <= buffers.si_instructions.length && count < |selected_instruction_program|::VREG_ID_END
 {
     |allocate_pipeline_test_support|::build_rolling_sums(
         window,
@@ -127,6 +127,17 @@ machine allocate_program(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    allocate_with_move_capacity(buffers, abi, buffers.bf_parameter_moves.length)
+}
+
+machine allocate_with_move_capacity(
+    buffers: @mutable AllocateTestBuffers,
+    abi: u8,
+    capacity: u64
+) -> u32
+    requires capacity <= buffers.bf_parameter_moves.length
+    reaches |virtual_memory|::OsPageMemory
+{
     |allocate_pipeline|::allocate_selected_instructions(
         @buffers.carriers[..],
         @buffers.selected,
@@ -140,7 +151,7 @@ machine allocate_program(
         abi,
         @mutable buffers.bound,
         @mutable buffers.bf_functions[..],
-        @mutable buffers.bf_parameter_moves[..],
+        @mutable buffers.bf_parameter_moves[..capacity],
         @mutable buffers.bf_blocks[..],
         @mutable buffers.bf_instructions[..],
         @mutable buffers.bf_terminators[..],
@@ -492,7 +503,7 @@ public machine test_copy_chain_exceeds_exact_search_capacity(
         selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 40u64 && selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 40u64 && selected_instructions.length >= 40u64
         terminates by 40u64 - index
     {
         match index < 40u64 {
@@ -653,14 +664,15 @@ public machine test_parameter_survives_a_call(
     seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
     bufs.si_terminators[0].condition_vreg = 1u64;
     let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
-    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 1);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 1u64
+        && bufs.bf_parameter_moves[0].parameter_index == 0u16);
     let saved_register: u8 = bufs.bf_terminators[0].condition_preg;
     |allocate_pipeline_test_support|::require_true(saved_register == 3u8 || (saved_register >= 12u8 && saved_register <= 15u8));
     |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[0].source == 7u8 && bufs.bf_parameter_moves[0].destination == saved_register);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[0].source_left_preg == saved_register && bufs.bf_instructions[0].source_right_preg == 6u8);
     bufs.si_terminators[0].condition_vreg = 4u64;
     let dead_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64);
-    |allocate_pipeline_test_support|::require_true(dead_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 0);
+    |allocate_pipeline_test_support|::require_true(dead_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 0u64);
 }
 
 // Six values span six separate calls. SysV has five saved slots, but
@@ -691,7 +703,7 @@ public machine test_disjoint_call_crossings_share_one_saved_register(
         selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         start: u64
     )
-        requires start <= 18u64 && selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires start <= 18u64 && selected_instructions.length >= 18u64
         terminates by 18u64 - start
     {
         match start <= 15u64 {
@@ -738,7 +750,7 @@ public machine test_third_liveness_word_and_call_result(
         selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 127u64 && selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 127u64 && selected_instructions.length >= 127u64
         terminates by 127u64 - index
     {
         match index < 127u64 {
@@ -768,7 +780,8 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     accumulate(@mutable bufs.si_instructions[..], 1u64);
     bufs.si_terminators[0].condition_vreg = 17u64;
     let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
-    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 255);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 8u64
+        && consecutive_moves(@bufs.bf_parameter_moves[..8u64], 0u64));
     |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[4].carrier.bits == 16);
     |allocate_pipeline_test_support|::require_true(bufs.bound.spilled_vreg_count == 4u64 && bufs.bound.callee_saved_count == 4u64);
     |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[4].spill_slot != 0u16 && bufs.bf_parameter_moves[4].spill_slot != bufs.bf_parameter_moves[7].spill_slot);
@@ -789,7 +802,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
         selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 9u64 && selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 9u64 && selected_instructions.length >= 9u64
         terminates by 9u64 - index
     {
         match index < 9u64 {
@@ -881,9 +894,10 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     );
     bufs.si_instructions[1] = |allocate_pipeline_test_support|::add_rr(4u16, 3u16, 2u16);
     let live_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_MICROSOFT_X64);
-    |allocate_pipeline_test_support|::require_true(live_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 2);
+    |allocate_pipeline_test_support|::require_true(live_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 1u64
+        && bufs.bf_parameter_moves[0].parameter_index == 1u16);
     let divisor_home: u8 = bufs.bf_instructions[1].source_right_preg;
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[1].source == 2u8 && bufs.bf_parameter_moves[1].destination == divisor_home);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[0].source == 2u8 && bufs.bf_parameter_moves[0].destination == divisor_home);
     |allocate_pipeline_test_support|::require_true(divisor_home != 0u8 && divisor_home != 2u8 && divisor_home != 11u8 && bufs.bf_instructions[0].source_right_preg == divisor_home);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[0].destination_preg != divisor_home && |bound_framed_machine_program|::trapping_of(
         @bufs.bound.trapping,
@@ -898,17 +912,20 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
         carrier: |arithmetic|::SAT_U64
     };
     let product_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_MICROSOFT_X64);
-    |allocate_pipeline_test_support|::require_true(product_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 2);
+    |allocate_pipeline_test_support|::require_true(product_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 1u64
+        && bufs.bf_parameter_moves[0].parameter_index == 1u16);
     let live_right: u8 = bufs.bf_instructions[1].source_right_preg;
     |allocate_pipeline_test_support|::require_true(live_right != 0u8 && live_right != 2u8 && live_right != 11u8 && bufs.bf_instructions[0].source_right_preg == live_right);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[0].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.bf_instructions[0].saturating.carrier == |arithmetic|::SAT_U64);
     bufs.si_instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_MICROSOFT_X64) == |bound_framed_machine_program|::ALLOC_OK);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].parameter_move_mask == 2 && bufs.bf_instructions[1].source_right_preg == live_right);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].parameter_moves_len == 1u64 && bufs.bf_parameter_moves[0].parameter_index == 1u16
+        && bufs.bf_instructions[1].source_right_preg == live_right);
     bufs.si_instructions[0].opcode = |selected_instruction_program|::SEL_OP_DIV_RR;
     bufs.si_instructions[0].saturating = |arithmetic|::SaturatingForm { .. };
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_MICROSOFT_X64) == |bound_framed_machine_program|::ALLOC_OK);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].parameter_move_mask == 2 && bufs.bf_instructions[1].source_right_preg == live_right);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].parameter_moves_len == 1u64 && bufs.bf_parameter_moves[0].parameter_index == 1u16
+        && bufs.bf_instructions[1].source_right_preg == live_right);
     bufs.si_instructions[0].opcode = |selected_instruction_program|::SEL_OP_SATURATING_INTEGER;
     bufs.si_instructions[0].saturating = |arithmetic|::SaturatingForm {
         operation: |arithmetic|::SAT_OP_REMAINDER,
@@ -916,7 +933,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     };
     bufs.si_instructions[1].source_right_vreg = 1u16;
     let dead_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_MICROSOFT_X64);
-    |allocate_pipeline_test_support|::require_true(dead_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 0);
+    |allocate_pipeline_test_support|::require_true(dead_status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_functions[0].parameter_moves_len == 0u64);
     |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[0].source_right_preg == 2u8 && bufs.bf_instructions[1].source_right_preg == 1u8);
 }
 
@@ -999,10 +1016,58 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
             && shift_trap.psi_operation == 17);
         |allocate_pipeline_test_support|::require_true(shift_trap.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
         |allocate_pipeline_test_support|::require_true(shift_trap.form.carrier == |arithmetic|::SAT_I16 && shift_trap.operand_carrier == |arithmetic|::SAT_U8);
-        |allocate_pipeline_test_support|::require_true(buffers.bf_functions[0].parameter_move_mask == 0);
+        |allocate_pipeline_test_support|::require_true(buffers.bf_functions[0].parameter_moves_len == 0u64);
         |allocate_pipeline_test_support|::require_true(shift.source_left_preg == value_register && shift.source_right_preg == count_register);
         |allocate_pipeline_test_support|::require_true(shift.source_left_spill_slot == |bound_framed_machine_program|::SPILL_SLOT_NONE && shift.source_right_spill_slot == |bound_framed_machine_program|::SPILL_SLOT_NONE);
         |allocate_pipeline_test_support|::require_true(shift.destination_preg != |bound_framed_machine_program|::PHYS_REG_NONE && shift.destination_preg == buffers.bf_terminators[0].condition_preg);
+        // The backing table has spare rows. Only the first belongs to this program.
+        buffers.si_instructions[0].trapping_index = 2u16;
+        let invalid: u32 = allocate_program(buffers, abi);
+        |allocate_pipeline_test_support|::require_true(invalid == |bound_framed_machine_program|::ALLOC_REFUSAL_CAPACITY && !buffers.bound.admitted);
+        |allocate_pipeline_test_support|::require_true(buffers.bound.trapping.count == 0u64);
+    }
+}
+
+public machine test_wide_call_reserves_the_projected_outgoing_area(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_AARCH64);
+    bufs.si_instructions[1] = |allocate_pipeline_test_support|::call_direct(4u16, 2u64, 0u16, 80u16);
+    bufs.selected.arguments.count = 80u64;
+    repeat_operand(@mutable bufs.si_arg_vregs[..80], @mutable bufs.si_arg_param_bits[..80], 0u64);
+    let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    // Fifteen argument registers leave 65 stack words, aligned up to 528 bytes.
+    |allocate_pipeline_test_support|::require_true(bufs.bound.arguments.count == 80u64 && bufs.bf_arg_rows[79].target.offset == 512u16);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_instructions[1].outgoing_bytes == 528u16 && bufs.bf_functions[0].outgoing_storage_bytes == 528u16);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].spill_slot_count >= 66u64 && bufs.bf_functions[0].frame_size_bytes >= 528u64);
+    bufs.selected.arguments.count = 79u64;
+    let truncated: u32 = allocate_program(bufs, |frame_protocol|::ABI_AAPCS64);
+    |allocate_pipeline_test_support|::require_true(truncated != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
+
+    machine repeat_operand(
+        registers: @mutable [u64],
+        widths: @mutable [u16],
+        index: u64
+    )
+        requires index <=
+        registers.length &&
+        registers.length == widths.length
+        terminates by
+        registers.length - index
+    {
+        match index < registers.length {
+            false -> {},
+            true -> {
+                registers[index] = 3u64;
+                widths[index] = 64u16;
+                repeat_operand(registers, widths, index + 1u64)
+            }
+        };
     }
 }
 
@@ -1024,9 +1089,18 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
     bufs.si_terminators[0].condition_vreg = 18u64;
     let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64);
     |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bf_instructions[0].outgoing_bytes == 16);
+    |allocate_pipeline_test_support|::require_true(bufs.bf_functions[0].outgoing_storage_bytes == 16u16 && bufs.bf_functions[0].spill_slot_count >= 2u64);
     |allocate_pipeline_test_support|::require_true(bufs.bf_arg_rows[8].target.register == 9 && bufs.bf_arg_rows[14].target.register == 15);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[14].source == 15u8 && bufs.bf_parameter_moves[15].source == |bound_framed_machine_program|::PHYS_REG_NONE);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[16].stack_bytes == 2 && bufs.bf_parameter_moves[16].stack_offset == 2);
+    let move_count: u64 = bufs.bound.parameter_move_count;
+    |allocate_pipeline_test_support|::require_true(move_count >= 3u64 && move_count <= bufs.bf_parameter_moves.length);
+    let move_14: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[move_count - 3u64];
+    |allocate_pipeline_test_support|::require_true(move_14.parameter_index == 14u16);
+    let move_15: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[move_count - 2u64];
+    |allocate_pipeline_test_support|::require_true(move_15.parameter_index == 15u16);
+    let move_16: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[move_count - 1u64];
+    |allocate_pipeline_test_support|::require_true(move_16.parameter_index == 16u16);
+    |allocate_pipeline_test_support|::require_true(move_14.source == 15u8 && move_15.source == |bound_framed_machine_program|::PHYS_REG_NONE);
+    |allocate_pipeline_test_support|::require_true(move_16.stack_bytes == 2 && move_16.stack_offset == 2);
     |allocate_pipeline_test_support|::require_true(bufs.bf_arg_rows[16].target.offset == 2 && bufs.bf_arg_rows[16].target.bytes == 2);
     bufs.si_arg_param_bits[17] = 0u16;
     let missing_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64);
@@ -1039,9 +1113,9 @@ public machine test_private_call_forwards_extended_registers_and_packed_stack_ar
         index: u64
     )
         requires index <= 17u64
-            && carriers.length == 65536u64
-            && selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-            && selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+            && carriers.length >= 17u64
+            && selected_argument_virtual_registers.length > 17u64
+            && selected_argument_parameter_bits.length > 17u64
         terminates by 17u64 - index
     {
         match index < 17u64 {
@@ -1085,8 +1159,14 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
     |allocate_pipeline_test_support|::require_true(bufs.bf_arg_rows[0].target.register == 16 && bufs.bf_arg_rows[7].target.register == 23);
     |allocate_pipeline_test_support|::require_true(bufs.bf_arg_rows[8].target.register == |bound_framed_machine_program|::PHYS_REG_NONE && bufs.bf_arg_rows[8].target.offset == 0);
     |allocate_pipeline_test_support|::require_true(bufs.bf_arg_rows[9].target.register == |bound_framed_machine_program|::PHYS_REG_NONE && bufs.bf_arg_rows[9].target.offset == 8);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[8].source == |bound_framed_machine_program|::PHYS_REG_NONE && bufs.bf_parameter_moves[8].stack_offset == 0);
-    |allocate_pipeline_test_support|::require_true(bufs.bf_parameter_moves[9].source == |bound_framed_machine_program|::PHYS_REG_NONE && bufs.bf_parameter_moves[9].stack_offset == 8);
+    let move_count: u64 = bufs.bound.parameter_move_count;
+    |allocate_pipeline_test_support|::require_true(move_count >= 2u64 && move_count <= bufs.bf_parameter_moves.length);
+    let move_8: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[move_count - 2u64];
+    |allocate_pipeline_test_support|::require_true(move_8.parameter_index == 8u16);
+    let move_9: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[move_count - 1u64];
+    |allocate_pipeline_test_support|::require_true(move_9.parameter_index == 9u16);
+    |allocate_pipeline_test_support|::require_true(move_8.source == |bound_framed_machine_program|::PHYS_REG_NONE && move_8.stack_offset == 0);
+    |allocate_pipeline_test_support|::require_true(move_9.source == |bound_framed_machine_program|::PHYS_REG_NONE && move_9.stack_offset == 8);
     bufs.si_arg_param_bits[10] = 0u16;
     let missing_status: u32 = allocate_program(bufs, |frame_protocol|::ABI_ALPHA);
     |allocate_pipeline_test_support|::require_true(missing_status != |bound_framed_machine_program|::ALLOC_OK && !bufs.bound.admitted);
@@ -1098,9 +1178,9 @@ public machine test_alpha_direct_call_places_overflow_arguments_on_stack(
         index: u64
     )
         requires index <= 10u64
-            && carriers.length == 65536u64
-            && selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-            && selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+            && carriers.length >= 10u64
+            && selected_argument_virtual_registers.length > 10u64
+            && selected_argument_parameter_bits.length > 10u64
         terminates by 10u64 - index
     {
         match index < 10u64 {
@@ -1146,7 +1226,7 @@ public machine test_function_boundaries_retire_parameters_and_sparse_results(
     crashes? Trap
 {
     seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_AARCH64);
-    let last_vreg: u64 = |selected_instruction_program|::MAX_SELECTED_VREGS - 1u64;
+    let last_vreg: u64 = |selected_instruction_program|::VREG_ID_END - 1u64;
     bufs.selected.vreg_count = last_vreg;
     bufs.si_instructions[1].high_result_vreg = last_vreg as u16;
     bufs.si_terminators[0].high_result_vreg = last_vreg;
@@ -1319,7 +1399,7 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
     // Too many arguments invalidate the register list itself. The next batch
     // still starts clean, on another target with a different register pool.
     seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_AARCH64);
-    bufs.si_instructions[1].arguments.count = (|bound_framed_machine_program|::MAX_PARAMETERS + 1u64) as u16;
+    bufs.si_instructions[1].arguments.count = 65u16;
     |allocate_pipeline_test_support|::require_true(allocate_into_reused(bufs, |frame_protocol|::ABI_AAPCS64, @mutable reused, @mutable allocation_state) != |bound_framed_machine_program|::ALLOC_OK);
     seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64) == |bound_framed_machine_program|::ALLOC_OK);
@@ -1879,4 +1959,67 @@ public machine test_allocate_with_custom_solver_capacities_beyond_legacy_caps(
             |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
         }
     };
+}
+
+machine consecutive_moves(
+    moves: @[|bound_framed_machine_program|::ParameterMove],
+    index: u64
+) -> bool8
+    requires index <= moves.length
+    terminates by moves.length - index
+{
+    let valid: bool8 = match index < moves.length {
+        false -> true,
+        true ->
+            match (moves[index].parameter_index as u64) == index {
+                false -> false,
+                true -> consecutive_moves(moves, index + 1u64)
+            }
+    };
+    valid
+}
+
+// Parameter 65 starts a second liveness word. All stack inputs require
+// moves, even when the result only reads the final one.
+public machine test_stack_parameter_past_first_word_needs_its_own_move(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_add_and_call(bufs, |selected_instruction_program|::SEL_ARCH_ALPHA);
+    set_parameter_widths(@mutable bufs.carriers[..65u64], 0u64);
+    bufs.si_functions[0].parameter_count = 65u64;
+    bufs.selected.instruction_count = 1u64;
+    bufs.si_blocks[0].instructions_len = 1u64;
+    bufs.selected.vreg_count = 66u64;
+    bufs.si_instructions[0] = |allocate_pipeline_test_support|::add_rr(66u16, 1u16, 65u16);
+    bufs.si_terminators[0].condition_vreg = 66u64;
+    let status: u32 = allocate_program(bufs, |frame_protocol|::ABI_ALPHA);
+    |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+    let count: u64 = bufs.bound.parameter_move_count;
+    |allocate_pipeline_test_support|::require_true(count >= 57u64 && count <= bufs.bf_parameter_moves.length && count == bufs.bf_functions[0].parameter_moves_len);
+    let final_move: |bound_framed_machine_program|::ParameterMove = bufs.bf_parameter_moves[count - 1u64];
+    |allocate_pipeline_test_support|::require_true(final_move.parameter_index == 64u16 && final_move.source == |bound_framed_machine_program|::PHYS_REG_NONE);
+    |allocate_pipeline_test_support|::require_true(final_move.stack_offset == 448u16 && final_move.spill_slot == bufs.bf_instructions[0].source_right_spill_slot);
+    let short_status: u32 = allocate_with_move_capacity(bufs, |frame_protocol|::ABI_ALPHA, count - 1u64);
+    |allocate_pipeline_test_support|::require_true(short_status == |bound_framed_machine_program|::ALLOC_REFUSAL_CAPACITY && !bufs.bound.admitted);
+    |allocate_pipeline_test_support|::require_true(bufs.bound.parameter_move_count == 0u64);
+
+    machine set_parameter_widths(
+        carriers: @mutable [|arithmetic|::ClosedIntegerDesc],
+        index: u64
+    )
+        requires index <= carriers.length
+        terminates by carriers.length - index
+    {
+        match index < carriers.length {
+            false -> {},
+            true -> {
+                carriers[index].bits = 64u16;
+                set_parameter_widths(carriers, index + 1u64)
+            }
+        };
+    }
 }

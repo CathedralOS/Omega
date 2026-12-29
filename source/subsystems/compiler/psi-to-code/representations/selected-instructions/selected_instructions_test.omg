@@ -144,6 +144,10 @@ public machine test_selected_slices_across_batch_boundaries()
     require_ok(|selected_instruction_program|::selected_program_has_opcode(@program, @instructions[..], 1u8));
     require_ok(|selected_instruction_program|::selected_program_count_opcode(@program, @instructions[..], 1u8) == 1u64);
     require_ok(!|selected_instruction_program|::selected_program_has_opcode(@program, @instructions[0u64..8192u64], 1u8));
+    // A matching opcode in the visible prefix cannot validate a truncated program.
+    instructions[0].opcode = 1u8;
+    require_ok(!|selected_instruction_program|::selected_program_has_opcode(@program, @instructions[..1u64], 1u8));
+    require_ok(|selected_instruction_program|::selected_program_count_opcode(@program, @instructions[..1u64], 1u8) == 0u64);
     mutable records: [|selected_instruction_program|::TrappingInteger; 513];
     program.trapping_count = 512u64;
     let record: |selected_instruction_program|::TrappingInteger = |selected_instruction_program|::TrappingInteger { psi_operation: 37u64, .. };
@@ -154,4 +158,8 @@ public machine test_selected_slices_across_batch_boundaries()
     require_ok(stored.psi_operation == 37u64);
     require_ok(|selected_instruction_program|::record_trapping(@mutable program, @mutable records[..], record) == 0u16);
     require_ok(program.trapping_count == 513u64);
+    records[0] = record;
+    instructions[0].trapping_index = 1u16;
+    let truncated: |selected_instruction_program|::TrappingInteger = |selected_instruction_program|::trapping_of(@program, @records[..1u64], @instructions[0]);
+    require_ok(truncated.psi_operation == 0u64);
 }

@@ -45,13 +45,13 @@ public data TestEmitWorkspace {
     contributors: [u64; 32];
     alpha_symbols: [|alpha|::AlphaPackageSymbol; 32];
     alpha_patches: [|alpha|::AlphaCallPatch; 32];
-    block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-    patch_text_offsets: [u64; 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64];
-    patch_target_blocks: [u64; 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64];
-    patch_kinds: [u8; 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64];
-    patch_cond_codes: [u8; 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64];
-    flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
+    block_ids: [u64; 2048];
+    block_offsets: [u64; 2048];
+    patch_text_offsets: [u64; 4097];
+    patch_target_blocks: [u64; 4097];
+    patch_kinds: [u8; 4097];
+    patch_cond_codes: [u8; 4097];
+    flags_dead_after_cache: [u8; 2048];
     signature_scratch: [u8; 1024];
     container_scratch: [u8; 8192];
 }
@@ -61,13 +61,13 @@ public data EmitTestBuffers {
     import_entries: [|publication|::ExternalImportEntry; 16];
     import_names: [u8; 512];
     import_params: [u8; 64];
-    bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
-    bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
-    bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
-    bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
-    bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
-    bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    bf_functions: [|bound_ir|::BoundFunctionEntry; 128];
+    bf_parameter_moves: [|bound_ir|::ParameterMove; 8192];
+    bf_blocks: [|bound_ir|::BoundBlockEntry; 2048];
+    bf_instructions: [|bound_ir|::BoundInstructionEntry; 8192];
+    bf_terminators: [|bound_ir|::BoundTerminatorEntry; 2048];
+    bf_trapping: [|bound_ir|::TrappingInteger; 512];
+    bf_arg_rows: [|bound_ir|::CallArgument; 8192];
     workspace: TestEmitWorkspace;
     image_output: [u8; 131072];
 }
@@ -1983,7 +1983,8 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.abi = 1;
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
     bufs.bf_functions[0].parameter_count = 1u64;
-    bufs.bf_functions[0].parameter_move_mask = 1;
+    bufs.bf_functions[0].parameter_moves_len = 1u64;
+    bufs.bound.parameter_move_count = 1u64;
     bufs.bf_functions[0].callee_saved_mask = 8u32;
     bufs.bf_functions[0].callee_saved_count = 1u64;
     bufs.bf_functions[0].frame_size_bytes = 16u64;
@@ -1995,8 +1996,8 @@ public machine test_parameter_move_precedes_first_branch_target(
     // The seventh System V argument is read from the caller's stack.
     // Sign-extend the low byte into its saved home before any backedge.
     bufs.bf_functions[0].parameter_count = 7;
-    bufs.bf_functions[0].parameter_move_mask = 64;
-    bufs.bf_parameter_moves[6] = |bound_ir|::ParameterMove {
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove {
+        parameter_index: 6u16,
         source: |bound_ir|::PHYS_REG_NONE,
         destination: 3,
         carrier: |arithmetic|::ClosedIntegerDesc {
@@ -2011,18 +2012,41 @@ public machine test_parameter_move_precedes_first_branch_target(
     require_ok(stacked.admitted && entry >= 4 && entry <= 4096);
     let extend: [u8; 4] = [0x48, 0x0f, 0xbe, 0xdb];
     require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[entry - 4..entry], @extend[..]));
-    bufs.bf_parameter_moves[6].carrier.bits = 24;
+    bufs.bf_parameter_moves[0].carrier.bits = 24;
     let narrow: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     let first_narrow: u64 = bufs.workspace.block_offsets[0];
     require_ok(narrow.admitted && first_narrow >= 8 && first_narrow <= 4096);
     // SHL RBX, 40 followed by SAR RBX, 40 extends the low 24 bits.
     let shifts: [u8; 8] = [0x48, 0xc1, 0xe3, 40, 0x48, 0xc1, 0xfb, 40];
     require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[first_narrow - 8..first_narrow], @shifts[..]));
-    bufs.bf_parameter_moves[6].carrier.bits = 65;
+    bufs.bf_parameter_moves[0].carrier.bits = 65;
     let unsupported: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(!unsupported.admitted);
+    // Parameter 65 is 58 stack slots past the six register arguments.
+    // The 16-byte frame and return address put its load at [rsp + 488].
+    bufs.bf_functions[0].parameter_count = 65u64;
+    bufs.bf_parameter_moves[0].parameter_index = 64u16;
+    bufs.bf_parameter_moves[0].carrier.bits = 64u16;
+    let high: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    let first_instruction: u64 = bufs.workspace.block_offsets[0];
+    require_ok(high.admitted && first_instruction >= 8u64 && first_instruction <= bufs.workspace.text_bytes.length);
+    let load: [u8; 8] = [0x48, 0x8b, 0x9c, 0x24, 0xe8, 0x01, 0x00, 0x00];
+    require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[first_instruction - 8u64..first_instruction], @load[..]));
+    bufs.bf_parameter_moves[0].parameter_index = 65u16;
+    let outside: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(!outside.admitted);
+    bufs.bf_parameter_moves[0].parameter_index = 64u16;
+    bufs.bf_parameter_moves[1] = bufs.bf_parameter_moves[0];
+    bufs.bf_functions[0].parameter_moves_len = 2u64;
+    let truncated: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(!truncated.admitted);
+    bufs.bound.parameter_move_count = 2u64;
+    let repeated: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(!repeated.admitted);
+    bufs.bf_functions[0].parameter_moves_len = 1u64;
+    bufs.bound.parameter_move_count = 1u64;
     bufs.bf_functions[0].parameter_count = 1;
-    bufs.bf_functions[0].parameter_move_mask = 1;
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16, .. };
     bufs.bf_functions[0].callee_saved_mask = 0u32;
     let invalid: |emitter|::EmittedNativeImage = emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(!invalid.admitted);
@@ -2040,8 +2064,8 @@ public machine test_parameter_move_precedes_first_branch_target(
     // Private input 16 is the first stacked argument. Its ABI carrier
     // occupies four bytes, but its sign bit is bit 23.
     bufs.bf_functions[0].parameter_count = 16;
-    bufs.bf_functions[0].parameter_move_mask = 32768;
-    bufs.bf_parameter_moves[15] = |bound_ir|::ParameterMove {
+    bufs.bf_parameter_moves[0] = |bound_ir|::ParameterMove {
+        parameter_index: 15u16,
         source: |bound_ir|::PHYS_REG_NONE,
         destination: 19,
         stack_bytes: 4,
@@ -2058,7 +2082,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     // SBFM X19, X19, #0, #23.
     require_ok(bufs.workspace.text_bytes[start24 - 4] == 0x73 && bufs.workspace.text_bytes[start24 - 3] == 0x5e && bufs.workspace.text_bytes[start24 - 2] == 0x40
         && bufs.workspace.text_bytes[start24 - 1] == 0x93);
-    bufs.bf_parameter_moves[15].stack_bytes = 2;
+    bufs.bf_parameter_moves[0].stack_bytes = 2;
     require_ok(!emit_program(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64).admitted);
 }
 
@@ -3437,7 +3461,7 @@ machine check_shift_series(
         count: u64,
         index: u64
     )
-        requires index <= count && count <= 64u64 && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+        requires index <= count && count <= 64u64 && count <= bound_instructions.length
         terminates by count - index
     {
         match index < count {
@@ -3487,7 +3511,7 @@ machine fill_page(
     bound_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
     index: u64
 )
-    requires index <= 412 && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires index <= 412 && bound_instructions.length >= 412
     terminates by 412 - index
 {
     match index < 412 {

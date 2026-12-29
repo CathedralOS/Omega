@@ -424,13 +424,13 @@ machine test_rewrite_predicates()
 
 public data Stage02RewriteTestBufs {
     selected_program: |selected_ir|::SelectedInstructionProgram;
-    si_functions: [|selected_ir|::SelectedFunctionEntry; |selected_ir|::MAX_SELECTED_FUNCTIONS];
-    si_blocks: [|selected_ir|::SelectedBlockEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_instructions: [|selected_ir|::SelectedInstructionEntry; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_terminators: [|selected_ir|::SelectedTerminatorEntry; |selected_ir|::MAX_SELECTED_BLOCKS];
-    si_trapping: [|selected_ir|::TrappingInteger; |selected_ir|::MAX_SELECTED_TRAPPING];
-    si_arg_vregs: [u64; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
-    si_arg_param_bits: [u16; |selected_ir|::MAX_SELECTED_INSTRUCTIONS];
+    si_functions: [|selected_ir|::SelectedFunctionEntry; 128];
+    si_blocks: [|selected_ir|::SelectedBlockEntry; 2048];
+    si_instructions: [|selected_ir|::SelectedInstructionEntry; 8192];
+    si_terminators: [|selected_ir|::SelectedTerminatorEntry; 2048];
+    si_trapping: [|selected_ir|::TrappingInteger; 512];
+    si_arg_vregs: [u64; 8192];
+    si_arg_param_bits: [u16; 8192];
 }
 
 public data Stage02RewriteTestFn = machine(bufs: @mutable Stage02RewriteTestBufs) crashes? Trap;
@@ -566,7 +566,7 @@ public machine test_rewrite_and_dead_code_elimination(
     require_ok(bufs.si_blocks[0u64].instructions_len == 1u64);
 
     // Reject an unadmitted program and an oversized block count.
-    bufs.selected_program.block_count = |selected_ir|::MAX_SELECTED_BLOCKS + 1u64;
+    bufs.selected_program.block_count = bufs.si_blocks.length + 1u64;
     let bad_span: u32 = |pipeline|::rewrite_selected_instructions(
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],
@@ -1058,7 +1058,7 @@ public machine test_dead_chains_and_return_dependencies(
         selected_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 8 && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires index <= 8 && selected_instructions.length >= 16u64
         terminates by 8 - index
     {
         match index < 8 {
@@ -1148,7 +1148,7 @@ public machine test_reject_missing_function_spans_before_rewriting(
         all_sel
     ) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     bufs.selected_program.admitted = true;
-    bufs.selected_program.function_count = |selected_ir|::MAX_SELECTED_FUNCTIONS + 1;
+    bufs.selected_program.function_count = bufs.si_functions.length + 1;
     require_ok(|pipeline|::rewrite_selected_instructions(
         @mutable bufs.selected_program,
         @mutable bufs.si_functions[..],

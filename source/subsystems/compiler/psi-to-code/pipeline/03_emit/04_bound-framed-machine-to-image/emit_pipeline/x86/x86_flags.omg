@@ -106,11 +106,7 @@ public machine dead_after(
     first: u64,
     count: u64,
     slot: u64
-) -> bool8
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-{
+) -> bool8 {
     first <= bf_blocks.length && count <= bf_blocks.length - first && walk(
         program,
         bf_blocks,
@@ -132,9 +128,6 @@ public machine dead_after(
         slot: u64,
         remaining: u64
     ) -> bool8
-        requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-            && bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-            && bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -194,9 +187,6 @@ public machine dead_after_cached(
     cache: @mutable [u8]
 ) -> bool8
     requires cache.length == count
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
 {
     let outcome: bool8 = match first <= bf_blocks.length && count <= bf_blocks.length - first {
         false -> false,
@@ -225,9 +215,6 @@ public machine dead_after_cached(
     ) -> bool8
         requires cache.length ==
         blocks.length
-        requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-            && bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-            && bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -299,9 +286,6 @@ public machine dead_after_cached(
     )
         requires cache.length ==
         blocks.length
-        requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-            && bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-            && bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
         terminates by remaining
     {
         match {

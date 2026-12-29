@@ -270,14 +270,8 @@ machine find_callee_index(
     machine_id: u64,
     index: u64
 ) -> u64
-    requires index <= function_count && function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires index <= function_count && function_count <= selected_functions.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by function_count - index
 {
     let outcome: u64 = match index >= function_count {
@@ -429,14 +423,8 @@ machine max_vreg_in_function(
     index: u64,
     current_max: u64
 ) -> u64
-    requires index <= bend && bend <= block_count && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires index <= bend && bend <= block_count && block_count <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by bend - index
 {
     let outcome: u64 = match index >= bend {
@@ -525,22 +513,16 @@ machine shift_instructions_right(
     end: u64,
     delta: u64
 )
-    requires from <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && delta <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - end
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires from <= end && end <= selected_instructions.length && delta <= selected_instructions.length - end
+    requires selected_terminators.length == selected_blocks.length
     terminates by end - from
 {
     match from >= end {
         true -> {},
         false -> {
             let source_index: u64 = end - 1u64;
-            let destination_index: u64 = source_index + delta;
-            match destination_index < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && source_index < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+            let destination_index: u64 = end + delta - 1u64;
+            match destination_index < selected_instructions.length && source_index < selected_instructions.length {
                 true -> {
                     selected_instructions[destination_index] = selected_instructions[source_index];
                 },
@@ -575,14 +557,8 @@ machine shift_instructions_left(
     destination: u64,
     end: u64
 )
-    requires destination < end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires destination < end && end <= selected_instructions.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by end - destination
 {
     match destination + 1u64 >= end {
@@ -620,14 +596,8 @@ machine bump_block_starts(
     delta: u64,
     index: u64
 )
-    requires index <= block_count && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS && delta <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires index <= block_count && block_count <= selected_blocks.length && delta <= selected_instructions.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by block_count - index
 {
     match index >= block_count {
@@ -635,7 +605,7 @@ machine bump_block_starts(
         false -> {
             let state: u64 = selected_blocks[index].instructions_start;
             let left_bound: u64 = selected_blocks[index].instructions_len;
-            match index != caller_block && state >= pivot && left_bound > 0u64 && state <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - delta {
+            match index != caller_block && state >= pivot && left_bound > 0u64 && state <= selected_instructions.length - delta {
                 true -> {
                     selected_blocks[index].instructions_start = state + delta;
                 },
@@ -677,20 +647,14 @@ machine emit_inlined_ops(
     next_virtual_register: @mutable u64
 ) -> bool8
     requires index <= source_length
-        && source_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && source_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - source_start
-        && write_position <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && source_length - index <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - write_position
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && source_start <= selected_instructions.length
+        && source_length <= selected_instructions.length - source_start
+        && write_position <= selected_instructions.length
+        && source_length - index <= selected_instructions.length - write_position
+    requires selected_terminators.length == selected_blocks.length
     terminates by source_length - index
 {
-    let outcome: bool8 = match index >= source_length || write_position >= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let outcome: bool8 = match index >= source_length || write_position >= selected_instructions.length {
         true -> index >= source_length,
         false -> {
             mutable copy_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[source_start + index];
@@ -777,14 +741,12 @@ machine emit_inlined_return_copy(
     ret_virtual_register: u64,
     vreg_map: @VregMapTable,
     after_inline: u64
-)
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-{
+) {
     let mapped_ret: u64 = match is_ret_value {
         true -> vreg_map_lookup(vreg_map, ret_virtual_register),
         false -> U16_VREG_MAX + 1u64
     };
-    match is_ret_value && call_instruction.destination_vreg != 0u16 && mapped_ret <= U16_VREG_MAX && after_inline < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match is_ret_value && call_instruction.destination_vreg != 0u16 && mapped_ret <= U16_VREG_MAX && after_inline < selected_instructions.length {
         true -> {
             selected_instructions[after_inline] = |selected_ir|::SelectedInstructionEntry {
                 opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -824,29 +786,23 @@ machine splice_inlined_callee_nonempty(
     next_virtual_register: @mutable u64
 ) -> bool8
     requires caller_block < block_count
-        && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-        && call_position < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_count <= selected_blocks.length
+        && call_position < selected_instructions.length
+        && instruction_count <= selected_instructions.length
         && tail_start <= instruction_count
-        && cstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && cstart <= selected_instructions.length
         && clen <= LEAF_INLINE_MAX_OPS
         && cparams <= LEAF_INLINE_MAX_PARAMS
-        && (call_instruction.arguments.start as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && (call_instruction.arguments.count as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_instruction.arguments.start as u64)
+        && (call_instruction.arguments.start as u64) <= selected_argument_virtual_registers.length
+        && (call_instruction.arguments.count as u64) <= selected_argument_virtual_registers.length - (call_instruction.arguments.start as u64)
         && cparams == (call_instruction.arguments.count as u64)
-        && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - instruction_count
-        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - blen
-        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart
-        && clen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_position
-        && extra_ret <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_position - clen
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && blen <= selected_instructions.length
+        && growth <= selected_instructions.length - instruction_count
+        && growth <= selected_instructions.length - blen
+        && growth <= selected_instructions.length - cstart
+        && clen <= selected_instructions.length - call_position
+        && extra_ret <= selected_instructions.length - call_position - clen
+    requires selected_terminators.length == selected_blocks.length
 {
     mutable vreg_map: VregMapTable;
     seed_vreg_map(@mutable vreg_map, @selected_argument_virtual_registers[..], call_instruction.arguments.start as u64, cparams, 0u64);
@@ -889,7 +845,7 @@ machine splice_inlined_callee_nonempty(
         true -> cstart + growth,
         false -> cstart
     };
-    let outcome: bool8 = match cstart_eff > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart_eff {
+    let outcome: bool8 = match cstart_eff > selected_instructions.length || clen > selected_instructions.length - cstart_eff {
         true -> {
             $next_virtual_register = saved_next;
             false
@@ -951,24 +907,18 @@ machine splice_inlined_callee(
     next_virtual_register: @mutable u64
 ) -> bool8
     requires caller_block < block_count
-        && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-        && bstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart
+        && block_count <= selected_blocks.length
+        && bstart <= selected_instructions.length
+        && blen <= selected_instructions.length - bstart
         && call_offset < blen
-        && cstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && clen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart
+        && cstart <= selected_instructions.length
+        && clen <= selected_instructions.length - cstart
         && clen <= LEAF_INLINE_MAX_OPS
         && cparams <= LEAF_INLINE_MAX_PARAMS
-        && (call_instruction.arguments.start as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && (call_instruction.arguments.count as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_instruction.arguments.start as u64)
+        && (call_instruction.arguments.start as u64) <= selected_argument_virtual_registers.length
+        && (call_instruction.arguments.count as u64) <= selected_argument_virtual_registers.length - (call_instruction.arguments.start as u64)
         && cparams == (call_instruction.arguments.count as u64)
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == selected_blocks.length
 {
     let instruction_count: u64 = program.instruction_count;
     let extra_ret: u64 = match is_ret_value && call_instruction.destination_vreg != 0u16 {
@@ -982,7 +932,7 @@ machine splice_inlined_callee(
     let overlap: bool8 = cstart < block_end && bstart < cstart + clen;
     let required_fresh_vregs: u64 = count_callee_destinations(@selected_instructions[..], cstart, clen, 0u64, 0u64);
     let fresh_vreg_overflow: bool8 = required_fresh_vregs > 0u64 && ($next_virtual_register > U16_VREG_MAX || required_fresh_vregs - 1u64 > U16_VREG_MAX - $next_virtual_register);
-    let outcome: bool8 = match overlap || instruction_count > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || tail_start > instruction_count || fresh_vreg_overflow {
+    let outcome: bool8 = match overlap || instruction_count > selected_instructions.length || tail_start > instruction_count || fresh_vreg_overflow {
         true -> false,
         false -> {
             mutable defined_set: DefinedVregSet;
@@ -994,7 +944,7 @@ machine splice_inlined_callee(
                 false -> {
                     match inserted == 0u64 {
                         true -> {
-                            match call_position < block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            match call_position < block_end && block_end <= selected_instructions.length {
                                 true -> {
                                     shift_instructions_left(
                                         program,
@@ -1016,9 +966,8 @@ machine splice_inlined_callee(
                         },
                         false -> {
                             let growth: u64 = inserted - 1u64;
-                            match growth > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - instruction_count || growth > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - blen
-                                    || growth > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_position
-                                    || extra_ret > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_position - clen {
+                            match growth > selected_instructions.length - instruction_count || growth > selected_instructions.length - blen || growth > selected_instructions.length - cstart
+                                    || clen > selected_instructions.length - call_position || extra_ret > selected_instructions.length - call_position - clen {
                                 true -> false,
                                 false ->
                                     splice_inlined_callee_nonempty(
@@ -1079,19 +1028,13 @@ machine try_inline_validated_callee(
 ) -> bool8
     requires caller_function < function_count
         && callee_function < function_count
-        && function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && function_count <= selected_functions.length
         && caller_block < block_count
-        && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-        && bstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart
+        && block_count <= selected_blocks.length
+        && bstart <= selected_instructions.length
+        && blen <= selected_instructions.length - bstart
         && call_offset < blen
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == selected_blocks.length
 {
     let callee: @|selected_ir|::SelectedFunctionEntry = @selected_functions[callee_function];
     let callee_verbatim: bool8 = callee.assembly_verbatim;
@@ -1100,7 +1043,7 @@ machine try_inline_validated_callee(
     let arguments_start: u64 = call_instruction.arguments.start as u64;
     let arguments_count: u64 = call_instruction.arguments.count as u64;
     let shape_ok: bool8 = callee.blocks_len == 1u64 && !callee.indirect_result && cblk_index < block_count && cblk_index != caller_block && cparams == arguments_count
-        && cparams <= LEAF_INLINE_MAX_PARAMS && arguments_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && arguments_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - arguments_start
+        && cparams <= LEAF_INLINE_MAX_PARAMS && arguments_start <= selected_argument_virtual_registers.length && arguments_count <= selected_argument_virtual_registers.length - arguments_start
         && |selected_ir|::contains_arguments(@program.arguments, selected_argument_virtual_registers, call_instruction.arguments);
     let outcome: bool8 = match !shape_ok || cblk_index >= block_count {
         true -> false,
@@ -1111,9 +1054,9 @@ machine try_inline_validated_callee(
             let ret_virtual_register: u64 = selected_terminators[cblk_index].condition_vreg;
             let is_ret_value: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
             let is_ret_unit: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
-            match clen > LEAF_INLINE_MAX_OPS || (!is_ret_value && !is_ret_unit) || cstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart
-                    || cparams != (call_instruction.arguments.count as u64) || cparams > LEAF_INLINE_MAX_PARAMS || (call_instruction.arguments.start as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                    || (call_instruction.arguments.count as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_instruction.arguments.start as u64) {
+            match clen > LEAF_INLINE_MAX_OPS || (!is_ret_value && !is_ret_unit) || cstart > selected_instructions.length || clen > selected_instructions.length - cstart
+                    || cparams != (call_instruction.arguments.count as u64) || cparams > LEAF_INLINE_MAX_PARAMS || (call_instruction.arguments.start as u64) > selected_argument_virtual_registers.length
+                    || (call_instruction.arguments.count as u64) > selected_argument_virtual_registers.length - (call_instruction.arguments.start as u64) {
                 true -> false,
                 false -> {
                     match !$next_virtual_register_ready {
@@ -1203,20 +1146,14 @@ machine try_inline_call_in_block(
     next_virtual_register_ready: @mutable bool8
 ) -> bool8
     requires caller_function < function_count
-        && function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && function_count <= selected_functions.length
         && caller_block < block_count
-        && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_count <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
 {
     let bstart: u64 = selected_blocks[caller_block].instructions_start;
     let blen: u64 = selected_blocks[caller_block].instructions_len;
-    let outcome: bool8 = match bstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || blen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart || call_offset >= blen {
+    let outcome: bool8 = match bstart > selected_instructions.length || blen > selected_instructions.length - bstart || call_offset >= blen {
         true -> false,
         false -> {
             let call_opcode: u8 = selected_instructions[bstart + call_offset].opcode;
@@ -1296,16 +1233,10 @@ machine scan_block_calls(
     changed: bool8
 ) -> bool8
     requires caller_function < function_count
-        && function_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && function_count <= selected_functions.length
         && caller_block < block_count
-        && block_count <= |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_count <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
     terminates by remaining
 {
     let blen: u64 = selected_blocks[caller_block].instructions_len;
@@ -1363,17 +1294,11 @@ public machine inline_leaf_calls(
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16]
 ) -> bool8
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == si_blocks.length
 {
     let function_count: u64 = program.function_count;
     let block_count: u64 = program.block_count;
-    transition block_count > |selected_ir|::MAX_SELECTED_BLOCKS || function_count > |selected_ir|::MAX_SELECTED_FUNCTIONS || program.instruction_count > |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    transition block_count > si_blocks.length || function_count > si_functions.length || program.instruction_count > si_instructions.length {
         true -> false,
         false ->
             walk_functions(
@@ -1406,16 +1331,8 @@ public machine inline_leaf_calls(
         function_index: u64,
         changed: bool8
     ) -> bool8
-        requires function_index <= total_functions
-            && total_functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
-            && total_blocks <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires function_index <= total_functions && total_functions <= selected_functions.length && total_blocks <= selected_blocks.length
+        requires selected_terminators.length == selected_blocks.length
         terminates by total_functions - function_index
     {
         let outcome: bool8 = match function_index >= total_functions {
@@ -1502,17 +1419,11 @@ public machine inline_leaf_calls(
         changed: bool8
     ) -> bool8
         requires function_index < total_functions
-            && total_functions <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+            && total_functions <= selected_functions.length
             && bidx <= bend
             && bend <= total_blocks
-            && total_blocks <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && total_blocks <= selected_blocks.length
+        requires selected_terminators.length == selected_blocks.length
         terminates by bend - bidx
     {
         let outcome: bool8 = match bidx >= bend {

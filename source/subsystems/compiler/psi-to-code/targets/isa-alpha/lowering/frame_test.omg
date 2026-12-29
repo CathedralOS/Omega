@@ -34,8 +34,8 @@ machine test_frame_memory_bounds()
     crashes? Trap
 {
     mutable program: |bound|::BoundFramedMachineProgram;
-    mutable bound_functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
-    mutable bound_parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bound_functions: [|bound|::BoundFunctionEntry; 128];
+    mutable bound_parameter_moves: [|bound|::ParameterMove; 8192];
     mutable tape_state: |tape|::Tape;
     mutable code_buffer: [u8; 256];
     tape_state.writing = true;
@@ -71,17 +71,19 @@ public machine test_spills_do_not_overlap_saved_homes()
     crashes? Trap
 {
     mutable program: |bound|::BoundFramedMachineProgram;
-    mutable bound_functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
-    mutable bound_parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    mutable bound_functions: [|bound|::BoundFunctionEntry; 128];
+    mutable bound_parameter_moves: [|bound|::ParameterMove; 8192];
     mutable function_entry: |bound|::BoundFunctionEntry;
     function_entry.frame_size_bytes = 16;
     function_entry.spill_slot_count = 1;
     function_entry.callee_saved_mask = 1u32 << 31u32;
     function_entry.callee_saved_count = 1;
     function_entry.parameter_count = 8;
-    function_entry.parameter_move_mask = 128;
+    function_entry.parameter_moves_len = 1u64;
+    program.parameter_move_count = 1u64;
     bound_functions[0] = function_entry;
-    bound_parameter_moves[7] = |bound|::ParameterMove {
+    bound_parameter_moves[0] = |bound|::ParameterMove {
+        parameter_index: 7u16,
         source: 23,
         destination: |bound|::PHYS_REG_NONE,
         spill_slot: 1,
@@ -101,9 +103,11 @@ public machine test_spills_do_not_overlap_saved_homes()
     |frame|::leave(@mutable tape_state, @mutable output_bytes[..], @function_entry);
     |support|::require_true(output_bytes[85] == 240 && output_bytes[96] == |tape|::LOAD && output_bytes[97] == 31 && output_bytes[98] == 4);
     |support|::require_true(tape_state.length == 112 && output_bytes[101] == 16 && output_bytes[109] == |tape|::SUB && output_bytes[110] == 1);
-    // The final function uses the same parameter stride as every other target.
-    bound_functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = function_entry;
-    bound_parameter_moves[(|bound|::MAX_BOUND_FUNCTIONS - 1) * |bound|::MAX_PARAMETERS + 7] = bound_parameter_moves[7];
+    // The final function owns the second move regardless of its function index.
+    function_entry.parameter_moves_start = 1u64;
+    program.parameter_move_count = 2u64;
+    bound_functions[bound_functions.length - 1u64] = function_entry;
+    bound_parameter_moves[1] = bound_parameter_moves[0];
     tape_state.length = 0;
     |support|::require_true(|frame|::enter(
         @mutable tape_state,
@@ -111,13 +115,17 @@ public machine test_spills_do_not_overlap_saved_homes()
         @program,
         @bound_functions[..],
         @bound_parameter_moves[..],
-        |bound|::MAX_BOUND_FUNCTIONS - 1
+        bound_functions.length - 1u64
     ));
     |support|::require_true(tape_state.length == 67 && output_bytes[64] == |tape|::STORE && output_bytes[66] == 23);
     bound_functions[0].frame_size_bytes = 24;
     |support|::require_true(!|frame|::enter(@mutable tape_state, @mutable output_bytes[..], @program, @bound_functions[..], @bound_parameter_moves[..], 0));
     bound_functions[0].frame_size_bytes = 16;
-    bound_functions[0].parameter_count = |bound|::MAX_PARAMETERS + 1;
+    bound_functions[0].parameter_count = 65u64;
+    tape_state.length = 0u64;
+    |support|::require_true(|frame|::enter(@mutable tape_state, @mutable output_bytes[..], @program, @bound_functions[..], @bound_parameter_moves[..], 0));
+    |support|::require_true(!|frame|::enter(@mutable tape_state, @mutable output_bytes[..], @program, @bound_functions[..], @bound_parameter_moves[..1u64], 0));
+    bound_parameter_moves[0].parameter_index = 65u16;
     |support|::require_true(!|frame|::enter(@mutable tape_state, @mutable output_bytes[..], @program, @bound_functions[..], @bound_parameter_moves[..], 0));
 }
 
@@ -1343,7 +1351,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         machine_id: 2u64,
         entry_block_id: 20u64,
         parameter_count: 10u64,
-        parameter_move_mask: (1u64 << 8u64) | (1u64 << 9u64),
+        parameter_moves_len: 2u64,
         blocks_start: 1u64,
         blocks_len: 1u64,
         frame_size_bytes: 16u64,
@@ -1352,7 +1360,9 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         callee_saved_count: 1u64,
         ..
     };
-    fixture.parameter_moves[|bound|::MAX_PARAMETERS + 8u64] = |bound|::ParameterMove {
+    fixture.program.parameter_move_count = 2u64;
+    fixture.parameter_moves[0] = |bound|::ParameterMove {
+        parameter_index: 8u16,
         stack_offset: 0u16,
         stack_bytes: 8u8,
         source: |bound|::PHYS_REG_NONE,
@@ -1360,7 +1370,8 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         spill_slot: 0u16,
         ..
     };
-    fixture.parameter_moves[|bound|::MAX_PARAMETERS + 9u64] = |bound|::ParameterMove {
+    fixture.parameter_moves[1] = |bound|::ParameterMove {
+        parameter_index: 9u16,
         stack_offset: 8u16,
         stack_bytes: 8u8,
         source: |bound|::PHYS_REG_NONE,

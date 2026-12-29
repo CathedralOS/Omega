@@ -834,82 +834,64 @@ machine load_stack_parameter(
 machine emit_parameter_moves(
     text_store: @mutable [u8],
     program: @|bound_ir|::BoundFramedMachineProgram,
-    bound_functions: @[|bound_ir|::BoundFunctionEntry],
-    bound_parameter_moves: @[|bound_ir|::ParameterMove],
-    function_index: u64,
-    index: u64,
-    mask: u64,
+    function: @|bound_ir|::BoundFunctionEntry,
+    moves: @[|bound_ir|::ParameterMove],
+    cursor: u64,
     frame_bytes: u64,
     text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= |bound_ir|::MAX_PARAMETERS
-    requires bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-        && bound_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    terminates by |bound_ir|::MAX_PARAMETERS - index
+    requires cursor <= moves.length
+    terminates by moves.length - cursor
 {
-    let outcome: u64 = match index < |bound_ir|::MAX_PARAMETERS && mask != 0 && text_length <= |text|::REL32_SPAN {
+    let outcome: u64 = match cursor < moves.length && text_length <= |text|::REL32_SPAN {
         false -> text_length,
         true -> {
-            let next: u64 = match (mask & 1u64) == 0u64 {
-                true -> text_length,
-                false -> {
-                    let move_record: |bound_ir|::ParameterMove = bound_parameter_moves[function_index * |bound_ir|::MAX_PARAMETERS + index];
-                    let source: u8 = move_record.source;
-                    let destination: u8 = move_record.destination;
-                    let frame: |bound_ir|::BoundFunctionEntry = bound_functions[function_index];
-                    let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(program.scalar_calls, program.target_arch, frame.indirect_result);
-                    match {
-                        index >= frame.parameter_count -> |text|::INVALID_OFFSET,
-                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source == |bound_ir|::PHYS_REG_NONE ->
-                            arm64_stack_parameter(text_store, move_record, frame, frame_bytes, text_length, workspace),
-                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= bank.register_count -> {
-                            // Slots are one-based. The saved return address sits
-                            // between the realized frame and incoming slot zero.
-                            let incoming_index: u64 = index - bank.register_count;
-                            match frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
-                                    && incoming_index <= |bound_ir|::MAX_PARAMETERS {
-                                false -> |text|::INVALID_OFFSET,
-                                true -> {
-                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + incoming_index) as u16;
-                                    match {
-                                        destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
-                                            let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_length, workspace);
-                                            emit_spill_store(text_store, program.target_arch, 10, move_record.spill_slot, loaded, workspace)
-                                        },
-                                        destination < 16 && move_record.spill_slot == |bound_ir|::SPILL_SLOT_NONE && (frame.callee_saved_mask & (1u32 << (destination as u32))) != 0 ->
-                                            load_stack_parameter(text_store, destination, incoming, move_record.carrier, text_length, workspace),
-                                        _ -> |text|::INVALID_OFFSET
-                                    }
-                                }
+            let frame: |bound_ir|::BoundFunctionEntry = $function;
+            let move_record: |bound_ir|::ParameterMove = moves[cursor];
+            let index: u64 = move_record.parameter_index as u64;
+            let source: u8 = move_record.source;
+            let destination: u8 = move_record.destination;
+            let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(program.scalar_calls, program.target_arch, frame.indirect_result);
+            let next: u64 = match {
+                index >= frame.parameter_count || (cursor > 0u64 && moves[cursor - 1u64].parameter_index >= move_record.parameter_index) ->
+                    |text|::INVALID_OFFSET,
+                program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source == |bound_ir|::PHYS_REG_NONE ->
+                    arm64_stack_parameter(text_store, move_record, frame, frame_bytes, text_length, workspace),
+                program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= bank.register_count -> {
+                    // Slots are one-based. The saved return address sits
+                    // between the realized frame and incoming slot zero.
+                    let incoming_index: u64 = index - bank.register_count;
+                    match frame_bytes <= |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
+                            && (frame_bytes >> 3u64) + 2u64 + ((program.scalar_calls.shadow_bytes as u64) >> 3u64) + incoming_index <= 65535u64 {
+                        false -> |text|::INVALID_OFFSET,
+                        true -> {
+                            let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + incoming_index) as u16;
+                            match {
+                                destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
+                                    let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_length, workspace);
+                                    emit_spill_store(text_store, program.target_arch, 10, move_record.spill_slot, loaded, workspace)
+                                },
+                                destination < 16 && move_record.spill_slot == |bound_ir|::SPILL_SLOT_NONE && (frame.callee_saved_mask & (1u32 << (destination as u32))) != 0 ->
+                                    load_stack_parameter(text_store, destination, incoming, move_record.carrier, text_length, workspace),
+                                _ -> |text|::INVALID_OFFSET
                             }
-                        },
-                        destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count ->
-                            emit_spill_store(text_store, program.target_arch, source, move_record.spill_slot, text_length, workspace),
-                        move_record.spill_slot != |bound_ir|::SPILL_SLOT_NONE || destination >= 32u8 || (frame.callee_saved_mask & (1u32 << (destination as u32))) == 0u32 ->
-                            |text|::INVALID_OFFSET,
-                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && source < 16u8 && destination < 16u8 ->
-                            |x86_bytes|::append_x86_copy_i64(text_store, destination, source, text_length, workspace),
-                        program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source <= 15u8 && source != 8 && destination <= 30u8 -> {
-                            let instruction: u32 = |opcodes|::ARM64_OPC_ORR_X | ((source as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
-                            |text|::append_u32_le_text(instruction, text_length, text_store)
-                        },
-                        _ -> |text|::INVALID_OFFSET
+                        }
                     }
-                }
+                },
+                destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count ->
+                    emit_spill_store(text_store, program.target_arch, source, move_record.spill_slot, text_length, workspace),
+                move_record.spill_slot != |bound_ir|::SPILL_SLOT_NONE || destination >= 32u8 || (frame.callee_saved_mask & (1u32 << (destination as u32))) == 0u32 ->
+                    |text|::INVALID_OFFSET,
+                program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && source < 16u8 && destination < 16u8 ->
+                    |x86_bytes|::append_x86_copy_i64(text_store, destination, source, text_length, workspace),
+                program.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && source <= 15u8 && source != 8 && destination <= 30u8 -> {
+                    let instruction: u32 = |opcodes|::ARM64_OPC_ORR_X | ((source as u32) << 16u32) | (31u32 << 5u32) | (destination as u32);
+                    |text|::append_u32_le_text(instruction, text_length, text_store)
+                },
+                _ -> |text|::INVALID_OFFSET
             };
-            emit_parameter_moves(
-                text_store,
-                program,
-                bound_functions,
-                bound_parameter_moves,
-                function_index,
-                index + 1u64,
-                mask >> 1u64,
-                frame_bytes,
-                next,
-                workspace
-            )
+            emit_parameter_moves(text_store, program, function, moves, cursor + 1u64, frame_bytes, next, workspace)
         }
     };
     outcome

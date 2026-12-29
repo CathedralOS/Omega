@@ -55,15 +55,7 @@ public machine alpha_encode(
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |encoding|::Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> |encoding|::Outcome {
     |encoding|::encode(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, out, labels, functions)
 }
 
@@ -80,15 +72,7 @@ public machine alpha_encode_with_imports(
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |encoding|::Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> |encoding|::Outcome {
     |encoding|::encode_with_imports(
         program,
         bf_functions,
@@ -120,15 +104,7 @@ public machine alpha_encode_package(
     exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |encoding|::PackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> |encoding|::PackageOutcome {
     |encoding|::encode_package(
         program,
         bf_functions,
@@ -163,15 +139,7 @@ public machine alpha_encode_package_relocatable(
     pending_patches: @mutable [|encoding|::AlphaCallPatch],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |encoding|::RelocatablePackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> |encoding|::RelocatablePackageOutcome {
     |encoding|::encode_package_relocatable(
         program,
         bf_functions,

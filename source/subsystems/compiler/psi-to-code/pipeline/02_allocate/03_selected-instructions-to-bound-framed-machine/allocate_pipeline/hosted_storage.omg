@@ -1,7 +1,4 @@
-// Hosted compilers retain page-backed scratch across batches. The stage receives
-// the same typed slices from this adapter and from call-local storage.
-// Packs both register-allocator scratch AND home-assignment placement scratch
-// into a single 1-mmap zeroed page slab (`AllocMainRoot` + `extra_u64`).
+// Grow each typed column as batches arrive and keep its backing across functions.
 use allocate_pipeline.omg as allocation;
 use ipra_pass.omg;
 use {home_assignment}/production.omg;
@@ -9,437 +6,791 @@ use {home_assignment}/solver/recolor.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {home_assignment}/solver/exact_home_solver.omg as exact;
-use {omega_page_slab}/page_slab.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as call_plan;
+use {backend_calling_conventions}/plans/plan_identity.omg as placement;
+use {backend_calling_conventions}/vocabulary.omg as convention;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {system}/virtual_memory/virtual_memory.omg;
 
-data AllocLoA [linear]
-    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    u64s: |page_slab|::ChunkSplit16<u64>;
-    u32s: |page_slab|::ChunkSplit8<u32>;
+data RegisterMaps [linear] {
+    domain_of: |dynamic_buffer|::DynamicBuffer<u64>;
+    vregs: |dynamic_buffer|::DynamicBuffer<u64>;
+    defined: |dynamic_buffer|::DynamicBuffer<bool8>;
+    assigned_preg: |dynamic_buffer|::DynamicBuffer<u8>;
+    assigned_spill: |dynamic_buffer|::DynamicBuffer<u16>;
 }
 
-data AllocLoB [linear]
-    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.edges.byte_length > 0u64, embed(self.edges.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.edges.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    bools: |page_slab|::ChunkSplit2<bool8>;
-    edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge>;
-}
-
-data AllocLo [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    a: AllocLoA;
-    b: AllocLoB;
-}
-
-data AllocHiLo [linear]
-    requires self.preg.base == self.base, self.preg.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.preg.base) + embed(self.preg.byte_length), embed(self.preg.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    preg: |page_slab|::SlabChunk<u8>;
-    u16s: |page_slab|::ChunkSplit4<u16>;
-}
-
-data AllocHi [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    lo: AllocHiLo;
-    hi: |page_slab|::Chunk2<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>;
-}
-
-data AllocMainRoot [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    lo: AllocLo;
-    hi: AllocHi;
-}
-
-data AllocRoot [linear]
-    requires self.main.base == self.base, self.main.byte_length > 0u64, self.extra_u64.byte_length > 0u64, embed(self.extra_u64.base) == embed(self.main.base) + embed(self.main.byte_length), embed(self.main.byte_length) + embed(self.extra_u64.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
-{
-    base: address;
-    byte_length: u64;
-    main: AllocMainRoot;
-    extra_u64: |page_slab|::SlabChunk<u64>;
-}
-
-public data AllocBuffers [linear]
-    requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
-{
-    maps_initialized: bool8;
-    ticket: |virtual_memory|::OsPageTicket;
-    tail_slack: |page_slab|::Extent;
-    root: AllocRoot;
-}
-
-public data AllocBuffersOutcome {
+data RegisterMapsOutcome {
+    case Ok(buffers: RegisterMaps);
     case Failed;
-    case Ok(buffers: AllocBuffers);
 }
 
-machine retire_alloc_lo_a(
-    allocation_integer_storage: AllocLoA
-) -> |page_slab|::Extent
-    ensures result.base == allocation_integer_storage.base, result.length == allocation_integer_storage.byte_length
-    reaches none
-{
-    let AllocLoA { base as _, byte_length as _, u64s, u32s } = move allocation_integer_storage;
-    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split16::<u64>(move u64s);
-    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u32>(move u32s);
-    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
-}
-
-machine retire_alloc_lo_b(
-    allocation_edge_storage: AllocLoB
-) -> |page_slab|::Extent
-    ensures result.base == allocation_edge_storage.base, result.length == allocation_edge_storage.byte_length
-    reaches none
-{
-    let AllocLoB { base as _, byte_length as _, bools, edges } = move allocation_edge_storage;
-    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
-    let retired_solver_edge_extent: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<|exact|::SolverEdge>(move edges);
-    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_solver_edge_extent)
-}
-
-machine retire_alloc_lo(
-    lo: AllocLo
-) -> |page_slab|::Extent
-    ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none
-{
-    let AllocLo { base as _, byte_length as _, a, b } = move lo;
-    let e0: |page_slab|::Extent = retire_alloc_lo_a(move a);
-    let e1: |page_slab|::Extent = retire_alloc_lo_b(move b);
-    |page_slab|::merge_extents(move e0, move e1)
-}
-
-machine retire_alloc_hi_lo(
-    lo: AllocHiLo
-) -> |page_slab|::Extent
-    ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none
-{
-    let AllocHiLo { base as _, byte_length as _, preg, u16s } = move lo;
-    let retired_chunk_extent_0: |page_slab|::Extent = |page_slab|::retire_chunk::<u8>(move preg);
-    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<u16>(move u16s);
-    |page_slab|::merge_extents(move retired_chunk_extent_0, move retired_chunk_extent_1)
-}
-
-machine retire_alloc_hi(
-    hi: AllocHi
-) -> |page_slab|::Extent
-    ensures result.base == hi.base, result.length == hi.byte_length
-    reaches none
-{
-    let AllocHi { base as _, byte_length as _, lo, hi as hhi } = move hi;
-    let e0: |page_slab|::Extent = retire_alloc_hi_lo(move lo);
-    let retired_recolor_domain_extent: |page_slab|::Extent = |page_slab|::retire_chunk2::<|recolor|::RecolorDomain, |recolor|::WeightedAffinity>(move hhi);
-    |page_slab|::merge_extents(move e0, move retired_recolor_domain_extent)
-}
-
-machine retire_alloc_main_root(
-    main: AllocMainRoot
-) -> |page_slab|::Extent
-    ensures result.base == main.base, result.length == main.byte_length
-    reaches none
-{
-    let AllocMainRoot { base as _, byte_length as _, lo, hi } = move main;
-    let e0: |page_slab|::Extent = retire_alloc_lo(move lo);
-    let e1: |page_slab|::Extent = retire_alloc_hi(move hi);
-    |page_slab|::merge_extents(move e0, move e1)
-}
-
-machine retire_alloc_root(
-    root: AllocRoot
-) -> |page_slab|::Extent
-    ensures result.base == root.base, result.length == root.byte_length
-    reaches none
-{
-    let AllocRoot { base as _, byte_length as _, main, extra_u64 } = move root;
-    let e0: |page_slab|::Extent = retire_alloc_main_root(move main);
-    let retired_chunk_extent_1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move extra_u64);
-    |page_slab|::merge_extents(move e0, move retired_chunk_extent_1)
-}
-
-public machine release_alloc_buffers(
-    bufs: AllocBuffers
+machine release_register_maps(
+    buffers: RegisterMaps
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let AllocBuffers { maps_initialized as _, ticket, tail_slack, root } = move bufs;
-    let prefix: |page_slab|::Extent = retire_alloc_root(move root);
-    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
-    |page_slab|::deallocate_extent(move ticket, move whole);
+    let RegisterMaps { domain_of, vregs, defined, assigned_preg, assigned_spill } = move buffers;
+    |dynamic_buffer|::release::<u64>(move domain_of);
+    |dynamic_buffer|::release::<u64>(move vregs);
+    |dynamic_buffer|::release::<bool8>(move defined);
+    |dynamic_buffer|::release::<u8>(move assigned_preg);
+    |dynamic_buffer|::release::<u16>(move assigned_spill);
 }
 
-data AllocMainPlan [copy]
-    requires self.copy_capacity > 0u64, self.copy_capacity <= 1048576u64, self.edge_capacity > 0u64, self.edge_capacity <= 4194304u64, self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |selected_ir|::MAX_SELECTED_VREGS) + ((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + 1u64) + (self.edge_capacity + self.edge_capacity)))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(self.copy_capacity + self.edge_capacity) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|selected_ir|::MAX_SELECTED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(self.copy_capacity + self.copy_capacity) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+machine alloc_register_maps(
+) -> RegisterMapsOutcome
+    reaches |virtual_memory|::OsPageMemory
 {
-    copy_capacity: u64;
-    edge_capacity: u64;
-    total: u64;
-    lo: u64;
-    llo: u64;
-    b0: u64;
-    b2: u64;
-    hlo: u64;
-    b4: u64;
-    b6: u64;
-}
-
-data AllocMainPlanOutcome [copy] {
-    case Failed;
-    case Ok(plan: AllocMainPlan);
-}
-
-machine plan_alloc_main(
-    copy_capacity: u64,
-    edge_capacity: u64
-) -> AllocMainPlanOutcome
-    reaches none
-{
-    let outcome: AllocMainPlanOutcome = match copy_capacity == 0u64 || copy_capacity > 1048576u64 || edge_capacity == 0u64 || edge_capacity > 4194304u64 {
-        true -> AllocMainPlanOutcome::Failed,
-        false -> {
-            let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-            let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
-            let solver_copy_capacity: u64 = copy_capacity;
-            let solver_edge_capacity: u64 = edge_capacity;
-            let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
-            let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-            let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
-            let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-            let domain_words: u64 = |allocation|::DOMAIN_WORDS;
-            let production_domains: u64 = |production|::DOMAIN_LIMIT;
-            let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity)) + ((block_capacity + block_capacity + block_capacity + conflict_matrix_words) + (domain_words + domain_words + 192u64 + 2048u64));
-            let u32_tot: u64 = (((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity)) + (((block_capacity + 1u64) + flow_edge_capacity) + ((flow_edge_capacity + 1u64) + (solver_edge_capacity + solver_edge_capacity)));
-            let u16_tot: u64 = virtual_register_capacity + production_domains + production_domains + 2048u64;
-            let u64_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
-            let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
-            let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(block_capacity + virtual_register_capacity);
-            let solver_edge_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(solver_copy_capacity + solver_edge_capacity);
-            let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>(virtual_register_capacity);
-            let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
-            let recolor_domain_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(production_domains);
-            let weighted_affinity_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(solver_copy_capacity + solver_copy_capacity);
-            let llo: u64 = u64_chunk_bytes + u32_chunk_bytes;
-            let lhi: u64 = bool8_chunk_bytes + solver_edge_chunk_bytes;
-            let lo: u64 = llo + lhi;
-            let hlo: u64 = u8_chunk_bytes + u16_chunk_bytes;
-            let hhi: u64 = recolor_domain_chunk_bytes + weighted_affinity_chunk_bytes;
-            let total: u64 = lo + hlo + hhi;
-            match total > 1073741840u64 || lo >= total || bool8_chunk_bytes >= lo - llo || hlo >= total - lo || recolor_domain_chunk_bytes >= total - lo - hlo {
-                true -> AllocMainPlanOutcome::Failed,
-                false ->
-                    AllocMainPlanOutcome::Ok {
-                        plan: AllocMainPlan {
-                            copy_capacity: solver_copy_capacity,
-                            edge_capacity: solver_edge_capacity,
-                            total: total,
-                            lo: lo,
-                            llo: llo,
-                            b0: u64_chunk_bytes,
-                            b2: bool8_chunk_bytes,
-                            hlo: hlo,
-                            b4: u8_chunk_bytes,
-                            b6: recolor_domain_chunk_bytes
-                        }
+    let outcome: RegisterMapsOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RegisterMapsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_of } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move domain_of);
+                    RegisterMapsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vregs } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move domain_of);
+                            |dynamic_buffer|::release::<u64>(move vregs);
+                            RegisterMapsOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as defined } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move domain_of);
+                                    |dynamic_buffer|::release::<u64>(move vregs);
+                                    |dynamic_buffer|::release::<bool8>(move defined);
+                                    RegisterMapsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as assigned_preg } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move domain_of);
+                                            |dynamic_buffer|::release::<u64>(move vregs);
+                                            |dynamic_buffer|::release::<bool8>(move defined);
+                                            |dynamic_buffer|::release::<u8>(move assigned_preg);
+                                            RegisterMapsOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assigned_spill } ->
+                                            RegisterMapsOutcome::Ok {
+                                                buffers: RegisterMaps {
+                                                    domain_of: move domain_of,
+                                                    vregs: move vregs,
+                                                    defined: move defined,
+                                                    assigned_preg: move assigned_preg,
+                                                    assigned_spill: move assigned_spill
+                                                }
+                                            }
+                                    }
+                            }
                     }
             }
-        }
     };
     outcome
 }
 
-machine build_alloc_main_root(
-    chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>,
-    copy_capacity: u64,
-    edge_capacity: u64
-) -> AllocMainRoot
-    requires copy_capacity > 0u64, copy_capacity <= 1048576u64, edge_capacity > 0u64, edge_capacity <= 4194304u64
-    requires chunk.lo.lo.a.page_run.run.count == (((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |selected_ir|::MAX_SELECTED_VREGS) + ((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))
-    requires chunk.lo.lo.b.page_run.run.count == (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + 1u64) + (edge_capacity + edge_capacity)))
-    requires chunk.lo.hi.a.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_VREGS
-    requires chunk.lo.hi.b.page_run.run.count == copy_capacity + edge_capacity
-    requires chunk.hi.lo.b.page_run.run.count == |selected_ir|::MAX_SELECTED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64
-    ensures result.base == chunk.base, result.byte_length == chunk.byte_length
-    reaches none
-{
-    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-    let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
-    let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
-    let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let domain_words: u64 = |allocation|::DOMAIN_WORDS;
-    let production_domains: u64 = |production|::DOMAIN_LIMIT;
-    let u64_lo: u64 = (domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity);
-    let u32_lo: u64 = ((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity);
-    let |page_slab|::Chunk8 {
-        base as root_base,
-        byte_length as root_len,
-        lo as lo_c,
-        hi as hi_c
-    } = move chunk;
-    let |page_slab|::Chunk4 {
-        base as lo_base,
-        byte_length as lo_len,
-        lo as lo_a,
-        hi as lo_b
-    } = move lo_c;
-    let |page_slab|::Chunk2 {
-        base as loa_base,
-        byte_length as loa_len,
-        a as c_u64,
-        b as c_u32
-    } = move lo_a;
-    let |page_slab|::Chunk2 {
-        base as lob_base,
-        byte_length as lob_len,
-        a as c_bool,
-        b as c_edges
-    } = move lo_b;
-    let |page_slab|::Chunk4 {
-        base as hi_base,
-        byte_length as hi_len,
-        lo as hi_lo,
-        hi as hi_hi
-    } = move hi_c;
-    let |page_slab|::Chunk2 {
-        base as hilo_base,
-        byte_length as hilo_len,
-        a as c_preg,
-        b as c_u16
-    } = move hi_lo;
-    let s_u64: |page_slab|::ChunkSplit16<u64> = |page_slab|::chunk_to_split16::<u64>(
-        move c_u64,
-        u64_lo,
-        domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity,
-        domain_capacity + domain_capacity,
-        domain_capacity,
-        domain_capacity,
-        domain_capacity + slot_matrix_words,
-        domain_capacity,
-        slot_matrix_words,
-        block_capacity + block_capacity + block_capacity + conflict_matrix_words,
-        block_capacity + block_capacity,
-        block_capacity,
-        block_capacity,
-        domain_words + domain_words,
-        domain_words,
-        192u64
-    );
-    let s_u32: |page_slab|::ChunkSplit8<u32> = |page_slab|::chunk_to_split8::<u32>(
-        move c_u32,
-        u32_lo,
-        (block_capacity + 1u64) + block_capacity,
-        block_capacity + 1u64,
-        flow_edge_capacity,
-        (block_capacity + 1u64) + flow_edge_capacity,
-        block_capacity + 1u64,
-        flow_edge_capacity + 1u64
-    );
-    let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, block_capacity);
-    let s_edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edges, copy_capacity);
-    let s_u16: |page_slab|::ChunkSplit4<u16> = |page_slab|::chunk_to_split4::<u16>(
-        move c_u16,
-        virtual_register_capacity + production_domains,
-        virtual_register_capacity,
-        production_domains
-    );
-    let loa: AllocLoA = AllocLoA {
-        base: loa_base,
-        byte_length: loa_len,
-        u64s: move s_u64,
-        u32s: move s_u32
-    };
-    let lob: AllocLoB = AllocLoB {
-        base: lob_base,
-        byte_length: lob_len,
-        bools: move s_bool,
-        edges: move s_edges
-    };
-    let lo: AllocLo = AllocLo { base: lo_base, byte_length: lo_len, a: move loa, b: move lob };
-    let hilo: AllocHiLo = AllocHiLo {
-        base: hilo_base,
-        byte_length: hilo_len,
-        preg: move c_preg,
-        u16s: move s_u16
-    };
-    let hi: AllocHi = AllocHi {
-        base: hi_base,
-        byte_length: hi_len,
-        lo: move hilo,
-        hi: move hi_hi
-    };
-    AllocMainRoot {
-        base: root_base,
-        byte_length: root_len,
-        lo: move lo,
-        hi: move hi
-    }
+data DomainTables [linear] {
+    domain_masks: |dynamic_buffer|::DynamicBuffer<u64>;
+    copy_peer: |dynamic_buffer|::DynamicBuffer<u64>;
+    copies: |dynamic_buffer|::DynamicBuffer<|exact|::SolverEdge>;
+    homes: |dynamic_buffer|::DynamicBuffer<u64>;
+    edges: |dynamic_buffer|::DynamicBuffer<|exact|::SolverEdge>;
 }
 
-machine adopt_alloc_main(
-    storage: |page_slab|::ZeroedExtent,
-    plan: AllocMainPlan
-) -> AllocMainRoot
-    requires storage.length == plan.total, embed(storage.base) % 16 == 0, embed(storage.length) % 16 == 0
-    ensures result.base == storage.base, result.byte_length == storage.length
-    reaches none
-{
-    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-    let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
-    let solver_copy_capacity: u64 = plan.copy_capacity;
-    let solver_edge_capacity: u64 = plan.edge_capacity;
-    let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
-    let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let domain_words: u64 = |allocation|::DOMAIN_WORDS;
-    let production_domains: u64 = |production|::DOMAIN_LIMIT;
-    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity)) + ((block_capacity + block_capacity + block_capacity + conflict_matrix_words) + (domain_words + domain_words + 192u64 + 2048u64));
-    let u32_tot: u64 = (((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity)) + (((block_capacity + 1u64) + flow_edge_capacity) + ((flow_edge_capacity + 1u64) + (solver_edge_capacity + solver_edge_capacity)));
-    let u16_tot: u64 = virtual_register_capacity + production_domains + production_domains + 2048u64;
-    let chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity> = |page_slab|::split_chunk8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>(
-        move storage,
-        plan.lo,
-        plan.llo,
-        plan.b0,
-        plan.b2,
-        plan.hlo,
-        plan.b4,
-        plan.b6,
-        u64_tot,
-        u32_tot,
-        block_capacity + virtual_register_capacity,
-        solver_copy_capacity + solver_edge_capacity,
-        virtual_register_capacity,
-        u16_tot,
-        production_domains,
-        solver_copy_capacity + solver_copy_capacity
-    );
-    build_alloc_main_root(move chunk, solver_copy_capacity, solver_edge_capacity)
+data DomainTablesOutcome {
+    case Ok(buffers: DomainTables);
+    case Failed;
 }
 
-public machine alloc_buffers_new(
-) -> AllocBuffersOutcome
+machine release_domain_tables(
+    buffers: DomainTables
+)
     reaches |virtual_memory|::OsPageMemory
 {
-    alloc_buffers_with_solver_capacities(1024u64, 4096u64)
+    let DomainTables { domain_masks, copy_peer, copies, homes, edges } = move buffers;
+    |dynamic_buffer|::release::<u64>(move domain_masks);
+    |dynamic_buffer|::release::<u64>(move copy_peer);
+    |dynamic_buffer|::release::<|exact|::SolverEdge>(move copies);
+    |dynamic_buffer|::release::<u64>(move homes);
+    |dynamic_buffer|::release::<|exact|::SolverEdge>(move edges);
+}
+
+machine alloc_domain_tables(
+) -> DomainTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DomainTablesOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DomainTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_masks } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move domain_masks);
+                    DomainTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as copy_peer } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|exact|::SolverEdge>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move domain_masks);
+                            |dynamic_buffer|::release::<u64>(move copy_peer);
+                            DomainTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as copies } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move domain_masks);
+                                    |dynamic_buffer|::release::<u64>(move copy_peer);
+                                    |dynamic_buffer|::release::<|exact|::SolverEdge>(move copies);
+                                    DomainTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as homes } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|exact|::SolverEdge>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move domain_masks);
+                                            |dynamic_buffer|::release::<u64>(move copy_peer);
+                                            |dynamic_buffer|::release::<|exact|::SolverEdge>(move copies);
+                                            |dynamic_buffer|::release::<u64>(move homes);
+                                            DomainTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges } ->
+                                            DomainTablesOutcome::Ok {
+                                                buffers: DomainTables {
+                                                    domain_masks: move domain_masks,
+                                                    copy_peer: move copy_peer,
+                                                    copies: move copies,
+                                                    homes: move homes,
+                                                    edges: move edges
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data LivenessTables [linear] {
+    occupants: |dynamic_buffer|::DynamicBuffer<u64>;
+    blocked: |dynamic_buffer|::DynamicBuffer<u64>;
+    conflicts: |dynamic_buffer|::DynamicBuffer<u64>;
+    crossing: |dynamic_buffer|::DynamicBuffer<u64>;
+    parameters: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data LivenessTablesOutcome {
+    case Ok(buffers: LivenessTables);
+    case Failed;
+}
+
+machine release_liveness_tables(
+    buffers: LivenessTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let LivenessTables { occupants, blocked, conflicts, crossing, parameters } = move buffers;
+    |dynamic_buffer|::release::<u64>(move occupants);
+    |dynamic_buffer|::release::<u64>(move blocked);
+    |dynamic_buffer|::release::<u64>(move conflicts);
+    |dynamic_buffer|::release::<u64>(move crossing);
+    |dynamic_buffer|::release::<u64>(move parameters);
+}
+
+machine alloc_liveness_tables(
+) -> LivenessTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LivenessTablesOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> LivenessTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as occupants } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move occupants);
+                    LivenessTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as blocked } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move occupants);
+                            |dynamic_buffer|::release::<u64>(move blocked);
+                            LivenessTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as conflicts } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move occupants);
+                                    |dynamic_buffer|::release::<u64>(move blocked);
+                                    |dynamic_buffer|::release::<u64>(move conflicts);
+                                    LivenessTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as crossing } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move occupants);
+                                            |dynamic_buffer|::release::<u64>(move blocked);
+                                            |dynamic_buffer|::release::<u64>(move conflicts);
+                                            |dynamic_buffer|::release::<u64>(move crossing);
+                                            LivenessTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } ->
+                                            LivenessTablesOutcome::Ok {
+                                                buffers: LivenessTables {
+                                                    occupants: move occupants,
+                                                    blocked: move blocked,
+                                                    conflicts: move conflicts,
+                                                    crossing: move crossing,
+                                                    parameters: move parameters
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data FlowTables [linear] {
+    offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    sub_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    uses: |dynamic_buffer|::DynamicBuffer<u64>;
+    kills: |dynamic_buffer|::DynamicBuffer<u64>;
+    entries: |dynamic_buffer|::DynamicBuffer<u64>;
+    exits: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data FlowTablesOutcome {
+    case Ok(buffers: FlowTables);
+    case Failed;
+}
+
+machine release_flow_tables(
+    buffers: FlowTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let FlowTables { offsets, targets, sub_offsets, uses, kills, entries, exits } = move buffers;
+    |dynamic_buffer|::release::<u32>(move offsets);
+    |dynamic_buffer|::release::<u32>(move targets);
+    |dynamic_buffer|::release::<u32>(move sub_offsets);
+    |dynamic_buffer|::release::<u64>(move uses);
+    |dynamic_buffer|::release::<u64>(move kills);
+    |dynamic_buffer|::release::<u64>(move entries);
+    |dynamic_buffer|::release::<u64>(move exits);
+}
+
+machine alloc_flow_tables(
+) -> FlowTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FlowTablesOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> FlowTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move offsets);
+                    FlowTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as targets } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move offsets);
+                            |dynamic_buffer|::release::<u32>(move targets);
+                            FlowTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sub_offsets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move offsets);
+                                    |dynamic_buffer|::release::<u32>(move targets);
+                                    |dynamic_buffer|::release::<u32>(move sub_offsets);
+                                    FlowTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as uses } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move offsets);
+                                            |dynamic_buffer|::release::<u32>(move targets);
+                                            |dynamic_buffer|::release::<u32>(move sub_offsets);
+                                            |dynamic_buffer|::release::<u64>(move uses);
+                                            FlowTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as kills } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move offsets);
+                                                    |dynamic_buffer|::release::<u32>(move targets);
+                                                    |dynamic_buffer|::release::<u32>(move sub_offsets);
+                                                    |dynamic_buffer|::release::<u64>(move uses);
+                                                    |dynamic_buffer|::release::<u64>(move kills);
+                                                    FlowTablesOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move offsets);
+                                                            |dynamic_buffer|::release::<u32>(move targets);
+                                                            |dynamic_buffer|::release::<u32>(move sub_offsets);
+                                                            |dynamic_buffer|::release::<u64>(move uses);
+                                                            |dynamic_buffer|::release::<u64>(move kills);
+                                                            |dynamic_buffer|::release::<u64>(move entries);
+                                                            FlowTablesOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as exits } ->
+                                                            FlowTablesOutcome::Ok {
+                                                                buffers: FlowTables {
+                                                                    offsets: move offsets,
+                                                                    targets: move targets,
+                                                                    sub_offsets: move sub_offsets,
+                                                                    uses: move uses,
+                                                                    kills: move kills,
+                                                                    entries: move entries,
+                                                                    exits: move exits
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data PredecessorTables [linear] {
+    predecessors: |dynamic_buffer|::DynamicBuffer<u32>;
+    cursors: |dynamic_buffer|::DynamicBuffer<u32>;
+    sources: |dynamic_buffer|::DynamicBuffer<u32>;
+    pending: |dynamic_buffer|::DynamicBuffer<bool8>;
+    stack: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data PredecessorTablesOutcome {
+    case Ok(buffers: PredecessorTables);
+    case Failed;
+}
+
+machine release_predecessor_tables(
+    buffers: PredecessorTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let PredecessorTables { predecessors, cursors, sources, pending, stack } = move buffers;
+    |dynamic_buffer|::release::<u32>(move predecessors);
+    |dynamic_buffer|::release::<u32>(move cursors);
+    |dynamic_buffer|::release::<u32>(move sources);
+    |dynamic_buffer|::release::<bool8>(move pending);
+    |dynamic_buffer|::release::<u32>(move stack);
+}
+
+machine alloc_predecessor_tables(
+) -> PredecessorTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PredecessorTablesOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PredecessorTablesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as predecessors } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move predecessors);
+                    PredecessorTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as cursors } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move predecessors);
+                            |dynamic_buffer|::release::<u32>(move cursors);
+                            PredecessorTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sources } ->
+                            match |dynamic_buffer|::allocate_zeroed::<bool8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move predecessors);
+                                    |dynamic_buffer|::release::<u32>(move cursors);
+                                    |dynamic_buffer|::release::<u32>(move sources);
+                                    PredecessorTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move predecessors);
+                                            |dynamic_buffer|::release::<u32>(move cursors);
+                                            |dynamic_buffer|::release::<u32>(move sources);
+                                            |dynamic_buffer|::release::<bool8>(move pending);
+                                            PredecessorTablesOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+                                            PredecessorTablesOutcome::Ok {
+                                                buffers: PredecessorTables {
+                                                    predecessors: move predecessors,
+                                                    cursors: move cursors,
+                                                    sources: move sources,
+                                                    pending: move pending,
+                                                    stack: move stack
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data PlacementGraph [linear] {
+    placement_domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>;
+    placement_neighbors: |dynamic_buffer|::DynamicBuffer<u32>;
+    placement_affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>;
+    placement_aliases: |dynamic_buffer|::DynamicBuffer<u64>;
+    placement_homes: |dynamic_buffer|::DynamicBuffer<u16>;
+}
+
+data PlacementGraphOutcome {
+    case Ok(buffers: PlacementGraph);
+    case Failed;
+}
+
+machine release_placement_graph(
+    buffers: PlacementGraph
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let PlacementGraph {
+        placement_domains,
+        placement_neighbors,
+        placement_affinities,
+        placement_aliases,
+        placement_homes
+    } = move buffers;
+    |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move placement_domains);
+    |dynamic_buffer|::release::<u32>(move placement_neighbors);
+    |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move placement_affinities);
+    |dynamic_buffer|::release::<u64>(move placement_aliases);
+    |dynamic_buffer|::release::<u16>(move placement_homes);
+}
+
+machine alloc_placement_graph(
+) -> PlacementGraphOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlacementGraphOutcome = match |dynamic_buffer|::allocate_zeroed::<|recolor|::RecolorDomain>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PlacementGraphOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_domains } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move placement_domains);
+                    PlacementGraphOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_neighbors } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|recolor|::WeightedAffinity>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move placement_domains);
+                            |dynamic_buffer|::release::<u32>(move placement_neighbors);
+                            PlacementGraphOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_affinities } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move placement_domains);
+                                    |dynamic_buffer|::release::<u32>(move placement_neighbors);
+                                    |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move placement_affinities);
+                                    PlacementGraphOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_aliases } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|recolor|::RecolorDomain>(move placement_domains);
+                                            |dynamic_buffer|::release::<u32>(move placement_neighbors);
+                                            |dynamic_buffer|::release::<|recolor|::WeightedAffinity>(move placement_affinities);
+                                            |dynamic_buffer|::release::<u64>(move placement_aliases);
+                                            PlacementGraphOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_homes } ->
+                                            PlacementGraphOutcome::Ok {
+                                                buffers: PlacementGraph {
+                                                    placement_domains: move placement_domains,
+                                                    placement_neighbors: move placement_neighbors,
+                                                    placement_affinities: move placement_affinities,
+                                                    placement_aliases: move placement_aliases,
+                                                    placement_homes: move placement_homes
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+data PlacementChanges [linear] {
+    placement_colors: |dynamic_buffer|::DynamicBuffer<u16>;
+    placement_change_domain: |dynamic_buffer|::DynamicBuffer<u64>;
+    placement_change_old_view: |dynamic_buffer|::DynamicBuffer<u16>;
+    placement_membership_epoch: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data PlacementChangesOutcome {
+    case Ok(buffers: PlacementChanges);
+    case Failed;
+}
+
+machine release_placement_changes(
+    buffers: PlacementChanges
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let PlacementChanges {
+        placement_colors,
+        placement_change_domain,
+        placement_change_old_view,
+        placement_membership_epoch
+    } = move buffers;
+    |dynamic_buffer|::release::<u16>(move placement_colors);
+    |dynamic_buffer|::release::<u64>(move placement_change_domain);
+    |dynamic_buffer|::release::<u16>(move placement_change_old_view);
+    |dynamic_buffer|::release::<u64>(move placement_membership_epoch);
+}
+
+machine alloc_placement_changes(
+) -> PlacementChangesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PlacementChangesOutcome = match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PlacementChangesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_colors } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u16>(move placement_colors);
+                    PlacementChangesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_change_domain } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u16>(move placement_colors);
+                            |dynamic_buffer|::release::<u64>(move placement_change_domain);
+                            PlacementChangesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_change_old_view } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u16>(move placement_colors);
+                                    |dynamic_buffer|::release::<u64>(move placement_change_domain);
+                                    |dynamic_buffer|::release::<u16>(move placement_change_old_view);
+                                    PlacementChangesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as placement_membership_epoch } ->
+                                    PlacementChangesOutcome::Ok {
+                                        buffers: PlacementChanges {
+                                            placement_colors: move placement_colors,
+                                            placement_change_domain: move placement_change_domain,
+                                            placement_change_old_view: move placement_change_old_view,
+                                            placement_membership_epoch: move placement_membership_epoch
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data InputPlan [linear] {
+    shapes: |dynamic_buffer|::DynamicBuffer<|convention|::ValueShape>;
+    parameters: |dynamic_buffer|::DynamicBuffer<|placement|::PlacementRef>;
+    locations: |dynamic_buffer|::DynamicBuffer<|convention|::ValueLocation>;
+    ranges: |dynamic_buffer|::DynamicBuffer<|call_plan|::ByteInterval>;
+    stack: |dynamic_buffer|::DynamicBuffer<|call_plan|::ByteInterval>;
+}
+
+public data InputPlanOutcome {
+    case Ok(buffers: InputPlan);
+    case Failed;
+}
+
+public machine release_input_plan(
+    buffers: InputPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let InputPlan { shapes, parameters, locations, ranges, stack } = move buffers;
+    |dynamic_buffer|::release::<|convention|::ValueShape>(move shapes);
+    |dynamic_buffer|::release::<|placement|::PlacementRef>(move parameters);
+    |dynamic_buffer|::release::<|convention|::ValueLocation>(move locations);
+    |dynamic_buffer|::release::<|call_plan|::ByteInterval>(move ranges);
+    |dynamic_buffer|::release::<|call_plan|::ByteInterval>(move stack);
+}
+
+public machine alloc_input_plan(
+) -> InputPlanOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: InputPlanOutcome = match |dynamic_buffer|::allocate_zeroed::<|convention|::ValueShape>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> InputPlanOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as shapes } ->
+            match |dynamic_buffer|::allocate_zeroed::<|placement|::PlacementRef>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|convention|::ValueShape>(move shapes);
+                    InputPlanOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|convention|::ValueLocation>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|convention|::ValueShape>(move shapes);
+                            |dynamic_buffer|::release::<|placement|::PlacementRef>(move parameters);
+                            InputPlanOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as locations } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|call_plan|::ByteInterval>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|convention|::ValueShape>(move shapes);
+                                    |dynamic_buffer|::release::<|placement|::PlacementRef>(move parameters);
+                                    |dynamic_buffer|::release::<|convention|::ValueLocation>(move locations);
+                                    InputPlanOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ranges } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|call_plan|::ByteInterval>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|convention|::ValueShape>(move shapes);
+                                            |dynamic_buffer|::release::<|placement|::PlacementRef>(move parameters);
+                                            |dynamic_buffer|::release::<|convention|::ValueLocation>(move locations);
+                                            |dynamic_buffer|::release::<|call_plan|::ByteInterval>(move ranges);
+                                            InputPlanOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+                                            InputPlanOutcome::Ok {
+                                                buffers: InputPlan {
+                                                    shapes: move shapes,
+                                                    parameters: move parameters,
+                                                    locations: move locations,
+                                                    ranges: move ranges,
+                                                    stack: move stack
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data CallTables [linear] {
+    plan: InputPlan;
+    incoming: |dynamic_buffer|::DynamicBuffer<|bound_ir|::ScalarInput>;
+    outgoing: |dynamic_buffer|::DynamicBuffer<|bound_ir|::ScalarInput>;
+    bits: |dynamic_buffer|::DynamicBuffer<u16>;
+}
+
+public data CallTablesOutcome {
+    case Ok(buffers: CallTables);
+    case Failed;
+}
+
+public machine release_call_tables(
+    buffers: CallTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CallTables { plan, incoming, outgoing, bits } = move buffers;
+    release_input_plan(move plan);
+    |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move incoming);
+    |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move outgoing);
+    |dynamic_buffer|::release::<u16>(move bits);
+}
+
+public machine alloc_call_tables(
+) -> CallTablesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CallTablesOutcome = match alloc_input_plan() {
+        InputPlanOutcome::Failed -> CallTablesOutcome::Failed,
+        InputPlanOutcome::Ok { buffers as plan } ->
+            match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::ScalarInput>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_input_plan(move plan);
+                    CallTablesOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as incoming } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|bound_ir|::ScalarInput>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            release_input_plan(move plan);
+                            |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move incoming);
+                            CallTablesOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as outgoing } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u16>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    release_input_plan(move plan);
+                                    |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move incoming);
+                                    |dynamic_buffer|::release::<|bound_ir|::ScalarInput>(move outgoing);
+                                    CallTablesOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as bits } ->
+                                    CallTablesOutcome::Ok {
+                                        buffers: CallTables {
+                                            plan: move plan,
+                                            incoming: move incoming,
+                                            outgoing: move outgoing,
+                                            bits: move bits
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data AllocBuffers [linear] {
+    maps_initialized: bool8;
+    copy_hint: u64;
+    edge_hint: u64;
+    registers: RegisterMaps;
+    domains: DomainTables;
+    live: LivenessTables;
+    flow: FlowTables;
+    predecessors: PredecessorTables;
+    placement: PlacementGraph;
+    edits: PlacementChanges;
+    calls: CallTables;
+}
+
+public data AllocBuffersOutcome {
+    case Ok(buffers: AllocBuffers);
+    case Failed;
+}
+
+public machine release_alloc_buffers(
+    buffers: AllocBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let AllocBuffers {
+        registers,
+        domains,
+        live,
+        flow,
+        predecessors,
+        placement,
+        edits,
+        calls,
+        ..
+    } = move buffers;
+    release_register_maps(move registers);
+    release_domain_tables(move domains);
+    release_liveness_tables(move live);
+    release_flow_tables(move flow);
+    release_predecessor_tables(move predecessors);
+    release_placement_graph(move placement);
+    release_placement_changes(move edits);
+    release_call_tables(move calls);
 }
 
 public machine alloc_buffers_with_solver_capacities(
@@ -448,53 +799,311 @@ public machine alloc_buffers_with_solver_capacities(
 ) -> AllocBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AllocBuffersOutcome = match plan_alloc_main(copy_capacity, edge_capacity) {
-        AllocMainPlanOutcome::Failed -> AllocBuffersOutcome::Failed,
-        AllocMainPlanOutcome::Ok { plan } -> {
-            let pdom: u64 = |production|::DOMAIN_LIMIT;
-            let extra_bytes: u64 = |page_slab|::chunk_bytes::<u64>(pdom);
-            let total_bytes: u64 = plan.total + extra_bytes;
-            match total_bytes > 1073741824u64 {
-                true -> AllocBuffersOutcome::Failed,
-                false ->
-                    match |page_slab|::alloc_zeroed_slab(total_bytes) {
-                        |page_slab|::ZeroedSlabOutcome::Failed -> AllocBuffersOutcome::Failed,
-                        |page_slab|::ZeroedSlabOutcome::Ok { slab as raw_slab } -> {
-                            match raw_slab.storage.length != total_bytes {
-                                true -> {
-                                    |page_slab|::release_zeroed_slab(move raw_slab);
+    let outcome: AllocBuffersOutcome = match copy_capacity == 0u64 || edge_capacity == 0u64 {
+        true -> AllocBuffersOutcome::Failed,
+        false ->
+            match alloc_register_maps() {
+                RegisterMapsOutcome::Failed -> AllocBuffersOutcome::Failed,
+                RegisterMapsOutcome::Ok { buffers as registers } ->
+                    match alloc_domain_tables() {
+                        DomainTablesOutcome::Failed -> {
+                            release_register_maps(move registers);
+                            AllocBuffersOutcome::Failed
+                        },
+                        DomainTablesOutcome::Ok { buffers as domains } ->
+                            match alloc_liveness_tables() {
+                                LivenessTablesOutcome::Failed -> {
+                                    release_register_maps(move registers);
+                                    release_domain_tables(move domains);
                                     AllocBuffersOutcome::Failed
                                 },
-                                false -> {
-                                    let |page_slab|::ZeroedSlab { ticket, tail_slack, storage } = move raw_slab;
-                                    let root_base: address = storage.base;
-                                    let root_length: u64 = storage.length;
-                                    let parts: |page_slab|::ZeroedExtentParts = |page_slab|::split_zeroed_pair(move storage, plan.total, extra_bytes);
-                                    let { taken as z_main, rest as z_extra } = move parts;
-                                    let main: AllocMainRoot = adopt_alloc_main(move z_main, plan);
-                                    let extra_u64: |page_slab|::SlabChunk<u64> = |page_slab|::adopt_chunk::<u64>(move z_extra, pdom);
-                                    let root: AllocRoot = AllocRoot {
-                                        base: root_base,
-                                        byte_length: root_length,
-                                        main: move main,
-                                        extra_u64: move extra_u64
-                                    };
-                                    AllocBuffersOutcome::Ok {
-                                        buffers: AllocBuffers {
-                                            maps_initialized: false,
-                                            ticket: move ticket,
-                                            tail_slack: move tail_slack,
-                                            root: move root
-                                        }
+                                LivenessTablesOutcome::Ok { buffers as live } ->
+                                    match alloc_flow_tables() {
+                                        FlowTablesOutcome::Failed -> {
+                                            release_register_maps(move registers);
+                                            release_domain_tables(move domains);
+                                            release_liveness_tables(move live);
+                                            AllocBuffersOutcome::Failed
+                                        },
+                                        FlowTablesOutcome::Ok { buffers as flow } ->
+                                            match alloc_predecessor_tables() {
+                                                PredecessorTablesOutcome::Failed -> {
+                                                    release_register_maps(move registers);
+                                                    release_domain_tables(move domains);
+                                                    release_liveness_tables(move live);
+                                                    release_flow_tables(move flow);
+                                                    AllocBuffersOutcome::Failed
+                                                },
+                                                PredecessorTablesOutcome::Ok { buffers as predecessors } ->
+                                                    match alloc_placement_graph() {
+                                                        PlacementGraphOutcome::Failed -> {
+                                                            release_register_maps(move registers);
+                                                            release_domain_tables(move domains);
+                                                            release_liveness_tables(move live);
+                                                            release_flow_tables(move flow);
+                                                            release_predecessor_tables(move predecessors);
+                                                            AllocBuffersOutcome::Failed
+                                                        },
+                                                        PlacementGraphOutcome::Ok { buffers as placement } ->
+                                                            match alloc_placement_changes() {
+                                                                PlacementChangesOutcome::Failed -> {
+                                                                    release_register_maps(move registers);
+                                                                    release_domain_tables(move domains);
+                                                                    release_liveness_tables(move live);
+                                                                    release_flow_tables(move flow);
+                                                                    release_predecessor_tables(move predecessors);
+                                                                    release_placement_graph(move placement);
+                                                                    AllocBuffersOutcome::Failed
+                                                                },
+                                                                PlacementChangesOutcome::Ok { buffers as edits } ->
+                                                                    match alloc_call_tables() {
+                                                                        CallTablesOutcome::Failed -> {
+                                                                            release_register_maps(move registers);
+                                                                            release_domain_tables(move domains);
+                                                                            release_liveness_tables(move live);
+                                                                            release_flow_tables(move flow);
+                                                                            release_predecessor_tables(move predecessors);
+                                                                            release_placement_graph(move placement);
+                                                                            release_placement_changes(move edits);
+                                                                            AllocBuffersOutcome::Failed
+                                                                        },
+                                                                        CallTablesOutcome::Ok { buffers as calls } ->
+                                                                            AllocBuffersOutcome::Ok {
+                                                                                buffers: AllocBuffers {
+                                                                                    maps_initialized: false,
+                                                                                    copy_hint: copy_capacity,
+                                                                                    edge_hint: edge_capacity,
+                                                                                    registers: move registers,
+                                                                                    domains: move domains,
+                                                                                    live: move live,
+                                                                                    flow: move flow,
+                                                                                    predecessors: move predecessors,
+                                                                                    placement: move placement,
+                                                                                    edits: move edits,
+                                                                                    calls: move calls
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
                                     }
-                                }
                             }
-                        }
                     }
             }
+    };
+    outcome
+}
+
+public machine alloc_buffers_new(
+) -> AllocBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    alloc_buffers_with_solver_capacities(1u64, 1u64)
+}
+
+// Sparse IDs index the register maps. The conflict matrix only needs
+// domains for parameters and definitions (at most two per instruction).
+data RegisterDemand [copy] {
+    registers: u64;
+    arguments: u64;
+}
+
+machine peak_parameters(
+    functions: @[|selected_ir|::SelectedFunctionEntry],
+    index: u64,
+    peak: u64
+) -> u64
+    requires index <= functions.length
+    terminates by functions.length - index
+{
+    let next: u64 = match index < functions.length && functions[index].parameter_count > peak {
+        true -> functions[index].parameter_count,
+        false -> peak
+    };
+    transition index < functions.length {
+        true -> peak_parameters(functions, index + 1u64, next),
+        false -> peak
+    }
+}
+
+machine scan_definitions(
+    instructions: @[|selected_ir|::SelectedInstructionEntry],
+    index: u64,
+    registers: u64,
+    arguments: u64
+) -> RegisterDemand
+    requires index <= instructions.length
+    terminates by instructions.length - index
+{
+    let outcome: RegisterDemand = match index < instructions.length {
+        false -> RegisterDemand { registers: registers, arguments: arguments },
+        true -> {
+            let row: @|selected_ir|::SelectedInstructionEntry = @instructions[index];
+            let destination: u64 = row.destination_vreg as u64;
+            let high: u64 = row.high_result_vreg as u64;
+            let last: u64 = match destination > high {
+                true -> destination,
+                false -> high
+            };
+            let next: u64 = match last >= registers {
+                true -> last + 1u64,
+                false -> registers
+            };
+            let width: u64 = row.arguments.count as u64;
+            let largest: u64 = match width > arguments {
+                true -> width,
+                false -> arguments
+            };
+            scan_definitions(instructions, index + 1u64, next, largest)
         }
     };
     outcome
+}
+
+machine reserve_tables(
+    buffers: @mutable AllocBuffers,
+    functions: @[|selected_ir|::SelectedFunctionEntry],
+    instructions: @[|selected_ir|::SelectedInstructionEntry],
+    blocks: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let parameters: u64 = peak_parameters(functions, 0u64, 0u64);
+    let initial: u64 = match parameters == 0u64 {
+        true -> 2u64,
+        false -> parameters +| 1u64
+    };
+    let demand: RegisterDemand = scan_definitions(instructions, 0u64, initial, 0u64);
+    let registers: u64 = demand.registers;
+    let outcome: bool8 = match registers >= 2u64 && registers <= |selected_ir|::VREG_ID_END && blocks <= 4294967295u64 {
+        false -> false,
+        true -> {
+            let definitions: u64 = parameters +| (instructions.length *| 2u64);
+            let domains: u64 = match {
+                definitions == 0u64 -> 1u64,
+                definitions < registers -> definitions,
+                _ -> registers - 1u64
+            };
+            let words: u64 = (domains +| 63u64) >> 6u64;
+            let width: u64 = match parameters >= demand.arguments {
+                true -> parameters,
+                false -> demand.arguments
+            };
+            let copies: u64 = match buffers.copy_hint > instructions.length {
+                true -> buffers.copy_hint,
+                false -> instructions.length
+            };
+            let conflicts: u64 = domains *| |allocation|::ALLOCATABLE_GPR_POOL_WIDTH;
+            let edges: u64 = match buffers.edge_hint > conflicts {
+                true -> buffers.edge_hint,
+                false -> conflicts
+            };
+            let changes: u64 = match domains > |production|::DOMAIN_LIMIT {
+                true -> domains *| 2u64,
+                false -> |production|::DOMAIN_LIMIT * 2u64
+            };
+            let exits: u64 = match words > blocks {
+                true -> words,
+                false -> blocks
+            };
+            match buffers.registers.domain_of.length != registers || buffers.registers.vregs.length != domains {
+                true -> {
+                    buffers.maps_initialized = false;
+                },
+                false -> {}
+            };
+            |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.domains.domain_masks, domains) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.domains.copy_peer,
+                domains
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|exact|::SolverEdge>(@mutable buffers.domains.copies, copies) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable buffers.predecessors.predecessors,
+                blocks + 1u64
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable buffers.predecessors.cursors, blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable buffers.predecessors.sources,
+                2u64 * blocks
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(@mutable buffers.predecessors.pending, blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable buffers.predecessors.stack,
+                blocks
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.domains.homes, domains) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.registers.domain_of,
+                registers
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.registers.vregs, domains) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
+                @mutable buffers.registers.defined,
+                registers
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable buffers.registers.assigned_preg, registers) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(
+                @mutable buffers.registers.assigned_spill,
+                registers
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|exact|::SolverEdge>(@mutable buffers.domains.edges, edges) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.live.occupants,
+                |allocation|::ALLOCATABLE_GPR_POOL_WIDTH *| words
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.live.blocked, |allocation|::ALLOCATABLE_GPR_POOL_WIDTH *| words)
+                && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable buffers.flow.offsets, blocks + 1u64) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable buffers.flow.targets,
+                2u64 * blocks
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable buffers.flow.sub_offsets, 2u64 * blocks + 1u64) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.flow.uses,
+                blocks
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.flow.kills, blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.flow.entries,
+                blocks
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.flow.exits, exits) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.live.conflicts,
+                domains *| words
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.live.crossing, words) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.live.parameters,
+                words
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|recolor|::RecolorDomain>(@mutable buffers.placement.placement_domains, domains) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable buffers.placement.placement_neighbors,
+                edges *| 2u64
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|recolor|::WeightedAffinity>(@mutable buffers.placement.placement_affinities, copies *| 2u64)
+                && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable buffers.placement.placement_aliases, 192u64) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(
+                @mutable buffers.placement.placement_homes,
+                domains
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable buffers.edits.placement_colors, domains) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.edits.placement_change_domain,
+                changes
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable buffers.edits.placement_change_old_view, changes) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable buffers.edits.placement_membership_epoch,
+                domains
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|convention|::ValueShape>(@mutable buffers.calls.plan.shapes, width) && |dynamic_buffer|::resize_zeroed_in_place::<|placement|::PlacementRef>(
+                @mutable buffers.calls.plan.parameters,
+                width
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|convention|::ValueLocation>(@mutable buffers.calls.plan.locations, width) && |dynamic_buffer|::resize_zeroed_in_place::<|call_plan|::ByteInterval>(
+                @mutable buffers.calls.plan.ranges,
+                width
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|call_plan|::ByteInterval>(@mutable buffers.calls.plan.stack, width) && |dynamic_buffer|::resize_zeroed_in_place::<|bound_ir|::ScalarInput>(
+                @mutable buffers.calls.incoming,
+                parameters
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<|bound_ir|::ScalarInput>(@mutable buffers.calls.outgoing, demand.arguments) && |dynamic_buffer|::resize_zeroed_in_place::<u16>(
+                @mutable buffers.calls.bits,
+                parameters
+            )
+        }
+    };
+    outcome
+}
+
+public machine project_inputs(
+    plan: @mutable InputPlan,
+    abi: u8,
+    bits: @[u16],
+    rows: @mutable [|bound_ir|::ScalarInput],
+    inputs: @mutable |frame_proto|::ScalarInputs
+) -> bool8 {
+    mutable clobbers: [|arch|::MachineRegister; 256];
+    |frame_proto|::direct_inputs_into(
+        abi,
+        bits,
+        rows,
+        inputs,
+        |dynamic_buffer|::as_mut_slice::<|convention|::ValueShape>(@mutable plan.shapes),
+        |dynamic_buffer|::as_mut_slice::<|placement|::PlacementRef>(@mutable plan.parameters),
+        |dynamic_buffer|::as_mut_slice::<|convention|::ValueLocation>(@mutable plan.locations),
+        @mutable clobbers[..],
+        |dynamic_buffer|::as_mut_slice::<|call_plan|::ByteInterval>(@mutable plan.ranges),
+        |dynamic_buffer|::as_mut_slice::<|call_plan|::ByteInterval>(@mutable plan.stack)
+    )
 }
 
 public machine allocate_with_buffers(
@@ -520,20 +1129,7 @@ public machine allocate_with_buffers(
     vstate: @mutable |allocation|::VregAllocationState,
     bufs: @mutable AllocBuffers
 ) -> u32
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
 {
     allocate_with_buffers_mode(
         range_functions,
@@ -585,81 +1181,85 @@ public machine allocate_with_buffers_mode(
     bufs: @mutable AllocBuffers,
     ipra_enabled: bool8
 ) -> u32
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |virtual_memory|::OsPageMemory
 {
-    |allocation|::allocate_with_scratch_mode(
-        range_functions,
-        carriers,
-        selected,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
-        si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
-        abi,
-        out_program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        vstate,
-        @mutable bufs.maps_initialized,
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.right),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.right),
-        |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.root.main.hi.lo.preg),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.left),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.right),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.root.main.hi.hi.a),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.right),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.root.main.hi.hi.b),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.left),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.right),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.right),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.right),
-        |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.root.extra_u64),
-        ipra_enabled
-    )
+    out_program.admitted = false;
+    let outcome: u32 = match selected.function_count <= si_functions.length && selected.block_count <= si_blocks.length && selected.block_count <= si_terminators.length
+            && selected.instruction_count <= si_instructions.length && reserve_tables(
+            bufs,
+            @si_functions[..selected.function_count],
+            @si_instructions[..selected.instruction_count],
+            selected.block_count
+        ) {
+        false -> {
+            out_program.refusal_code = |bound_ir|::ALLOC_REFUSAL_CAPACITY;
+            out_program.refusal_site = 0u64;
+            |bound_ir|::ALLOC_REFUSAL_CAPACITY
+        },
+        true ->
+            |allocation|::allocate_with_scratch_mode(
+                range_functions,
+                carriers,
+                selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                abi,
+                out_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                vstate,
+                @mutable bufs.maps_initialized,
+                @mutable bufs.calls,
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.domain_masks),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.copy_peer),
+                |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.copies),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.predecessors),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.cursors),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.sources),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.predecessors.pending),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.stack),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.homes),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.domain_of),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.vregs),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.registers.defined),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.registers.assigned_preg),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.registers.assigned_spill),
+                |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.edges),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.occupants),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.blocked),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.offsets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.targets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.sub_offsets),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.uses),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.kills),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.entries),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.exits),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.conflicts),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.crossing),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.parameters),
+                |dynamic_buffer|::as_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.placement.placement_domains),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.placement.placement_neighbors),
+                |dynamic_buffer|::as_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.placement.placement_affinities),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.placement.placement_aliases),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.placement.placement_homes),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.edits.placement_colors),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.edits.placement_change_domain),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.edits.placement_change_old_view),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.edits.placement_membership_epoch),
+                ipra_enabled
+            )
+    };
+    outcome
 }
 
 public machine allocate_streamed_function_with_buffers(
@@ -687,81 +1287,84 @@ public machine allocate_streamed_function_with_buffers(
     ipra_session: @mutable |ipra_pass|::StreamIpraSession,
     wave_entry: |ipra_pass|::StreamWaveEntry
 ) -> u32
-    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |virtual_memory|::OsPageMemory
 {
-    |allocation|::allocate_streamed_function_with_scratch(
-        range_functions,
-        carriers,
-        selected,
-        si_functions,
-        si_blocks,
-        si_instructions,
-        si_terminators,
-        si_trapping,
-        si_arg_vregs,
-        si_arg_param_bits,
-        abi,
-        out_program,
-        bf_functions,
-        bf_parameter_moves,
-        bf_blocks,
-        bf_instructions,
-        bf_terminators,
-        bf_trapping,
-        bf_arg_rows,
-        vstate,
-        @mutable bufs.maps_initialized,
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.ab.right),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.left),
-        |page_slab|::as_mut_slice::<bool8>(@mutable bufs.root.main.lo.b.bools.tree.right),
-        |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.root.main.hi.lo.preg),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.left),
-        |page_slab|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.root.main.lo.b.edges.tree.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.left),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.ab.right),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.lo.hi.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.ab.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.lo.cd.right),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.ab.right),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.root.main.hi.hi.a),
-        |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.main.lo.a.u32s.tree.hi.cd.right),
-        |page_slab|::as_chunk_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.root.main.hi.hi.b),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.left),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.ab.right),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.left),
-        |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.main.lo.a.u64s.tree.hi.hi.cd.right),
-        |page_slab|::as_mut_slice::<u16>(@mutable bufs.root.main.hi.lo.u16s.tree.cd.right),
-        |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.root.extra_u64),
-        ipra_session,
-        wave_entry
-    )
+    out_program.admitted = false;
+    let outcome: u32 = match selected.function_count <= si_functions.length && selected.block_count <= si_blocks.length && selected.block_count <= si_terminators.length
+            && selected.instruction_count <= si_instructions.length && reserve_tables(
+            bufs,
+            @si_functions[..selected.function_count],
+            @si_instructions[..selected.instruction_count],
+            selected.block_count
+        ) {
+        false -> {
+            out_program.refusal_code = |bound_ir|::ALLOC_REFUSAL_CAPACITY;
+            out_program.refusal_site = 0u64;
+            |bound_ir|::ALLOC_REFUSAL_CAPACITY
+        },
+        true ->
+            |allocation|::allocate_streamed_function_with_scratch(
+                range_functions,
+                carriers,
+                selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                abi,
+                out_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                vstate,
+                @mutable bufs.maps_initialized,
+                @mutable bufs.calls,
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.domain_masks),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.copy_peer),
+                |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.copies),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.predecessors),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.cursors),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.sources),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.predecessors.pending),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.predecessors.stack),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.domains.homes),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.domain_of),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.registers.vregs),
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable bufs.registers.defined),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.registers.assigned_preg),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.registers.assigned_spill),
+                |dynamic_buffer|::as_mut_slice::<|exact|::SolverEdge>(@mutable bufs.domains.edges),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.occupants),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.blocked),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.offsets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.targets),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.flow.sub_offsets),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.uses),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.kills),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.entries),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.flow.exits),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.conflicts),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.crossing),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.live.parameters),
+                |dynamic_buffer|::as_mut_slice::<|recolor|::RecolorDomain>(@mutable bufs.placement.placement_domains),
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable bufs.placement.placement_neighbors),
+                |dynamic_buffer|::as_mut_slice::<|recolor|::WeightedAffinity>(@mutable bufs.placement.placement_affinities),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.placement.placement_aliases),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.placement.placement_homes),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.edits.placement_colors),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.edits.placement_change_domain),
+                |dynamic_buffer|::as_mut_slice::<u16>(@mutable bufs.edits.placement_change_old_view),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable bufs.edits.placement_membership_epoch),
+                ipra_session,
+                wave_entry
+            )
+    };
+    outcome
 }

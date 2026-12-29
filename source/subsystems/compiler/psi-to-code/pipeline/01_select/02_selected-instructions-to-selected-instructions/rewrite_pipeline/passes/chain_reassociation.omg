@@ -5,10 +5,10 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 machine try_cancel_rr_chain(
     instruction: @|selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     is_arm64_arch: bool8
 ) -> |ctrack|::RrCancelResult
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires tracks.length <= |selected_ir|::VREG_ID_END && bv_defined.length == tracks.length
 {
     let none: |ctrack|::RrCancelResult = |ctrack|::RrCancelResult { matched: false, opcode: 0u8, lhs: 0u64, rhs: 0u64 };
     let outcome: |ctrack|::RrCancelResult = match instruction.writes_flags {
@@ -16,8 +16,8 @@ machine try_cancel_rr_chain(
         false -> {
             let left_operand: u64 = (instruction.source_left_vreg as u64);
             let right_operand: u64 = (instruction.source_right_vreg as u64);
-            let left_operand_rr: bool8 = left_operand < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, left_operand);
-            let right_operand_rr: bool8 = right_operand < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::rr_def_live(tracks, bv_defined, right_operand);
+            let left_operand_rr: bool8 = left_operand < tracks.length && |ctrack|::rr_def_live(tracks, bv_defined, left_operand);
+            let right_operand_rr: bool8 = right_operand < tracks.length && |ctrack|::rr_def_live(tracks, bv_defined, right_operand);
             let l_op: u8 = match left_operand_rr {
                 true -> tracks[left_operand].rr_def_opcode,
                 false -> 0u8
@@ -226,16 +226,16 @@ machine try_cancel_rr_chain(
 machine rewrite_immediate(
     instruction: @mutable |selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     is_x64: bool8
 ) -> bool8
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires tracks.length <= |selected_ir|::VREG_ID_END && bv_defined.length == tracks.length
 {
     let mid: u64 = (instruction.source_left_vreg as u64);
     let count: u8 = instruction.shift_amount;
     let signed: bool8 = instruction.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
     let outcome: bool8 = match {
-        mid >= |selected_ir|::MAX_SELECTED_VREGS || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || instruction.writes_flags -> false,
+        mid >= tracks.length || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || instruction.writes_flags -> false,
         (signed || instruction.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && tracks[mid].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[mid].imm_def_shift == count -> {
             let bits: u8 = 64 - count;
             |selected_ir|::set_extension(instruction, bits, signed);
@@ -247,7 +247,7 @@ machine rewrite_immediate(
         },
         _ -> {
             let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(instruction, tracks, bv_defined, is_x64);
-            match result.matched && result.src_vreg < |selected_ir|::MAX_SELECTED_VREGS {
+            match result.matched && result.src_vreg < tracks.length {
                 false -> false,
                 true -> {
                     instruction.opcode = result.opcode;
@@ -266,10 +266,10 @@ machine rewrite_immediate(
 machine try_reassociate_imm_chain(
     instruction: @|selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack],
-    bv_defined: @[u16],
+    bv_defined: @[u64],
     is_x64: bool8
 ) -> |ctrack|::ImmReassocResult
-    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
+    requires tracks.length <= |selected_ir|::VREG_ID_END && bv_defined.length == tracks.length
 {
     let no_match: |ctrack|::ImmReassocResult = |ctrack|::ImmReassocResult {
         matched: false,
@@ -279,8 +279,7 @@ machine try_reassociate_imm_chain(
         shift: 0u8
     };
     let mid: u64 = (instruction.source_left_vreg as u64);
-    let outcome: |ctrack|::ImmReassocResult = match mid < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid)
-            && !instruction.writes_flags {
+    let outcome: |ctrack|::ImmReassocResult = match mid < tracks.length && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !instruction.writes_flags {
         false -> no_match,
         true -> {
             let op1: u8 = tracks[mid].imm_def_opcode;

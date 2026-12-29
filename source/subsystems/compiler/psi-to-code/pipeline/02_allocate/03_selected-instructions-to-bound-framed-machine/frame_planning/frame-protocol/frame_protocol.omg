@@ -229,9 +229,9 @@ public data ScalarInputs [copy] {
     stack_bytes: u16;
 }
 
-// Unbounded pure caller-slice variant of `direct_inputs` lifting the legacy
-// 64-parameter stack array and 512-byte stack extent ceilings up to the natural
-// u16 aligned extent limit (65,520 bytes).
+// Callers and callees may be selected in different batches. Both project
+// the admitted signature through the same plan, with one scratch row per
+// input. The aligned stack extent must still be representable in u16.
 public machine direct_inputs_into(
     abi: u8,
     bits: @[u16],
@@ -343,34 +343,6 @@ public machine direct_inputs_into(
         };
         outcome
     }
-}
-
-// The caller and callee can be selected in different function batches.
-// Both project the same admitted signature through the direct call plan.
-public machine direct_inputs(
-    abi: u8,
-    bits: @[u16],
-    rows: @mutable [|bound_ir|::ScalarInput],
-    inputs: @mutable ScalarInputs
-) -> bool8 {
-    mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
-    mutable parameters: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
-    mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
-    mutable clobbers: [|arch|::MachineRegister; 256];
-    mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
-    mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
-    direct_inputs_into(
-        abi,
-        bits,
-        rows,
-        inputs,
-        @mutable shapes[..],
-        @mutable parameters[..],
-        @mutable locations[..],
-        @mutable clobbers[..],
-        @mutable ranges[..],
-        @mutable stack[..]
-    )
 }
 
 public machine frame_protocol_codec(

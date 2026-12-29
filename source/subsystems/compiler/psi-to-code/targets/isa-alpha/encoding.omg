@@ -82,15 +82,7 @@ public machine encode(
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> Outcome {
     let empty_imports: [AlphaPackageSymbol; 0] = [];
     encode_with_imports(
         program,
@@ -121,15 +113,7 @@ public machine encode_with_imports(
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> Outcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> Outcome {
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     let outcome: Outcome = match {
@@ -204,15 +188,7 @@ public machine encode_package(
     exported_symbols: @mutable [AlphaPackageSymbol],
     labels: @mutable [u64],
     function_offsets: @mutable [u64]
-) -> PackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> PackageOutcome {
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     mutable no_patches: [AlphaCallPatch; 0];
@@ -324,15 +300,7 @@ public machine encode_package_relocatable(
     pending_patches: @mutable [AlphaCallPatch],
     labels: @mutable [u64],
     function_offsets: @mutable [u64]
-) -> RelocatablePackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> RelocatablePackageOutcome {
     encode_package_relocatable_with_external_literals(
         program,
         bf_functions,
@@ -370,15 +338,7 @@ public machine encode_package_relocatable_with_external_literals(
     pending_patches: @mutable [AlphaCallPatch],
     labels: @mutable [u64],
     function_offsets: @mutable [u64]
-) -> RelocatablePackageOutcome
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> RelocatablePackageOutcome {
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
@@ -556,20 +516,15 @@ machine program_shape_valid(
     bf_trapping: @[|bound|::TrappingInteger],
     bound_argument_rows: @[|bound|::CallArgument]
 ) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     ensures !result
         || (program.function_count > 0 && program.function_count <= bound_functions.length && program.block_count > 0 && program.block_count <= bound_blocks.length && program.instruction_count <= bound_instructions.length)
 {
     let outcome: bool8 = match {
         !program.admitted || program.target_arch != |bound|::BOUND_ARCH_ALPHA -> false,
         program.function_count == 0 || program.function_count > bound_functions.length -> false,
-        program.block_count == 0 || program.block_count > bound_blocks.length -> false,
+        program.block_count == 0 || program.block_count > bound_blocks.length || program.block_count > bound_terminators.length -> false,
+        program.parameter_move_count > bound_parameter_moves.length || program.trapping.count > bf_trapping.length || program.arguments.count > bound_argument_rows.length ->
+            false,
         _ ->
             match program.instruction_count > bound_instructions.length {
                 true -> false,
@@ -606,7 +561,7 @@ machine check_symbols(
             false -> {
                 let entry: AlphaPackageSymbol = rows[index];
                 match {
-                    entry.address >= |tape|::TAPE_CODE_REGION_BYTES || (entry.parameter_count as u64) > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
+                    entry.address >= |tape|::TAPE_CODE_REGION_BYTES -> SymbolOrder::Invalid,
                     index == 0u64 || (prefix in SymbolOrder::Increasing && rows[index - 1u64].machine_id < entry.machine_id) ->
                         check(rows, index + 1u64, prefix),
                     find_import(@rows[..index], prefix, entry.machine_id).found -> SymbolOrder::Invalid,
@@ -632,13 +587,6 @@ machine imports_disjoint(
     index: u64
 ) -> bool8
     requires index <= bound_functions.length
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by bound_functions.length - index
 {
     let outcome: bool8 = match {
@@ -841,15 +789,7 @@ machine resolve_direct_callee(
     order: SymbolOrder,
     id: u64,
     functions: @mutable [u64]
-) -> ResolvedCallee
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> ResolvedCallee {
     let local_index: u64 = target (
         tag,
         program,
@@ -893,13 +833,6 @@ machine populate_exports(
     functions: @mutable [u64]
 ) -> bool8
     requires index <= program.function_count && program.function_count <= bound_functions.length && program.function_count <= exported_symbols.length
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by program.function_count - index
 {
     let outcome: bool8 = match index < program.function_count && index < functions.length {
@@ -951,13 +884,6 @@ machine functions_are_sorted(
     requires index >= 1u64
     requires index <= count
     requires count <= bound_functions.length
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by count - index
 {
     transition {
@@ -991,15 +917,8 @@ machine target_linear(
     id: u64,
     index: u64
 ) -> u64
-    requires index <= |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
+    requires index <= bound_functions.length
+    terminates by bound_functions.length - index
 {
     transition {
         index >= program.function_count || index >= bound_functions.length -> bound_functions.length,
@@ -1033,13 +952,6 @@ machine target_bsearch(
     lower_bound: u64,
     span: u64
 ) -> u64
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by span
 {
     let outcome: u64 = match span == 0u64 || lower_bound >= bound_functions.length || span > bound_functions.length - lower_bound {
@@ -1096,15 +1008,7 @@ machine target(
     bound_argument_rows: @[|bound|::CallArgument],
     id: u64,
     functions: @mutable [u64]
-) -> u64
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> u64 {
     let count: u64 = match program.function_count <= bound_functions.length {
         true -> program.function_count,
         false -> bound_functions.length
@@ -1162,13 +1066,6 @@ machine blocks_are_sorted(
     requires index >= 1u64
     requires index <= end
     requires end <= bound_blocks.length
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by end - index
 {
     transition {
@@ -1203,13 +1100,6 @@ machine block_index_linear(
     index: u64,
     remaining: u64
 ) -> u64
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining
 {
     transition {
@@ -1245,13 +1135,6 @@ machine block_bsearch(
     lower_bound: u64,
     span: u64
 ) -> u64
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by span
 {
     let outcome: u64 = match span == 0u64 || lower_bound >= bound_blocks.length || span > bound_blocks.length - lower_bound {
@@ -1308,15 +1191,7 @@ machine block_index(
     function: @|bound|::BoundFunctionEntry,
     blocks_sorted: bool8,
     id: u64
-) -> u64
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> u64 {
     let start: u64 = function.blocks_start;
     let byte_length: u64 = function.blocks_len;
     let outcome: u64 = match {
@@ -1380,15 +1255,7 @@ machine jump(
     id: u64,
     when_zero: bool8,
     labels: @mutable [u64]
-) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> bool8 {
     let index: u64 = block_index(
         program,
         bound_functions,
@@ -1436,15 +1303,7 @@ machine test_bit_branch(
     terminator: @|bound|::BoundTerminatorEntry,
     next_block_index: u64,
     labels: @mutable [u64]
-) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> bool8 {
     let raw_condition: u64 = terminator.branch_condition_kind;
     let taken_index: u64 = block_index(
         program,
@@ -1531,15 +1390,7 @@ machine finish(
     terminator: @|bound|::BoundTerminatorEntry,
     next_block_index: u64,
     labels: @mutable [u64]
-) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> bool8 {
     let outcome: bool8 = match terminator.terminator_kind {
         |machine_forms|::TERM_RETURN_UNIT -> {
             match terminator.high_result.present {
@@ -1701,15 +1552,7 @@ machine emit_external_service(
     bound_argument_rows: @[|bound|::CallArgument],
     function: @|bound|::BoundFunctionEntry,
     operation: @|bound|::BoundInstructionEntry
-) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> bool8 {
     let unit: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == 0;
     let outcome: bool8 = match {
         operation.outgoing_bytes != 0u16 || operation.high_result.present || operation.result_storage_bytes != 0u16 -> false,
@@ -1995,13 +1838,6 @@ machine instructions(
     labels: @mutable [u64],
     functions: @mutable [u64]
 ) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining
 {
     let outcome: bool8 = match {
@@ -2134,7 +1970,7 @@ machine instructions(
                     let bad_callee: bool8 = match callee.found {
                         true ->
                             operation.call_arg_count > 255u16 || callee.parameter_count != (operation.call_arg_count as u64) || callee.indirect_result != indirect,
-                        false -> !allow_unresolved || operation.call_arg_count > 255u16 || (operation.call_arg_count as u64) > |bound|::MAX_PARAMETERS
+                        false -> !allow_unresolved || operation.call_arg_count > 255u16
                     };
                     match {
                         bad_callee || invalid_pair -> false,
@@ -2302,18 +2138,11 @@ machine blocks(
     labels: @mutable [u64],
     functions: @mutable [u64]
 ) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-        && bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-        && bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-        && bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        && bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-        && bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-        && bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        index >= bound_blocks.length || index >= labels.length -> false,
+        index >= bound_blocks.length || index >= bound_terminators.length || index >= labels.length -> false,
         _ -> {
             labels[index] = table.length;
             match table.const_tracking {
@@ -2401,15 +2230,8 @@ machine functions(
     labels: @mutable [u64],
     function_offsets: @mutable [u64]
 ) -> bool8
-    requires index <= |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
+    requires index <= bound_functions.length
+    terminates by bound_functions.length - index
 {
     let literal_count: u64 = program.literals.count;
     let external_literal_count: u64 = program.literals.external_count;
@@ -2499,15 +2321,7 @@ machine generate(
     order: SymbolOrder,
     labels: @mutable [u64],
     function_offsets: @mutable [u64]
-) -> bool8
-    requires bound_functions.length == |bound|::MAX_BOUND_FUNCTIONS
-    requires bound_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    requires bound_blocks.length == |bound|::MAX_BOUND_BLOCKS
-    requires bound_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    requires bound_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bound_argument_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-{
+) -> bool8 {
     let entry: u64 = target (
         table,
         program,

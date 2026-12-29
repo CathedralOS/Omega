@@ -557,7 +557,6 @@ machine scan_inst_metrics(
     metrics: FuncMetrics
 ) -> FuncMetrics
     requires cursor <= end && end <= si_instructions.length
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by end - cursor
 {
     let outcome: FuncMetrics = match cursor < end {
@@ -648,8 +647,6 @@ machine scan_func_blocks_metrics(
     metrics: FuncMetrics
 ) -> FuncMetrics
     requires blk_cursor <= blk_end && blk_end <= si_blocks.length && blk_end <= si_terminators.length
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by blk_end - blk_cursor
 {
     let outcome: FuncMetrics = match blk_cursor < blk_end {
@@ -1062,7 +1059,6 @@ machine populate_block_insts(
     st: PopulateState
 ) -> PopulateState
     requires local_idx <= blk_len && blk_start <= si_instructions.length && blk_len <= si_instructions.length - blk_start
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by blk_len - local_idx
 {
     let outcome: PopulateState = match local_idx < blk_len {
@@ -1154,8 +1150,6 @@ machine populate_func_blocks(
         && blk_len <= si_blocks.length - blk_start_idx
         && blk_start_idx <= si_terminators.length
         && blk_len <= si_terminators.length - blk_start_idx
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by blk_len - blk_rel
 {
     let outcome: PopulateState = match blk_rel < blk_len {
@@ -1478,8 +1472,6 @@ machine run_address_cse_on_function_with_scratch(
         && blk_len <= si_blocks.length - blk_start_idx
         && blk_start_idx <= si_terminators.length
         && blk_len <= si_terminators.length - blk_start_idx
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     let insts_all: @mutable [|regs|::InstRec] = |dynamic_buffer|::as_mut_slice::<|regs|::InstRec>(@mutable scratch.insts);
     let orig_all: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.orig_indices);
@@ -1606,15 +1598,12 @@ machine run_address_cse_on_function(
     scratch: @mutable AddressCseScratch
 )
     reaches |vm|::OsPageMemory
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     let blk_start: u64 = func.blocks_start;
     let blk_len: u64 = func.blocks_len;
     let param_count: u64 = func.parameter_count;
-    match blk_start <= si_blocks.length && blk_len <= si_blocks.length - blk_start && param_count <= MAX_U16_VREG_LIMIT {
+    match blk_start <= si_blocks.length && blk_len <= si_blocks.length - blk_start && blk_start <= si_terminators.length && blk_len <= si_terminators.length - blk_start
+            && param_count <= MAX_U16_VREG_LIMIT {
         false -> {},
         true -> {
             let init_metrics: FuncMetrics = FuncMetrics {
@@ -1694,10 +1683,6 @@ public machine run_address_cse_functions(
 )
     reaches |vm|::OsPageMemory
     requires function_index <= function_limit && function_limit <= si_functions.length
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by function_limit - function_index
 {
     match (allow_addr || allow_mat_i64) && (program.target_arch == |selected_ir|::SEL_ARCH_X86_64 || program.target_arch == |selected_ir|::SEL_ARCH_AARCH64)

@@ -4,8 +4,6 @@
 use {native_selected_instructions}/selected_instruction_program.omg;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
-const BLOCKS: u64 = |selected_instruction_program|::MAX_SELECTED_BLOCKS;
-const EDGES: u64 = 2 * BLOCKS;
 const FLAG_READERS: u64 = (1u64 << (|selected_instruction_program|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CSEL as u64));
 const SCALAR_COMPARES: u64 = (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RI as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_ZERO as u64));
 const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|selected_instruction_program|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_TEST_RI as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_SCAN_BYTE_SEQUENCE as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_BYTE_SEQUENCE_EQUAL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_DIV_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_REM_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_COPY_BYTES as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_ZERO_BYTES as u64));
@@ -88,10 +86,10 @@ machine demand(
     f_queue: @mutable [u32],
     local: u64
 ) -> bool8
-    requires f_queue.length == BLOCKS && local < BLOCKS
+    requires f_queue.length <= 4294967295u64 && local < f_queue.length
 {
     let tail: u64 = flow.tail;
-    let outcome: bool8 = match tail < BLOCKS {
+    let outcome: bool8 = match tail < f_queue.length {
         false -> false,
         true -> {
             f_queue[tail] = local as u32;
@@ -118,23 +116,22 @@ machine seed(
     f_blocks: @mutable [Block],
     f_queue: @mutable [u32]
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_queue.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && local <= count
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires f_blocks.length == selected_blocks.length
+        && f_queue.length == selected_blocks.length
+        && start <= selected_blocks.length
+        && count <= selected_blocks.length - start
+        && local <= count
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by count - local
 {
-    let outcome: bool8 = match local < count && local < BLOCKS && start + local < BLOCKS {
+    let outcome: bool8 = match local < count && local < selected_blocks.length && start + local < selected_blocks.length {
         false -> true,
         true -> {
             let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + local];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            match first <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= selected_instructions.length && byte_length <= selected_instructions.length - first {
                 false -> false,
                 true -> {
                     let input: Input = first_effect(@selected_instructions[first..first + byte_length], 0);
@@ -179,13 +176,13 @@ machine link(
     count: u64,
     edge: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES
+    requires f_blocks.length <= 4294967295u64 && f_prev.length == 2u64 * f_blocks.length
 {
     let outcome: bool8 = match {
-        edge >= EDGES || edge >= targets.length -> false,
+        edge >= 2u64 * f_blocks.length || edge >= targets.length -> false,
         _ -> {
             let to: u64 = targets[edge] as u64;
-            match to < count && to < BLOCKS {
+            match to < count && to < f_blocks.length {
                 false -> false,
                 true -> {
                     f_prev[edge] = f_blocks[to].first_predecessor;
@@ -205,7 +202,7 @@ machine reverse_edges(
     targets: @[u32],
     index: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && index <= spans.length && spans.length <= BLOCKS
+    requires f_blocks.length <= 4294967295u64 && f_prev.length == 2u64 * f_blocks.length && index <= spans.length && spans.length <= f_blocks.length
     terminates by spans.length - index
 {
     let outcome: bool8 = match index < spans.length {
@@ -230,17 +227,17 @@ machine propagate(
     f_queue: @mutable [u32],
     edge: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS
+    requires f_blocks.length <= 4294967295u64 && f_prev.length == 2u64 * f_blocks.length && f_queue.length == f_blocks.length
     terminates by edge
 {
     let outcome: bool8 = match {
         edge == 0 -> true,
-        edge > EDGES -> false,
+        edge > f_prev.length -> false,
         _ -> {
             let previous: u64 = f_prev[edge - 1];
             let from: u64 = (edge - 1) / 2;
             match {
-                previous >= edge || from >= BLOCKS -> false,
+                previous >= edge || from >= f_blocks.length -> false,
                 _ -> {
                     let block: Block = f_blocks[from];
                     f_blocks[from].live_out = true;
@@ -262,16 +259,16 @@ machine solve(
     f_queue: @mutable [u32],
     head: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && head <= BLOCKS
-    terminates by BLOCKS - head
+    requires f_blocks.length <= 4294967295u64 && f_prev.length == 2u64 * f_blocks.length && f_queue.length == f_blocks.length && head <= f_blocks.length
+    terminates by f_blocks.length - head
 {
     let outcome: bool8 = match {
         head == flow.tail -> true,
-        head >= BLOCKS -> false,
+        head >= f_blocks.length -> false,
         _ -> {
             let block: u64 = f_queue[head] as u64;
             match {
-                block >= BLOCKS -> false,
+                block >= f_blocks.length -> false,
                 _ -> {
                     let first: u64 = f_blocks[block].first_predecessor;
                     match propagate(flow, f_blocks, f_prev, f_queue, first) {
@@ -322,26 +319,21 @@ machine sweep_blocks(
     blocks: @[Block],
     index: u64
 ) -> bool8
-    requires start <= BLOCKS &&
-    blocks.length <= BLOCKS - start && index <=
+    requires start <= selected_blocks.length &&
+    blocks.length <= selected_blocks.length - start && index <=
     blocks.length
-    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_blocks.length <= 4294967295u64
+    requires selected_terminators.length == selected_blocks.length
     terminates by
     blocks.length - index
 {
-    let outcome: bool8 = match index < blocks.length && start + index < BLOCKS {
+    let outcome: bool8 = match index < blocks.length && start + index < selected_blocks.length {
         false -> true,
         true -> {
             let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + index];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            match first <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= selected_instructions.length && byte_length <= selected_instructions.length - first {
                 false -> false,
                 true -> {
                     sweep(@mutable selected_instructions[first..first + byte_length], byte_length, blocks[index].live_out);
@@ -382,19 +374,14 @@ public machine remove_dead(
     f_prev: @mutable [u64],
     f_queue: @mutable [u32]
 ) -> bool8
-    requires f_blocks.length == BLOCKS
-        && f_prev.length == EDGES
-        && f_queue.length == BLOCKS
-        && start <= BLOCKS
-        && spans.length <= BLOCKS - start
-        && spans.length <= BLOCKS
-    requires si_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires f_blocks.length == si_blocks.length
+        && f_prev.length == 2u64 * si_blocks.length
+        && f_queue.length == si_blocks.length
+        && start <= si_blocks.length
+        && spans.length <= si_blocks.length - start
+        && spans.length <= si_blocks.length
+    requires si_blocks.length <= 4294967295u64
+    requires si_terminators.length == si_blocks.length
 {
     flow.tail = 0;
     let outcome: bool8 = match {

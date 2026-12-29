@@ -924,8 +924,7 @@ machine lower_operation_entry(
                         true ->
                             (operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_operation.call_target_id > 0u64) && (source_operation.result_field_count == 0u32
                                 || (operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && (source_operation.result_field_count as u64) <= |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT
-                                && source_operation.result_value_id > 0 && source_operation.result_value_id < |abstract_ir|::MAX_ABSTRACT_VREGS
-                                && (source_operation.result_field_count as u64) <= |abstract_ir|::MAX_ABSTRACT_VREGS - source_operation.result_value_id))
+                                && source_operation.result_value_id > 0 && source_operation.result_value_id < |abstract_ir|::VALUE_ID_END && (source_operation.result_field_count as u64) <= |abstract_ir|::VALUE_ID_END - source_operation.result_value_id))
                                 && true,
                         false -> (is_byte_equal || source_operation.arguments.count == 0) && source_operation.result_field_count == 0u32
                     };
@@ -1465,7 +1464,7 @@ machine admit_edge(
         edge_count == 0 -> empty_ok,
         end > admitted_bindings.length || edge_start > end || edge_count > end - edge_start || edge_start > admitted_bindings.length || edge_count > admitted_bindings.length - edge_start ->
             failed,
-        (require_exact && edge_start != dest) || edge_count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> failed,
+        require_exact && edge_start != dest -> failed,
         dest > output_bindings.length || edge_count > output_bindings.length - dest || dest > 4294967295u64 -> failed,
         _ -> {
             let rows: @[|abstract_ir|::ScalarBinding] = @admitted_bindings[edge_start..edge_start + edge_count];
@@ -1550,10 +1549,11 @@ machine admit_edge(
             true -> {
                 let row: |abstract_ir|::ScalarBinding = rows[index];
                 let at: u64 = $output_count;
+                // Edge copies put both IDs in u16 register operands.
                 let destination: u64 = row.parameter as u64;
                 match {
-                    at >= output_rows.length || destination == 0 || destination >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
-                    row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
+                    at >= output_rows.length || destination == 0 || destination > 65535u64 -> false,
+                    row.argument == 0 || row.argument > 65535u32 -> false,
                     row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) && !|abstract_ir|::is_ieee_float(row.scalar_type) ->
                         false,
                     _ -> {
