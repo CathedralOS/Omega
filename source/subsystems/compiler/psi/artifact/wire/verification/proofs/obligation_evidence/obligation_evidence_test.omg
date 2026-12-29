@@ -15,26 +15,16 @@ public machine run_obligation_evidence_test<const Test: ObligationEvidenceTestFn
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass()
-        reaches none
-    {
-    }
-
-    machine fail()
-        crashes? Trap
-        reaches none
-    {
-        crash Trap;
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -60,6 +50,123 @@ machine make_seal(
     }
 }
 
+machine make_machine_span(
+    machine_id: u64,
+    site_start: u64,
+    site_count: u64,
+    goal_start: u64,
+    goal_count: u64
+) -> |obligation_evidence|::MachineEvidenceSpan
+    reaches none
+{
+    |obligation_evidence|::MachineEvidenceSpan {
+        machine_id: machine_id,
+        site_start: site_start,
+        site_count: site_count,
+        goal_start: goal_start,
+        goal_count: goal_count
+    }
+}
+
+machine make_site(
+    kind: u8,
+    site_id: u64
+) -> |obligation_evidence|::ExecutionSite
+    reaches none
+{
+    |obligation_evidence|::ExecutionSite { kind: kind, id: site_id }
+}
+
+machine make_goal(
+    site: |obligation_evidence|::ExecutionSite,
+    obligation_id: u64,
+    proposition_digest: u64
+) -> |obligation_evidence|::ExecutionEvidenceGoal
+    reaches none
+{
+    |obligation_evidence|::ExecutionEvidenceGoal {
+        site: site,
+        obligation_id: obligation_id,
+        has_proposition: true,
+        proposition_digest: proposition_digest
+    }
+}
+
+machine fill_light_seals(
+    seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
+    total_seals: u64,
+    entry_index: u64
+)
+    requires total_seals <= seals.length && total_seals <= 1000u64 && entry_index <= total_seals
+    terminates by total_seals - entry_index
+    reaches none
+{
+    match (entry_index < total_seals) {
+        true -> {
+            seals[entry_index] = make_seal(1u64, entry_index + 1u64, 1u64, 0u64, 0u64, 1u64, 1u64);
+            fill_light_seals(seals, total_seals, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_dirty_u64(
+    buffer: @mutable [u64],
+    entry_index: u64
+)
+    requires entry_index <= buffer.length
+    terminates by buffer.length - entry_index
+    reaches none
+{
+    match (entry_index < buffer.length) {
+        true -> {
+            buffer[entry_index] = 999999u64;
+            fill_dirty_u64(buffer, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine fill_ascending_ids(
+    destination: @mutable [u64],
+    base_id: u64,
+    count: u64,
+    entry_index: u64
+)
+    requires count <= destination.length && count <= 1000u64 && base_id <= 1000000u64 && entry_index <= count
+    terminates by count - entry_index
+    reaches none
+{
+    match (entry_index < count) {
+        true -> {
+            destination[entry_index] = base_id + entry_index;
+            fill_ascending_ids(destination, base_id, count, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine verify_contiguous_ranges(
+    ranges: @[|obligation_evidence|::SealRange],
+    count: u64,
+    entry_index: u64,
+    expected_start: u64
+)
+    crashes? Trap
+    requires count <= ranges.length, entry_index <= count
+    terminates by count - entry_index
+    reaches none
+{
+    match (entry_index < count) {
+        true -> {
+            let range_value: |obligation_evidence|::SealRange = ranges[entry_index];
+            require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end <= 160u64);
+            verify_contiguous_ranges(ranges, count, entry_index + 1u64, range_value.end)
+        },
+        false -> require_true(expected_start == 160u64)
+    };
+}
+
 public machine test_weighted_seal_ranges()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
@@ -69,8 +176,7 @@ public machine test_weighted_seal_ranges()
     mutable ranges: [|obligation_evidence|::SealRange; 70];
 
     // Empty bundle produces 0 ranges.
-    let empty_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 0, 4, @mutable ranges[..]);
-    require_true(empty_count == 0);
+    require_true(|obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 0, 4, @mutable ranges[..]) == 0);
 
     // Skewed work: seal 0 has 100 assumptions, seals 1..5 have 1 each.
     seals[0] = make_seal(1, 1, 10, 100, 0, 11, 11);
@@ -81,62 +187,59 @@ public machine test_weighted_seal_ranges()
     let skewed_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 5, 2, @mutable ranges[..]);
     require_true(skewed_count >= 2 && skewed_count <= 5);
     require_true(ranges[0].start == 0 && ranges[0].end == 1);
-    let skewed_last_end: u64 = match skewed_count >= 1 && skewed_count <= 5 {
+    let skewed_last_end: u64 = match (skewed_count >= 1 && skewed_count <= 5) {
         true -> ranges[skewed_count - 1].end,
-        _ -> 0
+        false -> 0
     };
     require_true(skewed_last_end == 5);
 
     // 70 light seals with 1 worker split into weight-balanced chunks covering 0..70.
-    fill_light(@mutable seals[..], 0);
+    fill_light_seals(@mutable seals[..], 70u64, 0u64);
     let balanced_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 70, 1, @mutable ranges[..]);
     require_true(balanced_count == 4 && ranges[0].start == 0 && ranges[0].end == 18);
-    let balanced_last_end: u64 = match balanced_count >= 1 && balanced_count <= 70 {
+    let balanced_last_end: u64 = match (balanced_count >= 1 && balanced_count <= 70) {
         true -> ranges[balanced_count - 1].end,
-        _ -> 0
+        false -> 0
     };
     require_true(balanced_last_end == 70);
 
     // 300 light seals with 1 worker grow cleanly past the legacy 64-seal chunk cap into 4 chunks of 75.
     mutable many_seals: [|obligation_evidence|::ObligationEvidenceSeal; 300];
     mutable many_ranges: [|obligation_evidence|::SealRange; 300];
-    fill_light_300(@mutable many_seals[..], 0);
+    fill_light_seals(@mutable many_seals[..], 300u64, 0u64);
     let large_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@many_seals[..], 300, 1, @mutable many_ranges[..]);
     require_true(large_count == 4 && many_ranges[0].start == 0 && many_ranges[0].end == 75 && many_ranges[3].end == 300);
+}
 
-    machine fill_light(
-        seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
-        index: u64
-    )
-        requires seals.length >= 70, index <= 70
-        terminates by 70u64 - index
-        reaches none
-    {
-        match index < 70 {
-            true -> {
-                seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
-                fill_light(seals, index + 1)
-            },
-            _ -> {}
-        };
-    }
+data SmallEvidenceWorkspace {
+    machines: [|obligation_evidence|::MachineEvidenceSpan; 2];
+    sites: [|obligation_evidence|::ExecutionSite; 3];
+    goals: [|obligation_evidence|::ExecutionEvidenceGoal; 3];
+    seal_scratch: [u64; 4];
+    machine_scratch: [u64; 2];
+}
 
-    machine fill_light_300(
-        seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
-        index: u64
-    )
-        requires seals.length >= 300, index <= 300
-        terminates by 300u64 - index
-        reaches none
-    {
-        match index < 300 {
-            true -> {
-                seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
-                fill_light_300(seals, index + 1)
-            },
-            _ -> {}
-        };
-    }
+data ProjectionScopeWorkspace {
+    machines: [|obligation_evidence|::MachineEvidenceSpan; 2];
+    sites: [|obligation_evidence|::ExecutionSite; 2];
+    goals: [|obligation_evidence|::ExecutionEvidenceGoal; 2];
+    seal_scratch: [u64; 2];
+    machine_scratch: [u64; 2];
+    available_scratch: [u64; 2];
+    selected_scratch: [u64; 3];
+    projected_indices: [u64; 2];
+}
+
+data LargeEvidenceWorkspace {
+    machines: [|obligation_evidence|::MachineEvidenceSpan; 40];
+    sites: [|obligation_evidence|::ExecutionSite; 158];
+    goals: [|obligation_evidence|::ExecutionEvidenceGoal; 158];
+    seals: [|obligation_evidence|::ObligationEvidenceSeal; 160];
+    seal_order_scratch: [u64; 160];
+    machine_order_scratch: [u64; 40];
+    available_scratch: [u64; 40];
+    selected_scratch: [u64; 40];
+    projected_indices: [u64; 158];
 }
 
 public machine test_validate_and_fingerprint_positive_and_negative()
@@ -144,196 +247,108 @@ public machine test_validate_and_fingerprint_positive_and_negative()
     crashes? Trap
     reaches none
 {
+    let site_block_5: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_BLOCK, 5);
+    let site_op_2: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 2);
+    let site_op_1: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 1);
     // Machine 20 listed before Machine 10 to exercise out-of-order machine sorting.
-    let machines: [|obligation_evidence|::MachineEvidenceSpan; 2] = [
-        |obligation_evidence|::MachineEvidenceSpan {
-            machine_id: 20,
-            site_start: 0,
-            site_count: 2,
-            goal_start: 0,
-            goal_count: 2
-        },
-        |obligation_evidence|::MachineEvidenceSpan {
-            machine_id: 10,
-            site_start: 2,
-            site_count: 1,
-            goal_start: 2,
-            goal_count: 1
-        }
+    mutable workspace: SmallEvidenceWorkspace;
+    workspace.machines = [
+        make_machine_span(20, 0, 2, 0, 2),
+        make_machine_span(10, 2, 1, 2, 1)
     ];
-    mutable sites: [|obligation_evidence|::ExecutionSite; 3] = [
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 5 },
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 2 },
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 }
+    workspace.sites = [site_block_5, site_op_2, site_op_1];
+    workspace.goals = [
+        make_goal(site_block_5, 40, 400),
+        make_goal(site_op_2, 10, 100),
+        make_goal(site_op_1, 7, 777)
     ];
-    mutable goals: [|obligation_evidence|::ExecutionEvidenceGoal; 3] = [
-        |obligation_evidence|::ExecutionEvidenceGoal {
-            site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 5 },
-            obligation_id: 40,
-            has_proposition: true,
-            proposition_digest: 400
-        },
-        |obligation_evidence|::ExecutionEvidenceGoal {
-            site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 2 },
-            obligation_id: 10,
-            has_proposition: true,
-            proposition_digest: 100
-        },
-        |obligation_evidence|::ExecutionEvidenceGoal {
-            site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-            obligation_id: 7,
-            has_proposition: true,
-            proposition_digest: 777
-        }
-    ];
-    |obligation_evidence|::normalize_sites_slice(@mutable sites[0u64..2u64], 2);
-    |obligation_evidence|::normalize_goals_slice(@mutable goals[0u64..2u64], 2);
-    |obligation_evidence|::normalize_sites_slice(@mutable sites[2u64..3u64], 1);
-    |obligation_evidence|::normalize_goals_slice(@mutable goals[2u64..3u64], 1);
+    |obligation_evidence|::normalize_sites_slice(@mutable workspace.sites[0u64..2u64], 2);
+    |obligation_evidence|::normalize_goals_slice(@mutable workspace.goals[0u64..2u64], 2);
+    |obligation_evidence|::normalize_sites_slice(@mutable workspace.sites[2u64..3u64], 1);
+    |obligation_evidence|::normalize_goals_slice(@mutable workspace.goals[2u64..3u64], 1);
 
     // Valid bundle with unsorted seals.
     mutable seals: [|obligation_evidence|::ObligationEvidenceSeal; 4];
     seals[0] = make_seal(20, 40, 400, 1, 0, 4040, 4040);
     seals[1] = make_seal(10, 7, 777, 0, 1, 7070, 7070);
     seals[2] = make_seal(20, 10, 100, 2, 0, 1010, 1010);
-    mutable seal_scratch: [u64; 4];
-    mutable mach_scratch: [u64; 2];
 
-    let ok_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(ok_value.status == |obligation_evidence|::VALIDATE_OK);
+    require_true(validate_seals(@mutable workspace, @seals[0u64..3u64], false).status == |obligation_evidence|::VALIDATE_OK);
 
     // Fingerprint lookup: present, absent, and wrong site.
-    let hit: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        20,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 2 },
-        10,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
+    let hit: |obligation_evidence|::FingerprintLookup = lookup_site(@mutable workspace, @seals[0u64..3u64], 20, site_op_2, 10, 4u64);
     require_true(hit.status == |obligation_evidence|::VALIDATE_OK && hit.found && hit.position == 2 && hit.fingerprint == 1010);
-
-    let miss: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        20,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 2 },
-        99,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
+    let miss: |obligation_evidence|::FingerprintLookup = lookup_site(@mutable workspace, @seals[0u64..3u64], 20, site_op_2, 99, 4u64);
     require_true(miss.status == |obligation_evidence|::VALIDATE_OK && !miss.found);
-
-    let wrong_site: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        20,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 5 },
-        10,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(wrong_site.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH);
+    require_true(lookup_site(@mutable workspace, @seals[0u64..3u64], 20, site_block_5, 10, 4u64).status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH);
 
     // Negative twin 1: tampered fingerprint refused unless already_intact is asserted.
     seals[1].fingerprint = 9999;
-    let bad_fp: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(bad_fp.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && bad_fp.machine_id == 10 && bad_fp.obligation_id == 7);
-    let trusted_fp: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        true,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(trusted_fp.status == |obligation_evidence|::VALIDATE_OK);
+    let tampered: |obligation_evidence|::ValidationOutcome = validate_seals(@mutable workspace, @seals[0u64..3u64], false);
+    require_true(tampered.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && tampered.machine_id == 10 && tampered.obligation_id == 7);
+    require_true(validate_seals(@mutable workspace, @seals[0u64..3u64], true).status == |obligation_evidence|::VALIDATE_OK);
     seals[1].fingerprint = 7070;
 
     // Negative twin 2: duplicate (machine, obligation) seal refused.
     seals[3] = make_seal(10, 7, 777, 0, 1, 7070, 7070);
-    let validation_outcome: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(validation_outcome.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && validation_outcome.machine_id == 10 && validation_outcome.obligation_id == 7);
+    let duplicate_outcome: |obligation_evidence|::ValidationOutcome = validate_seals(@mutable workspace, @seals[..], false);
+    require_true(duplicate_outcome.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && duplicate_outcome.machine_id == 10 && duplicate_outcome.obligation_id == 7);
 
     // Negative twin 3: unowned obligation refused.
     seals[2].obligation_id = 999;
-    let unowned: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0u64..3u64],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
+    let unowned: |obligation_evidence|::ValidationOutcome = validate_seals(@mutable workspace, @seals[0u64..3u64], false);
     require_true(unowned.status == |obligation_evidence|::VALIDATE_UNOWNED_SEAL && unowned.machine_id == 20 && unowned.obligation_id == 999);
 
-    // Negative twin 4: unique site & goal probes fail closed when count exceeds slice length.
-    require_true(|obligation_evidence|::names_one_site_slice(
-        @sites[2u64..3u64],
-        1,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 }
-    ));
-    require_true(|obligation_evidence|::unique_goal_index_slice(@goals[2u64..3u64], 1, 7) == 0);
+    // Negative twin 4: unique site & goal probes.
+    require_true(|obligation_evidence|::names_one_site_slice(@workspace.sites[2u64..3u64], 1, site_op_1));
+    require_true(|obligation_evidence|::unique_goal_index_slice(@workspace.goals[2u64..3u64], 1, 7) == 0);
 
     // Negative twin 5: lookup_fingerprint_slice rejects duplicate seals and undersized scratch.
     seals[2].obligation_id = 10;
-    let dup_fp: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[..],
-        10,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-        7,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..]
-    );
-    require_true(dup_fp.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
-    let ovf_fp: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[..],
-        10,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-        7,
-        @mutable seal_scratch[0u64..2u64],
-        @mutable mach_scratch[..]
-    );
-    require_true(ovf_fp.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+    require_true(lookup_site(@mutable workspace, @seals[..], 10, site_op_1, 7, 4u64).status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
+    require_true(lookup_site(@mutable workspace, @seals[..], 10, site_op_1, 7, 2u64).status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+
+    machine validate_seals(
+        state: @mutable SmallEvidenceWorkspace,
+        current_seals: @[|obligation_evidence|::ObligationEvidenceSeal],
+        already_intact: bool8
+    ) -> |obligation_evidence|::ValidationOutcome
+        reaches none
+    {
+        |obligation_evidence|::validate_all_seals_slice(
+            @state.machines[..],
+            @state.sites[..],
+            @state.goals[..],
+            current_seals,
+            already_intact,
+            @mutable state.seal_scratch[..],
+            @mutable state.machine_scratch[..]
+        )
+    }
+
+    machine lookup_site(
+        state: @mutable SmallEvidenceWorkspace,
+        current_seals: @[|obligation_evidence|::ObligationEvidenceSeal],
+        machine_id: u64,
+        site: |obligation_evidence|::ExecutionSite,
+        obligation_id: u64,
+        scratch_capacity: u64
+    ) -> |obligation_evidence|::FingerprintLookup
+        requires scratch_capacity <= 4u64
+        reaches none
+    {
+        |obligation_evidence|::lookup_fingerprint_slice(
+            @state.machines[..],
+            @state.sites[..],
+            @state.goals[..],
+            current_seals,
+            machine_id,
+            site,
+            obligation_id,
+            @mutable state.seal_scratch[0u64..scratch_capacity],
+            @mutable state.machine_scratch[..]
+        )
+    }
 }
 
 public machine test_projection_scope_and_dormant_validation()
@@ -341,198 +356,78 @@ public machine test_projection_scope_and_dormant_validation()
     crashes? Trap
     reaches none
 {
-    let machines: [|obligation_evidence|::MachineEvidenceSpan; 2] = [
-        |obligation_evidence|::MachineEvidenceSpan {
-            machine_id: 1,
-            site_start: 0,
-            site_count: 1,
-            goal_start: 0,
-            goal_count: 1
-        },
-        |obligation_evidence|::MachineEvidenceSpan {
-            machine_id: 2,
-            site_start: 1,
-            site_count: 1,
-            goal_start: 1,
-            goal_count: 1
-        }
+    let site_op_1: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 1);
+    mutable workspace: ProjectionScopeWorkspace;
+    workspace.machines = [
+        make_machine_span(1, 0, 1, 0, 1),
+        make_machine_span(2, 1, 1, 1, 1)
     ];
-    let sites: [|obligation_evidence|::ExecutionSite; 2] = [
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 }
-    ];
-    let goals: [|obligation_evidence|::ExecutionEvidenceGoal; 2] = [
-        |obligation_evidence|::ExecutionEvidenceGoal {
-            site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-            obligation_id: 1,
-            has_proposition: true,
-            proposition_digest: 111
-        },
-        |obligation_evidence|::ExecutionEvidenceGoal {
-            site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-            obligation_id: 2,
-            has_proposition: true,
-            proposition_digest: 222
-        }
-    ];
-
+    workspace.sites = [site_op_1, site_op_1];
+    workspace.goals = [make_goal(site_op_1, 1, 111), make_goal(site_op_1, 2, 222)];
     mutable seals: [|obligation_evidence|::ObligationEvidenceSeal; 2] = [
         make_seal(1, 1, 111, 0, 0, 501, 501),
         make_seal(2, 2, 222, 0, 0, 502, 502)
     ];
-    mutable seal_scratch: [u64; 2];
-    mutable mach_scratch: [u64; 2];
-    mutable avail_scratch: [u64; 2];
-    mutable sel_scratch: [u64; 3];
-    mutable out_indices: [u64; 2];
 
-    // Selecting both (with duplicate & unsorted input) reuses all seals.
-    let sel_all: [u64; 3] = [2, 1, 2];
-    let p_all: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_all[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_all.validation.status == |obligation_evidence|::VALIDATE_OK && p_all.reused_all && p_all.projected_count == 2);
+    let selected_all: [u64; 3] = [2, 1, 2];
+    let projected_all: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_all[..], 2u64);
+    require_true(projected_all.validation.status == |obligation_evidence|::VALIDATE_OK && projected_all.reused_all && projected_all.projected_count == 2);
 
-    // Selecting only machine 2 retains only index 1.
-    let sel_two: [u64; 1] = [2];
-    let p_two: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_two[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_two.validation.status == |obligation_evidence|::VALIDATE_OK && !p_two.reused_all && p_two.projected_count == 1 && out_indices[0] == 1);
+    let selected_two: [u64; 1] = [2];
+    let projected_two: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_two[..], 2u64);
+    require_true(projected_two.validation.status == |obligation_evidence|::VALIDATE_OK && !projected_two.reused_all && projected_two.projected_count == 1
+        && workspace.projected_indices[0] == 1);
 
-    // Empty selection returns 0 projected seals.
-    let p_empty: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_two[0u64..0u64],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_empty.validation.status == |obligation_evidence|::VALIDATE_OK && !p_empty.reused_all && p_empty.projected_count == 0);
+    let projected_empty: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_two[0u64..0u64], 2u64);
+    require_true(projected_empty.validation.status == |obligation_evidence|::VALIDATE_OK && !projected_empty.reused_all && projected_empty.projected_count == 0);
 
     // Unknown selected machine (including ID 0) is refused.
-    let sel_bad: [u64; 2] = [1, 99];
-    let p_unknown: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_bad[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_unknown.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && p_unknown.validation.machine_id == 99);
-    let sel_zero: [u64; 1] = [0];
-    let p_zero: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_zero[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_zero.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && p_zero.validation.machine_id == 0);
+    let selected_unknown: [u64; 2] = [1, 99];
+    let unknown_outcome: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_unknown[..], 2u64);
+    require_true(unknown_outcome.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && unknown_outcome.validation.machine_id == 99);
+    let selected_zero: [u64; 1] = [0];
+    let zero_outcome: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_zero[..], 2u64);
+    require_true(zero_outcome.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && zero_outcome.validation.machine_id == 0);
 
     // Dormant seal corruption (machine 1) must still fail even when only machine 2 is selected.
     seals[0].goal_digest = 999;
-    let p_dormant: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_two[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_dormant.validation.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && p_dormant.validation.machine_id == 1);
+    let dormant_outcome: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_two[..], 2u64);
+    require_true(dormant_outcome.validation.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && dormant_outcome.validation.machine_id == 1);
     seals[0].goal_digest = 111;
 
     // Module identity mismatch is refused before projection.
-    let p_id: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        43,
-        @seals[..],
-        @sel_two[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[..]
-    );
-    require_true(p_id.validation.status == |obligation_evidence|::VALIDATE_MODULE_IDENTITY_MISMATCH);
+    require_true(project_subset(@mutable workspace, 43, @seals[..], @selected_two[..], 2u64).validation.status == |obligation_evidence|::VALIDATE_MODULE_IDENTITY_MISMATCH);
 
-    // Undersized out_projected_indices scratch fails closed instead of clamping and claiming reused_all.
-    let p_over: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        42,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        42,
-        @seals[..],
-        @sel_all[..],
-        false,
-        @mutable seal_scratch[..],
-        @mutable mach_scratch[..],
-        @mutable avail_scratch[..],
-        @mutable sel_scratch[..],
-        @mutable out_indices[0u64..1u64]
-    );
-    require_true(p_over.validation.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && !p_over.reused_all);
+    // Undersized output projected indices fails closed instead of clamping and claiming reused_all.
+    let overflow_outcome: |obligation_evidence|::ProjectionHeader = project_subset(@mutable workspace, 42, @seals[..], @selected_all[..], 1u64);
+    require_true(overflow_outcome.validation.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && !overflow_outcome.reused_all);
+
+    machine project_subset(
+        state: @mutable ProjectionScopeWorkspace,
+        bundle_identity: u64,
+        current_seals: @[|obligation_evidence|::ObligationEvidenceSeal],
+        selected_machines: @[u64],
+        output_capacity: u64
+    ) -> |obligation_evidence|::ProjectionHeader
+        requires output_capacity <= 2u64
+        reaches none
+    {
+        |obligation_evidence|::project_for_machines_slice(
+            42,
+            @state.machines[..],
+            @state.sites[..],
+            @state.goals[..],
+            bundle_identity,
+            current_seals,
+            selected_machines,
+            false,
+            @mutable state.seal_scratch[..],
+            @mutable state.machine_scratch[..],
+            @mutable state.available_scratch[..],
+            @mutable state.selected_scratch[..],
+            @mutable state.projected_indices[0u64..output_capacity]
+        )
+    }
 }
 
 public machine test_unbounded_obligation_evidence_csr_slices()
@@ -540,376 +435,208 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     crashes? Trap
     reaches none
 {
-    // Build 40 machines (> MAX_MACHINES = 32) in reverse machine_id order:
-    // machine slot 0 has machine_id = 1040 with 80 sites & 80 goals (> 64 each),
-    // machine slots 1..39 have machine_id = 1039..1001 with 2 sites & 2 goals each.
-    // Total sites = 158, total goals = 158, total seals = 158 (> MAX_SEALS = 128).
-    mutable machines: [|obligation_evidence|::MachineEvidenceSpan; 40];
-    mutable sites: [|obligation_evidence|::ExecutionSite; 158];
-    mutable goals: [|obligation_evidence|::ExecutionEvidenceGoal; 158];
-    mutable seals: [|obligation_evidence|::ObligationEvidenceSeal; 160];
+    // Build 40 machines in reverse machine_id order:
+    // slot 0 has machine_id = 1040 with 80 sites & 80 goals; slots 1..39 have machine_id = 1039..1001 with 2 each.
+    mutable workspace: LargeEvidenceWorkspace;
+    workspace.machines[0] = make_machine_span(1040, 0, 80, 0, 80);
+    fill_big_machine_reverse(@mutable workspace.sites[..], @mutable workspace.goals[..], 0);
+    |obligation_evidence|::normalize_sites_slice(@mutable workspace.sites[0..80], 80);
+    |obligation_evidence|::normalize_goals_slice(@mutable workspace.goals[0..80], 80);
+    require_true(|obligation_evidence|::names_one_site_slice(@workspace.sites[0..80], 80, make_site(|obligation_evidence|::SITE_OPERATION, 75)));
+    require_true(|obligation_evidence|::unique_goal_index_slice(@workspace.goals[0..80], 80, 750) == 75);
 
-    machines[0] = |obligation_evidence|::MachineEvidenceSpan {
-        machine_id: 1040,
-        site_start: 0,
-        site_count: 80,
-        goal_start: 0,
-        goal_count: 80
-    };
-    fill_big_machine_reverse(@mutable sites[..], @mutable goals[..], 0);
-    |obligation_evidence|::normalize_sites_slice(@mutable sites[0..80], 80);
-    |obligation_evidence|::normalize_goals_slice(@mutable goals[0..80], 80);
-    require_true(|obligation_evidence|::names_one_site_slice(
-        @sites[0..80],
-        80,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 75 }
-    ));
-    require_true(|obligation_evidence|::unique_goal_index_slice(@goals[0..80], 80, 750) == 75);
+    fill_small_machines(@mutable workspace.machines[..], @mutable workspace.sites[..], @mutable workspace.goals[..], 1);
+    fill_seals_reverse(@mutable workspace.seals[..], 0);
 
-    fill_small_machines(@mutable machines[..], @mutable sites[..], @mutable goals[..], 1);
-    fill_seals_reverse(@mutable seals[..], 0);
-
-    // 1. Weighted seal ranges over 160 seals (> MAX_SEALS = 128).
-    seals[158] = make_seal(1001, 9001, 1, 5, 5, 1, 1);
-    seals[159] = make_seal(1001, 9002, 1, 5, 5, 1, 1);
+    // 1. Weighted seal ranges over 160 seals.
+    workspace.seals[158] = make_seal(1001, 9001, 1, 5, 5, 1, 1);
+    workspace.seals[159] = make_seal(1001, 9002, 1, 5, 5, 1, 1);
     mutable ranges: [|obligation_evidence|::SealRange; 160];
-    let range_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@seals[..], 160, 4, @mutable ranges[..]);
+    let range_count: u64 = |obligation_evidence|::weighted_seal_ranges_slice(@workspace.seals[..], 160, 4, @mutable ranges[..]);
     require_true(range_count >= 3 && range_count <= 160);
     verify_contiguous_ranges(@ranges[..], range_count, 0, 0);
 
     // 2. Validate 158 reverse-ordered seals across 40 machines using pre-dirtied scratch slices.
-    mutable seal_order_scratch: [u64; 160];
-    mutable machine_order_scratch: [u64; 40];
-    fill_dirty(@mutable seal_order_scratch[..], 0);
-    fill_dirty(@mutable machine_order_scratch[..], 0);
+    fill_dirty_u64(@mutable workspace.seal_order_scratch[..], 0);
+    fill_dirty_u64(@mutable workspace.machine_order_scratch[..], 0);
+    require_true(validate_large(@mutable workspace, 158u64, 160u64).status == |obligation_evidence|::VALIDATE_OK);
 
-    let ok_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..158],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..]
-    );
-    require_true(ok_value.status == |obligation_evidence|::VALIDATE_OK);
-
-    // 3. Fingerprint lookup on goal 75 of machine 1040 (index 75 > 64) and on machine 1001 (slot 39 > 32).
+    // 3. Fingerprint lookup on goal 75 of machine 1040 and on machine 1001 (slot 39).
     let hit_big: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..158],
+        @workspace.machines[..],
+        @workspace.sites[..],
+        @workspace.goals[..],
+        @workspace.seals[0..158],
         1040,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 75 },
+        make_site(|obligation_evidence|::SITE_OPERATION, 75),
         750,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..]
+        @mutable workspace.seal_order_scratch[..],
+        @mutable workspace.machine_order_scratch[..]
     );
     require_true(hit_big.status == |obligation_evidence|::VALIDATE_OK && hit_big.found && hit_big.fingerprint == 7500);
 
     let hit_tail: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..158],
+        @workspace.machines[..],
+        @workspace.sites[..],
+        @workspace.goals[..],
+        @workspace.seals[0..158],
         1001,
-        |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 1 },
+        make_site(|obligation_evidence|::SITE_BLOCK, 1),
         2,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..]
+        @mutable workspace.seal_order_scratch[..],
+        @mutable workspace.machine_order_scratch[..]
     );
     require_true(hit_tail.status == |obligation_evidence|::VALIDATE_OK && hit_tail.found && hit_tail.fingerprint == 100102);
 
-    // 4. Project for 36 selected machines (> MAX_MACHINES = 32, with duplicates) -> 80 + 35*2 = 150 seals.
+    // 4. Project for 36 selected machines (with duplicates) -> 80 + 35*2 = 150 seals; then all 40 -> 158 seals.
     mutable selected_36: [u64; 38];
-    fill_selected_36(@mutable selected_36[..], 0);
+    fill_ascending_ids(@mutable selected_36[..], 1005u64, 36u64, 0u64);
     selected_36[36] = 1040;
     selected_36[37] = 1005;
-    mutable available_scratch: [u64; 40];
-    mutable selected_scratch: [u64; 40];
-    mutable projected_indices: [u64; 158];
-    let proj_36: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        777,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        777,
-        @seals[0..158],
-        @selected_36[..],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..],
-        @mutable available_scratch[..],
-        @mutable selected_scratch[..],
-        @mutable projected_indices[..]
-    );
-    require_true(proj_36.validation.status == |obligation_evidence|::VALIDATE_OK && !proj_36.reused_all && proj_36.projected_count == 150);
 
-    // Project for all 40 machines -> reused_all == true and projected_count == 158.
+    let projected_36: |obligation_evidence|::ProjectionHeader = project_large(@mutable workspace, @selected_36[..], 158u64);
+    require_true(projected_36.validation.status == |obligation_evidence|::VALIDATE_OK && !projected_36.reused_all && projected_36.projected_count == 150);
+
     mutable selected_all: [u64; 40];
-    fill_selected_all(@mutable selected_all[..], 0);
-    let proj_all: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        777,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        777,
-        @seals[0..158],
-        @selected_all[..],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..],
-        @mutable available_scratch[..],
-        @mutable selected_scratch[..],
-        @mutable projected_indices[..]
-    );
-    require_true(proj_all.validation.status == |obligation_evidence|::VALIDATE_OK && proj_all.reused_all && proj_all.projected_count == 158);
+    fill_ascending_ids(@mutable selected_all[..], 1001u64, 40u64, 0u64);
+    let projected_all: |obligation_evidence|::ProjectionHeader = project_large(@mutable workspace, @selected_all[..], 158u64);
+    require_true(projected_all.validation.status == |obligation_evidence|::VALIDATE_OK && projected_all.reused_all && projected_all.projected_count == 158);
 
     // 5. Fail-closed negative twins:
-    // (a) Undersized seal_order_scratch (< 158) fails closed with VALIDATE_CAPACITY_EXCEEDED.
-    let small_scratch_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..158],
-        false,
-        @mutable seal_order_scratch[0..157],
-        @mutable machine_order_scratch[..]
-    );
-    require_true(small_scratch_value.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+    require_true(validate_large(@mutable workspace, 158u64, 157u64).status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+    let small_out: |obligation_evidence|::ProjectionHeader = project_large(@mutable workspace, @selected_36[..], 157u64);
+    require_true(small_out.validation.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && !small_out.reused_all);
 
-    // (b) Undersized out_projected_indices fails closed with VALIDATE_CAPACITY_EXCEEDED.
-    let small_out_proj: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        777,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        777,
-        @seals[0..158],
-        @selected_36[..],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..],
-        @mutable available_scratch[..],
-        @mutable selected_scratch[..],
-        @mutable projected_indices[0..157]
-    );
-    require_true(small_out_proj.validation.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && !small_out_proj.reused_all);
+    workspace.seals[158] = workspace.seals[0];
+    require_true(validate_large(@mutable workspace, 159u64, 160u64).status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
 
-    // (c) Duplicate seal at index 158 (> MAX_SEALS) fails closed with VALIDATE_DUPLICATE_SEAL.
-    seals[158] = seals[0];
-    let duplicate_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..159],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..]
-    );
-    require_true(duplicate_value.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
-
-    // (d) Tampered dormant seal (machine 1001, not in selected_36) still fails project_for_machines_slice.
-    seals[0].goal_digest = 999999;
-    let bad_dormant: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_slice(
-        777,
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        777,
-        @seals[0..158],
-        @selected_36[..],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..],
-        @mutable available_scratch[..],
-        @mutable selected_scratch[..],
-        @mutable projected_indices[..]
-    );
+    workspace.seals[0].goal_digest = 999999;
+    let bad_dormant: |obligation_evidence|::ProjectionHeader = project_large(@mutable workspace, @selected_36[..], 158u64);
     require_true(bad_dormant.validation.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && bad_dormant.validation.machine_id == 1001);
-    seals[0].goal_digest = 10012;
+    workspace.seals[0].goal_digest = 10012;
 
-    // (e) Out-of-bounds MachineEvidenceSpan fails closed with VALIDATE_CAPACITY_EXCEEDED.
-    machines[39].goal_count = 10;
-    let bad_span: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..158],
-        false,
-        @mutable seal_order_scratch[..],
-        @mutable machine_order_scratch[..]
-    );
+    workspace.machines[39].goal_count = 10;
+    let bad_span: |obligation_evidence|::ValidationOutcome = validate_large(@mutable workspace, 158u64, 160u64);
     require_true(bad_span.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && bad_span.machine_id == 1001);
 
-    machine fill_big_machine_reverse(
-        sites: @mutable [|obligation_evidence|::ExecutionSite],
-        goals: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
-        index: u64
-    )
-        requires sites.length >= 80, goals.length >= 80, index <= 80
-        terminates by 80u64 - index
+    machine validate_large(
+        state: @mutable LargeEvidenceWorkspace,
+        seal_count: u64,
+        scratch_capacity: u64
+    ) -> |obligation_evidence|::ValidationOutcome
+        requires seal_count <= 160u64 && scratch_capacity <= 160u64
         reaches none
     {
-        match index < 80 {
+        |obligation_evidence|::validate_all_seals_slice(
+            @state.machines[..],
+            @state.sites[..],
+            @state.goals[..],
+            @state.seals[0..seal_count],
+            false,
+            @mutable state.seal_order_scratch[0..scratch_capacity],
+            @mutable state.machine_order_scratch[..]
+        )
+    }
+
+    machine project_large(
+        state: @mutable LargeEvidenceWorkspace,
+        selected_machines: @[u64],
+        output_capacity: u64
+    ) -> |obligation_evidence|::ProjectionHeader
+        requires output_capacity <= 158u64
+        reaches none
+    {
+        |obligation_evidence|::project_for_machines_slice(
+            777,
+            @state.machines[..],
+            @state.sites[..],
+            @state.goals[..],
+            777,
+            @state.seals[0..158],
+            selected_machines,
+            false,
+            @mutable state.seal_order_scratch[..],
+            @mutable state.machine_order_scratch[..],
+            @mutable state.available_scratch[..],
+            @mutable state.selected_scratch[..],
+            @mutable state.projected_indices[0..output_capacity]
+        )
+    }
+
+    machine fill_big_machine_reverse(
+        site_rows: @mutable [|obligation_evidence|::ExecutionSite],
+        goal_rows: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
+        entry_index: u64
+    )
+        requires site_rows.length >= 80, goal_rows.length >= 80, entry_index <= 80
+        terminates by 80u64 - entry_index
+        reaches none
+    {
+        match (entry_index < 80) {
             true -> {
-                let rev: u64 = 79 - index;
-                sites[index] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: rev };
-                goals[index] = |obligation_evidence|::ExecutionEvidenceGoal {
-                    site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: rev },
-                    obligation_id: rev * 10,
-                    has_proposition: true,
-                    proposition_digest: 5000 + rev
-                };
-                fill_big_machine_reverse(sites, goals, index + 1)
+                let reverse_index: u64 = 79 - entry_index;
+                let site: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, reverse_index);
+                site_rows[entry_index] = site;
+                goal_rows[entry_index] = make_goal(site, reverse_index * 10, 5000 + reverse_index);
+                fill_big_machine_reverse(site_rows, goal_rows, entry_index + 1)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine fill_small_machines(
-        machines: @mutable [|obligation_evidence|::MachineEvidenceSpan],
-        sites: @mutable [|obligation_evidence|::ExecutionSite],
-        goals: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
+        machine_rows: @mutable [|obligation_evidence|::MachineEvidenceSpan],
+        site_rows: @mutable [|obligation_evidence|::ExecutionSite],
+        goal_rows: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
         slot: u64
     )
-        requires machines.length == 40, sites.length == 158, goals.length == 158, slot >= 1, slot <= 40
+        requires machine_rows.length == 40, site_rows.length == 158, goal_rows.length == 158, slot >= 1, slot <= 40
         terminates by 40u64 - slot
         reaches none
     {
-        match slot < 40 {
+        match (slot < 40) {
             true -> {
-                let mid: u64 = 1040 - slot;
-                let base: u64 = 80 + (slot - 1) * 2;
-                machines[slot] = |obligation_evidence|::MachineEvidenceSpan {
-                    machine_id: mid,
-                    site_start: base,
-                    site_count: 2,
-                    goal_start: base,
-                    goal_count: 2
-                };
-                sites[base] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 };
-                sites[base + 1] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 1 };
-                goals[base] = |obligation_evidence|::ExecutionEvidenceGoal {
-                    site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 },
-                    obligation_id: 1,
-                    has_proposition: true,
-                    proposition_digest: mid * 10 + 1
-                };
-                goals[base + 1] = |obligation_evidence|::ExecutionEvidenceGoal {
-                    site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 1 },
-                    obligation_id: 2,
-                    has_proposition: true,
-                    proposition_digest: mid * 10 + 2
-                };
-                fill_small_machines(machines, sites, goals, slot + 1)
+                let machine_id: u64 = 1040 - slot;
+                let base_offset: u64 = 80 + (slot - 1) * 2;
+                let op_site: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 1);
+                let block_site: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_BLOCK, 1);
+                machine_rows[slot] = make_machine_span(machine_id, base_offset, 2, base_offset, 2);
+                site_rows[base_offset] = op_site;
+                site_rows[base_offset + 1] = block_site;
+                goal_rows[base_offset] = make_goal(op_site, 1, machine_id * 10 + 1);
+                goal_rows[base_offset + 1] = make_goal(block_site, 2, machine_id * 10 + 2);
+                fill_small_machines(machine_rows, site_rows, goal_rows, slot + 1)
             },
-            _ -> {}
+            false -> {}
         };
     }
 
     machine fill_seals_reverse(
-        seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
-        index: u64
+        seal_rows: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
+        entry_index: u64
     )
-        requires seals.length >= 158, index <= 158
-        terminates by 158u64 - index
+        requires seal_rows.length >= 158, entry_index <= 158
+        terminates by 158u64 - entry_index
         reaches none
     {
-        match index < 158 {
+        match (entry_index < 158) {
             true -> {
-                let rev: u64 = 157 - index;
-                match rev < 80 {
+                let reverse_index: u64 = 157 - entry_index;
+                match (reverse_index < 80) {
                     true -> {
-                        seals[index] = make_seal(1040, rev * 10, 5000 + rev, 1, 0, rev * 100, rev * 100);
+                        seal_rows[entry_index] = make_seal(1040, reverse_index * 10, 5000 + reverse_index, 1, 0, reverse_index * 100, reverse_index * 100);
                     },
-                    _ -> {
-                        let rel: u64 = rev - 80;
-                        let slot: u64 = 1 + rel / 2;
-                        let mid: u64 = 1040 - slot;
-                        let ob: u64 = 1 + rel % 2;
-                        let fp: u64 = mid * 100 + ob;
-                        seals[index] = make_seal(mid, ob, mid * 10 + ob, 0, 1, fp, fp);
+                    false -> {
+                        let relative_index: u64 = reverse_index - 80;
+                        let machine_id: u64 = 1040 - (1 + relative_index / 2);
+                        let obligation_id: u64 = 1 + relative_index % 2;
+                        let fingerprint: u64 = machine_id * 100 + obligation_id;
+                        seal_rows[entry_index] = make_seal(machine_id, obligation_id, machine_id * 10 + obligation_id, 0, 1, fingerprint, fingerprint);
                     }
                 };
-                fill_seals_reverse(seals, index + 1)
+                fill_seals_reverse(seal_rows, entry_index + 1)
             },
-            _ -> {}
-        };
-    }
-
-    machine fill_dirty(
-        buffer: @mutable [u64],
-        index: u64
-    )
-        requires index <= buffer.length
-        terminates by buffer.length - index
-        reaches none
-    {
-        match index < buffer.length {
-            true -> {
-                buffer[index] = 999999;
-                fill_dirty(buffer, index + 1)
-            },
-            _ -> {}
-        };
-    }
-
-    machine verify_contiguous_ranges(
-        ranges: @[|obligation_evidence|::SealRange],
-        count: u64,
-        index: u64,
-        expected_start: u64
-    )
-        crashes? Trap
-        requires count <= ranges.length, index <= count
-        terminates by count - index
-        reaches none
-    {
-        match index < count {
-            true -> {
-                let range_value: |obligation_evidence|::SealRange = ranges[index];
-                require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end <= 160);
-                verify_contiguous_ranges(ranges, count, index + 1, range_value.end)
-            },
-            _ -> {
-                require_true(expected_start == 160);
-            }
-        };
-    }
-
-    machine fill_selected_36(
-        destination: @mutable [u64],
-        index: u64
-    )
-        requires destination.length >= 36, index <= 36
-        terminates by 36u64 - index
-        reaches none
-    {
-        match index < 36 {
-            true -> {
-                destination[index] = 1005 + index;
-                fill_selected_36(destination, index + 1)
-            },
-            _ -> {}
-        };
-    }
-
-    machine fill_selected_all(
-        destination: @mutable [u64],
-        index: u64
-    )
-        requires destination.length == 40, index <= 40
-        terminates by 40u64 - index
-        reaches none
-    {
-        match index < 40 {
-            true -> {
-                destination[index] = 1001 + index;
-                fill_selected_all(destination, index + 1)
-            },
-            _ -> {}
+            false -> {}
         };
     }
 }
@@ -920,78 +647,28 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
     reaches none
 {
     // 3 machines in ascending machine_id order (10, 20, 30), 2 sites & 2 goals each.
-    mutable machines: [|obligation_evidence|::MachineEvidenceSpan; 3];
-    mutable sites: [|obligation_evidence|::ExecutionSite; 6];
-    mutable goals: [|obligation_evidence|::ExecutionEvidenceGoal; 6];
+    mutable machines: [|obligation_evidence|::MachineEvidenceSpan; 3] = [
+        make_machine_span(10, 0, 2, 0, 2),
+        make_machine_span(20, 2, 2, 2, 2),
+        make_machine_span(30, 4, 2, 4, 2)
+    ];
+    let sites: [|obligation_evidence|::ExecutionSite; 6] = [
+        make_site(|obligation_evidence|::SITE_OPERATION, 1),
+        make_site(|obligation_evidence|::SITE_BLOCK, 1),
+        make_site(|obligation_evidence|::SITE_OPERATION, 2),
+        make_site(|obligation_evidence|::SITE_BLOCK, 2),
+        make_site(|obligation_evidence|::SITE_OPERATION, 3),
+        make_site(|obligation_evidence|::SITE_BLOCK, 3)
+    ];
+    let goals: [|obligation_evidence|::ExecutionEvidenceGoal; 6] = [
+        make_goal(sites[0], 1, 101),
+        make_goal(sites[1], 2, 102),
+        make_goal(sites[2], 1, 201),
+        make_goal(sites[3], 2, 202),
+        make_goal(sites[4], 1, 301),
+        make_goal(sites[5], 2, 302)
+    ];
     mutable seals: [|obligation_evidence|::ObligationEvidenceSeal; 7];
-
-    machines[0] = |obligation_evidence|::MachineEvidenceSpan {
-        machine_id: 10,
-        site_start: 0,
-        site_count: 2,
-        goal_start: 0,
-        goal_count: 2
-    };
-    machines[1] = |obligation_evidence|::MachineEvidenceSpan {
-        machine_id: 20,
-        site_start: 2,
-        site_count: 2,
-        goal_start: 2,
-        goal_count: 2
-    };
-    machines[2] = |obligation_evidence|::MachineEvidenceSpan {
-        machine_id: 30,
-        site_start: 4,
-        site_count: 2,
-        goal_start: 4,
-        goal_count: 2
-    };
-
-    sites[0] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1 };
-    sites[1] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 1 };
-    sites[2] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 2 };
-    sites[3] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 2 };
-    sites[4] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 3 };
-    sites[5] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_BLOCK, id: 3 };
-
-    goals[0] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[0],
-        obligation_id: 1,
-        has_proposition: true,
-        proposition_digest: 101
-    };
-    goals[1] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[1],
-        obligation_id: 2,
-        has_proposition: true,
-        proposition_digest: 102
-    };
-    goals[2] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[2],
-        obligation_id: 1,
-        has_proposition: true,
-        proposition_digest: 201
-    };
-    goals[3] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[3],
-        obligation_id: 2,
-        has_proposition: true,
-        proposition_digest: 202
-    };
-    goals[4] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[4],
-        obligation_id: 1,
-        has_proposition: true,
-        proposition_digest: 301
-    };
-    goals[5] = |obligation_evidence|::ExecutionEvidenceGoal {
-        site: sites[5],
-        obligation_id: 2,
-        has_proposition: true,
-        proposition_digest: 302
-    };
-
-    // 6 seals sorted by (machine_id, obligation_id).
     seals[0] = make_seal(10, 1, 101, 0, 0, 1001, 1001);
     seals[1] = make_seal(10, 2, 102, 0, 0, 1002, 1002);
     seals[2] = make_seal(20, 1, 201, 0, 0, 2001, 2001);
@@ -999,18 +676,9 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
     seals[4] = make_seal(30, 1, 301, 0, 0, 3001, 3001);
     seals[5] = make_seal(30, 2, 302, 0, 0, 3002, 3002);
 
-    // 1. Positive sorted zero-scratch validation.
-    let value_ok: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..6],
-        false
-    );
-    require_true(value_ok.status == |obligation_evidence|::VALIDATE_OK);
-
-    // 2. Positive sorted zero-scratch fingerprint lookup (hit and miss).
-    let fp_hit: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
+    // 1. Positive sorted zero-scratch validation & fingerprint lookup (hit and miss).
+    require_true(|obligation_evidence|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false).status == |obligation_evidence|::VALIDATE_OK);
+    let fingerprint_hit: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
@@ -1020,9 +688,8 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
         2,
         false
     );
-    require_true(fp_hit.status == |obligation_evidence|::VALIDATE_OK && fp_hit.found && fp_hit.position == 3 && fp_hit.fingerprint == 2002);
-
-    let fp_miss: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
+    require_true(fingerprint_hit.status == |obligation_evidence|::VALIDATE_OK && fingerprint_hit.found && fingerprint_hit.position == 3 && fingerprint_hit.fingerprint == 2002);
+    let fingerprint_miss: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
@@ -1032,79 +699,62 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
         99,
         false
     );
-    require_true(fp_miss.status == |obligation_evidence|::VALIDATE_OK && !fp_miss.found);
+    require_true(fingerprint_miss.status == |obligation_evidence|::VALIDATE_OK && !fingerprint_miss.found);
 
     // 3. Positive sorted zero-scratch projection (subset and all).
-    let sel_sub: [u64; 3] = [30, 10, 30];
-    mutable sel_scratch: [u64; 3];
+    let selected_subset: [u64; 3] = [30, 10, 30];
+    mutable selected_scratch: [u64; 3];
     mutable projected: [u64; 6];
-    let proj_sub: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
+    let projected_subset: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
         77,
         @machines[..],
         @sites[..],
         @goals[..],
         77,
         @seals[0..6],
-        @sel_sub[..],
+        @selected_subset[..],
         false,
-        @mutable sel_scratch[..],
+        @mutable selected_scratch[..],
         @mutable projected[..]
     );
-    require_true(proj_sub.validation.status == |obligation_evidence|::VALIDATE_OK && !proj_sub.reused_all && proj_sub.projected_count == 4);
+    require_true(projected_subset.validation.status == |obligation_evidence|::VALIDATE_OK && !projected_subset.reused_all && projected_subset.projected_count == 4);
     require_true(projected[0] == 0 && projected[1] == 1 && projected[2] == 4 && projected[3] == 5);
 
-    let sel_all: [u64; 3] = [20, 30, 10];
-    let proj_all: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
+    let selected_all: [u64; 3] = [20, 30, 10];
+    let projected_all: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
         77,
         @machines[..],
         @sites[..],
         @goals[..],
         77,
         @seals[0..6],
-        @sel_all[..],
+        @selected_all[..],
         false,
-        @mutable sel_scratch[..],
+        @mutable selected_scratch[..],
         @mutable projected[..]
     );
-    require_true(proj_all.validation.status == |obligation_evidence|::VALIDATE_OK && proj_all.reused_all && proj_all.projected_count == 6);
+    require_true(projected_all.validation.status == |obligation_evidence|::VALIDATE_OK && projected_all.reused_all && projected_all.projected_count == 6);
 
     // 4. Fail-closed twin: unsorted seals rejected with VALIDATE_CAPACITY_EXCEEDED.
-    let saved_s0: |obligation_evidence|::ObligationEvidenceSeal = seals[0];
+    let saved_first: |obligation_evidence|::ObligationEvidenceSeal = seals[0];
     seals[0] = seals[2];
-    seals[2] = saved_s0;
-    let value_unsorted: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..6],
-        false
-    );
-    require_true(value_unsorted.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
-    let fp_unsorted: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
-        @machines[..],
-        @sites[..],
-        @goals[..],
-        @seals[0..6],
-        20,
-        sites[3],
-        2,
-        false
-    );
-    require_true(fp_unsorted.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+    seals[2] = saved_first;
+    require_true(|obligation_evidence|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false).status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
+    require_true(|obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], 20, sites[3], 2, false).status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED);
     seals[2] = seals[0];
-    seals[0] = saved_s0;
+    seals[0] = saved_first;
 
     // 5. Fail-closed twin: duplicate sorted seal rejected by both validator and fingerprint lookup.
     seals[6] = seals[5];
-    let value_duplicate: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
+    let duplicate_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
         @seals[0..7],
         false
     );
-    require_true(value_duplicate.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && value_duplicate.machine_id == 30 && value_duplicate.obligation_id == 2);
-    let fp_dup: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
+    require_true(duplicate_value.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && duplicate_value.machine_id == 30 && duplicate_value.obligation_id == 2);
+    let duplicate_lookup: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::fingerprint_for_site_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
@@ -1114,46 +764,46 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
         2,
         false
     );
-    require_true(fp_dup.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && fp_dup.found);
+    require_true(duplicate_lookup.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL && duplicate_lookup.found);
 
     // 6. Fail-closed twin: tampered seal rejected with VALIDATE_SEAL_MISMATCH.
     seals[2].goal_digest = 9999;
-    let value_tampered: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
+    let tampered_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
         @seals[0..6],
         false
     );
-    require_true(value_tampered.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && value_tampered.machine_id == 20 && value_tampered.obligation_id == 1);
+    require_true(tampered_value.status == |obligation_evidence|::VALIDATE_SEAL_MISMATCH && tampered_value.machine_id == 20 && tampered_value.obligation_id == 1);
     seals[2].goal_digest = 201;
 
     // 7. Fail-closed twin: unknown selected machine rejected with VALIDATE_UNKNOWN_SELECTED_MACHINE.
-    let sel_unknown: [u64; 2] = [10, 999];
-    let proj_unknown: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
+    let selected_unknown: [u64; 2] = [10, 999];
+    let unknown_projection: |obligation_evidence|::ProjectionHeader = |obligation_evidence|::project_for_machines_sorted_zero_scratch(
         77,
         @machines[..],
         @sites[..],
         @goals[..],
         77,
         @seals[0..6],
-        @sel_unknown[..],
+        @selected_unknown[..],
         false,
-        @mutable sel_scratch[..],
+        @mutable selected_scratch[..],
         @mutable projected[..]
     );
-    require_true(proj_unknown.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && proj_unknown.validation.machine_id == 999);
+    require_true(unknown_projection.validation.status == |obligation_evidence|::VALIDATE_UNKNOWN_SELECTED_MACHINE && unknown_projection.validation.machine_id == 999);
 
     // 8. Fail-closed twin: out-of-bounds MachineEvidenceSpan rejected with VALIDATE_CAPACITY_EXCEEDED.
     machines[2].goal_count = 10;
-    let value_out_of_bounds: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
+    let oob_value: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_sorted_zero_scratch(
         @machines[..],
         @sites[..],
         @goals[..],
         @seals[0..6],
         false
     );
-    require_true(value_out_of_bounds.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && value_out_of_bounds.machine_id == 30);
+    require_true(oob_value.status == |obligation_evidence|::VALIDATE_CAPACITY_EXCEEDED && oob_value.machine_id == 30);
 }
 
 public machine test_heapsort_machine_and_seal_orders_reverse()
@@ -1164,16 +814,16 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
     mutable machines: [|obligation_evidence|::MachineEvidenceSpan; 24];
     mutable sites: [|obligation_evidence|::ExecutionSite; 24];
     mutable goals: [|obligation_evidence|::ExecutionEvidenceGoal; 48];
-    fill_rev_machines(@mutable machines[..], @mutable sites[..], @mutable goals[..], 0u64);
+    fill_reverse_machines(@mutable machines[..], @mutable sites[..], @mutable goals[..], 0u64);
 
     mutable seals: [|obligation_evidence|::ObligationEvidenceSeal; 49];
-    fill_rev_seals(@mutable seals[..], 0u64);
+    fill_reverse_seals(@mutable seals[..], 0u64);
 
     mutable seal_order: [u64; 49];
     mutable machine_order: [u64; 24];
 
     // Positive twin: 24 reverse-ordered machines and 48 reverse-ordered seals validate cleanly.
-    let ok: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
+    require_true(|obligation_evidence|::validate_all_seals_slice(
         @machines[..],
         @sites[..],
         @goals[..],
@@ -1181,11 +831,10 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
         false,
         @mutable seal_order[..],
         @mutable machine_order[..]
-    );
-    require_true(ok.status == |obligation_evidence|::VALIDATE_OK);
+    ).status == |obligation_evidence|::VALIDATE_OK);
 
     // Fingerprint lookup hits a middle machine/obligation cleanly after heapsort.
-    let mid_site: |obligation_evidence|::ExecutionSite = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1u64 };
+    let mid_site: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 1u64);
     let hit: |obligation_evidence|::FingerprintLookup = |obligation_evidence|::lookup_fingerprint_slice(
         @machines[..],
         @sites[..],
@@ -1201,7 +850,7 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
 
     // Negative twin: duplicate seal inserted at the end is detected after heapsort.
     seals[48] = seals[0];
-    let validation_outcome: |obligation_evidence|::ValidationOutcome = |obligation_evidence|::validate_all_seals_slice(
+    require_true(|obligation_evidence|::validate_all_seals_slice(
         @machines[..],
         @sites[..],
         @goals[..],
@@ -1209,67 +858,51 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
         false,
         @mutable seal_order[..],
         @mutable machine_order[..]
-    );
-    require_true(validation_outcome.status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
+    ).status == |obligation_evidence|::VALIDATE_DUPLICATE_SEAL);
 
-    machine fill_rev_machines(
-        machines: @mutable [|obligation_evidence|::MachineEvidenceSpan],
-        sites: @mutable [|obligation_evidence|::ExecutionSite],
-        goals: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
-        index: u64
+    machine fill_reverse_machines(
+        machine_rows: @mutable [|obligation_evidence|::MachineEvidenceSpan],
+        site_rows: @mutable [|obligation_evidence|::ExecutionSite],
+        goal_rows: @mutable [|obligation_evidence|::ExecutionEvidenceGoal],
+        entry_index: u64
     )
-        requires machines.length == 24u64 && sites.length == 24u64 && goals.length == 48u64 && index <= 24u64
-        terminates by 24u64 - index
+        requires machine_rows.length == 24u64 && site_rows.length == 24u64 && goal_rows.length == 48u64 && entry_index <= 24u64
+        terminates by 24u64 - entry_index
         reaches none
     {
-        match index < 24u64 {
+        match (entry_index < 24u64) {
             false -> {},
             true -> {
-                let mid: u64 = 24u64 - index;
-                let g0: u64 = index * 2u64;
-                let g1: u64 = g0 + 1u64;
-                machines[index] = |obligation_evidence|::MachineEvidenceSpan {
-                    machine_id: mid,
-                    site_start: index,
-                    site_count: 1u64,
-                    goal_start: g0,
-                    goal_count: 2u64
-                };
-                sites[index] = |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1u64 };
-                goals[g0] = |obligation_evidence|::ExecutionEvidenceGoal {
-                    site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1u64 },
-                    obligation_id: 1u64,
-                    has_proposition: true,
-                    proposition_digest: mid * 10u64 + 1u64
-                };
-                goals[g1] = |obligation_evidence|::ExecutionEvidenceGoal {
-                    site: |obligation_evidence|::ExecutionSite { kind: |obligation_evidence|::SITE_OPERATION, id: 1u64 },
-                    obligation_id: 2u64,
-                    has_proposition: true,
-                    proposition_digest: mid * 10u64 + 2u64
-                };
-                fill_rev_machines(machines, sites, goals, index + 1u64)
+                let machine_id: u64 = 24u64 - entry_index;
+                let first_goal: u64 = entry_index * 2u64;
+                let second_goal: u64 = first_goal + 1u64;
+                let op_site: |obligation_evidence|::ExecutionSite = make_site(|obligation_evidence|::SITE_OPERATION, 1u64);
+                machine_rows[entry_index] = make_machine_span(machine_id, entry_index, 1u64, first_goal, 2u64);
+                site_rows[entry_index] = op_site;
+                goal_rows[first_goal] = make_goal(op_site, 1u64, machine_id * 10u64 + 1u64);
+                goal_rows[second_goal] = make_goal(op_site, 2u64, machine_id * 10u64 + 2u64);
+                fill_reverse_machines(machine_rows, site_rows, goal_rows, entry_index + 1u64)
             }
         };
     }
 
-    machine fill_rev_seals(
-        seals: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
-        index: u64
+    machine fill_reverse_seals(
+        seal_rows: @mutable [|obligation_evidence|::ObligationEvidenceSeal],
+        entry_index: u64
     )
-        requires seals.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index
+        requires seal_rows.length >= 48u64 && entry_index <= 48u64
+        terminates by 48u64 - entry_index
         reaches none
     {
-        match index < 48u64 {
+        match (entry_index < 48u64) {
             false -> {},
             true -> {
-                let rev: u64 = 47u64 - index;
-                let mid: u64 = rev / 2u64 + 1u64;
-                let oid: u64 = rev % 2u64 + 1u64;
-                let fp: u64 = mid * 100u64 + oid;
-                seals[index] = make_seal(mid, oid, mid * 10u64 + oid, 1u64, 0u64, fp, fp);
-                fill_rev_seals(seals, index + 1u64)
+                let reverse_index: u64 = 47u64 - entry_index;
+                let machine_id: u64 = reverse_index / 2u64 + 1u64;
+                let obligation_id: u64 = reverse_index % 2u64 + 1u64;
+                let fingerprint: u64 = machine_id * 100u64 + obligation_id;
+                seal_rows[entry_index] = make_seal(machine_id, obligation_id, machine_id * 10u64 + obligation_id, 1u64, 0u64, fingerprint, fingerprint);
+                fill_reverse_seals(seal_rows, entry_index + 1u64)
             }
         };
     }

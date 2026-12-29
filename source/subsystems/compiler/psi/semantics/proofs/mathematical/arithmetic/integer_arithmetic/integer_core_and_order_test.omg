@@ -44,6 +44,207 @@ public machine with_integer_arithmetic_bufs<const Test: IntegerArithmeticTestFn>
     Test(@mutable buffers);
 }
 
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition (condition) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine reset_arena_and_theory(
+    buffers: @mutable IntegerArithmeticTestBufs
+) {
+    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
+    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
+}
+
+machine ensure_core_with_term_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    term_limit: u64
+) -> bool8
+    requires term_limit <= 65536u64
+{
+    |integer_core_and_order|::ensure_integer_core(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..term_limit],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_order_laws_with_decl_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    decl_limit: u64
+) -> bool8
+    requires decl_limit <= 256u64
+{
+    |theory|::ensure_integer_order_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..decl_limit],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_div_ops_with_decl_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    decl_limit: u64
+) -> bool8
+    requires decl_limit <= 256u64
+{
+    |theory|::ensure_integer_div_ops(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..decl_limit],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_div_laws_with_decl_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    decl_limit: u64
+) -> bool8
+    requires decl_limit <= 256u64
+{
+    |theory|::ensure_integer_div_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..decl_limit],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_wrap_laws_with_decl_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    decl_limit: u64
+) -> bool8
+    requires decl_limit <= 256u64
+{
+    |theory|::ensure_integer_wrap_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..decl_limit],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_floor_div_laws_with_decl_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    decl_limit: u64
+) -> bool8
+    requires decl_limit <= 256u64
+{
+    |theory|::ensure_integer_floor_div_laws(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..decl_limit],
+        @mutable buffers.theory
+    )
+}
+
+machine ensure_standard_theory_all(
+    buffers: @mutable IntegerArithmeticTestBufs
+) -> bool8 {
+    |theory|::ensure_standard_integer_theory(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        @mutable buffers.decls[..],
+        @mutable buffers.theory
+    )
+}
+
+machine shift_term_with_work_limit(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    term: u32,
+    cutoff: u32,
+    shift_amount: u32,
+    work_limit: u64
+) -> u32
+    requires work_limit <= 320u64
+{
+    |integer_core_and_order|::term_shift(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..work_limit],
+        term,
+        cutoff,
+        shift_amount
+    )
+}
+
+machine build_arrow2_in(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    first_premise: u32,
+    second_premise: u32,
+    conclusion: u32
+) -> u32 {
+    |integer_core_and_order|::term_arrow2(
+        @mutable buffers.arena,
+        @mutable buffers.terms[..],
+        @mutable buffers.memo[..],
+        @mutable buffers.work[..],
+        first_premise,
+        second_premise,
+        conclusion
+    )
+}
+
+machine verify_term_closed(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    term: u32,
+    declaration_limit: u32
+) -> u8 {
+    |prefix|::verify_term_closed_before(
+        @buffers.terms[..],
+        buffers.arena.term_count,
+        term,
+        declaration_limit,
+        @mutable buffers.pending[..],
+        buffers.terms.length
+    )
+}
+
+machine push_ordinary_declaration(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    declaration_type: u32,
+    has_body: bool8,
+    body_term: u32
+) -> u32 {
+    |integer_core_and_order|::arena_push_declaration(
+        @mutable buffers.arena,
+        @mutable buffers.decls[..],
+        |term_reduction|::Declaration {
+            level_arity: 0u32,
+            ty: declaration_type,
+            has_body: has_body,
+            body: body_term,
+            kind: |term_reduction|::DeclarationKind::Ordinary
+        }
+    )
+}
+
 machine same_term(
     buffers: @mutable IntegerArithmeticTestBufs,
     left: u32,
@@ -51,15 +252,15 @@ machine same_term(
     capacity: u64
 ) -> bool8 {
     let count: u64 = buffers.arena.term_count;
-    let outcome: bool8 = match {
-        buffers.arena.status != |integer_core_and_order|::ARITH_STATUS_OK -> false,
-        count >(|integer_core_and_order|::U32_MAXIMUM as u64) || capacity > buffers.visits.length -> false,
-        _ -> {
-            let levels: [|levels|::LevelNode; 3] = |integer_core_and_order|::universe_levels();
+    let outcome: bool8 = match (buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_OK && count <= (|integer_core_and_order|::U32_MAXIMUM as u64)
+            && capacity <= buffers.visits.length) {
+        false -> false,
+        true -> {
+            let universe_levels: [|levels|::LevelNode; 3] = |integer_core_and_order|::universe_levels();
             |structural_equality|::structurally_equal(
                 @buffers.terms[..],
                 count as u32,
-                @levels[..],
+                @universe_levels[..],
                 3,
                 left,
                 right,
@@ -80,11 +281,11 @@ machine matches_type(
     expected: u32,
     capacity: u64
 ) -> bool8 {
-    let index: u64 = declaration as u64;
-    let outcome: bool8 = match index < buffers.arena.declaration_count && index < buffers.decls.length {
+    let slot_index: u64 = declaration as u64;
+    let outcome: bool8 = match slot_index < buffers.arena.declaration_count && slot_index < buffers.decls.length {
         false -> false,
         true -> {
-            let entry: |term_reduction|::Declaration = buffers.decls[index];
+            let entry: |term_reduction|::Declaration = buffers.decls[slot_index];
             entry.has_body && entry.kind in |term_reduction|::DeclarationKind::Ordinary && same_term(buffers, entry.ty, expected, capacity)
         }
     };
@@ -100,25 +301,28 @@ machine require_no_assumptions(
     crashes? Trap
     terminates by count
 {
-    match {
-        count > declarations.length -> {
+    match (count > declarations.length) {
+        true -> {
             crash Trap;
         },
-        count == 0 -> {},
-        _ -> {
-            require_true(!|term_reduction|::declaration_is_assumption(declarations[count - 1]));
-            require_no_assumptions(declarations, count - 1)
-        }
+        false ->
+            match (count == 0) {
+                true -> {},
+                false -> {
+                    require_true(!|term_reduction|::declaration_is_assumption(declarations[count - 1]));
+                    require_no_assumptions(declarations, count - 1)
+                }
+            }
     };
 }
 
 machine declaration_at(
     declarations: @[|term_reduction|::Declaration],
-    index: u32
+    declaration_index: u32
 ) -> |term_reduction|::Declaration
     crashes? Trap
 {
-    let slot: u64 = index as u64;
+    let slot: u64 = declaration_index as u64;
     transition slot < declarations.length {
         true -> declarations[slot],
         false -> {
@@ -127,28 +331,39 @@ machine declaration_at(
     }
 }
 
-machine reachable_assumptions(
+machine count_assumptions_with_limits(
     buffers: @mutable IntegerArithmeticTestBufs,
-    root: u32
-) -> |assumptions|::Result {
-    let count: u64 = buffers.arena.declaration_count;
-    let byte_length: u64 = buffers.arena.term_count;
-    let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: root }];
-    transition count <= buffers.decls.length && byte_length <= buffers.terms.length && byte_length <= 4294967295 {
+    roots: @[|assumptions|::Root],
+    visited_decls_limit: u64,
+    closure_work_limit: u64
+) -> |assumptions|::Result
+    requires visited_decls_limit <= 4u64 && closure_work_limit <= 512u64
+{
+    let decl_count: u64 = buffers.arena.declaration_count;
+    let term_count: u64 = buffers.arena.term_count;
+    transition decl_count <= buffers.decls.length && term_count <= buffers.terms.length && term_count <= 4294967295 {
         false -> |assumptions|::Result { status: |term_reduction|::KERNEL_ERR_INVALID_HANDLE, .. },
         true ->
             |assumptions|::count(
                 @buffers.terms[..],
-                byte_length as u32,
-                @buffers.decls[..count],
+                term_count as u32,
+                @buffers.decls[..decl_count],
                 |assumptions|::Prefix { .. },
-                @roots[..],
+                roots,
                 @mutable buffers.visited_terms[..],
-                @mutable buffers.visited_decls[..],
-                @mutable buffers.closure_work[..],
+                @mutable buffers.visited_decls[..visited_decls_limit],
+                @mutable buffers.closure_work[..closure_work_limit],
                 buffers.terms.length
             )
     }
+}
+
+machine reachable_assumptions(
+    buffers: @mutable IntegerArithmeticTestBufs,
+    root: u32
+) -> |assumptions|::Result {
+    let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: root }];
+    count_assumptions_with_limits(buffers, @roots[..], 4u64, 512u64)
 }
 
 machine expect_assumptions(
@@ -171,31 +386,17 @@ machine require_proof_dependency(
 )
     crashes? Trap
 {
-    let index: u64 = lemma as u64;
-    match index < buffers.decls.length {
+    let slot_index: u64 = lemma as u64;
+    match slot_index < buffers.decls.length {
         false -> require_true(false),
         true -> {
-            let saved: |term_reduction|::Declaration = buffers.decls[index];
+            let saved: |term_reduction|::Declaration = buffers.decls[slot_index];
             require_true(saved.has_body && saved.kind in |term_reduction|::DeclarationKind::Ordinary);
-            buffers.decls[index].has_body = false;
+            buffers.decls[slot_index].has_body = false;
             expect_assumptions(buffers, root, 1);
-            buffers.decls[index] = saved;
+            buffers.decls[slot_index] = saved;
         }
     };
-}
-
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
-    ensures condition
-{
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
 }
 
 public machine test_division_laws_rollback_and_reuse(
@@ -204,80 +405,36 @@ public machine test_division_laws_rollback_and_reuse(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
+    reset_arena_and_theory(buffers);
 
-    require_true(|theory|::ensure_integer_div_ops(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..47],
-        @mutable buffers.theory
-    ));
+    require_true(ensure_div_ops_with_decl_limit(buffers, 47u64));
     require_true(buffers.theory.has_div_ops && !buffers.theory.has_div_laws);
     require_true(!buffers.theory.has_mul_laws && !buffers.theory.has_order_laws);
     require_true(buffers.arena.declaration_count == 47);
 
     // Keep prerequisites on failure, but publish no partial table of laws.
-    require_true(!|theory|::ensure_integer_div_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..164],
-        @mutable buffers.theory
-    ));
+    require_true(!ensure_div_laws_with_decl_limit(buffers, 164u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_DECL_FULL);
-    require_true(buffers.arena.declaration_count == 136 && buffers.theory.has_mul_laws);
-    require_true(!buffers.theory.has_div_laws);
+    require_true(buffers.arena.declaration_count == 136 && buffers.theory.has_mul_laws && !buffers.theory.has_div_laws);
     buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
-    require_true(|theory|::ensure_integer_wrap_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..168],
-        @mutable buffers.theory
-    ));
-    require_true(buffers.theory.has_div_laws && buffers.theory.has_wrap_laws);
-    require_true(!buffers.theory.has_floor_div_laws);
-    let before: u64 = buffers.arena.term_count;
-    require_true(!|theory|::ensure_integer_floor_div_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..171],
-        @mutable buffers.theory
-    ));
+
+    require_true(ensure_wrap_laws_with_decl_limit(buffers, 168u64));
+    require_true(buffers.theory.has_div_laws && buffers.theory.has_wrap_laws && !buffers.theory.has_floor_div_laws);
+
+    let before_floor: u64 = buffers.arena.term_count;
+    require_true(!ensure_floor_div_laws_with_decl_limit(buffers, 171u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_DECL_FULL);
-    require_true(buffers.arena.term_count == before && buffers.arena.declaration_count == 168);
-    require_true(!buffers.theory.has_floor_div_laws);
+    require_true(buffers.arena.term_count == before_floor && buffers.arena.declaration_count == 168 && !buffers.theory.has_floor_div_laws);
     buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
-    require_true(|theory|::ensure_integer_floor_div_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..172],
-        @mutable buffers.theory
-    ));
-    let finished: u64 = buffers.arena.term_count;
-    require_true(|theory|::ensure_integer_wrap_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..172],
-        @mutable buffers.theory
-    ));
-    require_true(buffers.theory.has_floor_div_laws && buffers.arena.declaration_count == 172);
-    require_true(buffers.arena.term_count == finished);
+
+    require_true(ensure_floor_div_laws_with_decl_limit(buffers, 172u64));
+    let finished_terms: u64 = buffers.arena.term_count;
+    require_true(ensure_wrap_laws_with_decl_limit(buffers, 172u64));
+    require_true(buffers.theory.has_floor_div_laws && buffers.arena.declaration_count == 172 && buffers.arena.term_count == finished_terms);
     require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
+
     |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(!buffers.theory.has_div_ops && !buffers.theory.has_div_laws);
-    require_true(!buffers.theory.has_wrap_laws && !buffers.theory.has_floor_div_laws);
+    require_true(!buffers.theory.has_div_ops && !buffers.theory.has_div_laws && !buffers.theory.has_wrap_laws && !buffers.theory.has_floor_div_laws);
 }
 
 public machine test_lazy_compare_ops_layer_isolation(
@@ -286,29 +443,21 @@ public machine test_lazy_compare_ops_layer_isolation(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
+    reset_arena_and_theory(buffers);
 
     // Mirrors `compare.rs::emit_compare_ops`: emits `IntegerCore` (28) + `IntegerCompareOps` (11) = 39
     // without pulling in `IntegerOrderLaws`, `IntegerClampLaws`, `IntegerMulLaws`, or `IntegerPow2Laws`.
-    let emitted_ok: bool8 = |theory|::ensure_integer_compare_ops(
+    require_true(|theory|::ensure_integer_compare_ops(
         @mutable buffers.arena,
         @mutable buffers.terms[..],
         @mutable buffers.memo[..],
         @mutable buffers.work[..],
         @mutable buffers.decls[..],
         @mutable buffers.theory
-    );
-    require_true(emitted_ok);
-    require_true(buffers.theory.has_core);
-    require_true(buffers.theory.has_compare_ops);
-    require_true(!buffers.theory.has_order_laws);
-    require_true(!buffers.theory.has_compare_laws);
-    require_true(!buffers.theory.has_clamp_laws);
-    require_true(!buffers.theory.has_mul_laws);
-    require_true(!buffers.theory.has_pow2_laws);
-    require_true(buffers.arena.declaration_count == 39u64);
-
+    ));
+    require_true(buffers.theory.has_core && buffers.theory.has_compare_ops);
+    require_true(!buffers.theory.has_order_laws && !buffers.theory.has_compare_laws && !buffers.theory.has_clamp_laws);
+    require_true(!buffers.theory.has_mul_laws && !buffers.theory.has_pow2_laws && buffers.arena.declaration_count == 39u64);
     require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
 }
 
@@ -318,50 +467,21 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
+    reset_arena_and_theory(buffers);
 
-    let standard_ok: bool8 = |theory|::ensure_standard_integer_theory(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    );
-    require_true(standard_ok);
+    require_true(ensure_standard_theory_all(buffers));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_OK);
-    require_true(buffers.theory.has_core);
-    require_true(buffers.theory.has_order_laws);
-    require_true(buffers.theory.has_compare_ops);
-    require_true(buffers.theory.has_compare_laws);
-    require_true(buffers.theory.has_clamp_laws);
-    require_true(buffers.theory.has_mul_laws);
-    require_true(buffers.theory.has_pow2_laws);
+    require_true(buffers.theory.has_core && buffers.theory.has_order_laws && buffers.theory.has_compare_ops && buffers.theory.has_compare_laws);
+    require_true(buffers.theory.has_clamp_laws && buffers.theory.has_mul_laws && buffers.theory.has_pow2_laws);
 
     // Total declarations: 28 (core) + 64 (order) + 25 (mul) + 14 (pow2) + 16 (clamp) + 11 (compare_ops) + 10 (compare_laws) = 168.
     let initial_decl_count: u64 = buffers.arena.declaration_count;
     let initial_term_count: u64 = buffers.arena.term_count;
-    require_true(initial_decl_count == 168u64);
-    require_true(initial_term_count > 0 && initial_term_count <= buffers.terms.length);
+    require_true(initial_decl_count == 168u64 && initial_term_count > 0 && initial_term_count <= buffers.terms.length);
 
     // Lazy re-emission must be completely idempotent (zero new declarations or terms).
-    require_true(|integer_core_and_order|::ensure_integer_core(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
-    require_true(|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    require_true(ensure_core_with_term_limit(buffers, 65536u64));
+    require_true(ensure_order_laws_with_decl_limit(buffers, 256u64));
     require_true(|theory|::ensure_integer_compare_ops(
         @mutable buffers.arena,
         @mutable buffers.terms[..],
@@ -402,10 +522,8 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
         @mutable buffers.decls[..],
         @mutable buffers.theory
     ));
-    require_true(buffers.arena.declaration_count == initial_decl_count);
-    require_true(buffers.arena.term_count == initial_term_count);
+    require_true(buffers.arena.declaration_count == initial_decl_count && buffers.arena.term_count == initial_term_count);
 
-    // Check scope, binder arity and conclusion shape. These are structural checks.
     let core_table: |integer_core_and_order|::IntegerCore = buffers.theory.core;
     let order_table: |integer_core_and_order|::IntegerOrderLaws = buffers.theory.order_laws;
     let compare_ops_table: |integer_core_and_order|::IntegerCompareOps = buffers.theory.compare_ops;
@@ -434,7 +552,6 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     expect_assumptions(buffers, mul_table.int_mul_step_odd, 0);
     expect_assumptions(buffers, pow2_table.int_pow2_add, 0);
     expect_assumptions(buffers, pow2_table.int_pow2_mono, 0);
-
     expect_assumptions(buffers, mul_table.int_double_mul_step, 0);
     expect_assumptions(buffers, pow2_table.int_pow2_double_step, 0);
     expect_assumptions(buffers, pow2_table.int_pow2_odd_step, 0);
@@ -442,7 +559,6 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     require_proof_dependency(buffers, compare_ops_table.int_eq_to_eq_bool_true, compare_ops_table.int_eq_bool_refl);
     require_proof_dependency(buffers, compare_laws_table.int_eq_bool_false_to_ne, compare_ops_table.int_eq_to_eq_bool_true);
     require_proof_dependency(buffers, clamp_table.int_clamp_range_mono, clamp_table.int_clamp_nonneg_mono);
-
     require_proof_dependency(buffers, mul_table.int_double_mul_step, mul_table.int_double_mul);
     require_proof_dependency(buffers, pow2_table.int_pow2_double_step, pow2_table.int_pow2_double);
     require_proof_dependency(buffers, pow2_table.int_pow2_odd_step, pow2_table.int_pow2_odd);
@@ -469,16 +585,8 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|theory|::ensure_standard_integer_theory(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    reset_arena_and_theory(buffers);
+    require_true(ensure_standard_theory_all(buffers));
 
     let core_table: |integer_core_and_order|::IntegerCore = buffers.theory.core;
     let mul_table: |integer_core_and_order|::IntegerMulLaws = buffers.theory.mul_laws;
@@ -490,67 +598,51 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     let var_one: u32 = |integer_core_and_order|::term_variable(@mutable buffers.arena, @mutable buffers.terms[..], 1u32);
     let var_two: u32 = |integer_core_and_order|::term_variable(@mutable buffers.arena, @mutable buffers.terms[..], 2u32);
 
-    // Positive twin 1: canonical `Π(z a y : Int). 0 <= z -> a <= y -> (z * a) <= (z * y)`
+    // Positive & negative twin 1: `Π(z a y : Int). 0 <= z -> a <= y -> (z * a) <= (z * y)` vs reversed
     let hyp_zero_le_z: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, zero_int, var_two);
     let hyp_a_le_y: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, var_one, var_zero);
     let prod_za: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_mul, var_two, var_one);
     let prod_zy: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_mul, var_two, var_zero);
-    let good_mul_concl: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, prod_za, prod_zy);
-    let good_mul_inner: u32 = |integer_core_and_order|::term_arrow2(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
+
+    let good_mul_inner: u32 = build_arrow2_in(
+        buffers,
         hyp_zero_le_z,
         hyp_a_le_y,
-        good_mul_concl
+        |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, prod_za, prod_zy)
     );
     let good_mul_pi2: u32 = |integer_core_and_order|::term_pi2(@mutable buffers.arena, @mutable buffers.terms[..], int_term, int_term, good_mul_inner);
     let good_mul_type: u32 = |integer_core_and_order|::term_pi(@mutable buffers.arena, @mutable buffers.terms[..], int_term, good_mul_pi2);
     require_true(matches_type(buffers, mul_table.int_mul_le_mono_left, good_mul_type, 512));
 
-    // Negative twin 1: forged reversed multiply order `(z * y) <= (z * a)` must be rejected!
-    let bad_mul_concl: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, prod_zy, prod_za);
-    let bad_mul_inner: u32 = |integer_core_and_order|::term_arrow2(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
+    let bad_mul_inner: u32 = build_arrow2_in(
+        buffers,
         hyp_zero_le_z,
         hyp_a_le_y,
-        bad_mul_concl
+        |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, prod_zy, prod_za)
     );
     let bad_mul_pi2: u32 = |integer_core_and_order|::term_pi2(@mutable buffers.arena, @mutable buffers.terms[..], int_term, int_term, bad_mul_inner);
     let bad_mul_type: u32 = |integer_core_and_order|::term_pi(@mutable buffers.arena, @mutable buffers.terms[..], int_term, bad_mul_pi2);
     require_true(!matches_type(buffers, mul_table.int_mul_le_mono_left, bad_mul_type, 512));
 
-    // Positive twin 2: canonical `Π(a y : Int). 0 <= a -> a <= y -> int_pow2 a <= int_pow2 y`
+    // Positive & negative twin 2: `Π(a y : Int). 0 <= a -> a <= y -> int_pow2 a <= int_pow2 y` vs reversed
     let hyp_zero_le_a: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, zero_int, var_one);
     let pow2_a: u32 = |integer_core_and_order|::term_apply1(@mutable buffers.arena, @mutable buffers.terms[..], pow2_table.int_pow2, var_one);
     let pow2_y: u32 = |integer_core_and_order|::term_apply1(@mutable buffers.arena, @mutable buffers.terms[..], pow2_table.int_pow2, var_zero);
-    let good_pow2_concl: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, pow2_a, pow2_y);
-    let good_pow2_inner: u32 = |integer_core_and_order|::term_arrow2(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
+
+    let good_pow2_inner: u32 = build_arrow2_in(
+        buffers,
         hyp_zero_le_a,
         hyp_a_le_y,
-        good_pow2_concl
+        |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, pow2_a, pow2_y)
     );
     let good_pow2_type: u32 = |integer_core_and_order|::term_pi2(@mutable buffers.arena, @mutable buffers.terms[..], int_term, int_term, good_pow2_inner);
     require_true(matches_type(buffers, pow2_table.int_pow2_mono, good_pow2_type, 512));
 
-    // Negative twin 2: forged reversed pow2 order `int_pow2 y <= int_pow2 a` must be rejected!
-    let bad_pow2_concl: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, pow2_y, pow2_a);
-    let bad_pow2_inner: u32 = |integer_core_and_order|::term_arrow2(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
+    let bad_pow2_inner: u32 = build_arrow2_in(
+        buffers,
         hyp_zero_le_a,
         hyp_a_le_y,
-        bad_pow2_concl
+        |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_le, pow2_y, pow2_a)
     );
     let bad_pow2_type: u32 = |integer_core_and_order|::term_pi2(@mutable buffers.arena, @mutable buffers.terms[..], int_term, int_term, bad_pow2_inner);
     require_true(!matches_type(buffers, pow2_table.int_pow2_mono, bad_pow2_type, 512));
@@ -559,49 +651,15 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     let current_decl_count: u64 = buffers.arena.declaration_count;
     require_true(current_decl_count <= buffers.decls.length && current_decl_count <= 256u64);
     let current_decl_limit: u32 = current_decl_count as u32;
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        var_zero,
-        current_decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(verify_term_closed(buffers, var_zero, current_decl_limit) == |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE);
     let forward_const: u32 = |integer_core_and_order|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], current_decl_limit);
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        forward_const,
-        current_decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(verify_term_closed(buffers, forward_const, current_decl_limit) == |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE);
 
     // Negative twin 4: injecting an assumption declaration must be caught by both signature check and assumption closure.
     let empty_type: u32 = |integer_core_and_order|::term_empty(@mutable buffers.arena, @mutable buffers.terms[..]);
-    let forged_axiom_decl: u32 = |integer_core_and_order|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |term_reduction|::Declaration {
-            level_arity: 0u32,
-            ty: empty_type,
-            has_body: false,
-            body: 0u32,
-            kind: |term_reduction|::DeclarationKind::Ordinary
-        }
-    );
+    let forged_axiom_decl: u32 = push_ordinary_declaration(buffers, empty_type, false, 0u32);
     let derived_body: u32 = |integer_core_and_order|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], forged_axiom_decl);
-    let derived_decl: u32 = |integer_core_and_order|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |term_reduction|::Declaration {
-            level_arity: 0u32,
-            ty: empty_type,
-            has_body: true,
-            body: derived_body,
-            kind: |term_reduction|::DeclarationKind::Ordinary
-        }
-    );
+    let derived_decl: u32 = push_ordinary_declaration(buffers, empty_type, true, derived_body);
     require_true(!matches_type(buffers, forged_axiom_decl, empty_type, 512));
     expect_assumptions(buffers, derived_decl, 1);
     require_true(|term_reduction|::declaration_is_assumption(declaration_at(@buffers.decls[..], forged_axiom_decl)));
@@ -613,16 +671,8 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|integer_core_and_order|::ensure_integer_core(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    reset_arena_and_theory(buffers);
+    require_true(ensure_core_with_term_limit(buffers, 65536u64));
 
     let core_table: |integer_core_and_order|::IntegerCore = buffers.theory.core;
     let int_term: u32 = |integer_core_and_order|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_type);
@@ -635,30 +685,13 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     // Shifting a closed term allocates zero new nodes (structural sharing).
     let closed_eq: u32 = |integer_core_and_order|::term_id(@mutable buffers.arena, @mutable buffers.terms[..], int_term, zero_int, one_int);
     let count_before_shift: u64 = buffers.arena.term_count;
-    let shifted_closed: u32 = |integer_core_and_order|::term_shift(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        closed_eq,
-        0u32,
-        3u32
-    );
-    require_true(shifted_closed == closed_eq);
-    require_true(buffers.arena.term_count == count_before_shift);
+    let shifted_closed: u32 = shift_term_with_work_limit(buffers, closed_eq, 0u32, 3u32, 320u64);
+    require_true(shifted_closed == closed_eq && buffers.arena.term_count == count_before_shift);
 
     // Shifting an open lambda preserves bound var(0) and shifts free var(1) -> var(3).
     let open_body: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_add, var_one, var_zero);
     let open_lambda: u32 = |integer_core_and_order|::term_lambda(@mutable buffers.arena, @mutable buffers.terms[..], int_term, open_body);
-    let shifted_lambda: u32 = |integer_core_and_order|::term_shift(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        open_lambda,
-        0u32,
-        2u32
-    );
+    let shifted_lambda: u32 = shift_term_with_work_limit(buffers, open_lambda, 0u32, 2u32, 320u64);
     let expected_body: u32 = |integer_core_and_order|::term_apply2(@mutable buffers.arena, @mutable buffers.terms[..], core_table.int_add, var_three, var_zero);
     let expected_lambda: u32 = |integer_core_and_order|::term_lambda(@mutable buffers.arena, @mutable buffers.terms[..], int_term, expected_body);
     require_true(same_term(buffers, shifted_lambda, expected_lambda, 512));
@@ -733,122 +766,56 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     let decl_count_u64: u64 = buffers.arena.declaration_count;
     require_true(decl_count_u64 <= buffers.decls.length && decl_count_u64 <= 256u64);
     let decl_limit: u32 = decl_count_u64 as u32;
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        sym_proof,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_OK);
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        trans_proof,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_OK);
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        cong_proof,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_OK);
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        transport_proof,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_OK);
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        disc_lambda,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_OK);
+    require_true(verify_term_closed(buffers, sym_proof, decl_limit) == |term_reduction|::KERNEL_OK);
+    require_true(verify_term_closed(buffers, trans_proof, decl_limit) == |term_reduction|::KERNEL_OK);
+    require_true(verify_term_closed(buffers, cong_proof, decl_limit) == |term_reduction|::KERNEL_OK);
+    require_true(verify_term_closed(buffers, transport_proof, decl_limit) == |term_reduction|::KERNEL_OK);
+    require_true(verify_term_closed(buffers, disc_lambda, decl_limit) == |term_reduction|::KERNEL_OK);
 
     // Negative twins: identical OOB handles, dummy nodes, and unknown term tags must fail closed.
     require_true(!same_term(buffers, 9999u32, 9999u32, 512));
     let dummy_term: u32 = |integer_core_and_order|::arena_push_term(
         @mutable buffers.arena,
         @mutable buffers.terms[..],
-        |term_reduction|::TermNode {
-            tag: |term_reduction|::TERM_DUMMY,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
+        |term_reduction|::TermNode { tag: |term_reduction|::TERM_DUMMY, .. }
     );
     let unknown_tag_term: u32 = |integer_core_and_order|::arena_push_term(
         @mutable buffers.arena,
         @mutable buffers.terms[..],
-        |term_reduction|::TermNode {
-            tag: 99u8,
-            payload: 0u32,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
+        |term_reduction|::TermNode { tag: 99u8, .. }
     );
     require_true(!same_term(buffers, dummy_term, dummy_term, 512));
     require_true(!same_term(buffers, unknown_tag_term, unknown_tag_term, 512));
-    require_true(|prefix|::verify_term_closed_before(
-        @buffers.terms[..],
-        buffers.arena.term_count,
-        unknown_tag_term,
-        decl_limit,
-        @mutable buffers.pending[..],
-        buffers.terms.length
-    ) == |term_reduction|::KERNEL_ERR_INVALID_HANDLE);
+    require_true(verify_term_closed(buffers, unknown_tag_term, decl_limit) == |term_reduction|::KERNEL_ERR_INVALID_HANDLE);
 
     // Negative twins: assumption closure fails closed on OOB root and unknown term tag.
     require_true(reachable_assumptions(buffers, 999u32).status == |term_reduction|::KERNEL_ERR_UNKNOWN_DECL);
-    let bad_tag_decl: u32 = |integer_core_and_order|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |term_reduction|::Declaration {
-            level_arity: 0u32,
-            ty: unknown_tag_term,
-            has_body: true,
-            body: zero_int,
-            kind: |term_reduction|::DeclarationKind::Ordinary
-        }
-    );
+    let bad_tag_decl: u32 = push_ordinary_declaration(buffers, unknown_tag_term, true, zero_int);
     require_true(reachable_assumptions(buffers, bad_tag_decl).status == |term_reduction|::KERNEL_ERR_INVALID_HANDLE);
 
     // An incomplete block fails at its head even when the type is valid.
-    let last: u64 = bad_tag_decl as u64;
-    let ctor: u64 = core_table.nat_zero as u64;
-    match last < buffers.decls.length && ctor < buffers.decls.length {
+    let last_slot: u64 = bad_tag_decl as u64;
+    let ctor_slot: u64 = core_table.nat_zero as u64;
+    match last_slot < buffers.decls.length && ctor_slot < buffers.decls.length {
         false -> {
             crash Trap;
         },
         true -> {
-            buffers.decls[last] = |term_reduction|::Declaration {
+            buffers.decls[last_slot] = |term_reduction|::Declaration {
                 ty: int_term,
                 kind: |term_reduction|::DeclarationKind::Inductive {
                     block: |term_reduction|::Inductive { num_mutual: 1, num_constructors: 2, .. }
                 },
                 ..
             };
-            require_true(!|groups|::containing(@buffers.decls[..last + 1], last).valid);
-            buffers.arena.declaration_count = last;
+            require_true(!|groups|::containing(@buffers.decls[..last_slot + 1], last_slot).valid);
+            buffers.arena.declaration_count = last_slot;
 
             // A constructor in an otherwise complete block cannot carry a body.
-            buffers.decls[ctor].has_body = true;
-            buffers.decls[ctor].body = int_term;
-            require_true(!matches_type(buffers, core_table.nat_zero, buffers.decls[ctor].ty, 512));
-            require_true(!|groups|::containing(@buffers.decls[..last], ctor).valid);
+            buffers.decls[ctor_slot].has_body = true;
+            buffers.decls[ctor_slot].body = int_term;
+            require_true(!matches_type(buffers, core_table.nat_zero, buffers.decls[ctor_slot].ty, 512));
+            require_true(!|groups|::containing(@buffers.decls[..last_slot], ctor_slot).valid);
         }
     };
 }
@@ -858,15 +825,15 @@ machine build_nested_pi_chain_step(
     terms: @mutable [|term_reduction|::TermNode],
     domain_term: u32,
     body_term: u32,
-    remaining: u64
+    remaining_steps: u64
 ) -> u32
-    terminates by remaining
+    terminates by remaining_steps
 {
-    let outcome: u32 = match remaining == 0u64 {
+    let outcome: u32 = match remaining_steps == 0u64 {
         true -> body_term,
         false -> {
             let wrapped: u32 = |integer_core_and_order|::term_pi(arena, terms, domain_term, body_term);
-            build_nested_pi_chain_step(arena, terms, domain_term, wrapped, remaining - 1u64)
+            build_nested_pi_chain_step(arena, terms, domain_term, wrapped, remaining_steps - 1u64)
         }
     };
     outcome
@@ -878,8 +845,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
+    reset_arena_and_theory(buffers);
 
     // Bind and then peel a 300-deep Pi chain. Binder counts must not truncate to a byte.
     let sort_zero: u32 = |integer_core_and_order|::term_sort_type(@mutable buffers.arena, @mutable buffers.terms[..], 0u32);
@@ -899,62 +865,26 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     let inner_expected_var: u32 = |integer_core_and_order|::term_variable(@mutable buffers.arena, @mutable buffers.terms[..], 143u32);
     let deep_open_pi: u32 = build_nested_pi_chain_step(@mutable buffers.arena, @mutable buffers.terms[..], sort_zero, inner_free_var, 140u64);
     let deep_expected_pi: u32 = build_nested_pi_chain_step(@mutable buffers.arena, @mutable buffers.terms[..], sort_zero, inner_expected_var, 140u64);
-    let shifted_deep: u32 = |integer_core_and_order|::term_shift(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        deep_open_pi,
-        0u32,
-        3u32
-    );
+    let shifted_deep: u32 = shift_term_with_work_limit(buffers, deep_open_pi, 0u32, 3u32, 320u64);
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_OK);
     require_true(same_term(buffers, shifted_deep, deep_expected_pi, 512));
     require_true(!same_term(buffers, shifted_deep, deep_expected_pi, 3));
 
     // Insufficient traversal space and budget must preserve the previously published terms.
     let before_shift: u64 = buffers.arena.term_count;
-    _ = |integer_core_and_order|::term_shift(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..4],
-        deep_open_pi,
-        0u32,
-        1u32
-    );
-    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STACK_OVERFLOW);
-    require_true(buffers.arena.term_count == before_shift);
+    _ = shift_term_with_work_limit(buffers, deep_open_pi, 0u32, 1u32, 4u64);
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STACK_OVERFLOW && buffers.arena.term_count == before_shift);
     buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
     buffers.arena.shift_steps = 1;
-    _ = |integer_core_and_order|::term_shift(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        deep_open_pi,
-        0u32,
-        1u32
-    );
-    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STEP_CEILING);
-    require_true(buffers.arena.term_count == before_shift);
+    _ = shift_term_with_work_limit(buffers, deep_open_pi, 0u32, 1u32, 320u64);
+    require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_STEP_CEILING && buffers.arena.term_count == before_shift);
 
-    // 2. Signature verification, expected type checks, and
-    //    assumption counting with dirty work storage on standard integer theory.
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|theory|::ensure_standard_integer_theory(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    // 2. Signature verification, expected type checks, and assumption counting with dirty work storage.
+    reset_arena_and_theory(buffers);
+    require_true(ensure_standard_theory_all(buffers));
     let pow2_table: |integer_core_and_order|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
     require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
-
     let pow2_decl: |term_reduction|::Declaration = declaration_at(@buffers.decls[..], pow2_table.int_pow2_mono);
     require_true(matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.ty, 512));
     require_true(!matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.ty, 3));
@@ -964,71 +894,18 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
 
     // Inject one assumption + dependent definition; dirty visited_decls must still detect 1 assumption.
     let empty_type: u32 = |integer_core_and_order|::term_empty(@mutable buffers.arena, @mutable buffers.terms[..]);
-    let axiom_decl: u32 = |integer_core_and_order|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |term_reduction|::Declaration {
-            level_arity: 0u32,
-            ty: empty_type,
-            has_body: false,
-            body: 0u32,
-            kind: |term_reduction|::DeclarationKind::Ordinary
-        }
-    );
-    let dep_body: u32 = |integer_core_and_order|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], axiom_decl);
-    let dep_decl: u32 = |integer_core_and_order|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |term_reduction|::Declaration {
-            level_arity: 0u32,
-            ty: empty_type,
-            has_body: true,
-            body: dep_body,
-            kind: |term_reduction|::DeclarationKind::Ordinary
-        }
-    );
+    let axiom_decl: u32 = push_ordinary_declaration(buffers, empty_type, false, 0u32);
+    let dependent_body: u32 = |integer_core_and_order|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], axiom_decl);
+    let dependent_decl: u32 = push_ordinary_declaration(buffers, empty_type, true, dependent_body);
     buffers.visited_decls[0] = 18446744073709551615u64;
-    expect_assumptions(buffers, dep_decl, 1);
-    // A constant referencing the axiom needs only one pending slot.
-    // Visiting the definition itself queues its type and its body together.
-    let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: dep_body }];
-    let byte_length: u64 = buffers.arena.term_count;
-    let count: u64 = buffers.arena.declaration_count;
-    require_true(byte_length <= buffers.terms.length && byte_length <= (|integer_core_and_order|::U32_MAXIMUM as u64) && count <= buffers.decls.length);
-    require_true(|assumptions|::count(
-        @buffers.terms[..],
-        byte_length as u32,
-        @buffers.decls[..count],
-        |assumptions|::Prefix { .. },
-        @roots[..],
-        @mutable buffers.visited_terms[..],
-        @mutable buffers.visited_decls[..0],
-        @mutable buffers.closure_work[..],
-        buffers.terms.length
-    ).status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
-    require_true(|assumptions|::count(
-        @buffers.terms[..],
-        byte_length as u32,
-        @buffers.decls[..count],
-        |assumptions|::Prefix { .. },
-        @roots[..],
-        @mutable buffers.visited_terms[..],
-        @mutable buffers.visited_decls[..],
-        @mutable buffers.closure_work[..1],
-        buffers.terms.length
-    ).status == |term_reduction|::KERNEL_OK);
-    let definition: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: dep_decl }];
-    require_true(|assumptions|::count(
-        @buffers.terms[..],
-        byte_length as u32,
-        @buffers.decls[..count],
-        |assumptions|::Prefix { .. },
-        @definition[..],
-        @mutable buffers.visited_terms[..],
-        @mutable buffers.visited_decls[..],
-        @mutable buffers.closure_work[..1],
-        buffers.terms.length
-    ).status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    expect_assumptions(buffers, dependent_decl, 1);
+
+    // A constant referencing the axiom needs only one pending slot; visiting the definition queues type + body together.
+    let term_roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: dependent_body }];
+    require_true(count_assumptions_with_limits(buffers, @term_roots[..], 0u64, 512u64).status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    require_true(count_assumptions_with_limits(buffers, @term_roots[..], 4u64, 1u64).status == |term_reduction|::KERNEL_OK);
+    let definition_roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: dependent_decl }];
+    require_true(count_assumptions_with_limits(buffers, @definition_roots[..], 4u64, 1u64).status == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
 }
 
 machine check_motive_level(
@@ -1045,8 +922,7 @@ machine check_motive_level(
     let motive: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(arena, terms, signature.c0);
     let sort: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(arena, terms, motive.c1);
     require_true(signature.tag == |term_reduction|::TERM_PI && motive.tag == |term_reduction|::TERM_PI);
-    require_true(sort.tag == |term_reduction|::TERM_SORT && sort.payload == (|levels|::SORT_TYPE as u32));
-    require_true(sort.c0 == |integer_core_and_order|::MOTIVE_LEVEL);
+    require_true(sort.tag == |term_reduction|::TERM_SORT && sort.payload == (|levels|::SORT_TYPE as u32) && sort.c0 == |integer_core_and_order|::MOTIVE_LEVEL);
 }
 
 public machine test_group_proofs_use_universe_polymorphic_induction(
@@ -1055,16 +931,8 @@ public machine test_group_proofs_use_universe_polymorphic_induction(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    reset_arena_and_theory(buffers);
+    require_true(ensure_order_laws_with_decl_limit(buffers, 256u64));
     check_motive_level(@buffers.arena, @buffers.terms[..], @buffers.decls[..], buffers.theory.core.nat_rec);
     check_motive_level(@buffers.arena, @buffers.terms[..], @buffers.decls[..], buffers.theory.core.int_rec);
 
@@ -1073,14 +941,14 @@ public machine test_group_proofs_use_universe_polymorphic_induction(
     let comm: |term_reduction|::Declaration = declaration_at(@buffers.decls[..], laws.int_add_comm);
     let proof: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], comm.body);
     require_true(comm.has_body && proof.tag == |term_reduction|::TERM_LAMBDA);
-    let pred: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], proof.c1);
-    let succ: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], pred.c0);
-    let zero: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], succ.c0);
-    let motive: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], zero.c0);
-    let induction: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], motive.c0);
-    require_true(pred.tag == |term_reduction|::TERM_APPLY && succ.tag == |term_reduction|::TERM_APPLY);
-    require_true(zero.tag == |term_reduction|::TERM_APPLY && motive.tag == |term_reduction|::TERM_APPLY);
-    require_true(induction.tag == |term_reduction|::TERM_CONSTANT && induction.payload == laws.int_step_ind);
+    let pred_node: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], proof.c1);
+    let succ_node: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], pred_node.c0);
+    let zero_node: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], succ_node.c0);
+    let motive_node: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], zero_node.c0);
+    let induction_node: |term_reduction|::TermNode = |integer_core_and_order|::arena_get_term(@buffers.arena, @buffers.terms[..], motive_node.c0);
+    require_true(pred_node.tag == |term_reduction|::TERM_APPLY && succ_node.tag == |term_reduction|::TERM_APPLY);
+    require_true(zero_node.tag == |term_reduction|::TERM_APPLY && motive_node.tag == |term_reduction|::TERM_APPLY);
+    require_true(induction_node.tag == |term_reduction|::TERM_CONSTANT && induction_node.payload == laws.int_step_ind);
 }
 
 public machine test_integer_emission_preserves_the_last_complete_prefix(
@@ -1089,67 +957,28 @@ public machine test_integer_emission_preserves_the_last_complete_prefix(
     satisfies IntegerCoreAndOrderTests::run
     crashes? Trap
 {
-    |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    |integer_core_and_order|::integer_theory_reset(@mutable buffers.theory);
-    require_true(!|integer_core_and_order|::ensure_integer_core(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..1],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    reset_arena_and_theory(buffers);
+    require_true(!ensure_core_with_term_limit(buffers, 1u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_ARENA_FULL);
     require_true(!buffers.theory.has_core && buffers.arena.term_count == 0 && buffers.arena.declaration_count == 0);
+
     |integer_core_and_order|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
-    require_true(|integer_core_and_order|::ensure_integer_core(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+    require_true(ensure_core_with_term_limit(buffers, 65536u64));
     let core_terms: u64 = buffers.arena.term_count;
     let core_declarations: u64 = buffers.arena.declaration_count;
     let core: |integer_core_and_order|::IntegerCore = buffers.theory.core;
-    require_true(!|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..91],
-        @mutable buffers.theory
-    ));
+
+    require_true(!ensure_order_laws_with_decl_limit(buffers, 91u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_DECL_FULL);
     require_true(buffers.arena.term_count == core_terms && buffers.arena.declaration_count == core_declarations);
     require_true(!buffers.theory.has_order_laws && buffers.theory.has_core && buffers.theory.core.int_add == core.int_add);
-    require_true(!|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..],
-        @mutable buffers.theory
-    ));
+
+    require_true(!ensure_order_laws_with_decl_limit(buffers, 256u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_DECL_FULL);
     buffers.arena.status = |integer_core_and_order|::ARITH_STATUS_OK;
-    require_true(|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..92],
-        @mutable buffers.theory
-    ));
+
+    require_true(ensure_order_laws_with_decl_limit(buffers, 92u64));
     require_true(buffers.arena.declaration_count == 92 && buffers.theory.has_order_laws);
-    require_true(!|theory|::ensure_integer_order_laws(
-        @mutable buffers.arena,
-        @mutable buffers.terms[..],
-        @mutable buffers.memo[..],
-        @mutable buffers.work[..],
-        @mutable buffers.decls[..91],
-        @mutable buffers.theory
-    ));
+    require_true(!ensure_order_laws_with_decl_limit(buffers, 91u64));
     require_true(buffers.arena.status == |integer_core_and_order|::ARITH_STATUS_INVALID_HANDLE);
 }
