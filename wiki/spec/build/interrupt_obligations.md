@@ -107,6 +107,14 @@ for the declared boundaries. [Domain rules](../resources/authority.md#external-r
 govern who may issue the required authority. Selection alone grants no
 authority and proves no fact about the active hardware configuration.
 
+Recovery grants no additional memory access, service reach or right to
+establish a domain. Check provider calls and generated accesses under the
+same ownership and authority rules as the rest of the installation. Any
+reachable [unsafe operation](../resources/native_borrows.md#build-admission-and-diagnostics)
+still requires explicit admission for its specific capability in the
+product and on every dependency edge along that path. Reject installation
+if any recovery obligation remains unproved.
+
 For each entry that uses context, including a generated adapter or a
 nonreturning handler, Omega must verify that every admitted arrival recovers
 the shared context of that active installation. The
