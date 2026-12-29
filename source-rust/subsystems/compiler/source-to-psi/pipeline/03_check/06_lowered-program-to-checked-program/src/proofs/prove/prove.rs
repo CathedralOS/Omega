@@ -2273,34 +2273,99 @@ impl<'a> Prover<'a> {
         integer: IntegerType,
     ) -> [Vec<IntegerValue>; 2] {
         let mut candidates = [Vec::new(), Vec::new()];
+        if self.bound_facts().all_disjunctions().is_empty() {
+            return candidates;
+        }
+        // The unanimous index covers literals and direct values. The existing
+        // value-user adjacency also includes exact offsets and arms removed
+        // by a known tag. Never probe disjunctions unrelated to this value.
+        let users = self.fact_users.get_or_insert_with(|| {
+            crate::known::Known::build_fact_users(&self.facts, &self.definitions)
+        });
+        let mut indices = users.disjunctions_for(value, &self.facts);
         for ordinal in 0..self.bound_facts().disjunction_count(value) {
             let index = self.bound_facts().disjunction_at(value, ordinal);
+            if self.facts[index].axiom.is_some() {
+                indices.push(index);
+            }
+        }
+        type Limits = [Option<IntegerValue>; 2];
+        let intersect = |mut limits: Limits, other: Limits| {
+            for (side, tighter) in [(0, Ordering::Greater), (1, Ordering::Less)] {
+                if let Some(next) = other[side]
+                    && !limits[side].is_some_and(|old| integer.compare(next, old) != Some(tighter))
+                {
+                    limits[side] = Some(next);
+                }
+            }
+            limits
+        };
+        let include = |hull: &mut Option<Limits>, mut limits: Limits| {
+            if let Some(previous) = *hull {
+                for (side, wider) in [(0, Ordering::Less), (1, Ordering::Greater)] {
+                    limits[side] = limits[side].zip(previous[side]).map(|(next, old)| {
+                        if integer.compare(next, old) == Some(wider) {
+                            next
+                        } else {
+                            old
+                        }
+                    });
+                }
+            }
+            *hull = Some(limits);
+        };
+        // Intersect unconditional envelopes and matching Boolean alternatives
+        // before taking the final hull. This keeps correlated choices linear:
+        // e.g. (1 or 9) and (2 or 9) leave only 9, without a cross product.
+        let mut global = [None, None];
+        let mut by_tag = CandidateMap::<(ValueId, bool), Limits>::default();
+        let mut projected = Vec::new();
+        for index in indices {
             let predicate = self.facts[index].retained_predicate();
             let Proposition::Disjunction(arms) = predicate.as_ref() else {
                 continue;
             };
-            let mut hull: Option<[Option<IntegerValue>; 2]> = None;
-            for arm in arms {
+            let tags = if let [left, right] = arms.as_slice()
+                && let Some((id, first)) = boolean_tests(left).next()
+                && boolean_tests(right).any(|test| test == (id, !first))
+            {
+                Some((id, first))
+            } else {
+                None
+            };
+            let mut hull = None;
+            let start = projected.len();
+            for (arm_index, arm) in arms.iter().enumerate() {
                 if self.is_trivially_contradicted_arm(arm) {
                     continue;
                 }
                 let mut limits = [None, None];
                 self.project_arm(arm, subject, integer, &mut limits);
-                if let Some(previous) = hull {
-                    for (side, wider) in [(0, Ordering::Less), (1, Ordering::Greater)] {
-                        limits[side] = limits[side].zip(previous[side]).map(|(next, old)| {
-                            if integer.compare(next, old) == Some(wider) {
-                                next
-                            } else {
-                                old
-                            }
-                        });
-                    }
+                let tag = tags.map(|(id, first)| (id, first == (arm_index == 0)));
+                if let Some(key) = tag {
+                    let previous = by_tag.get(&key).copied().unwrap_or([None, None]);
+                    by_tag.insert(key, intersect(previous, limits));
                 }
-                hull = Some(limits);
-                if limits == [None, None] {
-                    break;
+                include(&mut hull, limits);
+                projected.push((start, limits, tag));
+            }
+            if let Some(limits) = hull {
+                global = intersect(global, limits);
+            }
+        }
+        for group in projected.chunk_by(|left, right| left.0 == right.0) {
+            let mut hull = None;
+            for &(_, limits, tag) in group {
+                let mut limits = intersect(limits, global);
+                if let Some(&other) = tag.and_then(|key| by_tag.get(&key)) {
+                    limits = intersect(limits, other);
                 }
+                if let [Some(low), Some(high)] = limits
+                    && integer.compare(low, high) == Some(Ordering::Greater)
+                {
+                    continue;
+                }
+                include(&mut hull, limits);
             }
             if let Some(limits) = hull {
                 for (side, carrier, better) in [

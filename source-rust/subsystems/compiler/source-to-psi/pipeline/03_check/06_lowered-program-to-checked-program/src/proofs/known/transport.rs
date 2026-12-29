@@ -35,6 +35,32 @@ impl<'source> Fact<'source> {
         self.proposition.clone()
     }
 }
+impl FactUserIndex {
+    pub(crate) fn disjunctions_for(&self, value: ValueId, facts: &[Fact<'_>]) -> Vec<usize> {
+        let mut indices = Vec::new();
+        if let Some(&head) = self.heads.get(value) {
+            let mut cursor = head;
+            while cursor != u32::MAX {
+                let (index, next) = self.nodes[cursor as usize];
+                if matches!(
+                    facts[index as usize].proposition(),
+                    Proposition::Disjunction(_)
+                ) {
+                    indices.push(index as usize);
+                }
+                cursor = next;
+            }
+        }
+        for (index, fact) in facts.iter().enumerate().skip(self.base_len) {
+            if matches!(fact.proposition(), Proposition::Disjunction(_))
+                && fact.proposition().any_value_id(|id| id == value)
+            {
+                indices.push(index);
+            }
+        }
+        indices
+    }
+}
 impl<'source> Known<'source> {
     /// Cite the first definition of each value or application the predicate
     /// actually uses, following definitions transitively. Including every earlier derived
