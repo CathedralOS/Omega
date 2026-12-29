@@ -4,7 +4,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use nominal_calls.omg;
 use generic_storage.omg;
 use machine_inputs.omg;
-use calls.omg as entrypoints;
+use calls.omg;
 use {stage06_arrivals_and_captured_contracts}/captured.omg;
 
 public trait Stage06CallsTests {
@@ -13,17 +13,239 @@ public trait Stage06CallsTests {
         crashes? Trap;
 }
 
+data CoreResidentFixture {
+    domains: [|calls|::StructuralDomainSpec; 3];
+    required_domains: [u64; 1];
+    routes: [|captured|::EstablishmentRouteRow; 3];
+}
+
+data CoreEachProviderFixture {
+    structural_types: [|calls|::StructuralTypeSpec; 2];
+    domains: [|calls|::StructuralDomainSpec; 3];
+    routes: [|captured|::EstablishmentRouteRow; 2];
+    type_cases: [|calls|::StructuralCaseSpec; 1];
+    type_fields: [|calls|::StructuralFieldSpec; 1];
+    path_segments: [|calls|::PathSegmentRow; 2];
+    projected_quals: [|calls|::ProjectedQualificationRow; 1];
+    formal_quals: [u64; 1];
+    provider_result: |calls|::BoundaryResultSpec;
+}
+
 machine expect(
-    cond: bool8
+    condition: bool8
 )
+    ensures condition
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
     };
+}
+
+machine make_plain_machine_row(
+    machine_id: u32,
+    total_params: u32,
+    value_params: u32,
+    structural_params_count: u64,
+    call_sites_start: u64,
+    call_sites_count: u64
+) -> |nominal_calls|::MachineRosterRow {
+    |nominal_calls|::MachineRosterRow {
+        machine_id: machine_id,
+        total_parameter_count: total_params,
+        value_parameter_count: value_params,
+        structural_params_count: structural_params_count,
+        call_sites_start: call_sites_start,
+        call_sites_count: call_sites_count,
+        ..
+    }
+}
+
+machine make_call_site_row(
+    site_kind: u8,
+    site_id: u32,
+    callee_machine: u32,
+    actual_args_start: u64,
+    actual_args_count: u64,
+    has_actual_result: bool8,
+    actual_result_type: u32,
+    actual_result_hash: u64
+) -> |nominal_calls|::EmittedCallSiteRow {
+    |nominal_calls|::EmittedCallSiteRow {
+        site_kind: site_kind,
+        site_id: site_id,
+        callee_machine: callee_machine,
+        actual_args_start: actual_args_start,
+        actual_args_count: actual_args_count,
+        has_actual_result: has_actual_result,
+        actual_result_type: actual_result_type,
+        actual_result_presentation_hash: actual_result_hash
+    }
+}
+
+machine make_nominal_call_row(
+    caller: u32,
+    site_kind: u8,
+    site_id: u32,
+    pos_kind: u8,
+    callee: u32,
+    expected_type: u32,
+    actual_type: u32,
+    const_args_count: u64,
+    same_family_transport: bool8
+) -> |nominal_calls|::NominalCallRow {
+    |nominal_calls|::NominalCallRow {
+        caller: caller,
+        site_kind: site_kind,
+        site_id: site_id,
+        pos_kind: pos_kind,
+        pos_ordinal: 0u32,
+        callee: callee,
+        expected_type: expected_type,
+        actual_type: actual_type,
+        const_args_start: 0u64,
+        const_args_count: const_args_count,
+        actual_app_valid: true,
+        expected_app_valid: true,
+        nominal_type_matches: true,
+        same_family_transport: same_family_transport
+    }
+}
+
+machine make_structural_type_row(
+    type_id: u32,
+    shape: u8,
+    identity_hash: u64,
+    multiplicity: u8,
+    owns_linear_claim: bool8,
+    no_code_affine_cleanup: bool8
+) -> |generic_storage|::StructuralTypeRow {
+    |generic_storage|::StructuralTypeRow {
+        type_id: type_id,
+        shape: shape,
+        identity_hash: identity_hash,
+        declaration_identity_hash: identity_hash,
+        multiplicity: multiplicity,
+        owns_linear_claim: owns_linear_claim,
+        no_code_affine_cleanup: no_code_affine_cleanup,
+        ..
+    }
+}
+
+machine make_truth_domain(
+    domain_id: u64,
+    carrier_type: u64
+) -> |calls|::StructuralDomainSpec {
+    |calls|::StructuralDomainSpec {
+        domain_id: domain_id,
+        carrier_type: carrier_type,
+        complete_predicate_theory: true,
+        has_truth_predicate: true,
+        ..
+    }
+}
+
+machine make_establishment_route(
+    domain_id: u64,
+    route_kind: u8,
+    declaration_id: u64,
+    identity_id: u64
+) -> |captured|::EstablishmentRouteRow {
+    |captured|::EstablishmentRouteRow {
+        domain_id: domain_id,
+        route_kind: route_kind,
+        declaration_id: declaration_id,
+        identity_id: identity_id
+    }
+}
+
+machine make_boundary_result(
+    structural_type: u64,
+    qual_count: u64,
+    proj_count: u64
+) -> |calls|::BoundaryResultSpec {
+    |calls|::BoundaryResultSpec {
+        structural_type: structural_type,
+        qual_count: qual_count,
+        proj_count: proj_count,
+        ..
+    }
+}
+
+machine make_boundary_formal(
+    access_kind: u8,
+    structural_type: u64,
+    qual_count: u64
+) -> |calls|::BoundaryFormalSpec {
+    |calls|::BoundaryFormalSpec {
+        access_kind: access_kind,
+        structural_type: structural_type,
+        qual_count: qual_count,
+        ..
+    }
+}
+
+machine check_core_resident_memberships(
+    fixture: @CoreResidentFixture,
+    boundary: @|calls|::BoundaryContractSpec,
+    result_spec: @|calls|::BoundaryResultSpec,
+    routes: @[|captured|::EstablishmentRouteRow],
+    result_quals: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |calls|::core_resident_returns_memberships(boundary, result_spec, @fixture.domains[..], @fixture.required_domains[..], routes, result_quals)
+}
+
+machine check_core_each_memberships(
+    fixture: @CoreEachProviderFixture,
+    boundary: @|calls|::BoundaryContractSpec,
+    result_spec: @|calls|::BoundaryResultSpec,
+    formals: @[|calls|::BoundaryFormalSpec],
+    result_quals: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_reqs: [u64; 0] = [];
+    |calls|::core_each_returns_memberships(
+        boundary,
+        result_spec,
+        @fixture.structural_types[..],
+        @fixture.domains[..],
+        @empty_reqs[..],
+        @fixture.routes[..],
+        formals,
+        result_quals
+    )
+}
+
+machine check_provider_projected_memberships(
+    fixture: @CoreEachProviderFixture,
+    boundary: @|calls|::BoundaryContractSpec,
+    formals: @[|calls|::BoundaryFormalSpec]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_reqs: [u64; 0] = [];
+    let empty_root_quals: [u64; 0] = [];
+    |calls|::boundary_result_memberships_admitted(
+        boundary,
+        @fixture.provider_result,
+        @fixture.structural_types[..],
+        @fixture.domains[..],
+        @empty_reqs[..],
+        @fixture.routes[..],
+        @fixture.type_cases[..],
+        @fixture.type_fields[..],
+        @fixture.path_segments[..],
+        formals,
+        @fixture.formal_quals[..],
+        @empty_root_quals[..],
+        @fixture.projected_quals[..]
+    )
 }
 
 public machine test_nominal_calls_positive_and_refusals()
@@ -32,56 +254,32 @@ public machine test_nominal_calls_positive_and_refusals()
 {
     // Machine 1 (caller, has RecordIndexCompatibility) calls Machine 2 (callee with 2 total params, 1 value param, 1 structural param type 10, structural result type 20)
     // via normal operation site 100 and tail-call edge site 200.
-    let machines: [|nominal_calls|::MachineRosterRow; 2] = [
+    mutable machines: [|nominal_calls|::MachineRosterRow; 2] = [
         |nominal_calls|::MachineRosterRow {
             machine_id: 1u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
             has_structural_result: true,
             result_structural_type: 21u32,
             result_presentation_hash: 777u64,
             has_record_index_compat_obligation: true,
-            call_sites_start: 0u64,
-            call_sites_count: 2u64
+            call_sites_count: 2u64,
+            ..
         },
         |nominal_calls|::MachineRosterRow {
             machine_id: 2u32,
             total_parameter_count: 2u32,
             value_parameter_count: 1u32,
-            structural_params_start: 0u64,
             structural_params_count: 1u64,
             has_structural_result: true,
             result_structural_type: 20u32,
             result_presentation_hash: 777u64,
-            has_record_index_compat_obligation: false,
             call_sites_start: 2u64,
-            call_sites_count: 0u64
+            ..
         }
     ];
     let formals: [|nominal_calls|::StructuralFormalRow; 1] = [|nominal_calls|::StructuralFormalRow { structural_type: 10u32, access_kind: 1u8 }];
     let sites: [|nominal_calls|::EmittedCallSiteRow; 2] = [
-        |nominal_calls|::EmittedCallSiteRow {
-            site_kind: |nominal_calls|::SITE_OPERATION,
-            site_id: 100u32,
-            callee_machine: 2u32,
-            actual_args_start: 0u64,
-            actual_args_count: 1u64,
-            has_actual_result: true,
-            actual_result_type: 21u32,
-            actual_result_presentation_hash: 777u64
-        },
-        |nominal_calls|::EmittedCallSiteRow {
-            site_kind: |nominal_calls|::SITE_EDGE,
-            site_id: 200u32,
-            callee_machine: 2u32,
-            actual_args_start: 1u64,
-            actual_args_count: 1u64,
-            has_actual_result: true,
-            actual_result_type: 21u32,
-            actual_result_presentation_hash: 777u64
-        }
+        make_call_site_row(|nominal_calls|::SITE_OPERATION, 100u32, 2u32, 0u64, 1u64, true, 21u32, 777u64),
+        make_call_site_row(|nominal_calls|::SITE_EDGE, 200u32, 2u32, 1u64, 1u64, true, 21u32, 777u64)
     ];
     let actual_arguments: [|nominal_calls|::ActualStructuralArgRow; 2] = [
         |nominal_calls|::ActualStructuralArgRow { actual_tip_type: 11u32, access_kind: 1u8 },
@@ -92,70 +290,10 @@ public machine test_nominal_calls_positive_and_refusals()
         |nominal_calls|::NominalTypePair { owner_machine: 2u32, structural_type: 20u32 }
     ];
     let nominal_calls: [|nominal_calls|::NominalCallRow; 4] = [
-        |nominal_calls|::NominalCallRow {
-            caller: 1u32,
-            site_kind: |nominal_calls|::SITE_OPERATION,
-            site_id: 100u32,
-            pos_kind: |nominal_calls|::POS_PARAMETER,
-            pos_ordinal: 0u32,
-            callee: 2u32,
-            expected_type: 10u32,
-            actual_type: 11u32,
-            const_args_start: 0u64,
-            const_args_count: 1u64,
-            actual_app_valid: true,
-            expected_app_valid: true,
-            nominal_type_matches: true,
-            same_family_transport: true
-        },
-        |nominal_calls|::NominalCallRow {
-            caller: 1u32,
-            site_kind: |nominal_calls|::SITE_OPERATION,
-            site_id: 100u32,
-            pos_kind: |nominal_calls|::POS_RESULT,
-            pos_ordinal: 0u32,
-            callee: 2u32,
-            expected_type: 20u32,
-            actual_type: 21u32,
-            const_args_start: 0u64,
-            const_args_count: 1u64,
-            actual_app_valid: true,
-            expected_app_valid: true,
-            nominal_type_matches: true,
-            same_family_transport: false
-        },
-        |nominal_calls|::NominalCallRow {
-            caller: 1u32,
-            site_kind: |nominal_calls|::SITE_EDGE,
-            site_id: 200u32,
-            pos_kind: |nominal_calls|::POS_PARAMETER,
-            pos_ordinal: 0u32,
-            callee: 2u32,
-            expected_type: 10u32,
-            actual_type: 12u32,
-            const_args_start: 0u64,
-            const_args_count: 1u64,
-            actual_app_valid: true,
-            expected_app_valid: true,
-            nominal_type_matches: true,
-            same_family_transport: false
-        },
-        |nominal_calls|::NominalCallRow {
-            caller: 1u32,
-            site_kind: |nominal_calls|::SITE_EDGE,
-            site_id: 200u32,
-            pos_kind: |nominal_calls|::POS_RESULT,
-            pos_ordinal: 0u32,
-            callee: 2u32,
-            expected_type: 20u32,
-            actual_type: 21u32,
-            const_args_start: 0u64,
-            const_args_count: 1u64,
-            actual_app_valid: true,
-            expected_app_valid: true,
-            nominal_type_matches: true,
-            same_family_transport: false
-        }
+        make_nominal_call_row(1u32, |nominal_calls|::SITE_OPERATION, 100u32, |nominal_calls|::POS_PARAMETER, 2u32, 10u32, 11u32, 1u64, true),
+        make_nominal_call_row(1u32, |nominal_calls|::SITE_OPERATION, 100u32, |nominal_calls|::POS_RESULT, 2u32, 20u32, 21u32, 1u64, false),
+        make_nominal_call_row(1u32, |nominal_calls|::SITE_EDGE, 200u32, |nominal_calls|::POS_PARAMETER, 2u32, 10u32, 12u32, 1u64, false),
+        make_nominal_call_row(1u32, |nominal_calls|::SITE_EDGE, 200u32, |nominal_calls|::POS_RESULT, 2u32, 20u32, 21u32, 1u64, false)
     ];
     let constant_arguments: [|nominal_calls|::ConstArgBindingRow; 1] = [|nominal_calls|::ConstArgBindingRow { parameter_ordinal: 1u32 }];
 
@@ -171,12 +309,11 @@ public machine test_nominal_calls_positive_and_refusals()
         @nominal_calls[..],
         @constant_arguments[..]
     );
-    expect(valid_result.status == |nominal_calls|::NOMINAL_OK);
-    expect(valid_result.observed_count == 4u64);
+    expect(valid_result.status == |nominal_calls|::NOMINAL_OK && valid_result.observed_count == 4u64);
 
     // Refusal 1: const argument binding ordinal 0 < start (2 - 1 = 1) must fail.
-    let bad_const: [|nominal_calls|::ConstArgBindingRow; 1] = [|nominal_calls|::ConstArgBindingRow { parameter_ordinal: 0u32 }];
-    let r_const: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
+    let invalid_const: [|nominal_calls|::ConstArgBindingRow; 1] = [|nominal_calls|::ConstArgBindingRow { parameter_ordinal: 0u32 }];
+    expect(|nominal_calls|::validate_nominal_calls(
         2u64,
         2u64,
         4u64,
@@ -186,12 +323,11 @@ public machine test_nominal_calls_positive_and_refusals()
         @actual_arguments[..],
         @nominal_types[..],
         @nominal_calls[..],
-        @bad_const[..]
-    );
-    expect(r_const.status == |nominal_calls|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
+        @invalid_const[..]
+    ).status == |nominal_calls|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
 
     // Refusal 2: missing correspondence row (pass only 3 of 4).
-    let r_miss: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
+    expect(|nominal_calls|::validate_nominal_calls(
         2u64,
         2u64,
         3u64,
@@ -202,107 +338,36 @@ public machine test_nominal_calls_positive_and_refusals()
         @nominal_types[..],
         @nominal_calls[..],
         @constant_arguments[..]
-    );
-    expect(r_miss.status == |nominal_calls|::NOMINAL_ERR_MISSING_CORRESPONDENCE);
+    ).status == |nominal_calls|::NOMINAL_ERR_MISSING_CORRESPONDENCE);
 
     // Refusal 3: same_family_transport without RecordIndexCompatibility on caller.
-    let machines_no_compat: [|nominal_calls|::MachineRosterRow; 2] = [
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 1u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: true,
-            result_structural_type: 21u32,
-            result_presentation_hash: 777u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 2u64
-        },
-        machines[1u64]
-    ];
-    let r_compat: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
+    machines[0u64].has_record_index_compat_obligation = false;
+    expect(|nominal_calls|::validate_nominal_calls(
         2u64,
         2u64,
         4u64,
-        @machines_no_compat[..],
+        @machines[..],
         @formals[..],
         @sites[..],
         @actual_arguments[..],
         @nominal_types[..],
         @nominal_calls[..],
         @constant_arguments[..]
-    );
-    expect(r_compat.status == |nominal_calls|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
+    ).status == |nominal_calls|::NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS);
 
     // Sparse machine IDs (10, 20, 30): caller 10 calls non-nominal callee 30 (site fast skip)
     // and nominal callee 20 (fallback binary search on non-dense IDs).
     let sparse_machines: [|nominal_calls|::MachineRosterRow; 3] = [
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 10u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 2u64
-        },
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 20u32,
-            total_parameter_count: 2u32,
-            value_parameter_count: 1u32,
-            structural_params_start: 0u64,
-            structural_params_count: 1u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 2u64,
-            call_sites_count: 0u64
-        },
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 30u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 1u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 2u64,
-            call_sites_count: 0u64
-        }
+        make_plain_machine_row(10u32, 0u32, 0u32, 0u64, 0u64, 2u64),
+        make_plain_machine_row(20u32, 2u32, 1u32, 1u64, 2u64, 0u64),
+        make_plain_machine_row(30u32, 0u32, 0u32, 1u64, 2u64, 0u64)
     ];
     let sparse_sites: [|nominal_calls|::EmittedCallSiteRow; 2] = [
-        |nominal_calls|::EmittedCallSiteRow {
-            site_kind: |nominal_calls|::SITE_OPERATION,
-            site_id: 50u32,
-            callee_machine: 30u32,
-            actual_args_start: 0u64,
-            actual_args_count: 1u64,
-            has_actual_result: false,
-            actual_result_type: 0u32,
-            actual_result_presentation_hash: 0u64
-        },
-        |nominal_calls|::EmittedCallSiteRow {
-            site_kind: |nominal_calls|::SITE_OPERATION,
-            site_id: 60u32,
-            callee_machine: 20u32,
-            actual_args_start: 0u64,
-            actual_args_count: 1u64,
-            has_actual_result: false,
-            actual_result_type: 0u32,
-            actual_result_presentation_hash: 0u64
-        }
+        make_call_site_row(|nominal_calls|::SITE_OPERATION, 50u32, 30u32, 0u64, 1u64, false, 0u32, 0u64),
+        make_call_site_row(|nominal_calls|::SITE_OPERATION, 60u32, 20u32, 0u64, 1u64, false, 0u32, 0u64)
     ];
     let sparse_types: [|nominal_calls|::NominalTypePair; 1] = [|nominal_calls|::NominalTypePair { owner_machine: 20u32, structural_type: 10u32 }];
-    let sparse_calls: [|nominal_calls|::NominalCallRow; 1] = [|nominal_calls|::NominalCallRow { caller: 10u32, site_kind: |nominal_calls|::SITE_OPERATION, site_id: 60u32, pos_kind: |nominal_calls|::POS_PARAMETER, pos_ordinal: 0u32, callee: 20u32, expected_type: 10u32, actual_type: 11u32, const_args_start: 0u64, const_args_count: 1u64, actual_app_valid: true, expected_app_valid: true, nominal_type_matches: true, same_family_transport: false }];
+    let sparse_calls: [|nominal_calls|::NominalCallRow; 1] = [make_nominal_call_row(10u32, |nominal_calls|::SITE_OPERATION, 60u32, |nominal_calls|::POS_PARAMETER, 20u32, 10u32, 11u32, 1u64, false)];
     let sparse_ok: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
         3u64,
         1u64,
@@ -315,57 +380,17 @@ public machine test_nominal_calls_positive_and_refusals()
         @sparse_calls[..],
         @constant_arguments[..]
     );
-    expect(sparse_ok.status == |nominal_calls|::NOMINAL_OK);
-    expect(sparse_ok.observed_count == 1u64);
+    expect(sparse_ok.status == |nominal_calls|::NOMINAL_OK && sparse_ok.observed_count == 1u64);
 }
 
 public machine test_generic_storage_binder_and_permission_checks()
     satisfies Stage06CallsTests::run
     crashes? Trap
 {
-    let types: [|generic_storage|::StructuralTypeRow; 3] = [
-        |generic_storage|::StructuralTypeRow {
-            type_id: 1u32,
-            shape: |generic_storage|::SHAPE_CONCRETE,
-            identity_hash: 11u64,
-            declaration_identity_hash: 11u64,
-            multiplicity: 1u8,
-            owns_linear_claim: true,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient_carrier: false,
-            has_scalar_restriction: false,
-            requires_count: 0u32
-        },
-        |generic_storage|::StructuralTypeRow {
-            type_id: 5u32,
-            shape: |generic_storage|::SHAPE_TYPE_PARAMETER,
-            identity_hash: 500u64,
-            declaration_identity_hash: 500u64,
-            multiplicity: 1u8,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient_carrier: false,
-            has_scalar_restriction: false,
-            requires_count: 0u32
-        },
-        |generic_storage|::StructuralTypeRow {
-            type_id: 9u32,
-            shape: |generic_storage|::SHAPE_TYPE_PARAMETER,
-            identity_hash: 900u64,
-            declaration_identity_hash: 900u64,
-            multiplicity: 2u8,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient_carrier: false,
-            has_scalar_restriction: false,
-            requires_count: 0u32
-        }
+    mutable types: [|generic_storage|::StructuralTypeRow; 3] = [
+        make_structural_type_row(1u32, |generic_storage|::SHAPE_CONCRETE, 11u64, 1u8, true, false),
+        make_structural_type_row(5u32, |generic_storage|::SHAPE_TYPE_PARAMETER, 500u64, 1u8, false, false),
+        make_structural_type_row(9u32, |generic_storage|::SHAPE_TYPE_PARAMETER, 900u64, 2u8, false, false)
     ];
     let binders: [u32; 2] = [42u32, 43u32];
     let sources: [|generic_storage|::GenericStorageSource; 2] = [
@@ -391,32 +416,16 @@ public machine test_generic_storage_binder_and_permission_checks()
     expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_OK);
 
     // Refusal 1: forged cleanup permission on generic type parameter.
-    let bad_perm_types: [|generic_storage|::StructuralTypeRow; 3] = [
-        types[0u64],
-        |generic_storage|::StructuralTypeRow {
-            type_id: 5u32,
-            shape: |generic_storage|::SHAPE_TYPE_PARAMETER,
-            identity_hash: 500u64,
-            declaration_identity_hash: 500u64,
-            multiplicity: 1u8,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient_carrier: false,
-            has_scalar_restriction: false,
-            requires_count: 0u32
-        },
-        types[2u64]
-    ];
-    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @bad_perm_types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS);
+    types[1u64].no_code_affine_cleanup = true;
+    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_CHANGED_BOUND_OR_CONTENTS);
+    types[1u64].no_code_affine_cleanup = false;
 
     // Refusal 2: unbacked TypeParameter row (only 1 of 2 sources provided).
     expect(|generic_storage|::validate_generic_storage(3u64, 1u64, 2u64, @types[..], @sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_UNBACKED_TYPE_PARAM);
 
     // Refusal 3: duplicate carrier.
-    let dup_sources: [|generic_storage|::GenericStorageSource; 2] = [sources[0u64], sources[0u64]];
-    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @dup_sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_DUPLICATE_CARRIER);
+    let duplicate_sources: [|generic_storage|::GenericStorageSource; 2] = [sources[0u64], sources[0u64]];
+    expect(|generic_storage|::validate_generic_storage(3u64, 2u64, 2u64, @types[..], @duplicate_sources[..], @binders[..]) == |generic_storage|::GENERIC_ERR_DUPLICATE_CARRIER);
 }
 
 public machine test_machine_inputs_linear_association()
@@ -431,30 +440,23 @@ public machine test_machine_inputs_linear_association()
     let requirements: [u32; 2] = [2u32, 99u32];
     // Carried offers: [3, 99, 1, 3] -> machine 1 gets offer 2, machine 2 gets none, machine 3 keeps FIRST offer 0.
     let carried: [u32; 4] = [3u32, 99u32, 1u32, 3u32];
-    let third_value: |machine_inputs|::MachineInputRow = |machine_inputs|::MachineInputRow {
-        branches_start: 0u64,
-        branches_count: 0u64,
-        has_carried: false,
-        carried_index: 0u64,
-        is_requirement: false
-    };
-    mutable out_inputs: [|machine_inputs|::MachineInputRow; 3] = [third_value, third_value, third_value];
+    let empty_input_row: |machine_inputs|::MachineInputRow = |machine_inputs|::MachineInputRow { .. };
+    mutable out_inputs: [|machine_inputs|::MachineInputRow; 3] = [empty_input_row, empty_input_row, empty_input_row];
 
     let visits: u64 = |machine_inputs|::prepare_machine_inputs(3u64, 3u64, 2u64, 4u64, @sources[..], @requirements[..], @carried[..], @mutable out_inputs[..]);
     expect(visits == 12u64);
 
-    let first_machine_input_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(1u32, 3u64, @out_inputs[..]);
-    let second_machine_input_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(2u32, 3u64, @out_inputs[..]);
-    let third_machine_input_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(3u32, 3u64, @out_inputs[..]);
-    let fourth_machine_input_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(99u32, 3u64, @out_inputs[..]);
+    let first_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(1u32, 3u64, @out_inputs[..]);
+    let second_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(2u32, 3u64, @out_inputs[..]);
+    let third_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(3u32, 3u64, @out_inputs[..]);
+    let past_end_lookup: |machine_inputs|::MachineInputLookup = |machine_inputs|::lookup_machine_input(99u32, 3u64, @out_inputs[..]);
 
-    expect(first_machine_input_lookup.status == |machine_inputs|::INPUTS_OK && first_machine_input_lookup.row.branches_count == 2u64 && first_machine_input_lookup.row.has_carried
-        && first_machine_input_lookup.row.carried_index == 2u64 && !first_machine_input_lookup.row.is_requirement);
-    expect(second_machine_input_lookup.status == |machine_inputs|::INPUTS_OK && second_machine_input_lookup.row.branches_count == 0u64 && !second_machine_input_lookup.row.has_carried
-        && second_machine_input_lookup.row.is_requirement);
-    expect(third_machine_input_lookup.status == |machine_inputs|::INPUTS_OK && third_machine_input_lookup.row.branches_count == 1u64 && third_machine_input_lookup.row.has_carried
-        && third_machine_input_lookup.row.carried_index == 0u64 && !third_machine_input_lookup.row.is_requirement);
-    expect(fourth_machine_input_lookup.status == |machine_inputs|::INPUTS_ERR_PAST_END);
+    expect(first_lookup.status == |machine_inputs|::INPUTS_OK && first_lookup.row.branches_count == 2u64 && first_lookup.row.has_carried && first_lookup.row.carried_index == 2u64
+        && !first_lookup.row.is_requirement);
+    expect(second_lookup.status == |machine_inputs|::INPUTS_OK && second_lookup.row.branches_count == 0u64 && !second_lookup.row.has_carried && second_lookup.row.is_requirement);
+    expect(third_lookup.status == |machine_inputs|::INPUTS_OK && third_lookup.row.branches_count == 1u64 && third_lookup.row.has_carried && third_lookup.row.carried_index == 0u64
+        && !third_lookup.row.is_requirement);
+    expect(past_end_lookup.status == |machine_inputs|::INPUTS_ERR_PAST_END);
 }
 
 public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
@@ -462,97 +464,47 @@ public machine test_stage06_calls_and_storage_orphaned_and_unordered_refusals()
     crashes? Trap
 {
     // Unordered machines must fail fast.
-    let bad_machines: [|nominal_calls|::MachineRosterRow; 2] = [
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 2u32,
-            total_parameter_count: 1u32,
-            value_parameter_count: 1u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        },
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 1u32,
-            total_parameter_count: 1u32,
-            value_parameter_count: 1u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        }
+    let unordered_machines: [|nominal_calls|::MachineRosterRow; 2] = [
+        make_plain_machine_row(2u32, 1u32, 1u32, 0u64, 0u64, 0u64),
+        make_plain_machine_row(1u32, 1u32, 1u32, 0u64, 0u64, 0u64)
     ];
     let formals: [|nominal_calls|::StructuralFormalRow; 1] = [|nominal_calls|::StructuralFormalRow { structural_type: 1u32, access_kind: 0u8 }];
-    let sites: [|nominal_calls|::EmittedCallSiteRow; 1] = [|nominal_calls|::EmittedCallSiteRow { site_kind: |nominal_calls|::SITE_OPERATION, site_id: 1u32, callee_machine: 2u32, actual_args_start: 0u64, actual_args_count: 0u64, has_actual_result: false, actual_result_type: 0u32, actual_result_presentation_hash: 0u64 }];
+    let sites: [|nominal_calls|::EmittedCallSiteRow; 1] = [make_call_site_row(|nominal_calls|::SITE_OPERATION, 1u32, 2u32, 0u64, 0u64, false, 0u32, 0u64)];
     let actual_arguments: [|nominal_calls|::ActualStructuralArgRow; 1] = [|nominal_calls|::ActualStructuralArgRow { actual_tip_type: 1u32, access_kind: 0u8 }];
     let nominal_types: [|nominal_calls|::NominalTypePair; 1] = [|nominal_calls|::NominalTypePair { owner_machine: 2u32, structural_type: 1u32 }];
-    let nominal_calls: [|nominal_calls|::NominalCallRow; 1] = [|nominal_calls|::NominalCallRow { caller: 1u32, site_kind: |nominal_calls|::SITE_OPERATION, site_id: 99u32, pos_kind: |nominal_calls|::POS_PARAMETER, pos_ordinal: 0u32, callee: 2u32, expected_type: 1u32, actual_type: 1u32, const_args_start: 0u64, const_args_count: 0u64, actual_app_valid: true, expected_app_valid: true, nominal_type_matches: true, same_family_transport: false }];
+    let nominal_calls: [|nominal_calls|::NominalCallRow; 1] = [make_nominal_call_row(1u32, |nominal_calls|::SITE_OPERATION, 99u32, |nominal_calls|::POS_PARAMETER, 2u32, 1u32, 1u32, 0u64, false)];
     let constant_arguments: [|nominal_calls|::ConstArgBindingRow; 1] = [|nominal_calls|::ConstArgBindingRow { parameter_ordinal: 0u32 }];
 
-    let r_unord: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
+    expect(|nominal_calls|::validate_nominal_calls(
         2u64,
         1u64,
         1u64,
-        @bad_machines[..],
+        @unordered_machines[..],
         @formals[..],
         @sites[..],
         @actual_arguments[..],
         @nominal_types[..],
         @nominal_calls[..],
         @constant_arguments[..]
-    );
-    expect(r_unord.status == |nominal_calls|::NOMINAL_ERR_UNORDERED_MACHINES);
+    ).status == |nominal_calls|::NOMINAL_ERR_UNORDERED_MACHINES);
 
     // Ordered machines with 0 call sites but 1 orphaned nominal_calls entry -> ORPHANED_CORRESPONDENCE.
-    let ok_machines: [|nominal_calls|::MachineRosterRow; 2] = [
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 1u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        },
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 2u32,
-            total_parameter_count: 1u32,
-            value_parameter_count: 1u32,
-            structural_params_start: 0u64,
-            structural_params_count: 1u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        }
+    let ordered_machines: [|nominal_calls|::MachineRosterRow; 2] = [
+        make_plain_machine_row(1u32, 0u32, 0u32, 0u64, 0u64, 0u64),
+        make_plain_machine_row(2u32, 1u32, 1u32, 1u64, 0u64, 0u64)
     ];
-    let r_orph: |nominal_calls|::NominalValidationResult = |nominal_calls|::validate_nominal_calls(
+    expect(|nominal_calls|::validate_nominal_calls(
         2u64,
         1u64,
         1u64,
-        @ok_machines[..],
+        @ordered_machines[..],
         @formals[..],
         @sites[..],
         @actual_arguments[..],
         @nominal_types[..],
         @nominal_calls[..],
         @constant_arguments[..]
-    );
-    expect(r_orph.status == |nominal_calls|::NOMINAL_ERR_ORPHANED_CORRESPONDENCE);
+    ).status == |nominal_calls|::NOMINAL_ERR_ORPHANED_CORRESPONDENCE);
 }
 
 public machine test_wired_arrivals_and_captured_contracts_entrypoints()
@@ -560,19 +512,19 @@ public machine test_wired_arrivals_and_captured_contracts_entrypoints()
     crashes? Trap
 {
     // arrivals::block_exists positive + negative twins
-    expect(|entrypoints|::arrival_block_exists_in_dense_table(3u64, 2u64));
-    expect(!|entrypoints|::arrival_block_exists_in_dense_table(3u64, 0u64));
-    expect(!|entrypoints|::arrival_block_exists_in_dense_table(3u64, 4u64));
+    expect(|calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
+    expect(!|calls|::arrival_block_exists_in_dense_table(3u64, 0u64));
+    expect(!|calls|::arrival_block_exists_in_dense_table(3u64, 4u64));
 
     // callable_arrivals::check_witness positive + negative twins
-    expect(|entrypoints|::callable_witness_status(false, false) == 0u64);
-    expect(|entrypoints|::callable_witness_status(true, false) == 1u64);
-    expect(|entrypoints|::callable_witness_status(false, true) == 3u64);
+    expect(|calls|::callable_witness_status(false, false) == 0u64);
+    expect(|calls|::callable_witness_status(true, false) == 1u64);
+    expect(|calls|::callable_witness_status(false, true) == 3u64);
 
     // captured::checking_header positive + negative twins
-    expect(|entrypoints|::captured_header_status(false, 0u64, 0u64, true) == 0u64);
-    expect(|entrypoints|::captured_header_status(false, 0u64, 1u64, false) == 1u64);
-    expect(|entrypoints|::captured_header_status(false, 0u64, 9u64, true) == 2u64);
+    expect(|calls|::captured_header_status(false, 0u64, 0u64, true) == 0u64);
+    expect(|calls|::captured_header_status(false, 0u64, 1u64, false) == 1u64);
+    expect(|calls|::captured_header_status(false, 0u64, 9u64, true) == 2u64);
 }
 
 public machine test_wired_local_calls_entrypoints()
@@ -580,28 +532,15 @@ public machine test_wired_local_calls_entrypoints()
     crashes? Trap
 {
     // 1. generic_storage: empty/valid positive + unordered types fail-closed twin
-    let types_ok: [|generic_storage|::StructuralTypeRow; 1] = [|generic_storage|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |generic_storage|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
+    let types_ok: [|generic_storage|::StructuralTypeRow; 1] = [make_structural_type_row(1u32, |generic_storage|::SHAPE_CONCRETE, 10u64, 0u8, false, false)];
     let types_unordered: [|generic_storage|::StructuralTypeRow; 2] = [
-        |generic_storage|::StructuralTypeRow {
-            identity_hash: 10u64,
-            declaration_identity_hash: 10u64,
-            type_id: 2u32,
-            requires_count: 0u32,
-            shape: |generic_storage|::SHAPE_CONCRETE,
-            multiplicity: 0u8,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_nominal_cleanup: false,
-            has_quotient_carrier: false,
-            has_scalar_restriction: false
-        },
+        make_structural_type_row(2u32, |generic_storage|::SHAPE_CONCRETE, 10u64, 0u8, false, false),
         types_ok[0u64]
     ];
     let no_sources: [|generic_storage|::GenericStorageSource; 0] = [];
     let no_binders: [u32; 0] = [];
-    expect(|entrypoints|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_OK);
-    expect(|entrypoints|::calls_validate_generic_storage(2u64, 0u64, 0u64, @types_unordered[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_ERR_UNORDERED_TYPES);
+    expect(|calls|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_OK);
+    expect(|calls|::calls_validate_generic_storage(2u64, 0u64, 0u64, @types_unordered[..], @no_sources[..], @no_binders[..]) == |generic_storage|::GENERIC_ERR_UNORDERED_TYPES);
 
     // 2. machine_inputs: prepare + lookup hit and past-end fail-closed twin
     let source_ranges: [|machine_inputs|::SourceBranchRange; 2] = [
@@ -610,8 +549,8 @@ public machine test_wired_local_calls_entrypoints()
     ];
     let requirements: [u32; 1] = [2u32];
     let carried: [u32; 0] = [];
-    mutable out_in: [|machine_inputs|::MachineInputRow; 2];
-    let visits: u64 = |entrypoints|::calls_prepare_machine_inputs(
+    mutable out_inputs: [|machine_inputs|::MachineInputRow; 2];
+    let visits: u64 = |calls|::calls_prepare_machine_inputs(
         2u64,
         2u64,
         1u64,
@@ -619,101 +558,74 @@ public machine test_wired_local_calls_entrypoints()
         @source_ranges[..],
         @requirements[..],
         @carried[..],
-        @mutable out_in[..]
+        @mutable out_inputs[..]
     );
     expect(visits == 5u64);
-    let lu_ok: |machine_inputs|::MachineInputLookup = |entrypoints|::calls_lookup_machine_input(2u32, 2u64, @out_in[..]);
-    expect(lu_ok.status == |machine_inputs|::INPUTS_OK && lu_ok.row.is_requirement && lu_ok.row.branches_count == 3u64);
-    let lu_oob: |machine_inputs|::MachineInputLookup = |entrypoints|::calls_lookup_machine_input(5u32, 2u64, @out_in[..]);
-    expect(lu_oob.status == |machine_inputs|::INPUTS_ERR_PAST_END);
+    let lookup_ok: |machine_inputs|::MachineInputLookup = |calls|::calls_lookup_machine_input(2u32, 2u64, @out_inputs[..]);
+    expect(lookup_ok.status == |machine_inputs|::INPUTS_OK && lookup_ok.row.is_requirement && lookup_ok.row.branches_count == 3u64);
+    expect(|calls|::calls_lookup_machine_input(5u32, 2u64, @out_inputs[..]).status == |machine_inputs|::INPUTS_ERR_PAST_END);
 
     // 3. nominal_calls: empty valid + unordered machines fail-closed twin
-    let m_ok: [|nominal_calls|::MachineRosterRow; 2] = [
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 1u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        },
-        |nominal_calls|::MachineRosterRow {
-            machine_id: 2u32,
-            total_parameter_count: 0u32,
-            value_parameter_count: 0u32,
-            structural_params_start: 0u64,
-            structural_params_count: 0u64,
-            has_structural_result: false,
-            result_structural_type: 0u32,
-            result_presentation_hash: 0u64,
-            has_record_index_compat_obligation: false,
-            call_sites_start: 0u64,
-            call_sites_count: 0u64
-        }
+    let ordered_machines: [|nominal_calls|::MachineRosterRow; 2] = [
+        make_plain_machine_row(1u32, 0u32, 0u32, 0u64, 0u64, 0u64),
+        make_plain_machine_row(2u32, 0u32, 0u32, 0u64, 0u64, 0u64)
     ];
-    let m_bad: [|nominal_calls|::MachineRosterRow; 2] = [m_ok[1u64], m_ok[0u64]];
+    let reversed_machines: [|nominal_calls|::MachineRosterRow; 2] = [ordered_machines[1u64], ordered_machines[0u64]];
     let no_formals: [|nominal_calls|::StructuralFormalRow; 0] = [];
     let no_sites: [|nominal_calls|::EmittedCallSiteRow; 0] = [];
     let no_arguments: [|nominal_calls|::ActualStructuralArgRow; 0] = [];
-    let no_ntypes: [|nominal_calls|::NominalTypePair; 0] = [];
-    let no_ncalls: [|nominal_calls|::NominalCallRow; 0] = [];
-    let no_cargs: [|nominal_calls|::ConstArgBindingRow; 0] = [];
-    let nom_ok: |nominal_calls|::NominalValidationResult = |entrypoints|::calls_validate_nominal_calls(
+    let no_nominal_types: [|nominal_calls|::NominalTypePair; 0] = [];
+    let no_nominal_calls: [|nominal_calls|::NominalCallRow; 0] = [];
+    let no_const_args: [|nominal_calls|::ConstArgBindingRow; 0] = [];
+    expect(|calls|::calls_validate_nominal_calls(
         2u64,
         0u64,
         0u64,
-        @m_ok[..],
+        @ordered_machines[..],
         @no_formals[..],
         @no_sites[..],
         @no_arguments[..],
-        @no_ntypes[..],
-        @no_ncalls[..],
-        @no_cargs[..]
-    );
-    expect(nom_ok.status == |nominal_calls|::NOMINAL_OK);
-    let one_ntype: [|nominal_calls|::NominalTypePair; 1] = [|nominal_calls|::NominalTypePair { owner_machine: 1u32, structural_type: 1u32 }];
-    let nom_bad: |nominal_calls|::NominalValidationResult = |entrypoints|::calls_validate_nominal_calls(
+        @no_nominal_types[..],
+        @no_nominal_calls[..],
+        @no_const_args[..]
+    ).status == |nominal_calls|::NOMINAL_OK);
+    let single_nominal_type: [|nominal_calls|::NominalTypePair; 1] = [|nominal_calls|::NominalTypePair { owner_machine: 1u32, structural_type: 1u32 }];
+    expect(|calls|::calls_validate_nominal_calls(
         2u64,
         1u64,
         0u64,
-        @m_bad[..],
+        @reversed_machines[..],
         @no_formals[..],
         @no_sites[..],
         @no_arguments[..],
-        @one_ntype[..],
-        @no_ncalls[..],
-        @no_cargs[..]
-    );
-    expect(nom_bad.status == |nominal_calls|::NOMINAL_ERR_UNORDERED_MACHINES);
+        @single_nominal_type[..],
+        @no_nominal_calls[..],
+        @no_const_args[..]
+    ).status == |nominal_calls|::NOMINAL_ERR_UNORDERED_MACHINES);
 }
 
 machine checked_domain_result(
-    domains: @[|entrypoints|::StructuralDomainSpec],
+    domains: @[|calls|::StructuralDomainSpec],
     requirements: @[u64]
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+    let boundary: |calls|::BoundaryContractSpec = |calls|::BoundaryContractSpec {
         has_declaration: true,
-        execution_tag: |entrypoints|::BOUNDARY_EXEC_PROVIDER,
+        execution_tag: |calls|::BOUNDARY_EXEC_PROVIDER,
         requires_checked_result: true,
         ..
     };
-    let result_spec: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec { structural_type: 200u64, qual_count: 1u64, .. };
+    let result_spec: |calls|::BoundaryResultSpec = make_boundary_result(200u64, 1u64, 0u64);
     let result_domains: [u64; 1] = [1u64];
     let routes: [|captured|::EstablishmentRouteRow; 0] = [];
-    let cases: [|entrypoints|::StructuralCaseSpec; 0] = [];
-    let fields: [|entrypoints|::StructuralFieldSpec; 0] = [];
-    let segments: [|entrypoints|::PathSegmentRow; 0] = [];
-    let formals: [|entrypoints|::BoundaryFormalSpec; 0] = [];
+    let cases: [|calls|::StructuralCaseSpec; 0] = [];
+    let fields: [|calls|::StructuralFieldSpec; 0] = [];
+    let segments: [|calls|::PathSegmentRow; 0] = [];
+    let formals: [|calls|::BoundaryFormalSpec; 0] = [];
     let formal_domains: [u64; 0] = [];
-    let projections: [|entrypoints|::ProjectedQualificationRow; 0] = [];
-    |entrypoints|::provider_forwards_result_memberships(
+    let projections: [|calls|::ProjectedQualificationRow; 0] = [];
+    |calls|::provider_forwards_result_memberships(
         @boundary,
         @result_spec,
         domains,
@@ -734,7 +646,7 @@ public machine test_checked_domain_closure_tracks_active_and_complete_requiremen
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable domains: [|entrypoints|::StructuralDomainSpec; 18];
+    mutable domains: [|calls|::StructuralDomainSpec; 18];
     mutable requirements: [u64; 18] = [
         2u64, 18u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
     ];
@@ -760,7 +672,7 @@ public machine test_checked_domain_closure_tracks_active_and_complete_requiremen
     expect(!checked_domain_result(@domains[..], @requirements[..]));
 
     machine initialize(
-        domains: @mutable [|entrypoints|::StructuralDomainSpec],
+        domains: @mutable [|calls|::StructuralDomainSpec],
         slot: u64
     )
         requires slot <= domains.length
@@ -769,7 +681,7 @@ public machine test_checked_domain_closure_tracks_active_and_complete_requiremen
         match slot < domains.length {
             false -> {},
             true -> {
-                domains[slot] = |entrypoints|::StructuralDomainSpec {
+                domains[slot] = |calls|::StructuralDomainSpec {
                     domain_id: slot + 1u64,
                     carrier_type: 200u64,
                     complete_predicate_theory: true,
@@ -799,207 +711,90 @@ public machine test_core_resident_and_pinned_field_mut_call_contracts()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let domains: [|entrypoints|::StructuralDomainSpec; 3] = [
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 1u64,
-            carrier_type: 100u64,
-            complete_predicate_theory: true,
-            has_truth_predicate: true,
-            has_byte_predicate: false,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 0u64
-        },
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 2u64,
-            carrier_type: 100u64,
-            complete_predicate_theory: false,
-            has_truth_predicate: false,
-            has_byte_predicate: false,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 1u64
-        },
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 3u64,
-            carrier_type: 100u64,
-            complete_predicate_theory: true,
-            has_truth_predicate: true,
-            has_byte_predicate: true,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 0u64
-        }
-    ];
-    let required_domains: [u64; 1] = [1u64];
-    let routes: [|captured|::EstablishmentRouteRow; 3] = [
-        |captured|::EstablishmentRouteRow {
-            domain_id: 1u64,
-            route_kind: |captured|::ROUTE_EXACT_MACHINE,
-            declaration_id: 50u64,
-            identity_id: 500u64
-        },
-        |captured|::EstablishmentRouteRow {
-            domain_id: 2u64,
-            route_kind: |captured|::ROUTE_BOUNDARY_REQUIREMENT,
-            declaration_id: 0u64,
-            identity_id: 500u64
-        },
-        |captured|::EstablishmentRouteRow {
-            domain_id: 3u64,
-            route_kind: |captured|::ROUTE_EXACT_MACHINE,
-            declaration_id: 50u64,
-            identity_id: 500u64
-        }
-    ];
-    let result_quals_uncond: [u64; 1] = [1u64];
-    let result_quals_pred: [u64; 2] = [1u64, 2u64];
+    let fixture: CoreResidentFixture = CoreResidentFixture {
+        domains: [
+            make_truth_domain(1u64, 100u64),
+            |calls|::StructuralDomainSpec {
+                domain_id: 2u64,
+                carrier_type: 100u64,
+                required_domain_count: 1u64,
+                ..
+            },
+            |calls|::StructuralDomainSpec {
+                domain_id: 3u64,
+                carrier_type: 100u64,
+                complete_predicate_theory: true,
+                has_truth_predicate: true,
+                has_byte_predicate: true,
+                ..
+            }
+        ],
+        required_domains: [1u64],
+        routes: [
+            make_establishment_route(1u64, |captured|::ROUTE_EXACT_MACHINE, 50u64, 500u64),
+            make_establishment_route(2u64, |captured|::ROUTE_BOUNDARY_REQUIREMENT, 0u64, 500u64),
+            make_establishment_route(3u64, |captured|::ROUTE_EXACT_MACHINE, 50u64, 500u64)
+        ]
+    };
+    let result_quals_unconditional: [u64; 1] = [1u64];
+    let result_quals_predicate: [u64; 2] = [1u64, 2u64];
     let result_quals_missing_prereq: [u64; 1] = [2u64];
     let result_quals_byte: [u64; 1] = [3u64];
+    let result_unconditional: |calls|::BoundaryResultSpec = make_boundary_result(100u64, 1u64, 0u64);
+    let result_predicate: |calls|::BoundaryResultSpec = make_boundary_result(100u64, 2u64, 0u64);
 
-    let result_uncond: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
-        structural_type: 100u64,
-        qual_start: 0u64,
-        qual_count: 1u64,
-        proj_start: 0u64,
-        proj_count: 0u64
-    };
-    let result_pred: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
-        structural_type: 100u64,
-        qual_start: 0u64,
-        qual_count: 2u64,
-        proj_start: 0u64,
-        proj_count: 0u64
-    };
-
-    mutable boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+    mutable boundary: |calls|::BoundaryContractSpec = |calls|::BoundaryContractSpec {
         has_declaration: true,
-        execution_tag: |entrypoints|::BOUNDARY_EXEC_CORE_RESIDENT,
-        execution_op: |entrypoints|::CORE_RESIDENT_OP_INITIALIZE,
-        pinned_owner_id: 0u64,
-        pinned_field_id: 0u64,
+        execution_tag: |calls|::BOUNDARY_EXEC_CORE_RESIDENT,
+        execution_op: |calls|::CORE_RESIDENT_OP_INITIALIZE,
         boundary_identity: 900u64,
         semantic_declaration: 51u64,
         callable_identity: 501u64,
         has_specialization: true,
         template_semantic_declaration: 50u64,
         template_callable: 500u64,
-        requires_checked_result: false,
-        formal_count: 0u64
+        ..
     };
 
     // Positive twins: Initialize (0), InitializePinned (1), BorrowPinnedMut (6) admit unconditional domains via template specialization route.
-    expect(|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE_PINNED;
-    expect(|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_BORROW_PINNED_MUT;
-    expect(|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_INITIALIZE_PINNED;
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_BORROW_PINNED_MUT;
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
 
     // Negative twin: Initialize refuses contract-predicate domain 2; AdoptZeroed (12), ZeroInitialize (13), RetirePlain (14) admit it when prereq 1 is present.
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE;
-    expect(!|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_ADOPT_ZEROED;
-    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_ZERO_INITIALIZE;
-    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_RETIRE_PLAIN;
-    expect(|entrypoints|::core_resident_returns_memberships(@boundary, @result_pred, @domains[..], @required_domains[..], @routes[..], @result_quals_pred[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_INITIALIZE;
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_predicate, @fixture.routes[..], @result_quals_predicate[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_ADOPT_ZEROED;
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_predicate, @fixture.routes[..], @result_quals_predicate[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_ZERO_INITIALIZE;
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_predicate, @fixture.routes[..], @result_quals_predicate[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_RETIRE_PLAIN;
+    expect(check_core_resident_memberships(@fixture, @boundary, @result_predicate, @fixture.routes[..], @result_quals_predicate[..]));
 
     // Negative twins: missing prerequisite, byte predicate, denied ops (MoveOut=2, Relocate=15), invalid opcode (16), CheckedRequirement-only route.
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_missing_prereq[..]
-    ));
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_byte[..]
-    ));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_MOVE_OUT;
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_RELOCATE;
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_missing_prereq[..]));
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_byte[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_MOVE_OUT;
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_RELOCATE;
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
     boundary.execution_op = 16u8;
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
 
-    let checked_only_routes: [|captured|::EstablishmentRouteRow; 1] = [|captured|::EstablishmentRouteRow { domain_id: 1u64, route_kind: |captured|::ROUTE_CHECKED_REQUIREMENT, declaration_id: 50u64, identity_id: 500u64 }];
-    boundary.execution_op = |entrypoints|::CORE_RESIDENT_OP_INITIALIZE;
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @checked_only_routes[..],
-        @result_quals_uncond[..]
-    ));
+    let checked_only_routes: [|captured|::EstablishmentRouteRow; 1] = [make_establishment_route(1u64, |captured|::ROUTE_CHECKED_REQUIREMENT, 50u64, 500u64)];
+    boundary.execution_op = |calls|::CORE_RESIDENT_OP_INITIALIZE;
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @checked_only_routes[..], @result_quals_unconditional[..]));
 
     // CoreResidentPinnedFieldMut: valid iff both owner_id and field_id are non-zero, and never issues structural memberships.
-    boundary.execution_tag = |entrypoints|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT;
+    boundary.execution_tag = |calls|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT;
     boundary.pinned_owner_id = 40u64;
     boundary.pinned_field_id = 7u64;
-    expect(|entrypoints|::core_resident_pinned_field_mut_valid(@boundary));
-    expect(!|entrypoints|::core_resident_returns_memberships(
-        @boundary,
-        @result_uncond,
-        @domains[..],
-        @required_domains[..],
-        @routes[..],
-        @result_quals_uncond[..]
-    ));
+    expect(|calls|::core_resident_pinned_field_mut_valid(@boundary));
+    expect(!check_core_resident_memberships(@fixture, @boundary, @result_unconditional, @fixture.routes[..], @result_quals_unconditional[..]));
     boundary.pinned_field_id = 0u64;
-    expect(!|entrypoints|::core_resident_pinned_field_mut_valid(@boundary));
+    expect(!|calls|::core_resident_pinned_field_mut_valid(@boundary));
 }
 
 public machine test_core_each_and_provider_projected_qualification_contracts()
@@ -1007,271 +802,87 @@ public machine test_core_each_and_provider_projected_qualification_contracts()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let structural_types: [|entrypoints|::StructuralTypeSpec; 2] = [
-        |entrypoints|::StructuralTypeSpec { type_id: 200u64, is_reference: false, referent_type: 0u64 },
-        |entrypoints|::StructuralTypeSpec { type_id: 201u64, is_reference: true, referent_type: 200u64 }
-    ];
-    let domains: [|entrypoints|::StructuralDomainSpec; 3] = [
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 10u64,
-            carrier_type: 200u64,
-            complete_predicate_theory: true,
-            has_truth_predicate: true,
-            has_byte_predicate: false,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 0u64
-        },
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 11u64,
-            carrier_type: 300u64,
-            complete_predicate_theory: true,
-            has_truth_predicate: true,
-            has_byte_predicate: false,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 0u64
-        },
-        |entrypoints|::StructuralDomainSpec {
-            domain_id: 12u64,
-            carrier_type: 400u64,
-            complete_predicate_theory: true,
-            has_truth_predicate: true,
-            has_byte_predicate: false,
-            has_content_projection: false,
-            authorizes_boundary_direct: false,
-            required_domain_start: 0u64,
-            required_domain_count: 0u64
-        }
-    ];
-    let no_reqs: [u64; 0] = [];
-    let routes: [|captured|::EstablishmentRouteRow; 2] = [
-        |captured|::EstablishmentRouteRow {
-            domain_id: 11u64,
-            route_kind: |captured|::ROUTE_EXACT_MACHINE,
-            declaration_id: 70u64,
-            identity_id: 700u64
-        },
-        |captured|::EstablishmentRouteRow {
-            domain_id: 12u64,
-            route_kind: |captured|::ROUTE_BOUNDARY_REQUIREMENT,
-            declaration_id: 0u64,
-            identity_id: 800u64
-        }
-    ];
-    let formals_one_qual: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_SHARED_BORROW, structural_type: 300u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
-    let formals_empty_qual: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_SHARED_BORROW, structural_type: 300u64, qual_start: 0u64, qual_count: 0u64, proj_start: 0u64, proj_count: 0u64 }];
+    let fixture: CoreEachProviderFixture = CoreEachProviderFixture {
+        structural_types: [
+            |calls|::StructuralTypeSpec { type_id: 200u64, is_reference: false, referent_type: 0u64 },
+            |calls|::StructuralTypeSpec { type_id: 201u64, is_reference: true, referent_type: 200u64 }
+        ],
+        domains: [
+            make_truth_domain(10u64, 200u64),
+            make_truth_domain(11u64, 300u64),
+            make_truth_domain(12u64, 400u64)
+        ],
+        routes: [
+            make_establishment_route(11u64, |captured|::ROUTE_EXACT_MACHINE, 70u64, 700u64),
+            make_establishment_route(12u64, |captured|::ROUTE_BOUNDARY_REQUIREMENT, 0u64, 800u64)
+        ],
+        type_cases: [|calls|::StructuralCaseSpec { owner_type: 500u64, case_id: 1u64 }],
+        type_fields: [|calls|::StructuralFieldSpec { owner_type: 500u64, case_id: 1u64, field_identity: 2u64, is_structural: true, field_type: 400u64 }],
+        path_segments: [
+            |calls|::PathSegmentRow { segment_kind: |calls|::PATH_SEGMENT_CASE, identity: 1u64 },
+            |calls|::PathSegmentRow { segment_kind: |calls|::PATH_SEGMENT_FIELD, identity: 2u64 }
+        ],
+        projected_quals: [|calls|::ProjectedQualificationRow { domain_id: 12u64, path_start: 0u64, path_len: 2u64 }],
+        formal_quals: [12u64],
+        provider_result: make_boundary_result(500u64, 0u64, 1u64)
+    };
+    let formals_one_qual: [|calls|::BoundaryFormalSpec; 1] = [make_boundary_formal(|calls|::ACCESS_SHARED_BORROW, 300u64, 1u64)];
+    let formals_empty_qual: [|calls|::BoundaryFormalSpec; 1] = [make_boundary_formal(|calls|::ACCESS_SHARED_BORROW, 300u64, 0u64)];
     let element_quals: [u64; 1] = [10u64];
     let each_quals: [u64; 1] = [11u64];
 
     // CoreEach extraction/borrow (SparseBorrowOneMut = 24) returning reference 201 -> referent 200 matches domain 10.
-    mutable each_boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+    mutable each_boundary: |calls|::BoundaryContractSpec = |calls|::BoundaryContractSpec {
         has_declaration: true,
-        execution_tag: |entrypoints|::BOUNDARY_EXEC_CORE_EACH,
-        execution_op: |entrypoints|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
-        pinned_owner_id: 0u64,
-        pinned_field_id: 0u64,
+        execution_tag: |calls|::BOUNDARY_EXEC_CORE_EACH,
+        execution_op: |calls|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
         boundary_identity: 701u64,
         semantic_declaration: 70u64,
         callable_identity: 700u64,
-        has_specialization: false,
-        template_semantic_declaration: 0u64,
-        template_callable: 0u64,
-        requires_checked_result: false,
-        formal_count: 1u64
+        formal_count: 1u64,
+        ..
     };
-    let reference_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
-        structural_type: 201u64,
-        qual_start: 0u64,
-        qual_count: 1u64,
-        proj_start: 0u64,
-        proj_count: 0u64
-    };
-    expect(|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @reference_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_one_qual[..],
-        @element_quals[..]
-    ));
+    let reference_result: |calls|::BoundaryResultSpec = make_boundary_result(201u64, 1u64, 0u64);
+    expect(check_core_each_memberships(@fixture, @each_boundary, @reference_result, @formals_one_qual[..], @element_quals[..]));
     // Negative twin: empty qualifications on the Each parameter must fail closed.
-    expect(!|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @reference_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_empty_qual[..],
-        @element_quals[..]
-    ));
+    expect(!check_core_each_memberships(@fixture, @each_boundary, @reference_result, @formals_empty_qual[..], @element_quals[..]));
 
     // CoreEach establishment (EmptyQuantity = 0, SparseMerge = 21) admits domain 11 via ExactMachine route; Split (10) and invalid op (25) refuse.
-    let each_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
-        structural_type: 300u64,
-        qual_start: 0u64,
-        qual_count: 1u64,
-        proj_start: 0u64,
-        proj_count: 0u64
-    };
-    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_EMPTY_QUANTITY;
-    expect(|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @each_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_one_qual[..],
-        @each_quals[..]
-    ));
-    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_SPARSE_MERGE;
-    expect(|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @each_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_one_qual[..],
-        @each_quals[..]
-    ));
-    each_boundary.execution_op = |entrypoints|::CORE_EACH_OP_SPLIT;
-    expect(!|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @each_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_one_qual[..],
-        @each_quals[..]
-    ));
+    let each_result: |calls|::BoundaryResultSpec = make_boundary_result(300u64, 1u64, 0u64);
+    each_boundary.execution_op = |calls|::CORE_EACH_OP_EMPTY_QUANTITY;
+    expect(check_core_each_memberships(@fixture, @each_boundary, @each_result, @formals_one_qual[..], @each_quals[..]));
+    each_boundary.execution_op = |calls|::CORE_EACH_OP_SPARSE_MERGE;
+    expect(check_core_each_memberships(@fixture, @each_boundary, @each_result, @formals_one_qual[..], @each_quals[..]));
+    each_boundary.execution_op = |calls|::CORE_EACH_OP_SPLIT;
+    expect(!check_core_each_memberships(@fixture, @each_boundary, @each_result, @formals_one_qual[..], @each_quals[..]));
     each_boundary.execution_op = 25u8;
-    expect(!|entrypoints|::core_each_returns_memberships(
-        @each_boundary,
-        @each_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @formals_one_qual[..],
-        @each_quals[..]
-    ));
+    expect(!check_core_each_memberships(@fixture, @each_boundary, @each_result, @formals_one_qual[..], @each_quals[..]));
 
     // Provider projected-qualification forwarding + template specialization authorization across Case -> Field path (500 :: Case 1 . Field 2 -> type 400).
-    let type_cases: [|entrypoints|::StructuralCaseSpec; 1] = [|entrypoints|::StructuralCaseSpec { owner_type: 500u64, case_id: 1u64 }];
-    let type_fields: [|entrypoints|::StructuralFieldSpec; 1] = [|entrypoints|::StructuralFieldSpec { owner_type: 500u64, case_id: 1u64, field_identity: 2u64, is_structural: true, field_type: 400u64 }];
-    let path_segments: [|entrypoints|::PathSegmentRow; 2] = [
-        |entrypoints|::PathSegmentRow {
-            segment_kind: |entrypoints|::PATH_SEGMENT_CASE,
-            identity: 1u64
-        },
-        |entrypoints|::PathSegmentRow {
-            segment_kind: |entrypoints|::PATH_SEGMENT_FIELD,
-            identity: 2u64
-        }
-    ];
-    let projected_quals: [|entrypoints|::ProjectedQualificationRow; 1] = [|entrypoints|::ProjectedQualificationRow { domain_id: 12u64, path_start: 0u64, path_len: 2u64 }];
-    let formal_quals: [u64; 1] = [12u64];
-    let empty_root_quals: [u64; 0] = [];
-    let provider_result: |entrypoints|::BoundaryResultSpec = |entrypoints|::BoundaryResultSpec {
-        structural_type: 500u64,
-        qual_start: 0u64,
-        qual_count: 0u64,
-        proj_start: 0u64,
-        proj_count: 1u64
-    };
-
-    mutable provider_boundary: |entrypoints|::BoundaryContractSpec = |entrypoints|::BoundaryContractSpec {
+    mutable provider_boundary: |calls|::BoundaryContractSpec = |calls|::BoundaryContractSpec {
         has_declaration: true,
-        execution_tag: |entrypoints|::BOUNDARY_EXEC_PROVIDER,
-        execution_op: 0u8,
-        pinned_owner_id: 0u64,
-        pinned_field_id: 0u64,
+        execution_tag: |calls|::BOUNDARY_EXEC_PROVIDER,
         boundary_identity: 801u64,
         semantic_declaration: 80u64,
         callable_identity: 801u64,
         has_specialization: true,
         template_semantic_declaration: 80u64,
         template_callable: 800u64,
-        requires_checked_result: false,
-        formal_count: 0u64
+        ..
     };
     // Positive twin 1: authorized via template specialization BoundaryRequirement route (800) on projected tip carrier 400.
-    expect(|entrypoints|::boundary_result_memberships_admitted(
-        @provider_boundary,
-        @provider_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @type_cases[..],
-        @type_fields[..],
-        @path_segments[..],
-        @formals_empty_qual[..],
-        @formal_quals[..],
-        @empty_root_quals[..],
-        @projected_quals[..]
-    ));
+    expect(check_provider_projected_memberships(@fixture, @provider_boundary, @formals_empty_qual[..]));
 
     // Negative twin: without specialization and without forwarding formals, projected qualification is refused.
     provider_boundary.has_specialization = false;
-    expect(!|entrypoints|::boundary_result_memberships_admitted(
-        @provider_boundary,
-        @provider_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @type_cases[..],
-        @type_fields[..],
-        @path_segments[..],
-        @formals_empty_qual[..],
-        @formal_quals[..],
-        @empty_root_quals[..],
-        @projected_quals[..]
-    ));
+    expect(!check_provider_projected_memberships(@fixture, @provider_boundary, @formals_empty_qual[..]));
 
     // Positive twin 2: forwarded from an Owned formal carrying domain 12.
     provider_boundary.formal_count = 1u64;
-    let forwarding_formals: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_OWNED, structural_type: 400u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
-    expect(|entrypoints|::boundary_result_memberships_admitted(
-        @provider_boundary,
-        @provider_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @type_cases[..],
-        @type_fields[..],
-        @path_segments[..],
-        @forwarding_formals[..],
-        @formal_quals[..],
-        @empty_root_quals[..],
-        @projected_quals[..]
-    ));
+    let forwarding_formals: [|calls|::BoundaryFormalSpec; 1] = [make_boundary_formal(|calls|::ACCESS_OWNED, 400u64, 1u64)];
+    expect(check_provider_projected_memberships(@fixture, @provider_boundary, @forwarding_formals[..]));
 
     // Negative twin: MutableBorrow formal must NOT forward projected qualification.
-    let mutable_borrow_formals: [|entrypoints|::BoundaryFormalSpec; 1] = [|entrypoints|::BoundaryFormalSpec { access_kind: |entrypoints|::ACCESS_MUTABLE_BORROW, structural_type: 400u64, qual_start: 0u64, qual_count: 1u64, proj_start: 0u64, proj_count: 0u64 }];
-    expect(!|entrypoints|::boundary_result_memberships_admitted(
-        @provider_boundary,
-        @provider_result,
-        @structural_types[..],
-        @domains[..],
-        @no_reqs[..],
-        @routes[..],
-        @type_cases[..],
-        @type_fields[..],
-        @path_segments[..],
-        @mutable_borrow_formals[..],
-        @formal_quals[..],
-        @empty_root_quals[..],
-        @projected_quals[..]
-    ));
+    let mutable_borrow_formals: [|calls|::BoundaryFormalSpec; 1] = [make_boundary_formal(|calls|::ACCESS_MUTABLE_BORROW, 400u64, 1u64)];
+    expect(!check_provider_projected_memberships(@fixture, @provider_boundary, @mutable_borrow_formals[..]));
 }

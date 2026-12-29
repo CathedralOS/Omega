@@ -2,7 +2,7 @@
 // lifting, indexed-data family induction, integer goals, mutual induction,
 // and signature law judgment orchestration.
 
-use judgment.omg as judg;
+use judgment.omg;
 use arena.omg;
 use family.omg;
 use pointwise.omg;
@@ -26,6 +26,11 @@ public data ProvingFamilyWorkspace [copy] {
     scratch_e: [u64; 32];
 }
 
+data TestArena {
+    workspace: ProvingFamilyWorkspace;
+    length: u64;
+}
+
 public trait ProvingAndFamilyTests {
     machine run()
         crashes? Trap;
@@ -45,14 +50,14 @@ machine assert_true(
     }
 }
 
-machine read_node_checked(
-    nodes: @[|arena|::LawTermNode],
+machine read_node(
+    test_arena: @TestArena,
     handle: u64
 ) -> |arena|::LawTermNode
     crashes? Trap
 {
-    transition handle < nodes.length {
-        true -> nodes[handle],
+    transition handle < test_arena.workspace.nodes.length {
+        true -> test_arena.workspace.nodes[handle],
         false -> {
             crash Trap;
         }
@@ -73,201 +78,431 @@ machine read_u64_checked(
     }
 }
 
+machine push_node(
+    test_arena: @mutable TestArena,
+    node: |arena|::LawTermNode
+) -> u64
+    crashes? Trap
+{
+    let written: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable test_arena.workspace.nodes[..], test_arena.length, node);
+    assert_true(written.ok);
+    test_arena.length = written.next_length;
+    written.handle
+}
+
+machine push_constant(
+    test_arena: @mutable TestArena,
+    declaration: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_constant_node(declaration, 0u64))
+}
+
+machine push_variable(
+    test_arena: @mutable TestArena,
+    variable_index: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_variable_node(variable_index))
+}
+
+machine push_identity(
+    test_arena: @mutable TestArena,
+    carrier: u64,
+    left: u64,
+    right: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_identity_node(carrier, left, right))
+}
+
+machine push_unary(
+    test_arena: @mutable TestArena,
+    kind: u8,
+    operand: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_unary_node(kind, operand))
+}
+
+machine push_binder(
+    test_arena: @mutable TestArena,
+    kind: u8,
+    domain: u64,
+    body: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_binder_node(kind, domain, body))
+}
+
+machine push_apply(
+    test_arena: @mutable TestArena,
+    function_term: u64,
+    argument_term: u64
+) -> u64
+    crashes? Trap
+{
+    push_node(test_arena, |arena|::make_apply_node(function_term, argument_term))
+}
+
+machine push_apply_args(
+    test_arena: @mutable TestArena,
+    head: u64,
+    arguments: @[u64],
+    count: u64
+) -> u64
+    crashes? Trap
+{
+    let written: |arena|::TermWriteResult = |arena|::arena_apply_arguments(@mutable test_arena.workspace.nodes[..], test_arena.length, head, arguments, count);
+    assert_true(written.ok);
+    test_arena.length = written.next_length;
+    written.handle
+}
+
+machine push_tuple_component(
+    test_arena: @mutable TestArena,
+    subject: u64,
+    component: u64,
+    arity: u64
+) -> u64
+    crashes? Trap
+{
+    let written: |arena|::TermWriteResult = |arena|::arena_tuple_component(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        subject,
+        component,
+        arity
+    );
+    assert_true(written.ok);
+    test_arena.length = written.next_length;
+    written.handle
+}
+
 machine make_empty_entry(
 ) -> |pointwise|::ExtendedEntrySpec {
     |pointwise|::ExtendedEntrySpec {
-        strict_conditions: 0u64,
-        data_case_count: 0u64,
-        data_member_index: 0u64,
-        data_member_count: 0u64,
-        data_first_member_declaration: 0u64,
-        data_set_proof_declaration: 0u64,
         quotient_carrier_term: |arena|::NO_TERM,
         quotient_relation_term: |arena|::NO_TERM,
-        quotient_law_propositional: 0u64,
-        quotient_law_reflexive: 0u64,
-        quotient_law_symmetric: 0u64,
-        quotient_law_transitive: 0u64,
-        entry_kind: |judg|::ENTRY_OTHER,
-        data_has_set_proof: false
+        entry_kind: |judgment|::ENTRY_OTHER,
+        ..
     }
+}
+
+machine make_entry_with_kind(
+    entry_kind: u8,
+    strict_conditions: u64
+) -> |pointwise|::ExtendedEntrySpec {
+    mutable entry: |pointwise|::ExtendedEntrySpec = make_empty_entry();
+    entry.entry_kind = entry_kind;
+    entry.strict_conditions = strict_conditions;
+    entry
+}
+
+machine make_quotient_entry(
+    carrier_term: u64,
+    relation_term: u64,
+    law_propositional: u64,
+    law_reflexive: u64,
+    law_symmetric: u64,
+    law_transitive: u64
+) -> |pointwise|::ExtendedEntrySpec {
+    mutable entry: |pointwise|::ExtendedEntrySpec = make_entry_with_kind(|judgment|::ENTRY_QUOTIENT, 0u64);
+    entry.quotient_carrier_term = carrier_term;
+    entry.quotient_relation_term = relation_term;
+    entry.quotient_law_propositional = law_propositional;
+    entry.quotient_law_reflexive = law_reflexive;
+    entry.quotient_law_symmetric = law_symmetric;
+    entry.quotient_law_transitive = law_transitive;
+    entry
+}
+
+machine make_data_entry(
+    case_count: u64,
+    member_count: u64,
+    first_member_declaration: u64,
+    has_set_proof: bool8,
+    set_proof_declaration: u64
+) -> |pointwise|::ExtendedEntrySpec {
+    mutable entry: |pointwise|::ExtendedEntrySpec = make_entry_with_kind(|judgment|::ENTRY_DATA, 0u64);
+    entry.data_case_count = case_count;
+    entry.data_member_count = member_count;
+    entry.data_first_member_declaration = first_member_declaration;
+    entry.data_has_set_proof = has_set_proof;
+    entry.data_set_proof_declaration = set_proof_declaration;
+    entry
+}
+
+machine make_family_case_spec(
+    payload_count: u64,
+    constraint_length: u64,
+    child_length: u64,
+    source_span: u64
+) -> |family|::FamilyCaseSpec {
+    |family|::FamilyCaseSpec {
+        payload_count: payload_count,
+        payload_domain_length: payload_count,
+        constraint_length: constraint_length,
+        child_length: child_length,
+        source_span: source_span,
+        has_source: true,
+        ..
+    }
+}
+
+machine make_family_oracle_row(
+    goal_proof_term: u64,
+    conversion_steps: u64,
+    descent_ok: bool8
+) -> |family|::FamilyCaseOracleRow {
+    |family|::FamilyCaseOracleRow {
+        goal_proof_term: goal_proof_term,
+        conversion_steps: conversion_steps,
+        owed_ok: true,
+        descent_ok: descent_ok,
+        goal_ok: true
+    }
+}
+
+machine is_proposition_over_data(
+    test_arena: @mutable TestArena,
+    proposition: u64,
+    integer_carrier: u64
+) -> bool8 {
+    |family|::proposition_is_over_data(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        proposition,
+        true,
+        integer_carrier,
+        @mutable test_arena.workspace.eq_scratch[..]
+    )
+}
+
+machine check_declared_equivalence(
+    test_arena: @mutable TestArena,
+    rules: @[|family|::WhnfRewriteRule],
+    law_goal: u64,
+    declared_goal: u64,
+    law_premises: @[u64],
+    declared_premises: @[u64],
+    step_budget: u64
+) -> |pointwise|::DeclaredEquivalenceResult {
+    |pointwise|::check_declared_statement_equivalence(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        rules,
+        law_goal,
+        declared_goal,
+        law_premises,
+        3u64,
+        declared_premises,
+        3u64,
+        step_budget,
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.eq_scratch[..]
+    )
+}
+
+machine resolve_fallback(
+    test_arena: @mutable TestArena,
+    entries: @[|pointwise|::ExtendedEntrySpec],
+    type_bindings: @[|pointwise|::TermTypeBinding],
+    goal_handle: u64,
+    evidence: @[u64],
+    evidence_count: u64,
+    search_error_kind: u8,
+    budget_kind: u8
+) -> |proving|::FallbackProofResult {
+    let empty_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: |arena|::NO_TERM, target_handle: |arena|::NO_TERM }];
+    let empty_search: [|pointwise|::PremiseSearchEntry; 1] = [|pointwise|::PremiseSearchEntry { goal_handle: |arena|::NO_TERM, proof_handle: |arena|::NO_TERM, search_error_kind: |judgment|::SEARCH_ERR_NO_PROOF, budget_kind: |judgment|::BUDGET_NONE, proved: false }];
+    let result: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        entries,
+        @test_arena.workspace.context_domains[..],
+        0u64,
+        type_bindings,
+        @empty_rules[..],
+        @empty_search[..],
+        goal_handle,
+        evidence,
+        evidence_count,
+        search_error_kind,
+        budget_kind,
+        false,
+        0u64,
+        0u64,
+        @mutable test_arena.workspace.spine_left[..],
+        @mutable test_arena.workspace.eq_scratch[..]
+    );
+    test_arena.length = result.arena_length;
+    result
 }
 
 public machine test_term_arena_shift_instantiate_abstract_and_tuple_component()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
     // Build `Lambda(Const(10), Apply(Var(0), Var(1)))`.
-    let const_type: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_constant_node(10u64, 0u64));
-    let var_zero: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], const_type.next_length, |arena|::make_variable_node(0u64));
-    let var_one: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], var_zero.next_length, |arena|::make_variable_node(1u64));
-    let app_body: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        var_one.next_length,
-        |arena|::make_apply_node(var_zero.handle, var_one.handle)
-    );
-    let lambda_term: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        app_body.next_length,
-        |arena|::make_binder_node(|arena|::TERM_LAMBDA, const_type.handle, app_body.handle)
-    );
-    assert_true(lambda_term.ok);
+    let const_type: u64 = push_constant(@mutable test_arena, 10u64);
+    let var_zero: u64 = push_variable(@mutable test_arena, 0u64);
+    let var_one: u64 = push_variable(@mutable test_arena, 1u64);
+    let application_body: u64 = push_apply(@mutable test_arena, var_zero, var_one);
+    let lambda_term: u64 = push_binder(@mutable test_arena, |arena|::TERM_LAMBDA, const_type, application_body);
 
     // Shift by +2: bound Var(0) stays 0, free Var(1) becomes Var(3).
     let shifted: |arena|::TermWriteResult = |arena|::arena_shift(
-        @mutable workspace.nodes[..],
-        lambda_term.next_length,
-        lambda_term.handle,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        lambda_term,
         0u64,
         2u64,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(shifted.ok);
-    let shifted_lambda: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], shifted.handle);
+    test_arena.length = shifted.next_length;
+    let shifted_lambda: |arena|::LawTermNode = read_node(@test_arena, shifted.handle);
     assert_true(shifted_lambda.kind == |arena|::TERM_LAMBDA);
-    let shifted_app: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], shifted_lambda.right);
-    assert_true(shifted_app.kind == |arena|::TERM_APPLY);
-    let shifted_left: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], shifted_app.left);
-    let shifted_right: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], shifted_app.right);
+    let shifted_application: |arena|::LawTermNode = read_node(@test_arena, shifted_lambda.right);
+    assert_true(shifted_application.kind == |arena|::TERM_APPLY);
+    let shifted_left: |arena|::LawTermNode = read_node(@test_arena, shifted_application.left);
+    let shifted_right: |arena|::LawTermNode = read_node(@test_arena, shifted_application.right);
     assert_true(shifted_left.kind == |arena|::TERM_VAR && shifted_left.left == 0u64);
     assert_true(shifted_right.kind == |arena|::TERM_VAR && shifted_right.left == 3u64);
 
     // Instantiate `Lambda(T, Apply(Var(0), Var(1)))` with actuals `[Var(5)]`:
     // Under 1 binder, Var(1) has free_index = 0 -> replaced by shift(Var(5), 0, 1) = Var(6).
-    let var_five: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], shifted.next_length, |arena|::make_variable_node(5u64));
-    let actuals: [u64; 1] = [var_five.handle];
+    let var_five: u64 = push_variable(@mutable test_arena, 5u64);
+    let actuals: [u64; 1] = [var_five];
     let instantiated: |arena|::TermWriteResult = |arena|::arena_instantiate(
-        @mutable workspace.nodes[..],
-        var_five.next_length,
-        lambda_term.handle,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        lambda_term,
         @actuals[..],
         1u64,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(instantiated.ok);
-    let instantiated_lambda: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], instantiated.handle);
-    let instruction_application: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], instantiated_lambda.right);
-    let instruction_right: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], instruction_application.right);
-    assert_true(instruction_right.kind == |arena|::TERM_VAR && instruction_right.left == 6u64);
+    test_arena.length = instantiated.next_length;
+    let instantiated_lambda: |arena|::LawTermNode = read_node(@test_arena, instantiated.handle);
+    let instantiated_application: |arena|::LawTermNode = read_node(@test_arena, instantiated_lambda.right);
+    let instantiated_right: |arena|::LawTermNode = read_node(@test_arena, instantiated_application.right);
+    assert_true(instantiated_right.kind == |arena|::TERM_VAR && instantiated_right.left == 6u64);
 
     // Abstract `focus = Apply(Const(10), Var(0))` out of `Id(Const(10), focus, Var(0))`:
     // Expect `Id(Const(10), Var(0), Var(1))`.
-    let focus_app: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        instantiated.next_length,
-        |arena|::make_apply_node(const_type.handle, var_zero.handle)
-    );
-    let id_target: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        focus_app.next_length,
-        |arena|::make_identity_node(const_type.handle, focus_app.handle, var_zero.handle)
-    );
+    let focus_application: u64 = push_apply(@mutable test_arena, const_type, var_zero);
+    let identity_target: u64 = push_identity(@mutable test_arena, const_type, focus_application, var_zero);
     let abstracted: |arena|::TermWriteResult = |arena|::arena_abstract_term(
-        @mutable workspace.nodes[..],
-        id_target.next_length,
-        id_target.handle,
-        focus_app.handle,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        identity_target,
+        focus_application,
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(abstracted.ok);
-    let abs_id: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], abstracted.handle);
-    assert_true(abs_id.kind == |arena|::TERM_ID);
-    let abs_left: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], abs_id.left);
-    let abs_right: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], abs_id.right);
-    assert_true(abs_left.kind == |arena|::TERM_VAR && abs_left.left == 0u64);
-    assert_true(abs_right.kind == |arena|::TERM_VAR && abs_right.left == 1u64);
+    test_arena.length = abstracted.next_length;
+    let abstracted_identity: |arena|::LawTermNode = read_node(@test_arena, abstracted.handle);
+    assert_true(abstracted_identity.kind == |arena|::TERM_ID);
+    let abstracted_left: |arena|::LawTermNode = read_node(@test_arena, abstracted_identity.left);
+    let abstracted_right: |arena|::LawTermNode = read_node(@test_arena, abstracted_identity.right);
+    assert_true(abstracted_left.kind == |arena|::TERM_VAR && abstracted_left.left == 0u64);
+    assert_true(abstracted_right.kind == |arena|::TERM_VAR && abstracted_right.left == 1u64);
 
     // Tuple component projections & right-associated Sigma tuple over 3 elements.
-    let proj_zero: |arena|::TermWriteResult = |arena|::arena_tuple_component(@mutable workspace.nodes[..], abstracted.next_length, var_zero.handle, 0u64, 3u64);
-    let proj_one: |arena|::TermWriteResult = |arena|::arena_tuple_component(@mutable workspace.nodes[..], proj_zero.next_length, var_zero.handle, 1u64, 3u64);
-    let proj_two: |arena|::TermWriteResult = |arena|::arena_tuple_component(@mutable workspace.nodes[..], proj_one.next_length, var_zero.handle, 2u64, 3u64);
-    assert_true(proj_zero.ok && proj_one.ok && proj_two.ok);
-    assert_true(read_node_checked(@workspace.nodes[..], proj_zero.handle).kind == |arena|::TERM_FST);
-    let fourth_law_term_node: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], proj_one.handle);
-    assert_true(fourth_law_term_node.kind == |arena|::TERM_FST && read_node_checked(@workspace.nodes[..], fourth_law_term_node.left).kind == |arena|::TERM_SND);
-    let fifth_law_term_node: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], proj_two.handle);
-    assert_true(fifth_law_term_node.kind == |arena|::TERM_SND && read_node_checked(@workspace.nodes[..], fifth_law_term_node.left).kind == |arena|::TERM_SND);
+    let projection_zero: u64 = push_tuple_component(@mutable test_arena, var_zero, 0u64, 3u64);
+    let projection_one: u64 = push_tuple_component(@mutable test_arena, var_zero, 1u64, 3u64);
+    let projection_two: u64 = push_tuple_component(@mutable test_arena, var_zero, 2u64, 3u64);
+    assert_true(read_node(@test_arena, projection_zero).kind == |arena|::TERM_FST);
+    let projection_one_node: |arena|::LawTermNode = read_node(@test_arena, projection_one);
+    assert_true(projection_one_node.kind == |arena|::TERM_FST && read_node(@test_arena, projection_one_node.left).kind == |arena|::TERM_SND);
+    let projection_two_node: |arena|::LawTermNode = read_node(@test_arena, projection_two);
+    assert_true(projection_two_node.kind == |arena|::TERM_SND && read_node(@test_arena, projection_two_node.left).kind == |arena|::TERM_SND);
 
-    let sigma_items: [u64; 3] = [const_type.handle, var_zero.handle, var_one.handle];
-    let sigma_term: |arena|::TermWriteResult = |arena|::arena_build_sigma_tuple(@mutable workspace.nodes[..], proj_two.next_length, @sigma_items[..], 3u64);
+    let sigma_items: [u64; 3] = [const_type, var_zero, var_one];
+    let sigma_term: |arena|::TermWriteResult = |arena|::arena_build_sigma_tuple(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        @sigma_items[..],
+        3u64
+    );
     assert_true(sigma_term.ok);
-    let sigma_outer: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], sigma_term.handle);
-    assert_true(sigma_outer.kind == |arena|::TERM_SIGMA && sigma_outer.left == const_type.handle);
-    let sigma_inner: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], sigma_outer.right);
-    assert_true(sigma_inner.kind == |arena|::TERM_SIGMA && sigma_inner.left == var_zero.handle && sigma_inner.right == var_one.handle);
+    test_arena.length = sigma_term.next_length;
+    let sigma_outer: |arena|::LawTermNode = read_node(@test_arena, sigma_term.handle);
+    assert_true(sigma_outer.kind == |arena|::TERM_SIGMA && sigma_outer.left == const_type);
+    let sigma_inner: |arena|::LawTermNode = read_node(@test_arena, sigma_outer.right);
+    assert_true(sigma_inner.kind == |arena|::TERM_SIGMA && sigma_inner.left == var_zero && sigma_inner.right == var_one);
 
     // Spine unwind on Apply(Apply(const_type, var_zero), var_one).
-    let spine_arguments_in: [u64; 2] = [var_zero.handle, var_one.handle];
-    let applied_two: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        sigma_term.next_length,
-        const_type.handle,
-        @spine_arguments_in[..],
-        2u64
+    let spine_arguments_in: [u64; 2] = [var_zero, var_one];
+    let applied_two: u64 = push_apply_args(@mutable test_arena, const_type, @spine_arguments_in[..], 2u64);
+    let spine: |arena|::SpineResult = |arena|::arena_spine(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        applied_two,
+        @mutable test_arena.workspace.spine_left[..]
     );
-    let spine: |arena|::SpineResult = |arena|::arena_spine(@workspace.nodes[..], applied_two.next_length, applied_two.handle, @mutable workspace.spine_left[..]);
-    assert_true(spine.ok && spine.head_handle == const_type.handle && spine.argument_count == 2u64);
-    assert_true(read_u64_checked(@workspace.spine_left[..], 0u64) == var_zero.handle);
-    assert_true(read_u64_checked(@workspace.spine_left[..], 1u64) == var_one.handle);
+    assert_true(spine.ok && spine.head_handle == const_type && spine.argument_count == 2u64);
+    assert_true(read_u64_checked(@test_arena.workspace.spine_left[..], 0u64) == var_zero);
+    assert_true(read_u64_checked(@test_arena.workspace.spine_left[..], 1u64) == var_one);
 
     // Negative twins: OOB handles, TERM_DUMMY, and unknown tags fail closed in spine, equality, shift, and instantiate.
-    let oob_spine: |arena|::SpineResult = |arena|::arena_spine(@workspace.nodes[..], applied_two.next_length, 999u64, @mutable workspace.spine_left[..]);
-    assert_true(!oob_spine.ok);
-    assert_true(!|arena|::arena_terms_equal_shifted(@workspace.nodes[..], applied_two.next_length, 999u64, 999u64, 0u64, @mutable workspace.eq_scratch[..]));
-    let dummy_node: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        applied_two.next_length,
-        |arena|::LawTermNode {
-            aux: 0u64,
-            left: 0u64,
-            right: 0u64,
-            kind: |arena|::TERM_DUMMY
-        }
-    );
-    let bad_tag_node: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        dummy_node.next_length,
-        |arena|::LawTermNode { aux: 0u64, left: 0u64, right: 0u64, kind: 99u8 }
-    );
-    assert_true(dummy_node.ok && bad_tag_node.ok);
+    assert_true(!|arena|::arena_spine(@test_arena.workspace.nodes[..], test_arena.length, 999u64, @mutable test_arena.workspace.spine_left[..]).ok);
     assert_true(!|arena|::arena_terms_equal_shifted(
-        @workspace.nodes[..],
-        bad_tag_node.next_length,
-        dummy_node.handle,
-        dummy_node.handle,
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        999u64,
+        999u64,
         0u64,
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.eq_scratch[..]
+    ));
+    let dummy_node: u64 = push_node(@mutable test_arena, |arena|::LawTermNode { kind: |arena|::TERM_DUMMY,.. });
+    let bad_tag_node: u64 = push_node(@mutable test_arena, |arena|::LawTermNode { kind: 99u8,.. });
+    assert_true(!|arena|::arena_terms_equal_shifted(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        dummy_node,
+        dummy_node,
+        0u64,
+        @mutable test_arena.workspace.eq_scratch[..]
     ));
     assert_true(!|arena|::arena_terms_equal_shifted(
-        @workspace.nodes[..],
-        bad_tag_node.next_length,
-        bad_tag_node.handle,
-        bad_tag_node.handle,
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        bad_tag_node,
+        bad_tag_node,
         0u64,
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.eq_scratch[..]
     ));
     assert_true(!|arena|::arena_shift(
-        @mutable workspace.nodes[..],
-        bad_tag_node.next_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         999u64,
         0u64,
         0u64,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     ).ok);
     let empty_actuals: [u64; 1] = [0u64];
     assert_true(!|arena|::arena_instantiate(
-        @mutable workspace.nodes[..],
-        bad_tag_node.next_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         999u64,
         @empty_actuals[..],
         0u64,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     ).ok);
 }
 
@@ -275,7 +510,8 @@ public machine test_family_over_data_rename_law_frame_and_prove_family_and_integ
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
     let raw_positions: |family|::IntegerPositionsSpec = |family|::IntegerPositionsSpec {
         carrier: 10u64,
         less_than: 11u64,
@@ -292,101 +528,60 @@ public machine test_family_over_data_rename_law_frame_and_prove_family_and_integ
     assert_true(mapped_positions.vocabulary.carrier == 10u64 && mapped_positions.vocabulary.multiply == 15u64 && mapped_positions.numeral_negate == 19u64);
 
     // Arena setup: integer carrier = Const(10), data carrier = Const(20), Var(0), Var(1).
-    let int_carrier: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_constant_node(10u64, 0u64));
-    let data_carrier: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        int_carrier.next_length,
-        |arena|::make_constant_node(20u64, 0u64)
-    );
-    let var_zero: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], data_carrier.next_length, |arena|::make_variable_node(0u64));
-    let var_one: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], var_zero.next_length, |arena|::make_variable_node(1u64));
-    let id_int: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        var_one.next_length,
-        |arena|::make_identity_node(int_carrier.handle, var_zero.handle, var_zero.handle)
-    );
-    let id_data: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        id_int.next_length,
-        |arena|::make_identity_node(data_carrier.handle, var_zero.handle, var_zero.handle)
-    );
-    let lt_pred: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        id_data.next_length,
-        |arena|::make_apply_node(int_carrier.handle, var_zero.handle)
-    );
-    let dummy_proof: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        lt_pred.next_length,
-        |arena|::make_constant_node(99u64, 0u64)
-    );
+    let integer_carrier: u64 = push_constant(@mutable test_arena, 10u64);
+    let data_carrier: u64 = push_constant(@mutable test_arena, 20u64);
+    let var_zero: u64 = push_variable(@mutable test_arena, 0u64);
+    _ = push_variable(@mutable test_arena, 1u64);
+    let identity_integer: u64 = push_identity(@mutable test_arena, integer_carrier, var_zero, var_zero);
+    let identity_data: u64 = push_identity(@mutable test_arena, data_carrier, var_zero, var_zero);
+    let less_than_predicate: u64 = push_apply(@mutable test_arena, integer_carrier, var_zero);
+    let dummy_proof: u64 = push_constant(@mutable test_arena, 99u64);
 
-    assert_true(!|family|::proposition_is_over_data(
-        @workspace.nodes[..],
-        dummy_proof.next_length,
-        id_int.handle,
-        true,
-        int_carrier.handle,
-        @mutable workspace.eq_scratch[..]
-    ));
-    assert_true(|family|::proposition_is_over_data(
-        @workspace.nodes[..],
-        dummy_proof.next_length,
-        id_data.handle,
-        true,
-        int_carrier.handle,
-        @mutable workspace.eq_scratch[..]
-    ));
-    assert_true(!|family|::proposition_is_over_data(
-        @workspace.nodes[..],
-        dummy_proof.next_length,
-        lt_pred.handle,
-        true,
-        int_carrier.handle,
-        @mutable workspace.eq_scratch[..]
-    ));
+    assert_true(!is_proposition_over_data(@mutable test_arena, identity_integer, integer_carrier));
+    assert_true(is_proposition_over_data(@mutable test_arena, identity_data, integer_carrier));
+    assert_true(!is_proposition_over_data(@mutable test_arena, less_than_predicate, integer_carrier));
 
-    // Partition mixed hypotheses `[id_int, id_data, lt_pred]` -> about = `[0, 2]`, all_integer = false.
-    let mixed_hyps: [u64; 3] = [id_int.handle, id_data.handle, lt_pred.handle];
-    let part: |family|::HypothesisPartitionResult = |family|::partition_integer_hypotheses(
-        @workspace.nodes[..],
-        dummy_proof.next_length,
-        @mixed_hyps[..],
+    // Partition mixed hypotheses `[identity_integer, identity_data, less_than_predicate]` -> about = `[0, 2]`, all_integer = false.
+    let mixed_hypotheses: [u64; 3] = [identity_integer, identity_data, less_than_predicate];
+    let partition_result: |family|::HypothesisPartitionResult = |family|::partition_integer_hypotheses(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        @mixed_hypotheses[..],
         3u64,
         true,
-        int_carrier.handle,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.eq_scratch[..]
+        integer_carrier,
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(!part.all_integer && part.about_count == 2u64);
-    assert_true(read_u64_checked(@workspace.scratch_a[..], 0u64) == 0u64);
-    assert_true(read_u64_checked(@workspace.scratch_a[..], 1u64) == 2u64);
+    assert_true(!partition_result.all_integer && partition_result.about_count == 2u64);
+    assert_true(read_u64_checked(@test_arena.workspace.scratch_a[..], 0u64) == 0u64);
+    assert_true(read_u64_checked(@test_arena.workspace.scratch_a[..], 1u64) == 2u64);
 
     // Wrap filtered integer proof over all 3 hypotheses -> 3 outer Lambdas.
-    let wrapped_int: |arena|::TermWriteResult = |family|::wrap_filtered_integer_proof(
-        @mutable workspace.nodes[..],
-        dummy_proof.next_length,
-        dummy_proof.handle,
-        @mixed_hyps[..],
+    let wrapped_integer: |arena|::TermWriteResult = |family|::wrap_filtered_integer_proof(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        dummy_proof,
+        @mixed_hypotheses[..],
         3u64,
-        @workspace.scratch_a[..],
-        part.about_count,
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @test_arena.workspace.scratch_a[..],
+        partition_result.about_count,
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(wrapped_int.ok);
-    let lam_0: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], wrapped_int.handle);
-    let lam_1: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], lam_0.right);
-    let lam_2: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], lam_1.right);
-    assert_true(lam_0.kind == |arena|::TERM_LAMBDA && lam_1.kind == |arena|::TERM_LAMBDA && lam_2.kind == |arena|::TERM_LAMBDA);
+    assert_true(wrapped_integer.ok);
+    test_arena.length = wrapped_integer.next_length;
+    let outer_lambda: |arena|::LawTermNode = read_node(@test_arena, wrapped_integer.handle);
+    let middle_lambda: |arena|::LawTermNode = read_node(@test_arena, outer_lambda.right);
+    let inner_lambda: |arena|::LawTermNode = read_node(@test_arena, middle_lambda.right);
+    assert_true(outer_lambda.kind == |arena|::TERM_LAMBDA && middle_lambda.kind == |arena|::TERM_LAMBDA && inner_lambda.kind == |arena|::TERM_LAMBDA);
 
     // Test `rename_frame_variables`: frame count 3, place 1, others = [0, 2], upto = 3, between = 1, BOUND_VAR.
-    // inner = 2: entry 0 -> Var(1), entry 1 (place) -> Var(2), entry 2 -> Var(0).
     let others_pair: [u64; 2] = [0u64, 2u64];
     let renamed: |arena|::TermWriteResult = |family|::rename_frame_variables(
-        @mutable workspace.nodes[..],
-        wrapped_int.next_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @others_pair[..],
         2u64,
         3u64,
@@ -395,75 +590,47 @@ public machine test_family_over_data_rename_law_frame_and_prove_family_and_integ
         1u64,
         |family|::RENAME_VALUE_BOUND_VAR,
         |arena|::NO_TERM,
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(renamed.ok && renamed.handle == 3u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_b[..], 0u64)).left == 1u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_b[..], 1u64)).left == 2u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_b[..], 2u64)).left == 0u64);
+    test_arena.length = renamed.next_length;
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_b[..], 0u64)).left == 1u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_b[..], 1u64)).left == 2u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_b[..], 2u64)).left == 0u64);
 
     // Test `build_law_frame` with 2 formals and 1 premise.
-    let formals_two: [u64; 2] = [int_carrier.handle, data_carrier.handle];
-    let premises_one: [u64; 1] = [id_int.handle];
+    let formals_two: [u64; 2] = [integer_carrier, data_carrier];
+    let premises_one: [u64; 1] = [identity_integer];
     let frame: |family|::LawFrameSummary = |family|::build_law_frame(
-        @mutable workspace.nodes[..],
-        renamed.next_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @formals_two[..],
         2u64,
         @premises_one[..],
         1u64,
-        id_data.handle,
-        @mutable workspace.scratch_c[..],
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        identity_data,
+        @mutable test_arena.workspace.scratch_c[..],
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(frame.ok && frame.telescope_length == 3u64 && frame.names_length == 2u64 && frame.evidence_length == 1u64);
+    test_arena.length = frame.arena_length;
     // Names are [Var(2), Var(1)], evidence is [Var(0)].
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_d[..], 0u64)).left == 2u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_d[..], 1u64)).left == 1u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_e[..], 0u64)).left == 0u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_d[..], 0u64)).left == 2u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_d[..], 1u64)).left == 1u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_e[..], 0u64)).left == 0u64);
 
     // Test `prove_family_cases` (2 cases, second has 1 cited child + 1 uncited child).
-    let fam_cases: [|family|::FamilyCaseSpec; 2] = [
-        |family|::FamilyCaseSpec {
-            payload_count: 0u64,
-            payload_domain_length: 0u64,
-            constraint_start: 0u64,
-            constraint_length: 1u64,
-            owed_start: 0u64,
-            owed_length: 0u64,
-            natural_start: 0u64,
-            natural_length: 0u64,
-            descent_start: 0u64,
-            descent_length: 0u64,
-            child_start: 0u64,
-            child_length: 0u64,
-            source_span: 100u64,
-            has_source: true
-        },
-        |family|::FamilyCaseSpec {
-            payload_count: 1u64,
-            payload_domain_length: 1u64,
-            constraint_start: 0u64,
-            constraint_length: 2u64,
-            owed_start: 0u64,
-            owed_length: 0u64,
-            natural_start: 0u64,
-            natural_length: 0u64,
-            descent_start: 0u64,
-            descent_length: 0u64,
-            child_start: 0u64,
-            child_length: 2u64,
-            source_span: 200u64,
-            has_source: true
-        }
+    let family_cases: [|family|::FamilyCaseSpec; 2] = [
+        make_family_case_spec(0u64, 1u64, 0u64, 100u64),
+        make_family_case_spec(1u64, 2u64, 2u64, 200u64)
     ];
-    let fam_constraints: [u64; 2] = [id_int.handle, lt_pred.handle];
-    let fam_children: [|family|::FamilyChildSpec; 2] = [
+    let family_constraints: [u64; 2] = [identity_integer, less_than_predicate];
+    let family_children: [|family|::FamilyChildSpec; 2] = [
         |family|::FamilyChildSpec {
             index_argument_start: 0u64,
             index_argument_length: 1u64,
@@ -475,347 +642,237 @@ public machine test_family_over_data_rename_law_frame_and_prove_family_and_integ
             cited: false
         }
     ];
-    let child_index_terms: [u64; 1] = [var_zero.handle];
-    let fam_oracles_ok: [|family|::FamilyCaseOracleRow; 2] = [
-        |family|::FamilyCaseOracleRow {
-            goal_proof_term: dummy_proof.handle,
-            conversion_steps: 12u64,
-            owed_ok: true,
-            descent_ok: true,
-            goal_ok: true
-        },
-        |family|::FamilyCaseOracleRow {
-            goal_proof_term: dummy_proof.handle,
-            conversion_steps: 18u64,
-            owed_ok: true,
-            descent_ok: true,
-            goal_ok: true
-        }
+    let child_index_terms: [u64; 1] = [var_zero];
+    let family_oracles_valid: [|family|::FamilyCaseOracleRow; 2] = [
+        make_family_oracle_row(dummy_proof, 12u64, true),
+        make_family_oracle_row(dummy_proof, 18u64, true)
     ];
-    let fam_input: |family|::FamilyProofInput = |family|::FamilyProofInput {
+    let family_input: |family|::FamilyProofInput = |family|::FamilyProofInput {
         family_index: 0u64,
         family_count: 1u64,
         statement_row: 5u64,
         machine_symbol: 777u64,
         formal_count: 1u64,
-        law_goal: id_int.handle,
-        integer_carrier_term: int_carrier.handle,
+        law_goal: identity_integer,
+        integer_carrier_term: integer_carrier,
         local_declaration_count: 50u64,
         case_start: 0u64,
         case_length: 2u64,
         has_integers: true
     };
-    let fam_ok: |family|::FamilyProofOutcome = |family|::prove_family_cases(
-        @mutable workspace.nodes[..],
-        frame.arena_length,
-        fam_input,
-        @fam_cases[..],
-        @fam_constraints[..],
-        @fam_children[..],
+    let family_valid: |family|::FamilyProofOutcome = |family|::prove_family_cases(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        family_input,
+        @family_cases[..],
+        @family_constraints[..],
+        @family_children[..],
         @child_index_terms[..],
-        @fam_oracles_ok[..],
-        @mutable workspace.points[..],
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.scratch_c[..],
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @family_oracles_valid[..],
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.scratch_c[..],
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(fam_ok.ok && fam_ok.lemma_count == 2u64 && fam_ok.has_theorem && fam_ok.theorem_symbol == 777u64 && fam_ok.conversion_steps == 30u64);
+    assert_true(family_valid.ok && family_valid.lemma_count == 2u64 && family_valid.has_theorem && family_valid.theorem_symbol == 777u64 && family_valid.conversion_steps == 30u64);
+    test_arena.length = family_valid.arena_length;
 
     // Negative family test: case 1 descent fails -> reports case 1 CAUSE_NO_DERIVATION.
-    let fam_oracles_fail: [|family|::FamilyCaseOracleRow; 2] = [
-        |family|::FamilyCaseOracleRow {
-            goal_proof_term: dummy_proof.handle,
-            conversion_steps: 10u64,
-            owed_ok: true,
-            descent_ok: true,
-            goal_ok: true
-        },
-        |family|::FamilyCaseOracleRow {
-            goal_proof_term: dummy_proof.handle,
-            conversion_steps: 5u64,
-            owed_ok: true,
-            descent_ok: false,
-            goal_ok: true
-        }
+    let family_oracles_failed: [|family|::FamilyCaseOracleRow; 2] = [
+        make_family_oracle_row(dummy_proof, 10u64, true),
+        make_family_oracle_row(dummy_proof, 5u64, false)
     ];
-    let fam_fail: |family|::FamilyProofOutcome = |family|::prove_family_cases(
-        @mutable workspace.nodes[..],
-        fam_ok.arena_length,
-        fam_input,
-        @fam_cases[..],
-        @fam_constraints[..],
-        @fam_children[..],
+    let family_failed: |family|::FamilyProofOutcome = |family|::prove_family_cases(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        family_input,
+        @family_cases[..],
+        @family_constraints[..],
+        @family_children[..],
         @child_index_terms[..],
-        @fam_oracles_fail[..],
-        @mutable workspace.points[..],
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.scratch_c[..],
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @family_oracles_failed[..],
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.scratch_c[..],
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(!fam_fail.ok && fam_fail.failure.has_case && fam_fail.failure.case_index == 1u64 && fam_fail.failure.cause == |judg|::CAUSE_NO_DERIVATION);
+    assert_true(!family_failed.ok && family_failed.failure.has_case && family_failed.failure.case_index == 1u64 && family_failed.failure.cause == |judgment|::CAUSE_NO_DERIVATION);
+    test_arena.length = family_failed.arena_length;
 
     // Test `prove_integers_goal`: success & missing integer vocabulary failure.
-    let int_ok: |family|::IntegerGoalOutcome = |family|::prove_integers_goal(
-        @mutable workspace.nodes[..],
-        fam_fail.arena_length,
+    let integer_goal_valid: |family|::IntegerGoalOutcome = |family|::prove_integers_goal(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         true,
         40u64,
         1u64,
         @premises_one[..],
         1u64,
-        id_int.handle,
+        identity_integer,
         true,
-        dummy_proof.handle,
+        dummy_proof,
         7u64,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(int_ok.ok && int_ok.abstract_start == 40u64 && int_ok.abstract_count == 1u64);
-    assert_true(read_node_checked(@workspace.nodes[..], int_ok.proved_type).kind == |arena|::TERM_PI);
+    assert_true(integer_goal_valid.ok && integer_goal_valid.abstract_start == 40u64 && integer_goal_valid.abstract_count == 1u64);
+    assert_true(read_node(@test_arena, integer_goal_valid.proved_type).kind == |arena|::TERM_PI);
+    test_arena.length = integer_goal_valid.arena_length;
 
-    let int_no_vocab: |family|::IntegerGoalOutcome = |family|::prove_integers_goal(
-        @mutable workspace.nodes[..],
-        int_ok.arena_length,
+    let integer_goal_missing_vocab: |family|::IntegerGoalOutcome = |family|::prove_integers_goal(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         false,
         40u64,
         1u64,
         @premises_one[..],
         1u64,
-        id_int.handle,
+        identity_integer,
         true,
-        dummy_proof.handle,
+        dummy_proof,
         7u64,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.scratch_b[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.scratch_a[..],
+        @mutable test_arena.workspace.scratch_b[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(!int_no_vocab.ok && int_no_vocab.failure.cause == |judg|::CAUSE_KERNEL_REFUSED);
+    assert_true(!integer_goal_missing_vocab.ok && integer_goal_missing_vocab.failure.cause == |judgment|::CAUSE_KERNEL_REFUSED);
 }
 
 public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
     // Build goal `Box(Squash(Pi(A, Target)))` where:
     //   hyp_0: Squash(P), hyp_1: Box(Q)
     //   row: Pi(A, Pi(P, Pi(Q, Pi(R, Target))))
     //   P and Q are met by opened strict hypotheses; R is met via premise_search_entries.
-    let type_a: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_constant_node(1u64, 0u64));
-    let type_p: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], type_a.next_length, |arena|::make_constant_node(2u64, 0u64));
-    let type_q: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], type_p.next_length, |arena|::make_constant_node(3u64, 0u64));
-    let type_r: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], type_q.next_length, |arena|::make_constant_node(4u64, 0u64));
-    let target_type: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        type_r.next_length,
-        |arena|::make_constant_node(5u64, 0u64)
-    );
-    let squash_p: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        target_type.next_length,
-        |arena|::make_unary_node(|arena|::TERM_SQUASH, type_p.handle)
-    );
-    let box_q: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        squash_p.next_length,
-        |arena|::make_unary_node(|arena|::TERM_BOX, type_q.handle)
-    );
-    let pi_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        box_q.next_length,
-        |arena|::make_binder_node(|arena|::TERM_PI, type_a.handle, target_type.handle)
-    );
-    let squash_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        pi_goal.next_length,
-        |arena|::make_unary_node(|arena|::TERM_SQUASH, pi_goal.handle)
-    );
-    let box_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        squash_goal.next_length,
-        |arena|::make_unary_node(|arena|::TERM_BOX, squash_goal.handle)
-    );
+    let type_first: u64 = push_constant(@mutable test_arena, 1u64);
+    let type_premise_p: u64 = push_constant(@mutable test_arena, 2u64);
+    let type_premise_q: u64 = push_constant(@mutable test_arena, 3u64);
+    let type_premise_r: u64 = push_constant(@mutable test_arena, 4u64);
+    let target_type: u64 = push_constant(@mutable test_arena, 5u64);
+    let squash_premise_p: u64 = push_unary(@mutable test_arena, |arena|::TERM_SQUASH, type_premise_p);
+    let box_premise_q: u64 = push_unary(@mutable test_arena, |arena|::TERM_BOX, type_premise_q);
+    let pi_goal: u64 = push_binder(@mutable test_arena, |arena|::TERM_PI, type_first, target_type);
+    let squash_goal: u64 = push_unary(@mutable test_arena, |arena|::TERM_SQUASH, pi_goal);
+    let box_goal: u64 = push_unary(@mutable test_arena, |arena|::TERM_BOX, squash_goal);
 
     // Build row type: Pi(A, Pi(P, Pi(Q, Pi(R, Target)))).
-    let row_domains: [u64; 4] = [type_a.handle, type_p.handle, type_q.handle, type_r.handle];
-    let row_type: |arena|::TermWriteResult = |arena|::arena_wrap_pis_reverse(
-        @mutable workspace.nodes[..],
-        box_goal.next_length,
-        target_type.handle,
+    let row_domains: [u64; 4] = [type_first, type_premise_p, type_premise_q, type_premise_r];
+    let row_type_write: |arena|::TermWriteResult = |arena|::arena_wrap_pis_reverse(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        target_type,
         @row_domains[..],
         4u64
     );
-    let row_const: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        row_type.next_length,
-        |arena|::make_constant_node(50u64, 0u64)
-    );
-    let r_proof_const: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        row_const.next_length,
-        |arena|::make_constant_node(51u64, 0u64)
-    );
-    let hyp_zero_var: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        r_proof_const.next_length,
-        |arena|::make_variable_node(1u64)
-    );
-    let hyp_one_var: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        hyp_zero_var.next_length,
-        |arena|::make_variable_node(0u64)
-    );
+    assert_true(row_type_write.ok);
+    test_arena.length = row_type_write.next_length;
+    let row_type: u64 = row_type_write.handle;
+    let row_constant: u64 = push_constant(@mutable test_arena, 50u64);
+    let premise_r_proof: u64 = push_constant(@mutable test_arena, 51u64);
+    let hypothesis_zero_var: u64 = push_variable(@mutable test_arena, 1u64);
+    let hypothesis_one_var: u64 = push_variable(@mutable test_arena, 0u64);
 
     let empty_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: |arena|::NO_TERM, target_handle: |arena|::NO_TERM }];
     let arrow_result: |family|::ArrowBindersResult = |family|::count_arrow_binders(
-        @workspace.nodes[..],
-        hyp_one_var.next_length,
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
         @empty_rules[..],
-        box_goal.handle,
+        box_goal,
         2u64,
         64u64
     );
     assert_true(arrow_result.ok && arrow_result.found == 1u64 && !arrow_result.budget_exhausted);
 
     // Context has [Squash(P), Box(Q)]; hypotheses are [Var(1), Var(0)].
-    workspace.context_domains[0u64] = squash_p.handle;
-    workspace.context_domains[1u64] = box_q.handle;
-    workspace.hypotheses[0u64] = hyp_zero_var.handle;
-    workspace.hypotheses[1u64] = hyp_one_var.handle;
-    let type_bindings: [|pointwise|::TermTypeBinding; 1] = [|pointwise|::TermTypeBinding { term_handle: row_const.handle, type_handle: row_type.handle }];
-    let search_entries: [|pointwise|::PremiseSearchEntry; 1] = [|pointwise|::PremiseSearchEntry { goal_handle: type_r.handle, proof_handle: r_proof_const.handle, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: true }];
+    test_arena.workspace.context_domains[0u64] = squash_premise_p;
+    test_arena.workspace.context_domains[1u64] = box_premise_q;
+    test_arena.workspace.hypotheses[0u64] = hypothesis_zero_var;
+    test_arena.workspace.hypotheses[1u64] = hypothesis_one_var;
+    let type_bindings: [|pointwise|::TermTypeBinding; 1] = [|pointwise|::TermTypeBinding { term_handle: row_constant, type_handle: row_type }];
+    let search_entries: [|pointwise|::PremiseSearchEntry; 1] = [|pointwise|::PremiseSearchEntry { goal_handle: type_premise_r, proof_handle: premise_r_proof, search_error_kind: |judgment|::SEARCH_ERR_NO_PROOF, budget_kind: |judgment|::BUDGET_NONE, proved: true }];
 
-    let pw_result: |pointwise|::PointwiseResult = |pointwise|::pointwise_lift(
-        @mutable workspace.nodes[..],
-        hyp_one_var.next_length,
-        @mutable workspace.context_domains[..],
+    let pointwise_result: |pointwise|::PointwiseResult = |pointwise|::pointwise_lift(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        @mutable test_arena.workspace.context_domains[..],
         2u64,
         @type_bindings[..],
         @empty_rules[..],
         @search_entries[..],
-        @mutable workspace.hypotheses[..],
+        @mutable test_arena.workspace.hypotheses[..],
         2u64,
-        box_goal.handle,
-        row_const.handle,
+        box_goal,
+        row_constant,
         1u64,
-        @mutable workspace.wrappers[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.wrappers[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(pw_result.ok);
-    assert_true(pw_result.opened_strict_count == 2u64);
-    assert_true(pw_result.introduced_binder_count == 1u64);
-    assert_true(pw_result.applied_premise_count == 3u64);
+    assert_true(pointwise_result.ok && pointwise_result.opened_strict_count == 2u64 && pointwise_result.introduced_binder_count == 1u64 && pointwise_result.applied_premise_count == 3u64);
+    test_arena.length = pointwise_result.arena_length;
     // Outermost wrapper is BoxIntro -> SquashElim -> BoxElim -> SquashIntro -> Lambda.
-    let n_box_intro: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], pw_result.proof_handle);
-    assert_true(n_box_intro.kind == |arena|::TERM_BOX_INTRO);
-    let n_squash_elim: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], n_box_intro.right);
-    assert_true(n_squash_elim.kind == |arena|::TERM_SQUASH_ELIM);
+    let box_intro_node: |arena|::LawTermNode = read_node(@test_arena, pointwise_result.proof_handle);
+    assert_true(box_intro_node.kind == |arena|::TERM_BOX_INTRO);
+    assert_true(read_node(@test_arena, box_intro_node.right).kind == |arena|::TERM_SQUASH_ELIM);
 
     // Declared-statement equivalence: permuted premises + WHNF alias agreement.
-    let alias_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        pw_result.arena_length,
-        |arena|::make_constant_node(88u64, 0u64)
-    );
-    let alias_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: alias_goal.handle, target_handle: target_type.handle }];
-    let law_prems: [u64; 3] = [type_p.handle, type_q.handle, type_r.handle];
-    let declaration_prems_perm: [u64; 3] = [type_r.handle, type_p.handle, type_q.handle];
-    let declaration_prems_invalid: [u64; 3] = [type_r.handle, type_a.handle, type_q.handle];
+    let alias_goal: u64 = push_constant(@mutable test_arena, 88u64);
+    let alias_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: alias_goal, target_handle: target_type }];
+    let law_premises: [u64; 3] = [type_premise_p, type_premise_q, type_premise_r];
+    let permuted_premises: [u64; 3] = [type_premise_r, type_premise_p, type_premise_q];
+    let invalid_premises: [u64; 3] = [type_premise_r, type_first, type_premise_q];
 
-    let eq_ok: |pointwise|::DeclaredEquivalenceResult = |pointwise|::check_declared_statement_equivalence(
-        @workspace.nodes[..],
-        alias_goal.next_length,
+    let equivalence_valid: |pointwise|::DeclaredEquivalenceResult = check_declared_equivalence(
+        @mutable test_arena,
         @alias_rules[..],
-        alias_goal.handle,
-        target_type.handle,
-        @law_prems[..],
-        3u64,
-        @declaration_prems_perm[..],
-        3u64,
-        16u64,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.eq_scratch[..]
+        alias_goal,
+        target_type,
+        @law_premises[..],
+        @permuted_premises[..],
+        16u64
     );
-    assert_true(eq_ok.agrees && !eq_ok.budget_exhausted);
+    assert_true(equivalence_valid.agrees && !equivalence_valid.budget_exhausted);
 
-    let eq_bad: |pointwise|::DeclaredEquivalenceResult = |pointwise|::check_declared_statement_equivalence(
-        @workspace.nodes[..],
-        alias_goal.next_length,
+    let equivalence_invalid: |pointwise|::DeclaredEquivalenceResult = check_declared_equivalence(
+        @mutable test_arena,
         @alias_rules[..],
-        alias_goal.handle,
-        target_type.handle,
-        @law_prems[..],
-        3u64,
-        @declaration_prems_invalid[..],
-        3u64,
-        16u64,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.eq_scratch[..]
+        alias_goal,
+        target_type,
+        @law_premises[..],
+        @invalid_premises[..],
+        16u64
     );
-    assert_true(!eq_bad.agrees && !eq_bad.budget_exhausted);
+    assert_true(!equivalence_invalid.agrees && !equivalence_invalid.budget_exhausted);
 
-    let eq_budget: |pointwise|::DeclaredEquivalenceResult = |pointwise|::check_declared_statement_equivalence(
-        @workspace.nodes[..],
-        alias_goal.next_length,
+    let equivalence_exhausted: |pointwise|::DeclaredEquivalenceResult = check_declared_equivalence(
+        @mutable test_arena,
         @alias_rules[..],
-        alias_goal.handle,
-        target_type.handle,
-        @law_prems[..],
-        3u64,
-        @declaration_prems_perm[..],
-        3u64,
-        0u64,
-        @mutable workspace.scratch_a[..],
-        @mutable workspace.eq_scratch[..]
+        alias_goal,
+        target_type,
+        @law_premises[..],
+        @permuted_premises[..],
+        0u64
     );
-    assert_true(!eq_budget.agrees && eq_budget.budget_exhausted);
+    assert_true(!equivalence_exhausted.agrees && equivalence_exhausted.budget_exhausted);
 
     // Theorem retention, under-premises peeling, fuel actuals, and floor policy.
-    let empty_e: |pointwise|::ExtendedEntrySpec = make_empty_entry();
     let entries: [|pointwise|::ExtendedEntrySpec; 3] = [
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 0u64,
-            data_case_count: 0u64,
-            data_member_index: 0u64,
-            data_member_count: 0u64,
-            data_first_member_declaration: 0u64,
-            data_set_proof_declaration: 0u64,
-            quotient_carrier_term: type_a.handle,
-            quotient_relation_term: type_p.handle,
-            quotient_law_propositional: 1u64,
-            quotient_law_reflexive: 10u64,
-            quotient_law_symmetric: 11u64,
-            quotient_law_transitive: 12u64,
-            entry_kind: |judg|::ENTRY_QUOTIENT,
-            data_has_set_proof: false
-        },
-        empty_e,
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 0u64,
-            data_case_count: 0u64,
-            data_member_index: 0u64,
-            data_member_count: 0u64,
-            data_first_member_declaration: 0u64,
-            data_set_proof_declaration: 0u64,
-            quotient_carrier_term: |arena|::NO_TERM,
-            quotient_relation_term: |arena|::NO_TERM,
-            quotient_law_propositional: 0u64,
-            quotient_law_reflexive: 0u64,
-            quotient_law_symmetric: 0u64,
-            quotient_law_transitive: 0u64,
-            entry_kind: |pointwise|::ENTRY_BODY_GUARANTEE,
-            data_has_set_proof: false
-        }
+        make_quotient_entry(type_first, type_premise_p, 1u64, 10u64, 11u64, 12u64),
+        make_empty_entry(),
+        make_entry_with_kind(|pointwise|::ENTRY_BODY_GUARANTEE, 0u64)
     ];
     assert_true(|pointwise|::law_retains_theorem(@entries[..], 1u64, true));
     assert_true(!|pointwise|::law_retains_theorem(@entries[..], 1u64, false));
@@ -823,40 +880,47 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     assert_true(|pointwise|::effective_index_expansion_terms(true, 16u64) == 0u64);
     assert_true(|pointwise|::effective_index_expansion_terms(false, 16u64) == 16u64);
 
-    assert_true(|pointwise|::peel_under_premises_domains(@workspace.nodes[..], alias_goal.next_length, row_type.handle, @mutable workspace.scratch_b[..], 4u64));
-    assert_true(read_u64_checked(@workspace.scratch_b[..], 0u64) == type_a.handle);
-    assert_true(read_u64_checked(@workspace.scratch_b[..], 3u64) == type_r.handle);
+    assert_true(|pointwise|::peel_under_premises_domains(
+        @test_arena.workspace.nodes[..],
+        test_arena.length,
+        row_type,
+        @mutable test_arena.workspace.scratch_b[..],
+        4u64
+    ));
+    assert_true(read_u64_checked(@test_arena.workspace.scratch_b[..], 0u64) == type_first);
+    assert_true(read_u64_checked(@test_arena.workspace.scratch_b[..], 3u64) == type_premise_r);
 
-    let fuel_act: |arena|::TermWriteResult = |pointwise|::build_fuel_actuals(
-        @mutable workspace.nodes[..],
-        alias_goal.next_length,
+    let fuel_actuals: |arena|::TermWriteResult = |pointwise|::build_fuel_actuals(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         2u64,
         0u64,
         1u64,
-        @mutable workspace.scratch_c[..]
+        @mutable test_arena.workspace.scratch_c[..]
     );
-    assert_true(fuel_act.ok && fuel_act.handle == 4u64);
+    assert_true(fuel_actuals.ok && fuel_actuals.handle == 4u64);
+    test_arena.length = fuel_actuals.next_length;
     // formal_count=2, ranked=0, held=1 -> [Var(2), Var(2), Var(1), Var(0)].
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 0u64)).left == 2u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 1u64)).left == 2u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 3u64)).left == 0u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_c[..], 0u64)).left == 2u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_c[..], 1u64)).left == 2u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_c[..], 3u64)).left == 0u64);
 
     let integer_statement: |pointwise|::StatementKindResult = |pointwise|::classify_failure_statement(
-        @mutable workspace.nodes[..],
-        fuel_act.next_length,
-        |judg|::LAW_PROOF_INTEGERS,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        |judgment|::LAW_PROOF_INTEGERS,
         true,
         false,
         1u64,
         0u64,
         0u64,
         0u64,
-        target_type.handle,
-        target_type.handle,
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        target_type,
+        target_type,
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(integer_statement.template_kind == |pointwise|::STATEMENT_INTEGERS && !integer_statement.has_case_name);
 }
@@ -865,522 +929,299 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
     // Entries:
     // 0: Record with 2 strict conditions
     // 1: Quotient over carrier=Const(2), relation=Const(3), laws=[10, 11, 12, 13]
     // 2: Plain Data with Hedberg set proof decl=40
-    let rec_const: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_constant_node(0u64, 0u64));
-    let quot_const: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        rec_const.next_length,
-        |arena|::make_constant_node(1u64, 0u64)
-    );
-    let data_const: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        quot_const.next_length,
-        |arena|::make_constant_node(2u64, 0u64)
-    );
-    let rel_const: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        data_const.next_length,
-        |arena|::make_constant_node(3u64, 0u64)
-    );
-    let rep_a: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        rel_const.next_length,
-        |arena|::make_constant_node(20u64, 0u64)
-    );
-    let rep_b: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], rep_a.next_length, |arena|::make_constant_node(21u64, 0u64));
-    let operation_one: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        rep_b.next_length,
-        |arena|::make_constant_node(22u64, 0u64)
-    );
-    let operation_two: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        operation_one.next_length,
-        |arena|::make_constant_node(23u64, 0u64)
-    );
-    let sets_p: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        operation_two.next_length,
-        |arena|::make_constant_node(24u64, 0u64)
-    );
-    let resp_p: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], sets_p.next_length, |arena|::make_constant_node(25u64, 0u64));
-    let proj_head: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        resp_p.next_length,
-        |arena|::make_constant_node(|proving|::DECL_QUOTIENT_PROJECT, 0u64)
-    );
-    let lift_head: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        proj_head.next_length,
-        |arena|::make_constant_node(|proving|::DECL_QUOTIENT_LIFT, 0u64)
-    );
+    let record_constant: u64 = push_constant(@mutable test_arena, 0u64);
+    let quotient_constant: u64 = push_constant(@mutable test_arena, 1u64);
+    let data_constant: u64 = push_constant(@mutable test_arena, 2u64);
+    let relation_constant: u64 = push_constant(@mutable test_arena, 3u64);
+    let representative_first: u64 = push_constant(@mutable test_arena, 20u64);
+    let representative_second: u64 = push_constant(@mutable test_arena, 21u64);
+    let operation_one: u64 = push_constant(@mutable test_arena, 22u64);
+    let operation_two: u64 = push_constant(@mutable test_arena, 23u64);
+    let target_set_proof: u64 = push_constant(@mutable test_arena, 24u64);
+    let respect_proof: u64 = push_constant(@mutable test_arena, 25u64);
+    let projection_head: u64 = push_constant(@mutable test_arena, |proving|::DECL_QUOTIENT_PROJECT);
+    let lift_head: u64 = push_constant(@mutable test_arena, |proving|::DECL_QUOTIENT_LIFT);
 
     let entries: [|pointwise|::ExtendedEntrySpec; 3] = [
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 2u64,
-            data_case_count: 0u64,
-            data_member_index: 0u64,
-            data_member_count: 0u64,
-            data_first_member_declaration: 0u64,
-            data_set_proof_declaration: 0u64,
-            quotient_carrier_term: |arena|::NO_TERM,
-            quotient_relation_term: |arena|::NO_TERM,
-            quotient_law_propositional: 0u64,
-            quotient_law_reflexive: 0u64,
-            quotient_law_symmetric: 0u64,
-            quotient_law_transitive: 0u64,
-            entry_kind: |judg|::ENTRY_RECORD,
-            data_has_set_proof: false
-        },
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 0u64,
-            data_case_count: 0u64,
-            data_member_index: 0u64,
-            data_member_count: 0u64,
-            data_first_member_declaration: 0u64,
-            data_set_proof_declaration: 0u64,
-            quotient_carrier_term: data_const.handle,
-            quotient_relation_term: rel_const.handle,
-            quotient_law_propositional: 10u64,
-            quotient_law_reflexive: 11u64,
-            quotient_law_symmetric: 12u64,
-            quotient_law_transitive: 13u64,
-            entry_kind: |judg|::ENTRY_QUOTIENT,
-            data_has_set_proof: false
-        },
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 0u64,
-            data_case_count: 2u64,
-            data_member_index: 0u64,
-            data_member_count: 1u64,
-            data_first_member_declaration: 2u64,
-            data_set_proof_declaration: 40u64,
-            quotient_carrier_term: |arena|::NO_TERM,
-            quotient_relation_term: |arena|::NO_TERM,
-            quotient_law_propositional: 0u64,
-            quotient_law_reflexive: 0u64,
-            quotient_law_symmetric: 0u64,
-            quotient_law_transitive: 0u64,
-            entry_kind: |judg|::ENTRY_DATA,
-            data_has_set_proof: true
-        }
+        make_entry_with_kind(|judgment|::ENTRY_RECORD, 2u64),
+        make_quotient_entry(data_constant, relation_constant, 10u64, 11u64, 12u64, 13u64),
+        make_data_entry(2u64, 1u64, 2u64, true, 40u64)
     ];
 
-    // 1. Test `collect_held_evidence`: base evidence [rep_a] + 2 strict record projections = 3.
-    let tele_rec: [u64; 2] = [rec_const.handle, data_const.handle];
-    let base_evid: [u64; 1] = [rep_a.handle];
+    // 1. Test `collect_held_evidence`: base evidence [representative_first] + 2 strict record projections = 3.
+    let record_telescope: [u64; 2] = [record_constant, data_constant];
+    let base_evidence: [u64; 1] = [representative_first];
     let held_result: |proving|::HeldCollectionResult = |proving|::collect_held_evidence(
-        @mutable workspace.nodes[..],
-        lift_head.next_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
-        @tele_rec[..],
+        @record_telescope[..],
         2u64,
-        @base_evid[..],
+        @base_evidence[..],
         1u64,
-        @mutable workspace.scratch_a[..]
+        @mutable test_arena.workspace.scratch_a[..]
     );
     assert_true(held_result.ok && held_result.evidence_count == 3u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_a[..], 1u64)).kind == |arena|::TERM_FST);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_a[..], 2u64)).kind == |arena|::TERM_SND);
+    test_arena.length = held_result.arena_length;
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_a[..], 1u64)).kind == |arena|::TERM_FST);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_a[..], 2u64)).kind == |arena|::TERM_SND);
 
-    // 2. Test `collect_lift_points`: outer lift whose `op_one(rep_a)` normalizes to inner lift
-    //    plus a lift hidden under a Lambda body (must be ignored!).
-    let proj_a_args: [u64; 3] = [data_const.handle, rel_const.handle, rep_a.handle];
-    let proj_a: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        held_result.arena_length,
-        proj_head.handle,
-        @proj_a_args[..],
-        3u64
-    );
-    let proj_b_args: [u64; 3] = [data_const.handle, rel_const.handle, rep_b.handle];
-    let proj_b: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        proj_a.next_length,
-        proj_head.handle,
-        @proj_b_args[..],
-        3u64
-    );
-
-    let lift_a_args: [u64; 7] = [
-        data_const.handle,
-        rel_const.handle,
-        quot_const.handle,
-        sets_p.handle,
-        operation_one.handle,
-        resp_p.handle,
-        proj_a.handle
+    // 2. Test `collect_lift_points`: outer lift plus a lift hidden under a Lambda body (must be ignored!).
+    let projection_first_args: [u64; 3] = [data_constant, relation_constant, representative_first];
+    let projection_first: u64 = push_apply_args(@mutable test_arena, projection_head, @projection_first_args[..], 3u64);
+    let projection_second_args: [u64; 3] = [data_constant, relation_constant, representative_second];
+    let projection_second: u64 = push_apply_args(@mutable test_arena, projection_head, @projection_second_args[..], 3u64);
+    let lift_first_args: [u64; 7] = [
+        data_constant,
+        relation_constant,
+        quotient_constant,
+        target_set_proof,
+        operation_one,
+        respect_proof,
+        projection_first
     ];
-    let lift_a: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        proj_b.next_length,
-        lift_head.handle,
-        @lift_a_args[..],
-        7u64
-    );
-    let lift_b_args: [u64; 7] = [
-        data_const.handle,
-        rel_const.handle,
-        quot_const.handle,
-        sets_p.handle,
-        operation_two.handle,
-        resp_p.handle,
-        proj_b.handle
+    let lift_first: u64 = push_apply_args(@mutable test_arena, lift_head, @lift_first_args[..], 7u64);
+    let lift_second_args: [u64; 7] = [
+        data_constant,
+        relation_constant,
+        quotient_constant,
+        target_set_proof,
+        operation_two,
+        respect_proof,
+        projection_second
     ];
-    let lift_b: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        lift_a.next_length,
-        lift_head.handle,
-        @lift_b_args[..],
-        7u64
-    );
-    let bound_lambda_lift: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        lift_b.next_length,
-        |arena|::make_binder_node(|arena|::TERM_LAMBDA, data_const.handle, lift_b.handle)
-    );
-    let lift_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        bound_lambda_lift.next_length,
-        |arena|::make_identity_node(quot_const.handle, lift_a.handle, bound_lambda_lift.handle)
-    );
+    let lift_second: u64 = push_apply_args(@mutable test_arena, lift_head, @lift_second_args[..], 7u64);
+    let bound_lambda_lift: u64 = push_binder(@mutable test_arena, |arena|::TERM_LAMBDA, data_constant, lift_second);
+    let lift_goal: u64 = push_identity(@mutable test_arena, quotient_constant, lift_first, bound_lambda_lift);
+    let lift_goal_two: u64 = push_identity(@mutable test_arena, quotient_constant, lift_first, lift_second);
 
-    // Notice `collect_lift_points_step` creates `Apply(op_one, rep_a)` at handle `lift_goal.next_length + 8`...
-    // Actually let's test direct outer + direct second lift in Id(Q, lift_a, lift_b) AND a third lift inside Lambda!
-    let lift_goal_two: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        lift_goal.next_length,
-        |arena|::make_identity_node(quot_const.handle, lift_a.handle, lift_b.handle)
-    );
     let empty_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: |arena|::NO_TERM, target_handle: |arena|::NO_TERM }];
-    let lp_bound: |proving|::LiftPointsResult = |proving|::collect_lift_points(
-        @mutable workspace.nodes[..],
-        lift_goal_two.next_length,
+    let lift_points_bound: |proving|::LiftPointsResult = |proving|::collect_lift_points(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
         @empty_rules[..],
-        lift_goal.handle,
-        @mutable workspace.pending[..],
-        @mutable workspace.points[..],
-        @mutable workspace.spine_left[..],
-        @mutable workspace.spine_right[..],
-        @mutable workspace.eq_scratch[..]
+        lift_goal,
+        @mutable test_arena.workspace.pending[..],
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.spine_left[..],
+        @mutable test_arena.workspace.spine_right[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    // Only lift_a is outside binders; lift_b inside Lambda body is NOT collected.
-    assert_true(lp_bound.ok && lp_bound.point_count == 1u64);
+    // Only lift_first is outside binders; lift_second inside Lambda body is NOT collected.
+    assert_true(lift_points_bound.ok && lift_points_bound.point_count == 1u64);
+    test_arena.length = lift_points_bound.arena_length;
 
-    let lp_both: |proving|::LiftPointsResult = |proving|::collect_lift_points(
-        @mutable workspace.nodes[..],
-        lp_bound.arena_length,
+    let lift_points_both: |proving|::LiftPointsResult = |proving|::collect_lift_points(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
         @empty_rules[..],
-        lift_goal_two.handle,
-        @mutable workspace.pending[..],
-        @mutable workspace.points[..],
-        @mutable workspace.spine_left[..],
-        @mutable workspace.spine_right[..],
-        @mutable workspace.eq_scratch[..]
+        lift_goal_two,
+        @mutable test_arena.workspace.pending[..],
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.spine_left[..],
+        @mutable test_arena.workspace.spine_right[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(lp_both.ok && lp_both.point_count == 2u64);
+    assert_true(lift_points_both.ok && lift_points_both.point_count == 2u64);
+    test_arena.length = lift_points_both.arena_length;
 
     // 3. Test `resolve_case_fallbacks`:
     // (a) Hedberg `is_mere` for plain Data succeeds even after SEARCH_ERR_BUDGET!
-    let id_data_ab: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        lp_both.arena_length,
-        |arena|::make_identity_node(data_const.handle, rep_a.handle, rep_b.handle)
-    );
-    let var_one_m: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], id_data_ab.next_length, |arena|::make_variable_node(1u64));
-    let var_zero_m: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], var_one_m.next_length, |arena|::make_variable_node(0u64));
-    let eq_pq: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        var_zero_m.next_length,
-        |arena|::make_identity_node(id_data_ab.handle, var_one_m.handle, var_zero_m.handle)
-    );
-    let inner_mere: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        eq_pq.next_length,
-        |arena|::make_binder_node(|arena|::TERM_PI, id_data_ab.handle, eq_pq.handle)
-    );
-    let mere_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        inner_mere.next_length,
-        |arena|::make_binder_node(|arena|::TERM_PI, id_data_ab.handle, inner_mere.handle)
-    );
+    let data_identity: u64 = push_identity(@mutable test_arena, data_constant, representative_first, representative_second);
+    let var_one_mere: u64 = push_variable(@mutable test_arena, 1u64);
+    let var_zero_mere: u64 = push_variable(@mutable test_arena, 0u64);
+    let proof_equality: u64 = push_identity(@mutable test_arena, data_identity, var_one_mere, var_zero_mere);
+    let inner_mere: u64 = push_binder(@mutable test_arena, |arena|::TERM_PI, data_identity, proof_equality);
+    let mere_goal: u64 = push_binder(@mutable test_arena, |arena|::TERM_PI, data_identity, inner_mere);
 
     let empty_bindings: [|pointwise|::TermTypeBinding; 1] = [|pointwise|::TermTypeBinding { term_handle: |arena|::NO_TERM, type_handle: |arena|::NO_TERM }];
-    let empty_search: [|pointwise|::PremiseSearchEntry; 1] = [|pointwise|::PremiseSearchEntry { goal_handle: |arena|::NO_TERM, proof_handle: |arena|::NO_TERM, search_error_kind: |judg|::SEARCH_ERR_NO_PROOF, budget_kind: |judg|::BUDGET_NONE, proved: false }];
-    let fb_mere: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
-        @mutable workspace.nodes[..],
-        mere_goal.next_length,
+    let fallback_mere: |proving|::FallbackProofResult = resolve_fallback(
+        @mutable test_arena,
         @entries[..],
-        @workspace.context_domains[..],
-        0u64,
         @empty_bindings[..],
-        @empty_rules[..],
-        @empty_search[..],
-        mere_goal.handle,
-        @base_evid[..],
+        mere_goal,
+        @base_evidence[..],
         0u64,
-        |judg|::SEARCH_ERR_BUDGET,
-        |judg|::BUDGET_INDEX_EXPANSION,
-        false,
-        0u64,
-        0u64,
-        @mutable workspace.spine_left[..],
-        @mutable workspace.eq_scratch[..]
+        |judgment|::SEARCH_ERR_BUDGET,
+        |judgment|::BUDGET_INDEX_EXPANSION
     );
-    assert_true(fb_mere.found && fb_mere.rule_kind == |proving|::FALLBACK_IS_MERE_DATA);
+    assert_true(fallback_mere.found && fallback_mere.rule_kind == |proving|::FALLBACK_IS_MERE_DATA);
 
     // (b) SEARCH_ERR_KERNEL must NOT run fallbacks!
-    let fb_kern: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
-        @mutable workspace.nodes[..],
-        fb_mere.arena_length,
+    let fallback_kernel: |proving|::FallbackProofResult = resolve_fallback(
+        @mutable test_arena,
         @entries[..],
-        @workspace.context_domains[..],
-        0u64,
         @empty_bindings[..],
-        @empty_rules[..],
-        @empty_search[..],
-        mere_goal.handle,
-        @base_evid[..],
+        mere_goal,
+        @base_evidence[..],
         0u64,
-        |judg|::SEARCH_ERR_KERNEL,
-        |judg|::BUDGET_NONE,
-        false,
-        0u64,
-        0u64,
-        @mutable workspace.spine_left[..],
-        @mutable workspace.eq_scratch[..]
+        |judgment|::SEARCH_ERR_KERNEL,
+        |judgment|::BUDGET_NONE
     );
-    assert_true(!fb_kern.found && fb_kern.search_error_kind == |judg|::SEARCH_ERR_KERNEL);
+    assert_true(!fallback_kernel.found && fallback_kernel.search_error_kind == |judgment|::SEARCH_ERR_KERNEL);
 
     // (c) Quotient soundness (direct evidence match) & effectivity.
-    let relation_ab_arguments: [u64; 2] = [rep_a.handle, rep_b.handle];
-    let rel_ab: |arena|::TermWriteResult = |arena|::arena_apply_arguments(
-        @mutable workspace.nodes[..],
-        fb_kern.arena_length,
-        rel_const.handle,
-        @relation_ab_arguments[..],
-        2u64
-    );
-    let sound_goal: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        rel_ab.next_length,
-        |arena|::make_identity_node(quot_const.handle, proj_a.handle, proj_b.handle)
-    );
-    let rel_evid_term: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        sound_goal.next_length,
-        |arena|::make_constant_node(60u64, 0u64)
-    );
-    let quot_evid_term: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        rel_evid_term.next_length,
-        |arena|::make_constant_node(61u64, 0u64)
-    );
+    let relation_arguments: [u64; 2] = [representative_first, representative_second];
+    let relation_applied: u64 = push_apply_args(@mutable test_arena, relation_constant, @relation_arguments[..], 2u64);
+    let sound_goal: u64 = push_identity(@mutable test_arena, quotient_constant, projection_first, projection_second);
+    let relation_evidence_term: u64 = push_constant(@mutable test_arena, 60u64);
+    let quotient_evidence_term: u64 = push_constant(@mutable test_arena, 61u64);
     let sound_bindings: [|pointwise|::TermTypeBinding; 2] = [
         |pointwise|::TermTypeBinding {
-            term_handle: rel_evid_term.handle,
-            type_handle: rel_ab.handle
+            term_handle: relation_evidence_term,
+            type_handle: relation_applied
         },
-        |pointwise|::TermTypeBinding {
-            term_handle: quot_evid_term.handle,
-            type_handle: sound_goal.handle
-        }
+        |pointwise|::TermTypeBinding { term_handle: quotient_evidence_term, type_handle: sound_goal }
     ];
-    let evid_sound: [u64; 1] = [rel_evid_term.handle];
-    let fb_sound: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
-        @mutable workspace.nodes[..],
-        quot_evid_term.next_length,
+    let soundness_evidence: [u64; 1] = [relation_evidence_term];
+    let fallback_sound: |proving|::FallbackProofResult = resolve_fallback(
+        @mutable test_arena,
         @entries[..],
-        @workspace.context_domains[..],
-        0u64,
         @sound_bindings[..],
-        @empty_rules[..],
-        @empty_search[..],
-        sound_goal.handle,
-        @evid_sound[..],
+        sound_goal,
+        @soundness_evidence[..],
         1u64,
-        |judg|::SEARCH_ERR_NO_PROOF,
-        |judg|::BUDGET_NONE,
-        false,
-        0u64,
-        0u64,
-        @mutable workspace.spine_left[..],
-        @mutable workspace.eq_scratch[..]
+        |judgment|::SEARCH_ERR_NO_PROOF,
+        |judgment|::BUDGET_NONE
     );
-    assert_true(fb_sound.found && fb_sound.rule_kind == |proving|::FALLBACK_SOUND_DIRECT);
+    assert_true(fallback_sound.found && fallback_sound.rule_kind == |proving|::FALLBACK_SOUND_DIRECT);
 
-    let evid_eff: [u64; 1] = [quot_evid_term.handle];
-    let fb_eff: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
-        @mutable workspace.nodes[..],
-        fb_sound.arena_length,
+    let effective_evidence: [u64; 1] = [quotient_evidence_term];
+    let fallback_effective: |proving|::FallbackProofResult = resolve_fallback(
+        @mutable test_arena,
         @entries[..],
-        @workspace.context_domains[..],
-        0u64,
         @sound_bindings[..],
-        @empty_rules[..],
-        @empty_search[..],
-        rel_ab.handle,
-        @evid_eff[..],
+        relation_applied,
+        @effective_evidence[..],
         1u64,
-        |judg|::SEARCH_ERR_NO_PROOF,
-        |judg|::BUDGET_NONE,
-        false,
-        0u64,
-        0u64,
-        @mutable workspace.spine_left[..],
-        @mutable workspace.eq_scratch[..]
+        |judgment|::SEARCH_ERR_NO_PROOF,
+        |judgment|::BUDGET_NONE
     );
-    assert_true(fb_eff.found && fb_eff.rule_kind == |proving|::FALLBACK_EFFECTIVE);
+    assert_true(fallback_effective.found && fallback_effective.rule_kind == |proving|::FALLBACK_EFFECTIVE);
 
     // (d) Unmatched fallback preserves original BUDGET error & kind.
-    let fb_miss: |proving|::FallbackProofResult = |proving|::resolve_case_fallbacks(
-        @mutable workspace.nodes[..],
-        fb_eff.arena_length,
+    let fallback_missed: |proving|::FallbackProofResult = resolve_fallback(
+        @mutable test_arena,
         @entries[..],
-        @workspace.context_domains[..],
-        0u64,
         @empty_bindings[..],
-        @empty_rules[..],
-        @empty_search[..],
-        rep_a.handle,
-        @base_evid[..],
+        representative_first,
+        @base_evidence[..],
         0u64,
-        |judg|::SEARCH_ERR_BUDGET,
-        |judg|::BUDGET_INDEX_EXPANSION,
-        false,
-        0u64,
-        0u64,
-        @mutable workspace.spine_left[..],
-        @mutable workspace.eq_scratch[..]
+        |judgment|::SEARCH_ERR_BUDGET,
+        |judgment|::BUDGET_INDEX_EXPANSION
     );
-    assert_true(!fb_miss.found && fb_miss.search_error_kind == |judg|::SEARCH_ERR_BUDGET && fb_miss.budget_kind == |judg|::BUDGET_INDEX_EXPANSION);
+    assert_true(!fallback_missed.found && fallback_missed.search_error_kind == |judgment|::SEARCH_ERR_BUDGET && fallback_missed.budget_kind == |judgment|::BUDGET_INDEX_EXPANSION);
 }
 
 public machine test_proving_split_value_guard_motive_and_mutual_induction()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
-    let data_a: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_constant_node(0u64, 0u64));
-    let data_b: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], data_a.next_length, |arena|::make_constant_node(1u64, 0u64));
-    let data_c: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], data_b.next_length, |arena|::make_constant_node(2u64, 0u64));
-    let var_zero: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], data_c.next_length, |arena|::make_variable_node(0u64));
-    let var_one: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], var_zero.next_length, |arena|::make_variable_node(1u64));
-    let var_two: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], var_one.next_length, |arena|::make_variable_node(2u64));
-    let computed_value: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        var_two.next_length,
-        |arena|::make_apply_node(data_b.handle, var_zero.handle)
-    );
-    let goal_id: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        computed_value.next_length,
-        |arena|::make_identity_node(data_a.handle, computed_value.handle, var_one.handle)
-    );
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
+    let data_first: u64 = push_constant(@mutable test_arena, 0u64);
+    let data_second: u64 = push_constant(@mutable test_arena, 1u64);
+    let data_third: u64 = push_constant(@mutable test_arena, 2u64);
+    let var_zero: u64 = push_variable(@mutable test_arena, 0u64);
+    let var_one: u64 = push_variable(@mutable test_arena, 1u64);
+    let var_two: u64 = push_variable(@mutable test_arena, 2u64);
+    let computed_value: u64 = push_apply(@mutable test_arena, data_second, var_zero);
+    let goal_identity: u64 = push_identity(@mutable test_arena, data_first, computed_value, var_one);
 
     // Test `resolve_split_name_place`.
-    let names_check: [u64; 2] = [var_two.handle, computed_value.handle];
-    assert_true(|proving|::resolve_split_name_place(@workspace.nodes[..], goal_id.next_length, @names_check[..], 2u64, 0u64, 3u64) == 0u64);
-    assert_true(|proving|::resolve_split_name_place(@workspace.nodes[..], goal_id.next_length, @names_check[..], 2u64, 1u64, 3u64) == |arena|::NO_TERM);
+    let names_check: [u64; 2] = [var_two, computed_value];
+    assert_true(|proving|::resolve_split_name_place(@test_arena.workspace.nodes[..], test_arena.length, @names_check[..], 2u64, 0u64, 3u64) == 0u64);
+    assert_true(|proving|::resolve_split_name_place(@test_arena.workspace.nodes[..], test_arena.length, @names_check[..], 2u64, 1u64, 3u64) == |arena|::NO_TERM);
 
     // Test `prepare_split_value` & `finish_split_value_proof`.
-    workspace.scratch_a[0u64] = data_a.handle;
-    workspace.scratch_a[1u64] = data_b.handle;
-    workspace.scratch_b[0u64] = var_one.handle;
-    workspace.scratch_c[0u64] = var_zero.handle;
+    test_arena.workspace.scratch_a[0u64] = data_first;
+    test_arena.workspace.scratch_a[1u64] = data_second;
+    test_arena.workspace.scratch_b[0u64] = var_one;
+    test_arena.workspace.scratch_c[0u64] = var_zero;
     let empty_rules: [|family|::WhnfRewriteRule; 1] = [|family|::WhnfRewriteRule { source_handle: |arena|::NO_TERM, target_handle: |arena|::NO_TERM }];
-    let sv_plan: |proving|::SplitValuePlanResult = |proving|::prepare_split_value(
-        @mutable workspace.nodes[..],
-        goal_id.next_length,
+    let split_value_plan: |proving|::SplitValuePlanResult = |proving|::prepare_split_value(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @empty_rules[..],
-        goal_id.handle,
-        computed_value.handle,
+        goal_identity,
+        computed_value,
         0u64,
-        @mutable workspace.scratch_a[..],
+        @mutable test_arena.workspace.scratch_a[..],
         2u64,
-        @mutable workspace.scratch_b[..],
+        @mutable test_arena.workspace.scratch_b[..],
         1u64,
-        @mutable workspace.scratch_c[..],
+        @mutable test_arena.workspace.scratch_c[..],
         1u64,
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(sv_plan.ok && sv_plan.inner_place == 2u64 && sv_plan.inner_telescope_length == 4u64 && sv_plan.inner_evidence_length == 2u64);
+    assert_true(split_value_plan.ok && split_value_plan.inner_place == 2u64 && split_value_plan.inner_telescope_length == 4u64 && split_value_plan.inner_evidence_length == 2u64);
+    test_arena.length = split_value_plan.arena_length;
     // Names shifted by +2 (Var(1) -> Var(3)), evidence shifted by +2 + Var(0) appended.
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_b[..], 0u64)).left == 3u64);
-    assert_true(read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.scratch_c[..], 1u64)).left == 0u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_b[..], 0u64)).left == 3u64);
+    assert_true(read_node(@test_arena, read_u64_checked(@test_arena.workspace.scratch_c[..], 1u64)).left == 0u64);
 
-    let finished_sv: |arena|::TermWriteResult = |proving|::finish_split_value_proof(
-        @mutable workspace.nodes[..],
-        sv_plan.arena_length,
-        var_zero.handle,
-        sv_plan.subject_term,
-        sv_plan.equation_term,
-        computed_value.handle
+    let finished_split_value: |arena|::TermWriteResult = |proving|::finish_split_value_proof(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        var_zero,
+        split_value_plan.subject_term,
+        split_value_plan.equation_term,
+        computed_value
     );
-    assert_true(finished_sv.ok && read_node_checked(@workspace.nodes[..], finished_sv.handle).kind == |arena|::TERM_APPLY);
+    assert_true(finished_split_value.ok && read_node(@test_arena, finished_split_value.handle).kind == |arena|::TERM_APPLY);
+    test_arena.length = finished_split_value.next_length;
 
     // Test `build_split_motive`: SPLIT_INDUCTION keeps [0, 2] (others_count = 2), SPLIT_CASES keeps [2] (others_count = 1).
-    let tele_three: [u64; 3] = [data_a.handle, data_b.handle, data_c.handle];
-    let motive_ind: |proving|::SplitMotiveResult = |proving|::build_split_motive(
-        @mutable workspace.nodes[..],
-        finished_sv.next_length,
-        @tele_three[..],
+    let telescope_three: [u64; 3] = [data_first, data_second, data_third];
+    let motive_induction: |proving|::SplitMotiveResult = |proving|::build_split_motive(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        @telescope_three[..],
         3u64,
-        goal_id.handle,
+        goal_identity,
         1u64,
         |proving|::SPLIT_INDUCTION,
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
-    assert_true(motive_ind.ok && motive_ind.others_count == 2u64 && motive_ind.subject_variable_index == 1u64);
-    assert_true(read_node_checked(@workspace.nodes[..], motive_ind.motive_handle).kind == |arena|::TERM_LAMBDA);
+    assert_true(motive_induction.ok && motive_induction.others_count == 2u64 && motive_induction.subject_variable_index == 1u64);
+    assert_true(read_node(@test_arena, motive_induction.motive_handle).kind == |arena|::TERM_LAMBDA);
+    test_arena.length = motive_induction.arena_length;
 
     let motive_cases: |proving|::SplitMotiveResult = |proving|::build_split_motive(
-        @mutable workspace.nodes[..],
-        motive_ind.arena_length,
-        @tele_three[..],
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
+        @telescope_three[..],
         3u64,
-        goal_id.handle,
+        goal_identity,
         1u64,
         |proving|::SPLIT_CASES,
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(motive_cases.ok && motive_cases.others_count == 1u64 && motive_cases.subject_variable_index == 1u64);
+    test_arena.length = motive_cases.arena_length;
 
     // Test `plan_fuel_guard` and `plan_mutual_induction`.
     let entries: [|pointwise|::ExtendedEntrySpec; 3] = [
-        |pointwise|::ExtendedEntrySpec {
-            strict_conditions: 0u64,
-            data_case_count: 2u64,
-            data_member_index: 0u64,
-            data_member_count: 3u64,
-            data_first_member_declaration: 0u64,
-            data_set_proof_declaration: 0u64,
-            quotient_carrier_term: |arena|::NO_TERM,
-            quotient_relation_term: |arena|::NO_TERM,
-            quotient_law_propositional: 0u64,
-            quotient_law_reflexive: 0u64,
-            quotient_law_symmetric: 0u64,
-            quotient_law_transitive: 0u64,
-            entry_kind: |judg|::ENTRY_DATA,
-            data_has_set_proof: false
-        },
+        make_data_entry(2u64, 3u64, 0u64, false, 0u64),
         make_empty_entry(),
         make_empty_entry()
     ];
-    let nat_shapes: [|proving|::ConstructorCaseShape; 2] = [
+    let constructor_shapes: [|proving|::ConstructorCaseShape; 2] = [
         |proving|::ConstructorCaseShape {
             constructor_declaration: 10u64,
             arity: 0u64,
@@ -1401,18 +1242,19 @@ public machine test_proving_split_value_guard_motive_and_mutual_induction()
         }
     ];
     let guard_result: |proving|::GuardPlanResult = |proving|::plan_fuel_guard(
-        @mutable workspace.nodes[..],
-        motive_cases.arena_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
-        @nat_shapes[..],
+        @constructor_shapes[..],
         0u64,
         30u64,
         0u64,
         @names_check[..],
         2u64,
-        var_zero.handle
+        var_zero
     );
     assert_true(guard_result.ok && guard_result.zero_case_count == 1u64 && guard_result.nonzero_case_count == 1u64);
+    test_arena.length = guard_result.arena_length;
 
     // 3-member mutual block: members 0 (sym 100) and 2 (sym 300) have laws; member 1 has none -> Two motive.
     let mutual_members: [|proving|::MutualMemberSpec; 3] = [
@@ -1421,7 +1263,7 @@ public machine test_proving_split_value_guard_motive_and_mutual_induction()
             formal_place: 0u64,
             telescope_start: 0u64,
             telescope_length: 2u64,
-            goal_handle: goal_id.handle,
+            goal_handle: goal_identity,
             case_count: 2u64,
             has_law: true
         },
@@ -1439,140 +1281,125 @@ public machine test_proving_split_value_guard_motive_and_mutual_induction()
             formal_place: 0u64,
             telescope_start: 2u64,
             telescope_length: 1u64,
-            goal_handle: goal_id.handle,
+            goal_handle: goal_identity,
             case_count: 3u64,
             has_law: true
         }
     ];
-    let member_telescopes: [u64; 3] = [data_a.handle, data_b.handle, data_c.handle];
+    let member_telescopes: [u64; 3] = [data_first, data_second, data_third];
     let mutual_result: |proving|::MutualInductionResult = |proving|::plan_mutual_induction(
-        @mutable workspace.nodes[..],
-        guard_result.arena_length,
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
         0u64,
         100u64,
         @mutual_members[..],
         3u64,
         @member_telescopes[..],
-        @mutable workspace.points[..],
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
     );
     assert_true(mutual_result.ok && mutual_result.motive_count == 3u64 && mutual_result.branch_count == 6u64);
+    test_arena.length = mutual_result.arena_length;
     // Member 1's motive must be `Lambda(Const(1), Two)`.
-    let member_one_motive: |arena|::LawTermNode = read_node_checked(@workspace.nodes[..], read_u64_checked(@workspace.points[..], 1u64));
+    let member_one_motive: |arena|::LawTermNode = read_node(@test_arena, read_u64_checked(@test_arena.workspace.points[..], 1u64));
     assert_true(member_one_motive.kind == |arena|::TERM_LAMBDA);
-    assert_true(read_node_checked(@workspace.nodes[..], member_one_motive.right).kind == |arena|::TERM_TWO);
+    assert_true(read_node(@test_arena, member_one_motive.right).kind == |arena|::TERM_TWO);
     // Companion lookup for fields of case 1: field 0 -> member 0 (100), field 1 -> member 2 (300).
-    assert_true(|proving|::resolve_mutual_field_companion(nat_shapes[1u64], 0u64, @mutual_members[..], 3u64) == 100u64);
-    assert_true(|proving|::resolve_mutual_field_companion(nat_shapes[1u64], 1u64, @mutual_members[..], 3u64) == 300u64);
-    assert_true(|proving|::resolve_mutual_field_companion(nat_shapes[1u64], 2u64, @mutual_members[..], 3u64) == |arena|::NO_SYMBOL);
+    assert_true(|proving|::resolve_mutual_field_companion(constructor_shapes[1u64], 0u64, @mutual_members[..], 3u64) == 100u64);
+    assert_true(|proving|::resolve_mutual_field_companion(constructor_shapes[1u64], 1u64, @mutual_members[..], 3u64) == 300u64);
+    assert_true(|proving|::resolve_mutual_field_companion(constructor_shapes[1u64], 2u64, @mutual_members[..], 3u64) == |arena|::NO_SYMBOL);
 
     // Negative mutual test: wrong own_machine_symbol fails closed.
-    let mutual_bad: |proving|::MutualInductionResult = |proving|::plan_mutual_induction(
-        @mutable workspace.nodes[..],
-        mutual_result.arena_length,
+    assert_true(!|proving|::plan_mutual_induction(
+        @mutable test_arena.workspace.nodes[..],
+        test_arena.length,
         @entries[..],
         0u64,
         999u64,
         @mutual_members[..],
         3u64,
         @member_telescopes[..],
-        @mutable workspace.points[..],
-        @mutable workspace.scratch_d[..],
-        @mutable workspace.scratch_e[..],
-        @mutable workspace.walk_stack[..],
-        @mutable workspace.eq_scratch[..]
-    );
-    assert_true(!mutual_bad.ok);
+        @mutable test_arena.workspace.points[..],
+        @mutable test_arena.workspace.scratch_d[..],
+        @mutable test_arena.workspace.scratch_e[..],
+        @mutable test_arena.workspace.walk_stack[..],
+        @mutable test_arena.workspace.eq_scratch[..]
+    ).ok);
 }
 
 public machine test_judge_signature_laws_orchestration()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
-    let _unused_len: u64 = workspace.nodes.length;
-    let entries: [|judg|::SignatureEntrySpec; 2] = [
-        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_DATA, type_identity_id: 10u64 },
-        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 }
+    let entries: [|judgment|::SignatureEntrySpec; 2] = [
+        |judgment|::SignatureEntrySpec { entry_kind: |judgment|::ENTRY_DATA, type_identity_id: 10u64 },
+        |judgment|::SignatureEntrySpec { entry_kind: |judgment|::ENTRY_OTHER, type_identity_id: 0u64 }
     ];
-    let other_declaration: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
-        decl_kind: |judg|::DECL_OTHER,
-        num_mutual: 0u64,
-        mutual_index: 0u64,
-        num_constructors: 0u64,
-        is_pi: false
+    let other_declaration: |judgment|::DeclarationSpec = |judgment|::DeclarationSpec { decl_kind: |judgment|::DECL_OTHER, .. };
+    let declarations: [|judgment|::DeclarationSpec; 2] = [other_declaration, other_declaration];
+    let case_sites: [|judgment|::LawCaseSite; 1] = [|judgment|::LawCaseSite { has_source: true, source_span: 4242u64 }];
+    let empty_failure: |judgment|::LawFailure = |judgment|::LawFailure {
+        cause: |judgment|::CAUSE_NO_DERIVATION,
+        call_span: |judgment|::NO_SPAN,
+        ..
     };
-    let declarations: [|judg|::DeclarationSpec; 2] = [other_declaration, other_declaration];
-    let case_sites: [|judg|::LawCaseSite; 1] = [|judg|::LawCaseSite { has_source: true, source_span: 4242u64 }];
-    let ok_failure: |judg|::LawFailure = |judg|::LawFailure {
-        has_case: false,
-        case_index: 0u64,
-        cause: |judg|::CAUSE_NO_DERIVATION,
-        has_call: false,
-        call_span: |judg|::NO_SPAN
-    };
-    let case_failure: |judg|::LawFailure = |judg|::LawFailure {
+    let case_failure: |judgment|::LawFailure = |judgment|::LawFailure {
         has_case: true,
-        case_index: 0u64,
-        cause: |judg|::CAUSE_NO_DERIVATION,
-        has_call: false,
-        call_span: |judg|::NO_SPAN
+        cause: |judgment|::CAUSE_NO_DERIVATION,
+        call_span: |judgment|::NO_SPAN,
+        ..
     };
-    let mixed_laws: [|judg|::LawOutcomeInput; 3] = [
-        |judg|::LawOutcomeInput {
+    let mixed_laws: [|judgment|::LawOutcomeInput; 3] = [
+        |judgment|::LawOutcomeInput {
             statement_row: 0u64,
-            proof_kind: |judg|::LAW_PROOF_ASSUMED,
-            has_source: false,
-            source_span: |judg|::NO_SPAN,
-            case_site_start: 0u64,
-            case_site_len: 0u64,
-            outcome: |judg|::OUTCOME_FAILED,
-            has_theorem: false,
-            theorem_symbol: |judg|::NO_THEOREM,
-            failure: case_failure
+            proof_kind: |judgment|::LAW_PROOF_ASSUMED,
+            source_span: |judgment|::NO_SPAN,
+            outcome: |judgment|::OUTCOME_FAILED,
+            theorem_symbol: |judgment|::NO_THEOREM,
+            failure: case_failure,
+            ..
         },
-        |judg|::LawOutcomeInput {
+        |judgment|::LawOutcomeInput {
             statement_row: 1u64,
-            proof_kind: |judg|::LAW_PROOF_FAMILY,
+            proof_kind: |judgment|::LAW_PROOF_FAMILY,
             has_source: true,
             source_span: 100u64,
-            case_site_start: 0u64,
             case_site_len: 1u64,
-            outcome: |judg|::OUTCOME_PROVED,
+            outcome: |judgment|::OUTCOME_PROVED,
             has_theorem: true,
             theorem_symbol: 8080u64,
-            failure: ok_failure
+            failure: empty_failure,
+            ..
         },
-        |judg|::LawOutcomeInput {
+        |judgment|::LawOutcomeInput {
             statement_row: 2u64,
-            proof_kind: |judg|::LAW_PROOF_FAMILY,
+            proof_kind: |judgment|::LAW_PROOF_FAMILY,
             has_source: true,
             source_span: 200u64,
-            case_site_start: 0u64,
             case_site_len: 1u64,
-            outcome: |judg|::OUTCOME_FAILED,
-            has_theorem: false,
-            theorem_symbol: |judg|::NO_THEOREM,
-            failure: case_failure
+            outcome: |judgment|::OUTCOME_FAILED,
+            theorem_symbol: |judgment|::NO_THEOREM,
+            failure: case_failure,
+            ..
         }
     ];
-    mutable carriers: [|judg|::DataCarrierPrefix; 2];
+    mutable carriers: [|judgment|::DataCarrierPrefix; 2];
     mutable theorems: [u64; 3];
-    mutable unproved: [|judg|::UnprovedLawRecord; 3];
+    mutable unproved: [|judgment|::UnprovedLawRecord; 3];
 
     // 1. Signature check failure short-circuits before carriers & laws.
-    let signature_fail_input: |proving|::SignatureCheckInput = |proving|::SignatureCheckInput {
+    mutable signature_input: |proving|::SignatureCheckInput = |proving|::SignatureCheckInput {
         declaration_count: 2u64,
         default_conversion_steps: 4096u64,
         refused_declaration_index: 1u64,
         signature_check_ok: false
     };
     let signature_fail: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
-        signature_fail_input,
+        signature_input,
         @entries[..],
         @declarations[..],
         @mixed_laws[..],
@@ -1582,17 +1409,13 @@ public machine test_judge_signature_laws_orchestration()
         @mutable unproved[..]
     );
     assert_true(!signature_fail.ok && signature_fail.signature_refused && signature_fail.step_budget == 12288u64 && signature_fail.unproved_count == 1u64);
-    assert_true(unproved[0u64].cause == |judg|::CAUSE_KERNEL_REFUSED);
+    assert_true(unproved[0u64].cause == |judgment|::CAUSE_KERNEL_REFUSED);
 
     // 2. Signature check ok + mixed law outcomes retains theorem 8080 even when law 2 fails.
-    let signature_valid_input: |proving|::SignatureCheckInput = |proving|::SignatureCheckInput {
-        declaration_count: 2u64,
-        default_conversion_steps: 4096u64,
-        refused_declaration_index: 0u64,
-        signature_check_ok: true
-    };
+    signature_input.refused_declaration_index = 0u64;
+    signature_input.signature_check_ok = true;
     let mixed_result: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
-        signature_valid_input,
+        signature_input,
         @entries[..],
         @declarations[..],
         @mixed_laws[..],
@@ -1611,25 +1434,22 @@ public machine test_standalone_pointwise_under_strict_goal_gate()
     satisfies ProvingAndFamilyTests::run
     crashes? Trap
 {
-    mutable workspace: ProvingFamilyWorkspace;
-    let sq_push: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], 0u64, |arena|::make_unary_node(|arena|::TERM_SQUASH, 0u64));
-    let bx_push: |arena|::TermWriteResult = |arena|::arena_push_node(
-        @mutable workspace.nodes[..],
-        sq_push.next_length,
-        |arena|::make_unary_node(|arena|::TERM_BOX, 0u64)
-    );
-    let var_push: |arena|::TermWriteResult = |arena|::arena_push_node(@mutable workspace.nodes[..], bx_push.next_length, |arena|::make_variable_node(0u64));
-    let length: u64 = var_push.next_length;
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
+    let squash_handle: u64 = push_unary(@mutable test_arena, |arena|::TERM_SQUASH, 0u64);
+    let box_handle: u64 = push_unary(@mutable test_arena, |arena|::TERM_BOX, 0u64);
+    let variable_handle: u64 = push_variable(@mutable test_arena, 0u64);
+    let length: u64 = test_arena.length;
 
     // Admitted: single non-recursive statement citation with no split under Squash or Box goal.
-    assert_true(|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], length, sq_push.handle));
-    assert_true(|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], length, bx_push.handle));
+    assert_true(|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @test_arena.workspace.nodes[..], length, squash_handle));
+    assert_true(|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @test_arena.workspace.nodes[..], length, box_handle));
 
     // Refused: non-strict goal, split present, multiple citations, descent present, non-statement evidence, or OOB handle.
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], length, var_push.handle));
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(true, 1u64, false, true, @workspace.nodes[..], length, sq_push.handle));
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 2u64, false, true, @workspace.nodes[..], length, sq_push.handle));
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, true, true, @workspace.nodes[..], length, sq_push.handle));
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, false, @workspace.nodes[..], length, sq_push.handle));
-    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @workspace.nodes[..], length, length));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @test_arena.workspace.nodes[..], length, variable_handle));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(true, 1u64, false, true, @test_arena.workspace.nodes[..], length, squash_handle));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 2u64, false, true, @test_arena.workspace.nodes[..], length, squash_handle));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, true, true, @test_arena.workspace.nodes[..], length, squash_handle));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, false, @test_arena.workspace.nodes[..], length, squash_handle));
+    assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @test_arena.workspace.nodes[..], length, length));
 }
