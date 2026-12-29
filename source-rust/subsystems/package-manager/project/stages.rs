@@ -34,14 +34,15 @@ impl SourceHost<'_, '_> {
         let mut path = entry.to_path_buf();
         let mut preparations = Vec::new();
         // The store key is independent of the caller's source IDs and checked float catalog.
-        // Start every eligible Build in its own catalogue, including live
-        // review and lazy materialization, so prior imports cannot change
-        // its Psi fingerprint. Successor stages share that same catalogue.
+        // Start every eligible Build with isolated source IDs and float catalog,
+        // including live review and lazy materialization, so prior imports cannot
+        // change its Psi fingerprint, while sharing only the immutable content-
+        // addressed parsed-unit table. Successor stages share that same catalogue.
         let bundled_preparation = dependency
             .filter(|(_, backing)| {
                 super::bundled_store::is_eligible_bundled_child(acquired, backing)
             })
-            .map(|_| project_build::SourcePreparation::default());
+            .map(|_| self.preparation.with_shared_parsed_table());
         loop {
             let child_snapshot = match (snapshot.take(), dependency) {
                 (Some(request), _) => Some(request),

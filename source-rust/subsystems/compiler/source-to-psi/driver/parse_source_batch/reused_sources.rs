@@ -211,10 +211,13 @@ fn mixed_reuse_places_the_roots_and_source_records_in_capture_order() {
         .unwrap();
     for bits in [1, 2, 5, 10, 15] {
         let mut expected = SourceSyntax::default();
-        let parsed = SourceInput(files.iter().cloned().collect())
-            .append(&mut expected, &mut CompileTimings::default())
-            .unwrap();
-        let expected_records = parsed.sources.span_or_empty(parsed.batch).to_vec();
+        let mut expected_records = Vec::with_capacity(files.len());
+        for file in &files {
+            let parsed = SourceInput([file.clone()].into_iter().collect())
+                .append(&mut expected, &mut CompileTimings::default())
+                .unwrap();
+            expected_records.extend_from_slice(parsed.sources.span_or_empty(parsed.batch));
+        }
         let mut actual = SourceSyntax::default();
         let offered = (0..files.len())
             .map(|index| {
@@ -294,4 +297,127 @@ fn deferred_checkpoint_rejects_stale_build_summary() {
         .unwrap();
     bytes[entry + b"machine ".len()] = b'w';
     assert!(record_storage::decode::<SourceSyntax>(&bytes, Default::default()).is_err());
+}
+
+#[test]
+fn cached_materialization_relocates_bit_identically_with_zero_reparses() {
+    let sources = core_sources();
+    assert!(sources.len() > 20, "core sources were found");
+    let mut compilation = CompilationSources::default();
+    let files: Vec<LoadedSource> = sources
+        .iter()
+        .enumerate()
+        .map(|(index, (path, text))| loaded(200 + index, path, text))
+        .collect();
+    let mut discovery_timings = CompileTimings::enabled();
+    let retained = compilation
+        .parsed_units(&files, &mut discovery_timings)
+        .expect("core files parse once during discovery");
+    assert_eq!(discovery_timings.phases().len(), 2);
+
+    // Second discovery lookup hits the shared table with zero lexing/parsing.
+    let mut cached_lookup_timings = CompileTimings::enabled();
+    let cached = compilation
+        .with_shared_parsed_table()
+        .parsed_units(&files, &mut cached_lookup_timings)
+        .expect("cached core lookup succeeds");
+    assert!(
+        cached_lookup_timings.phases().is_empty(),
+        "cached parsed_units must not re-lex or re-parse"
+    );
+    for (first, second) in retained.iter().zip(&cached) {
+        assert!(Arc::ptr_eq(first, second));
+    }
+
+    // Adopting cached units into a new forest relocates every page in parallel
+    // with zero re-parses and yields bit-identical SyntaxTrees to fresh parsing.
+    let mut fresh = SourceSyntax::default();
+    let mut expected_records = Vec::with_capacity(files.len());
+    for file in &files {
+        let parsed = SourceInput([file.clone()].into_iter().collect())
+            .append(&mut fresh, &mut CompileTimings::default())
+            .unwrap();
+        expected_records.extend_from_slice(parsed.sources.span_or_empty(parsed.batch));
+    }
+
+    let mut adopted = SourceSyntax::default();
+    let mut adopt_timings = CompileTimings::enabled();
+    let actual = SourceInput(files.iter().cloned().collect())
+        .append_reusing_arcs(
+            &mut adopted,
+            &mut adopt_timings,
+            cached.into_iter().map(Some).collect(),
+        )
+        .unwrap();
+    let mut summaries = actual.sources.span_or_empty(actual.batch).to_vec();
+    let admitted = adopted
+        .materialize_all_deferred(&mut adopt_timings)
+        .unwrap();
+    assert!(
+        adopt_timings.phases().is_empty(),
+        "materializing retained pages must record 0 lex/parse phases, got {:?}",
+        adopt_timings.phases()
+    );
+    assert_eq!(admitted.len(), summaries.len());
+    for (summary, (source_id, handles)) in summaries.iter_mut().zip(admitted) {
+        assert_eq!(summary.source_id, source_id);
+        summary.root_items.handles = handles;
+    }
+    assert_eq!(summaries, expected_records);
+    assert_eq!(adopted, fresh);
+    assert_eq!(adopted.trees.page_count(), fresh.trees.page_count());
+}
+
+#[test]
+fn relocated_syntax_records_match_fresh_pages_byte_for_byte() {
+    use record_storage::{Record, RecordReader, decode, encode};
+    let files = [
+        loaded(
+            31,
+            std::path::Path::new("helper.omg"),
+            &"machine value() -> u64 reaches none { 42 }".into(),
+        ),
+        loaded(
+            97,
+            std::path::Path::new("main.omg"),
+            &"use helper.omg as helper; machine main() -> u64 reaches none { |helper|::value() }"
+                .into(),
+        ),
+    ];
+    let mut fresh = SourceSyntax::default();
+    for file in &files {
+        SourceInput(std::iter::once(file.clone()).collect())
+            .append(&mut fresh, &mut Default::default())
+            .unwrap();
+    }
+    let mut adopted = SourceSyntax::default();
+    SourceInput(files.into_iter().collect())
+        .append_reusing_arcs(&mut adopted, &mut Default::default(), vec![None, None])
+        .unwrap();
+    let adopted = adopted.into_trees();
+    assert_eq!(&adopted, fresh.trees.as_ref());
+
+    // Text owners allocate process-wide IDs on each parse. Bind those IDs
+    // by identical source bytes, leaving every syntax coordinate untouched.
+    let owners = |trees: &SyntaxTrees| {
+        let bytes = encode(&trees.text, Default::default()).unwrap();
+        decode::<Vec<(u32, source_files::SlabStr)>>(&bytes, Default::default()).unwrap()
+    };
+    let expected = owners(&fresh.trees);
+    let bytes = encode(&adopted, Default::default()).unwrap();
+    let mut reader = RecordReader::<()>::new(&bytes, Default::default()).unwrap();
+    for (generation, text) in owners(&adopted) {
+        let &(original, _) = expected.iter().find(|(_, source)| source == &text).unwrap();
+        reader
+            .define_generation::<syntax_trees::RetainedSource, _>(generation, &text, || {
+                Ok(original)
+            })
+            .unwrap();
+    }
+    let rebound = SyntaxTrees::read(&mut reader).unwrap();
+    reader.finish().unwrap();
+    assert_eq!(
+        encode(&rebound, Default::default()).unwrap(),
+        encode(fresh.trees.as_ref(), Default::default()).unwrap()
+    );
 }

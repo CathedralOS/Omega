@@ -24,7 +24,7 @@ pub(crate) struct DeferredParsedUnit {
 pub struct SourceSyntax {
     pub(crate) trees: Arc<SyntaxTrees>, // Materialized syntax forest shared across stages until mutated via `Arc::make_mut`.
     files: Vec<ParsedFile>, // Admitted file metadata paired with root handles (empty handles while deferred).
-    pub(crate) deferred: Vec<DeferredParsedUnit>, // Discovery headers awaiting body parsing.
+    pub(crate) deferred: Vec<DeferredParsedUnit>, // Parsed pages awaiting admission coordinates.
 }
 
 impl record_storage::Record for SourceSyntax {
@@ -244,57 +244,105 @@ impl SourceSyntax {
         &mut self,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)>, Vec<Diagnostic>> {
-        self.materialize_all_deferred_with_layout(super::Layout::ParallelLanes, timings)
+        self.materialize_all_deferred_retained(timings)
     }
 
-    fn materialize_all_deferred_with_layout(
+    fn materialize_all_deferred_retained(
         &mut self,
-        layout: super::Layout,
-        timings: &mut artifacts::compile_timings::CompileTimings,
+        _timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)>, Vec<Diagnostic>> {
         if self.deferred.is_empty() {
             return Ok(Vec::new());
         }
         let deferred = std::mem::take(&mut self.deferred);
-        let mut loaded = Vec::with_capacity(deferred.len());
-        for entry in deferred {
-            loaded.push(source_files::LoadedSource {
-                source_id: entry.id,
-                path: entry.path,
-                source: entry.source,
-                origin: entry.origin,
-                scope: entry.scope,
-            });
+        let trees = Arc::make_mut(&mut self.trees);
+        let first_page = u32::try_from(trees.page_count())
+            .ok()
+            .and_then(|count| count.checked_add(1))
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("syntax page identity overflow")
+                        .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+                ]
+            })?;
+        if u32::try_from(deferred.len() - 1)
+            .ok()
+            .and_then(|last| first_page.checked_add(last))
+            .is_none()
+        {
+            return Err(vec![
+                Diagnostic::error("parser exhausted its source-page directory")
+                    .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+            ]);
         }
-        let mut parsed = super::SourceInput(loaded.into_iter().collect()).append_pages(
-            Arc::make_mut(&mut self.trees),
-            layout,
-            timings,
-        )?;
-        let admitted: Vec<(SourceId, Vec<syntax_trees::item::ItemHandle>)> = parsed
-            .sources
-            .span_mut_or_empty(parsed.batch)
-            .iter_mut()
-            .map(|unit| (unit.source_id, std::mem::take(&mut unit.root_items)))
-            .collect();
-        if admitted.len() <= 4 {
-            for (source_id, handles) in &admitted {
-                if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
-                    file.items.handles = handles.clone();
-                }
-            }
-        } else {
-            let mut admitted_order: Vec<(usize, usize)> = admitted
-                .iter()
+        // Adopt retained standalone `SyntaxTrees` pages via parallel move-or-clone
+        // plus `relocate_unit(entry.id, next_gen)` instead of re-lexing and
+        // re-parsing raw source bytes.
+        use syntax_trees::SyntaxRelocate;
+        use worker_budget::prelude::*;
+        let relocate_entry = |(offset, entry): (usize, DeferredParsedUnit)| -> Result<
+            (SourceId, SyntaxTrees, Vec<syntax_trees::item::ItemHandle>),
+            &'static str,
+        > {
+            let generation = first_page + offset as u32;
+            let source_id = entry.id;
+            let (mut page, mut root_items) = match Arc::try_unwrap(entry.unit) {
+                Ok(owned) => (
+                    Arc::unwrap_or_clone(owned.page),
+                    owned.root_items.into_vec(),
+                ),
+                Err(shared) => ((*shared.page).clone(), shared.root_items.to_vec()),
+            };
+            let relocation = page.relocate_unit(source_id, generation)?;
+            root_items.relocate(&relocation);
+            Ok((source_id, page, root_items))
+        };
+        let relocated = if deferred.len() >= 4 && worker_budget::current_workers() > 1 {
+            deferred
+                .into_par_iter()
                 .enumerate()
-                .map(|(index, (source_id, _))| (source_id.0, index))
-                .collect();
-            if !admitted_order.is_sorted_by_key(|&(id, _)| id) {
-                admitted_order.sort_unstable_by_key(|&(id, _)| id);
-            }
-            for file in &mut self.files {
-                if let Ok(found) = admitted_order.binary_search_by_key(&file.id.0, |&(id, _)| id) {
-                    file.items.handles = admitted[admitted_order[found].1].1.clone();
+                .map(relocate_entry)
+                .collect::<Result<Vec<_>, _>>()
+        } else {
+            deferred
+                .into_iter()
+                .enumerate()
+                .map(relocate_entry)
+                .collect::<Result<Vec<_>, _>>()
+        }
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(format!("retained syntax page relocation failed: {reason}"))
+                    .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+            ]
+        })?;
+        let mut admitted = Vec::with_capacity(relocated.len());
+        for (source_id, page, root_items) in relocated {
+            trees.adopt_page(page);
+            admitted.push((source_id, root_items));
+        }
+        if !self.files.is_empty() {
+            if admitted.len() <= 4 {
+                for (source_id, handles) in &admitted {
+                    if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
+                        file.items.handles = handles.clone();
+                    }
+                }
+            } else {
+                let mut admitted_order: Vec<(usize, usize)> = admitted
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (source_id, _))| (source_id.0, index))
+                    .collect();
+                if !admitted_order.is_sorted_by_key(|&(id, _)| id) {
+                    admitted_order.sort_unstable_by_key(|&(id, _)| id);
+                }
+                for file in &mut self.files {
+                    if let Ok(found) =
+                        admitted_order.binary_search_by_key(&file.id.0, |&(id, _)| id)
+                    {
+                        file.items.handles = admitted[admitted_order[found].1].1.clone();
+                    }
                 }
             }
         }
@@ -307,12 +355,7 @@ impl SourceSyntax {
         source_items: &mut [(SourceId, SourceItems)],
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.materialize_deferred_with_layout(
-            files,
-            source_items,
-            super::Layout::ParallelLanes,
-            timings,
-        )
+        self.materialize_deferred_retained(files, source_items, timings)
     }
 
     pub(crate) fn materialize_deferred_declarations_only(
@@ -321,25 +364,19 @@ impl SourceSyntax {
         source_items: &mut [(SourceId, SourceItems)],
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
-        self.materialize_deferred_with_layout(
-            files,
-            source_items,
-            super::Layout::ParallelLanesDeclarationsOnly,
-            timings,
-        )
+        self.materialize_deferred_retained(files, source_items, timings)
     }
 
-    fn materialize_deferred_with_layout(
+    fn materialize_deferred_retained(
         &mut self,
         files: &crate::source_inputs::SourceMap,
         source_items: &mut [(SourceId, SourceItems)],
-        layout: super::Layout,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
         if self.deferred.is_empty() {
             return Ok(());
         }
-        let mut admitted = self.materialize_all_deferred_with_layout(layout, timings)?;
+        let mut admitted = self.materialize_all_deferred_retained(timings)?;
         if admitted.len() <= 4 {
             for (source_id, handles) in admitted {
                 if let Some((_, items)) = source_items.iter_mut().find(|(id, _)| *id == source_id) {
@@ -957,11 +994,15 @@ impl FileDeclaration {
     }
 }
 
-/// File-local facts shared by discovery, imports and Build queries. No syntax
-/// handle or private SourceId can escape the parser's recyclable page.
+/// File-local facts and shrunk standalone `SyntaxTrees` page shared by
+/// discovery, imports, Build queries, and deferred syntax materialization.
+/// Private coordinates (`SourceId(1)`, generation `1`) are rebased onto
+/// admitted coordinates via `SyntaxTrees::relocate_unit` on adoption.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedSourceParse {
     source: source_files::SlabStr,
+    page: Arc<SyntaxTrees>,
+    root_items: Box<[syntax_trees::item::ItemHandle]>,
     pub(super) imports: Box<[SourceImport]>,
     declarations: Box<[FileDeclaration]>,
     float_literal_spans: Box<[source_text::Span]>,
@@ -1003,7 +1044,8 @@ impl record_storage::Record for RetainedSourceParse {
 }
 
 impl RetainedSourceParse {
-    pub(super) fn project(syntax: &SyntaxTrees, file: &syntax_trees::ParsedSource) -> Self {
+    pub(super) fn project(page: SyntaxTrees, file: syntax_trees::ParsedSource) -> Self {
+        let syntax = &page;
         let mut declarations = Vec::with_capacity(file.root_items.len());
         let mut build_data = false;
         let mut declares_operator_family = false;
@@ -1055,10 +1097,15 @@ impl RetainedSourceParse {
             .map(|(handle, _)| syntax.expressions.source_span(handle).span)
             .collect();
         let uses_floats = !float_literal_spans.is_empty() || names_float_type(syntax);
+        let imports =
+            project_imports(&file.root_items, &file.import_root_range, syntax).into_boxed_slice();
+        #[cfg(feature = "test-support")]
+        let root_count = file.root_items.len();
         Self {
-            source: file.source.clone(),
-            imports: project_imports(&file.root_items, &file.import_root_range, syntax)
-                .into_boxed_slice(),
+            source: file.source,
+            page: Arc::new(page),
+            root_items: file.root_items.into_boxed_slice(),
+            imports,
             declarations: declarations.into_boxed_slice(),
             float_literal_spans,
             build_data,
@@ -1066,7 +1113,7 @@ impl RetainedSourceParse {
             uses_floats,
             simple_build_entry: simple_build_entry && !uses_floats,
             #[cfg(feature = "test-support")]
-            root_count: file.root_items.len(),
+            root_count,
         }
     }
 
