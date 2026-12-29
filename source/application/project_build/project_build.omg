@@ -7073,6 +7073,21 @@ machine report_reach(
             );
             false
         },
+        |reach|::Result::InvalidFunctionField { member } -> {
+            source_error(command, "invalid native function field binding for `", spelling(@product_checked.resolved, member), "`", "", "");
+            false
+        },
+        |reach|::Result::UnprovenFunctionTable { member as _ } -> {
+            source_error(
+                command,
+                "",
+                "",
+                "",
+                "",
+                "native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address"
+            );
+            false
+        },
         |reach|::Result::Exceeded { edge, service, caller, callee } -> {
             let edges_slice: @[|dependency_graph|::PackageDependencyEdge] = |packages|::edges_slice(package_buffers);
             let aliases_slice: @[u8] = |packages|::aliases_slice(package_buffers);

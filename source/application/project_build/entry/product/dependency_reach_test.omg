@@ -709,3 +709,264 @@ machine frozen_declaration(
     };
     outcome
 }
+
+public machine test_function_field_binding_provenance_and_structural_twins()
+    satisfies DependencyReachTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let hosted: |reach|::Selection = |reach|::Selection { registered: false, target: |targets|::PROFILE_LINUX_X64 };
+    mutable graph: |packages|::Closure;
+    mutable graph_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    mutable verdict: |checked|::CheckedProgramVerdict = match |checked|::verdict_create() {
+        |checked|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |checked|::VerdictCreateOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    run_function_field_twins(hosted, @mutable graph, @mutable graph_buffers, @mutable program, @mutable verdict);
+    |checked|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+    |packages|::release_closure_buffers(move graph_buffers);
+}
+
+machine run_function_field_twins(
+    hosted: |reach|::Selection,
+    graph: @mutable |packages|::Closure,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_in } -> {
+            mutable in_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishInputStorage> = move raw_in;
+            let in_slots: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable in_page);
+            match in_slots.length >= 1u64 {
+                true -> {
+                    mutable scratch: |canonical|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable in_slots[0u64]);
+                    exercise_function_field_twins(hosted, graph, graph_buffers, program, verdict, @mutable scratch);
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+machine set_test_pool_kind(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    kind: u8
+)
+    crashes? Trap
+{
+    let kinds: @mutable [u8] = |types|::pool_kind_mut_slice(pool);
+    expect(slot < kinds.length);
+    kinds[slot] = kind;
+}
+
+machine set_test_pool_data_a(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    value: u32
+)
+    crashes? Trap
+{
+    let values: @mutable [u32] = |types|::pool_data_a_mut_slice(pool);
+    expect(slot < values.length);
+    values[slot] = value;
+}
+
+machine set_test_pool_data_b(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    value: u32
+)
+    crashes? Trap
+{
+    let values: @mutable [u32] = |types|::pool_data_b_mut_slice(pool);
+    expect(slot < values.length);
+    values[slot] = value;
+}
+
+machine set_test_pool_data_c(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    value: u32
+)
+    crashes? Trap
+{
+    let values: @mutable [u32] = |types|::pool_data_c_mut_slice(pool);
+    expect(slot < values.length);
+    values[slot] = value;
+}
+
+machine seed_pool_slot(
+    pool: @mutable |types|::TypePool,
+    slot: u64,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+)
+    crashes? Trap
+{
+    set_test_pool_kind(pool, slot, kind);
+    set_test_pool_data_a(pool, slot, data_a);
+    set_test_pool_data_b(pool, slot, data_b);
+    set_test_pool_data_c(pool, slot, data_c);
+}
+
+machine exercise_function_field_twins(
+    hosted: |reach|::Selection,
+    graph: @mutable |packages|::Closure,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0u32, |facts|::KIND_MODULE, "scheduler.omg");
+    let entry_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_MACHINE, "entry_start");
+    let trait_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_TRAIT, "Scheduler");
+    let notify_sym: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "notify");
+    let param_provider: u32 = frozen_declaration(@mutable program.types.publication, notify_sym, |facts|::KIND_PARAMETER, "provider");
+    let param_value: u32 = frozen_declaration(@mutable program.types.publication, notify_sym, |facts|::KIND_PARAMETER, "value");
+    let table_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DATA, "SchedulerProvider");
+    let field_notify: u32 = frozen_declaration(@mutable program.types.publication, table_sym, |facts|::KIND_FIELD, "notify");
+    let field_bad: u32 = frozen_declaration(@mutable program.types.publication, table_sym, |facts|::KIND_FIELD, "hits");
+    let dom_restricted: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "FirmwareTable");
+    let dom_unrestricted: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "OpenTable");
+    expect(scope != 0u32 && entry_sym != 0u32 && trait_sym != 0u32 && notify_sym != 0u32 && param_provider != 0u32 && param_value != 0u32 && table_sym != 0u32
+        && field_notify != 0u32 && field_bad != 0u32 && dom_restricted != 0u32 && dom_unrestricted != 0u32);
+
+    // Link children of `notify` (parameters) and `SchedulerProvider` (fields).
+    expect(|facts|::set_first_member(@mutable program.types.publication, (notify_sym - 1u32) as u64, param_provider));
+    expect(|facts|::set_next_member(@mutable program.types.publication, (param_provider - 1u32) as u64, param_value));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (table_sym - 1u32) as u64, field_notify));
+    expect(|facts|::set_next_member(@mutable program.types.publication, (field_notify - 1u32) as u64, field_bad));
+
+    // Seed TypePool types (1-based TypeIds -> 0-based pool slots):
+    // 18 (slot 17) = SchedulerProvider (DATA), 19 (slot 18) = @SchedulerProvider (REF), 20 (slot 19) = notify signature (MACHINE).
+    expect(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 24u64));
+    seed_pool_slot(@mutable program.types.pool, 17u64, |types|::TY_KIND_DATA, table_sym, 0u32, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 18u64, |types|::TY_KIND_REFERENCE, 18u32, |types|::REF_ACCESS_SHARED, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 19u64, |types|::TY_KIND_MACHINE, 0u32, 2u32, |types|::TYPE_UNIT);
+    program.types.pool.count = 21u32;
+    expect(|types|::set_pool_arg_at(@mutable program.types.pool, 0u64, 19u32));
+    expect(|types|::set_pool_arg_at(@mutable program.types.pool, 1u64, |types|::TYPE_I32));
+    program.types.pool.args_count = 2u32;
+
+    expect(|types|::set_sym_type_at(@mutable program.types, (notify_sym - 1u32) as u64, 20u32));
+    expect(|types|::set_sym_type_at(@mutable program.types, (field_notify - 1u32) as u64, |types|::TYPE_ADDRESS));
+    expect(|types|::set_sym_type_at(@mutable program.types, (field_bad - 1u32) as u64, |types|::TYPE_I32));
+    expect(|types|::set_boundary_owner(@mutable program.types, (notify_sym - 1u32) as u64, trait_sym));
+
+    // Seed single reachable entry machine calling `Scheduler::notify`.
+    expect(|ir|::set_machines_at(program, 0u64, |ir|::LoweredMachine { sym_id: entry_sym, block_start: 0u32, block_count: 1u32,.. }));
+    program.machine_count = 1u32;
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    expect(|ir|::set_blocks_at(program, 0u64, |ir|::LoweredBlock { first_edge: 0u64, edge_count: 1u32,.. }));
+    program.block_count = 1u32;
+    expect(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: 1u32,.. }));
+    program.types.boundary_count = 1u64;
+    expect(|types|::set_boundary_application_at(@mutable program.types, 0u64, |types|::BoundaryApplication { symbol: notify_sym, signature: 20u32,.. }));
+
+    // Record a valid FunctionFieldBinding for Scheduler::notify(provider: @SchedulerProvider, value: i32) -> SchedulerProvider::notify.
+    expect(|ir|::record_function_field_binding(
+        program,
+        notify_sym,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::scheduler.omg::SchedulerProvider",
+        "notify",
+        "local::scheduler.omg::Scheduler::notify::provider"
+    ));
+
+    // Negative twin 1 (mirrors `progress_provider`): unqualified local table -> UnprovenFunctionTable.
+    match |reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) {
+        |reach|::Result::UnprovenFunctionTable { member } -> expect(member == notify_sym),
+        _ -> expect(false)
+    };
+
+    // Negative twin 2: domain with DOMAIN_ACCESS_UNRESTRICTED -> still UnprovenFunctionTable.
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_unrestricted - 1u32) as u64, |types|::DOMAIN_ACCESS_UNRESTRICTED));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_provider - 1u32) as u64, dom_unrestricted));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+
+    // Positive twin: restricted foreign-issuer domain on `provider` -> Admitted!
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_restricted - 1u32) as u64, |types|::DOMAIN_ACCESS_RESTRICTED));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_provider - 1u32) as u64, dom_restricted));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::Admitted);
+
+    // Negative twin 3a: erased field flag -> InvalidFunctionField.
+    mutable erased_nb: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0u64);
+    erased_nb.field_is_erased = true;
+    expect(|ir|::set_native_bindings_at(program, 0u64, erased_nb));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::InvalidFunctionField);
+
+    // Negative twin 3b: table_parameter_position selects non-reference `value: i32` -> InvalidFunctionField.
+    erased_nb.field_is_erased = false;
+    erased_nb.table_parameter_position = 1u64;
+    expect(|ir|::set_native_bindings_at(program, 0u64, erased_nb));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::InvalidFunctionField);
+
+    // Negative twin 3c: wrong owner identity or non-address field (`hits: i32`) -> InvalidFunctionField.
+    program.native_binding_count = 0u64;
+    program.native_binding_bytes_used = 0u64;
+    expect(|ir|::record_function_field_binding(
+        program,
+        notify_sym,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::scheduler.omg::OtherProvider",
+        "notify",
+        "local::scheduler.omg::Scheduler::notify::provider"
+    ));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::InvalidFunctionField);
+
+    program.native_binding_count = 0u64;
+    program.native_binding_bytes_used = 0u64;
+    expect(|ir|::record_function_field_binding(
+        program,
+        notify_sym,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::scheduler.omg::SchedulerProvider",
+        "hits",
+        "local::scheduler.omg::Scheduler::notify::provider"
+    ));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::InvalidFunctionField);
+
+    // Negative twin 3d: empty reflection bytes rejected fail-closed at record_function_field_binding.
+    expect(!|ir|::record_function_field_binding(program, notify_sym, |targets|::PROFILE_LINUX_X64, 0u64, false, "", "notify", "param"));
+}
