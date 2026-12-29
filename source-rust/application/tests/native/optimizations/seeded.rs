@@ -213,18 +213,24 @@ fn verify(seed: u64, build: &str, declaration: &str) {
     );
     assert!(psi.stderr.is_empty(), "seed {seed}: {psi:?}");
     let disabled_build = reference.replace(
-        "    Build::bind(",
-        "    Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+        "Build::bind(",
+        "Optimizations::disable_all(@mutable builder.optimizations);\n    Build::bind(",
+    );
+    assert!(
+        disabled_build.contains("Optimizations::disable_all("),
+        "seed {seed}: failed to inject Optimizations::disable_all into build_disabled.omg"
     );
     project::write(
         root,
         &[
             ("build_disabled.omg", &disabled_build),
+            ("build_default.omg", &reference),
             ("build.omg", build),
         ],
     );
     for (mode, manifest) in [
         ("disable-all", "build_disabled.omg"),
+        ("default-opt", "build_default.omg"),
         ("full-opt", "build.omg"),
     ] {
         let built = project::build_and_run_command(
